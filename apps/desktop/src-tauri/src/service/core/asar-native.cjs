@@ -23,11 +23,15 @@ function identity(filename) {
   const known = realpaths.get(resolved)
   if (known !== undefined)
     return known
-  let real = resolved
+  let real
   try {
     real = fs.realpathSync(resolved)
   }
-  catch {}
+  catch {
+    // 目录还没建出来时解析失败，结果不能缓存：缓存根可能落在目录联接上，
+    // 建好之后再解析才能拿到真实路径。
+    return resolved
+  }
   realpaths.set(resolved, real)
   realpaths.set(real, real)
   return real
@@ -51,6 +55,21 @@ module.exports = function registerNativePackages(archive, cache) {
   }
 
   // 模块路径经别名写法进入时字面比较会落空，按真实路径再试一次。
+  // 缓存根可能在注册后才创建，指向它的目录联接也到那时才能解析成真实路径。
+  function cacheRoots() {
+    const real = identity(cache)
+    return real === cache ? [cache] : [cache, real]
+  }
+
+  function entryIn(roots, filename) {
+    for (const root of roots) {
+      const entry = relative(root, filename)
+      if (entry !== null)
+        return entry
+    }
+    return null
+  }
+
   function inArchive(filename) {
     const entry = relative(archive, filename)
     if (entry !== null)
@@ -60,11 +79,11 @@ module.exports = function registerNativePackages(archive, cache) {
   }
 
   function inCache(filename) {
-    const entry = relative(cache, filename)
+    const entry = entryIn(cacheRoots(), filename)
     if (entry !== null)
       return entry
     const real = identity(filename)
-    return real === filename ? null : relative(cache, real)
+    return real === filename ? null : entryIn(cacheRoots(), real)
   }
 
   // 提升依赖复制进物化目录后，路径不再与归档一一对应（cache/<pkg>/node_modules/a 来自
@@ -79,7 +98,12 @@ module.exports = function registerNativePackages(archive, cache) {
     if (mapped !== null)
       return mapped
     const entry = inCache(filename)
-    return entry === null ? filename : path.join(archive, entry)
+    if (entry === null)
+      return filename
+    // 复用已完成缓存时本进程没有 sources（物化阶段才登记），提升副本在归档里没有
+    // 对应文件，映射过去会让解析器拿到不存在的路径。归档里找不到就留在缓存副本上。
+    const source = path.join(archive, entry)
+    return fs.existsSync(source) ? source : filename
   }
 
   function sourceOf(filename) {
@@ -389,10 +413,10 @@ module.exports = function registerNativePackages(archive, cache) {
 
   function inside(filename) {
     const resolved = path.resolve(filename)
-    if (relative(archive, resolved) !== null || relative(cache, resolved) !== null)
+    if (relative(archive, resolved) !== null || inCache(resolved) !== null)
       return true
     const real = identity(resolved)
-    return real !== resolved && (relative(archive, real) !== null || relative(cache, real) !== null)
+    return real !== resolved && (relative(archive, real) !== null || inCache(real) !== null)
   }
 
   function entrypoint(filename, candidates) {
