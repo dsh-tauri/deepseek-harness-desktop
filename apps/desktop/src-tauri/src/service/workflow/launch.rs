@@ -75,6 +75,17 @@ fn log_fatal_report(log_path: &PathBuf, report_path: &Path) {
     }
 }
 
+/// 是否给 Harness 进程注入原生桥（`--require asar-native.cjs`）。
+///
+/// 归档核心需要物化钩子，按 `argv[1]` 是否落在 `.asar` 里判定；Linux 上无论核心
+/// 来自归档还是普通目录都要注入 sharp 护栏（issue #1641）：Electron 可执行文件
+/// 导出的系统 GLib 会抢在 libvips 自带的那份之前解析 `g_object_*`，断言刷屏后
+/// SIGTRAP 杀掉整个 Harness，而本地核心下 `argv[1]` 不含 `.asar`，旧判定让护栏
+/// 整体不加载。
+fn needs_native_bridge(dsh_binary: &Path) -> bool {
+    cfg!(target_os = "linux") || config::asar_ancestor(dsh_binary).is_some()
+}
+
 fn build_harness_args(
     dsh_binary: &Path,
     profile: &str,
@@ -846,7 +857,7 @@ pub(super) async fn launch_prepared(
         user_pnpm,
         core_version,
     } = plan;
-    let native_bridge = if config::asar_ancestor(&dsh_binary_path).is_some() {
+    let native_bridge = if needs_native_bridge(&dsh_binary_path) {
         Some(crate::service::core::prepare_native_bridge(&bin_dir)?)
     } else {
         None
@@ -1278,6 +1289,18 @@ mod tests {
         .unwrap_err();
         assert_eq!(error, "HARNESS_CLEANUP_FAILED: retained listener");
         assert_eq!(checked, vec![3080]);
+    }
+
+    #[test]
+    fn directory_core_receives_the_native_bridge_on_linux() {
+        let binary = Path::new("/opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js");
+        assert_eq!(needs_native_bridge(binary), cfg!(target_os = "linux"));
+    }
+
+    #[test]
+    fn archived_core_always_receives_the_native_bridge() {
+        let binary = Path::new("/opt/core/core-linux-x64.asar/node_modules/@deepseek-ai/dsh/lib/bin.js");
+        assert!(needs_native_bridge(binary));
     }
 
     fn text_args(args: &[OsString]) -> Vec<String> {

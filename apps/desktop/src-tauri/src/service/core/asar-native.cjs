@@ -37,6 +37,47 @@ function identity(filename) {
   return real
 }
 
+const refused = new Set()
+function refuse(name, message, log) {
+  if (!refused.has(name)) {
+    refused.add(name)
+    console.error(log)
+  }
+  throw Object.assign(new Error(message), { code: 'ERR_DSH_SHARP_ELECTRON_LINUX' })
+}
+
+const SHARP_PREBUILT = /@img[\\/](sharp-(?:libvips-)?linux[^\\/]*)/
+
+function sharpPrebuiltName(specifier) {
+  if (typeof specifier !== 'string')
+    return null
+  const match = SHARP_PREBUILT.exec(specifier)
+  return match ? `@img/${match[1]}` : null
+}
+
+/// Electron 以 Node 模式运行、核心来自普通目录（本地核心）时归档物化不参与，但
+/// sharp 的预编译 Linux 二进制同样会撞上 Electron 导出的系统 GLib：可执行文件的
+/// 导出符号先于 libvips 自带的 GLib 解析 g_object_*，断言刷屏后 SIGTRAP 杀掉整个
+/// Harness（issue #1641）。这里只按 specifier 拒绝预编译包，sharp 自身回落
+/// @img/sharp-wasm32 或抛普通 JS 错误，进程存活。
+function guardElectronLinuxSharp() {
+  if (process.platform !== 'linux' || process.versions.electron === undefined)
+    return { deregister() {} }
+  return registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const name = sharpPrebuiltName(specifier)
+      if (name) {
+        refuse(
+          name,
+          `${name} is disabled under Electron on Linux: its prebuilt binaries conflict with Electron's bundled glibc and terminate the Harness process (issues #1490, #1641)`,
+          `[asar-native] refusing ${name}: Electron's bundled glibc conflicts with sharp's prebuilt Linux binaries and terminates the Harness process, so image decoders stay unavailable (issues #1490, #1641)`,
+        )
+      }
+      return nextResolve(specifier, context)
+    },
+  })
+}
+
 module.exports = function registerNativePackages(archive, cache) {
   // 同一组入参在缓存目录建出来前后要认成同一次注册，否则会重复挂 hook 和包装器。
   // 字面路径稳定，先按它去重；再按解析后的真实路径去重，别名和真实写法只注册一次。
@@ -163,15 +204,6 @@ module.exports = function registerNativePackages(archive, cache) {
     const native = name === 'node-pty' || name === 'sharp' || name === 'koffi' || hasNativeResources(root)
     packages.set(root, native)
     return native
-  }
-
-  const refused = new Set()
-  function refuse(name, message, log) {
-    if (!refused.has(name)) {
-      refused.add(name)
-      console.error(log)
-    }
-    throw Object.assign(new Error(message), { code: 'ERR_DSH_SHARP_ELECTRON_LINUX' })
   }
 
   function refuseElectronLinuxSharp(root) {
@@ -556,7 +588,11 @@ module.exports = function registerNativePackages(archive, cache) {
   registrations.set(requested, registration)
   return registration
 }
+module.exports.guardElectronLinuxSharp = guardElectronLinuxSharp
 
 if (process.env.DSH_CORE_ARCHIVE && process.env.DSH_CORE_NATIVE_CACHE) {
   module.exports(process.env.DSH_CORE_ARCHIVE, process.env.DSH_CORE_NATIVE_CACHE)
+}
+else {
+  module.exports.guardElectronLinuxSharp()
 }
