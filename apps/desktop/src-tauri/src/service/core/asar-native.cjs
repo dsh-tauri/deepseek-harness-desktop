@@ -38,6 +38,11 @@ function identity(filename) {
 }
 
 module.exports = function registerNativePackages(archive, cache) {
+  // 同一组入参在缓存目录建出来前后要认成同一次注册，否则会重复挂 hook 和包装器。
+  // 字面路径稳定，先按它去重；再按解析后的真实路径去重，别名和真实写法只注册一次。
+  const requested = `${path.resolve(archive)}\0${path.resolve(cache)}`
+  if (registrations.has(requested))
+    return registrations.get(requested)
   archive = identity(archive)
   cache = identity(cache)
   const key = `${archive}\0${cache}`
@@ -532,9 +537,11 @@ module.exports = function registerNativePackages(archive, cache) {
         delete process.env.DSH_CORE_NATIVE_CACHE
       else process.env.DSH_CORE_NATIVE_CACHE = previousCache
       registrations.delete(key)
+      registrations.delete(requested)
     },
   }
   registrations.set(key, registration)
+  registrations.set(requested, registration)
   return registration
 }
 
