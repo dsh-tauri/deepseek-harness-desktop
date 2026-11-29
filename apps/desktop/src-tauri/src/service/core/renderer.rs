@@ -2,9 +2,9 @@
 //!
 //! 官方 renderer 的客户端产物实现了任意槽渲染（`function SlotOutlet({slotKey,...})`），
 //! 却只导出 `SlotRegistry` / `apply` / `inject`；`dsh-tauri-ui` 的设置侧边栏依赖该导出，
-//! 缺了只能整体降级为官方设置 dialog，表现为「打开设置 / 充值 / 桌面版问题反馈」点了
-//! 没反应（issue #1643）。补丁在工厂函数返回 `module.exports` 之前插入一条
-//! `exports.SlotOutlet=SlotOutlet;`。
+//! 缺了只能整体降级为官方设置 dialog——issue #1643 日志里的 `renderer patch missing`
+//! 就是这条降级路径，「打开设置」点了没反应即出于此。补丁在工厂函数返回
+//! `module.exports` 之前插入一条 `exports.SlotOutlet=SlotOutlet;`。
 //!
 //! 锚点取**最后一个** `return module.exports`：当前产物是压缩后的
 //! `...exports.inject=inject;return module.exports}});`，整份文件只有工厂尾部这一处；
