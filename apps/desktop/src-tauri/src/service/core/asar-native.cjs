@@ -12,12 +12,48 @@ const workerThreads = require('node:worker_threads')
 const CACHE_VERSION = '2'
 const registrations = new Map()
 
+// 目录联接和符号链接让同一个归档、缓存、模块同时存在两种写法。按真实路径归一再比较，
+// 否则本机 C:\Users\<user>\AppData\Roaming\dsh-tauri 指向 E:\DSH-Tauri-data 时，
+// 归档里解析出来的模块路径会被判成“归档之外”，缓存永远不生效，Electron 只能每个进程
+// 重新解包一次原生模块，在 %TEMP% 里留下一份 .tmp.node。
+// 注意用 fs.realpathSync 而不是 fs.realpathSync.native：归档内部的路径只有前者能解析。
+const realpaths = new Map()
+function identity(filename) {
+  const resolved = path.resolve(filename)
+  const known = realpaths.get(resolved)
+  if (known !== undefined)
+    return known
+  let real
+  try {
+    real = fs.realpathSync(resolved)
+  }
+  catch {
+    // 目录还没建出来时解析失败，结果不能缓存：缓存根可能落在目录联接上，
+    // 建好之后再解析才能拿到真实路径。
+    return resolved
+  }
+  realpaths.set(resolved, real)
+  realpaths.set(real, real)
+  return real
+}
+
 module.exports = function registerNativePackages(archive, cache) {
-  archive = path.resolve(archive)
-  cache = path.resolve(cache)
+  // 同一组入参在缓存目录建出来前后要认成同一次注册，否则会重复挂 hook 和包装器。
+  // 字面路径稳定，先按它去重；再按解析后的真实路径去重，别名和真实写法只注册一次。
+  const requested = `${path.resolve(archive)}\0${path.resolve(cache)}`
+  if (registrations.has(requested))
+    return registrations.get(requested)
+  archive = identity(archive)
+  cache = identity(cache)
   const key = `${archive}\0${cache}`
   if (registrations.has(key))
     return registrations.get(key)
+  // 缓存目录可能在注册后才建出来，那时才解析得到真实路径；后一次用真实路径注册
+  // 要认出前一次的字面注册，不能再挂一套 hook。
+  for (const existing of registrations.values()) {
+    if (identity(existing.archive) === archive && identity(existing.cache) === cache)
+      return existing
+  }
   const packages = new Map()
   const completed = new Set()
   const archived = archive.endsWith('.asar')
@@ -29,27 +65,69 @@ module.exports = function registerNativePackages(archive, cache) {
     return null
   }
 
+  // 模块路径经别名写法进入时字面比较会落空，按真实路径再试一次。
+  // 缓存根可能在注册后才创建，指向它的目录联接也到那时才能解析成真实路径。
+  function cacheRoots() {
+    const real = identity(cache)
+    return real === cache ? [cache] : [cache, real]
+  }
+
+  function entryIn(roots, filename) {
+    for (const root of roots) {
+      const entry = relative(root, filename)
+      if (entry !== null)
+        return entry
+    }
+    return null
+  }
+
+  function inArchive(filename) {
+    const entry = relative(archive, filename)
+    if (entry !== null)
+      return entry
+    const real = identity(filename)
+    return real === filename ? null : relative(archive, real)
+  }
+
+  function inCache(filename) {
+    const entry = entryIn(cacheRoots(), filename)
+    if (entry !== null)
+      return entry
+    const real = identity(filename)
+    return real === filename ? null : entryIn(cacheRoots(), real)
+  }
+
   // 提升依赖复制进物化目录后，路径不再与归档一一对应（cache/<pkg>/node_modules/a 来自
   // 归档根 node_modules/a）。这里记录副本 → 真实来源，才能让 resolve hook 还原到存在的文件。
   const sources = new Map()
 
+  // 命中提升副本时优先返回归档里的真实来源。别名写法和真实写法都要查：inCache() 会把
+  // 别名解析成真实路径，先走它就会返回一个归档里不存在的路径。
   function original(filename) {
+    const real = identity(filename)
+    const mapped = sourceOf(filename) ?? (real === filename ? null : sourceOf(real))
+    if (mapped !== null)
+      return mapped
+    const entry = inCache(filename)
+    if (entry === null)
+      return filename
+    // 复用已完成缓存时本进程没有 sources（物化阶段才登记），提升副本在归档里没有
+    // 对应文件，映射过去会让解析器拿到不存在的路径。归档里找不到就留在缓存副本上。
+    const source = path.join(archive, entry)
+    return fs.existsSync(source) ? source : filename
+  }
+
+  function sourceOf(filename) {
     let best
     for (const [copy, source] of sources) {
       const entry = relative(copy, filename)
       if (entry !== null && (best === undefined || copy.length > best.copy.length))
         best = { copy, source, entry }
     }
-    if (best)
-      return path.join(best.source, best.entry)
-    const entry = relative(cache, filename)
-    return entry === null ? filename : path.join(archive, entry)
+    return best ? path.join(best.source, best.entry) : null
   }
 
-  function packageRoot(filename) {
-    const entry = relative(archive, filename)
-    if (entry === null)
-      return null
+  function packageRoot(entry) {
     const parts = entry.split(path.sep)
     const index = parts.lastIndexOf('node_modules')
     if (index < 0 || !parts[index + 1])
@@ -284,7 +362,7 @@ module.exports = function registerNativePackages(archive, cache) {
       for (let index = 0; index < parts.length; index++) {
         if (parts[index] !== 'node_modules')
           continue
-        const ancestor = packageRoot(path.join(archive, ...parts.slice(0, index)))
+        const ancestor = packageRoot(parts.slice(0, index).join(path.sep))
         if (ancestor && isNative(ancestor))
           materialize(ancestor)
       }
@@ -335,18 +413,21 @@ module.exports = function registerNativePackages(archive, cache) {
       const result = nextResolve(specifier, { ...context, parentURL })
       if (!result.url.startsWith('file:'))
         return result
-      const filename = fileURLToPath(result.url)
-      const root = packageRoot(filename)
+      const entry = inArchive(fileURLToPath(result.url))
+      const root = entry === null ? null : packageRoot(entry)
       if (!root || !isNative(root))
         return result
       refuseElectronLinuxSharp(root)
-      return { ...result, url: pathToFileURL(path.join(materialize(root), path.relative(root, filename))).href }
+      return { ...result, url: pathToFileURL(path.join(materialize(root), path.relative(root, path.join(archive, entry)))).href }
     },
   })
 
   function inside(filename) {
     const resolved = path.resolve(filename)
-    return relative(archive, resolved) !== null || relative(cache, resolved) !== null
+    if (relative(archive, resolved) !== null || inCache(resolved) !== null)
+      return true
+    const real = identity(resolved)
+    return real !== resolved && (relative(archive, real) !== null || inCache(real) !== null)
   }
 
   function entrypoint(filename, candidates) {
@@ -383,9 +464,10 @@ module.exports = function registerNativePackages(archive, cache) {
         rest[0] = environment(rest[0] || {})
       }
       else {
-        const root = packageRoot(filename)
+        const entry = inArchive(filename)
+        const root = entry === null ? null : packageRoot(entry)
         if (root)
-          filename = path.join(materialize(root), path.relative(root, filename))
+          filename = path.join(materialize(root), path.relative(root, path.join(archive, entry)))
       }
       return Reflect.apply(method, this, [filename, args, ...rest])
     }
@@ -444,8 +526,10 @@ module.exports = function registerNativePackages(archive, cache) {
   process.env.DSH_CORE_NATIVE_CACHE = cache
   handOffWindowsRunner()
   const registration = {
+    archive,
+    cache,
     deregister() {
-      if (!registrations.has(key))
+      if (!registrations.has(key) && !registrations.has(requested))
         return
       hook.deregister()
       if (Module._resolveFilename === resolveFromArchive)
@@ -460,10 +544,16 @@ module.exports = function registerNativePackages(archive, cache) {
       if (previousCache === undefined)
         delete process.env.DSH_CORE_NATIVE_CACHE
       else process.env.DSH_CORE_NATIVE_CACHE = previousCache
-      registrations.delete(key)
+      // 联接可能已经改指向，缓存下来的真实路径不能跨注册沿用。
+      realpaths.clear()
+      for (const [name, value] of registrations) {
+        if (value === registration)
+          registrations.delete(name)
+      }
     },
   }
   registrations.set(key, registration)
+  registrations.set(requested, registration)
   return registration
 }
 
