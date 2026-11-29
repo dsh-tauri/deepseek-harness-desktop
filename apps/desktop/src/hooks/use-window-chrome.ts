@@ -3,7 +3,7 @@ import { useWatch } from '@reause/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useState } from 'react'
 import { applyFrameMode, applyHostedTitlebar, hasNativeWindow, IS_MACOS, isFramedWindow } from '@/utils/window-frame'
-import { isHostedDocument } from '@/utils/window-presentation'
+import { isFullSidebarWindow, isHostedDocument } from '@/utils/window-presentation'
 
 /** 订阅窗口布尔状态（最大化 / 全屏）：随窗口尺寸变化重读。 */
 function useWindowFlag(enabled: boolean, read: () => Promise<boolean>, label: string): boolean | undefined {
@@ -77,8 +77,10 @@ export function useFrameChrome(): void {
       return
     applyFrameMode(maximized, fullscreen)
   }, { immediate: true })
+  // 让位标记跟着导航栏的实际渲染走：macOS 全屏下主窗口保留 44px 导航栏，只有全屏右栏
+  // 窗口那种纯阅读形态才收起整条栏。
   useWatch([fullscreen], () => {
-    applyHostedTitlebar(isHostedDocument(), IS_MACOS && Boolean(fullscreen))
+    applyHostedTitlebar(isHostedDocument(), IS_MACOS && Boolean(fullscreen) && isFullSidebarWindow())
   }, { immediate: true })
 }
 
