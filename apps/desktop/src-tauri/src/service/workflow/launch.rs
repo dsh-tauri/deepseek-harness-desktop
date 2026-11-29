@@ -793,13 +793,6 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
         return Err(e);
     }
     mark_phase("prepare_active_runtime", &mut phase_started);
-    // renderer 的 SlotOutlet 导出补丁：官方客户端包实现了任意槽渲染却没导出，
-    // dsh-tauri-ui 的设置侧边栏依赖它，缺了整块降级为官方 dialog（issue #1643）。
-    // 只改写活动核心的普通文件，asar 核心跳过。最佳努力：失败只告警，不阻断启动。
-    if let Err(e) = crate::service::core::apply_renderer_patch(&app_handle) {
-        log::warn!("renderer SlotOutlet patch failed: {e}");
-    }
-    mark_phase("renderer_patch", &mut phase_started);
     let profile = crate::service::profile::active_profile(&app_handle);
     let plan = LaunchPlan {
         setting,

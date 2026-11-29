@@ -8,7 +8,7 @@ pub(super) fn write_patch_layer_atomically(path: &Path, rendered: &str) -> io::R
 }
 
 /// 经同目录临时文件原子替换 UTF-8 文件；失败时保留原文件。
-pub(crate) fn write_file_atomically(path: &Path, rendered: &str) -> io::Result<()> {
+pub(super) fn write_file_atomically(path: &Path, rendered: &str) -> io::Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(io::Error::new(

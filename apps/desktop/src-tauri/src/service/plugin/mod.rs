@@ -53,7 +53,6 @@ pub mod verify;
 pub mod watch;
 
 pub(crate) use crate::service::profile::ensure_profile_pnpm_policy;
-pub(crate) use atomic_write::write_file_atomically;
 pub use cancel::cancel;
 pub(crate) use cancel::terminate_active_installs_blocking;
 pub use disable::{disable, enable};
