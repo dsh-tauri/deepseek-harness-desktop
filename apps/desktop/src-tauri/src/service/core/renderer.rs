@@ -109,10 +109,13 @@ fn patch_file(client_js: &Path) -> Result<(), String> {
             );
         }
         PatchOutcome::Patched(patched) => {
-            fs::write(client_js, patched).map_err(|e| {
-                format!("RENDERER_PATCH_WRITE: {} failed: {e}", client_js.display())
-            })?;
-            log::info!("renderer SlotOutlet export patched: {}", client_js.display());
+            // 先写同目录临时文件再替换：`fs::write` 会先截断，磁盘满/配额不足时留下
+            // 空文件或半截脚本，而启动只记告警继续，下次启动也补不回来。符号链接
+            // （档案 → 活动核心）解析到真实目标再写，链接本身保留。
+            let target = fs::canonicalize(client_js).unwrap_or_else(|_| client_js.to_path_buf());
+            crate::service::plugin::write_file_atomically(&target, &patched)
+                .map_err(|e| format!("RENDERER_PATCH_WRITE: {} failed: {e}", target.display()))?;
+            log::info!("renderer SlotOutlet export patched: {}", target.display());
         }
     }
     Ok(())
@@ -210,5 +213,42 @@ mod tests {
     fn patch_skips_when_the_bundle_declares_no_slot_outlet() {
         let altered = "exports.apply=apply;exports.inject=inject;return module.exports}});";
         assert_eq!(patch_source(altered), PatchOutcome::NoImplementation);
+    }
+
+    #[test]
+    fn patch_file_replaces_the_bundle_without_leaving_temp_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("client.js");
+        fs::write(&path, MINIFIED).unwrap();
+        patch_file(&path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("exports.SlotOutlet=SlotOutlet;"));
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn patch_file_writes_through_a_symlink_and_keeps_the_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("real.js");
+        fs::write(&real, MINIFIED).unwrap();
+        let link = temp.path().join("client.js");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        patch_file(&link).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert!(fs::read_to_string(&real).unwrap().contains("exports.SlotOutlet=SlotOutlet;"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn patch_file_keeps_the_original_when_the_target_rejects_writes() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("client.js");
+        fs::write(&path, MINIFIED).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(patch_file(&path).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), MINIFIED);
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
     }
 }
