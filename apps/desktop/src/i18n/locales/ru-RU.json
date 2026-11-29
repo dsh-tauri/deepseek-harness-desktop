@@ -216,6 +216,7 @@
   "nav.close": "Закрыть окно",
   "navbar.nightly_build": "Nightly-сборка",
   "navbar.child_window": "Дочернее окно",
+  "navbar.remote_server": "Сервер",
   "messages.logs_copied": "Журналы скопированы в буфер обмена",
   "messages.logs_read_failed": "Не удалось прочитать журналы. Попробуйте снова.",
   "app.help": "Помощь",

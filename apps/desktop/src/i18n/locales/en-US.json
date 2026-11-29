@@ -216,6 +216,7 @@
   "nav.close": "Close window",
   "navbar.nightly_build": "Nightly build",
   "navbar.child_window": "Child window",
+  "navbar.remote_server": "Server",
   "messages.logs_copied": "Logs copied to clipboard",
   "messages.logs_read_failed": "Failed to read logs. Please try again.",
   "app.help": "Help",
