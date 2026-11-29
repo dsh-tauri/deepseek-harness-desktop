@@ -91,7 +91,9 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
   const openUpdateDialog = useOverlay(DesktopUpdateDialog)
 
   const tauriEnabled = plugins.some(plugin => plugin.id === TAURI_PLUGIN_ID)
-  const isMainWindow = getCurrentWindow().label === 'main'
+  const windowLabel = getCurrentWindow().label
+  const isMainWindow = windowLabel === 'main'
+  const isRemoteWindow = windowLabel.startsWith('remote-')
   const helpActions = useHelpActions(t, {
     openUpdateDialog: () => {
       void openUpdateDialog().catch(() => {})
@@ -224,7 +226,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
         onOpenFolder?.()
         break
     }
-  }, { target: { kind: 'Window', label: getCurrentWindow().label } })
+  }, { target: { kind: 'Window', label: windowLabel } })
 
   return (
     <div
@@ -424,8 +426,14 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
       </If>
 
       <If cond={!isMainWindow}>
-        <Chip className="ml-1 shrink-0 text-xs" color="default" size="sm" variant="soft" data-testid="dsh-navbar-child-window-chip">
-          {t('navbar.child_window')}
+        <Chip
+          className="ml-1 shrink-0 text-xs"
+          color={isRemoteWindow ? 'warning' : 'default'}
+          size="sm"
+          variant="soft"
+          data-testid={isRemoteWindow ? 'dsh-navbar-remote-server-chip' : 'dsh-navbar-child-window-chip'}
+        >
+          {t(isRemoteWindow ? 'navbar.remote_server' : 'navbar.child_window')}
         </Chip>
       </If>
 

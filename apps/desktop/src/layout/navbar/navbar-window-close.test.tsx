@@ -97,15 +97,32 @@ describe('navbar window close', () => {
     expect(native).not.toHaveBeenCalledWith(otherCommand, expect.anything())
   })
 
-  it.each(['main', 'window-2', 'remote-2'])('marks %s as a child window only when it is not the main window', (label) => {
-    mockWindows(label)
+  it('omits the window type chip on the main window', () => {
+    mockWindows('main')
     render(<Navbar onRemoteChange={vi.fn()} />)
 
-    const chip = screen.queryByTestId('dsh-navbar-child-window-chip')
-    if (label === 'main')
-      expect(chip).toBeNull()
-    else
-      expect(chip?.textContent).toBe('navbar.child_window')
+    expect(screen.queryByText('navbar.child_window')).toBeNull()
+    expect(screen.queryByText('navbar.remote_server')).toBeNull()
+  })
+
+  it('marks a local child window with the default child window chip', () => {
+    mockWindows('window-2')
+    render(<Navbar onRemoteChange={vi.fn()} />)
+
+    const chip = screen.getByText('navbar.child_window').closest('[data-slot="chip"]')
+    expect(chip).not.toBeNull()
+    expect(chip?.classList.contains('chip--default')).toBe(true)
+    expect(screen.queryByText('navbar.remote_server')).toBeNull()
+  })
+
+  it('marks an SSH remote window with the warning server chip', () => {
+    mockWindows('remote-776562--m1')
+    render(<Navbar onRemoteChange={vi.fn()} />)
+
+    const chip = screen.getByText('navbar.remote_server').closest('[data-slot="chip"]')
+    expect(chip).not.toBeNull()
+    expect(chip?.classList.contains('chip--warning')).toBe(true)
+    expect(screen.queryByText('navbar.child_window')).toBeNull()
   })
 
   it('keeps the main window close labeled as backgrounding to the tray', () => {

@@ -216,6 +216,7 @@
   "nav.close": "창 닫기",
   "navbar.nightly_build": "나이틀리 빌드",
   "navbar.child_window": "하위 창",
+  "navbar.remote_server": "서버",
   "messages.logs_copied": "로그를 클립보드에 복사했습니다",
   "messages.logs_read_failed": "로그를 읽지 못했습니다. 다시 시도하십시오.",
   "app.help": "도움말",

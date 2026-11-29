@@ -216,6 +216,7 @@
   "nav.close": "关闭窗口",
   "navbar.nightly_build": "夜间构建版本",
   "navbar.child_window": "子窗口",
+  "navbar.remote_server": "服务器",
   "messages.logs_copied": "日志已复制到剪贴板",
   "messages.logs_read_failed": "读取日志失败，请稍后重试",
   "app.help": "帮助",
