@@ -63,7 +63,12 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         let paths: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(Path::new(&paths[0]), archive);
+        // macOS 的 /var 是指向 /private/var 的符号链接，Electron 回传的 argv 路径可能是
+        // 解析后的写法，按规范路径比较才能两边对上。
+        assert_eq!(
+            dunce::canonicalize(Path::new(&paths[0])).unwrap(),
+            dunce::canonicalize(&archive).unwrap()
+        );
         let cache = Path::new(&paths[1]);
         assert_eq!(cache.file_name().unwrap().len(), 64);
         let cache_root = cache.parent().unwrap();
