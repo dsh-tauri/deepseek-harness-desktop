@@ -48,6 +48,12 @@ module.exports = function registerNativePackages(archive, cache) {
   const key = `${archive}\0${cache}`
   if (registrations.has(key))
     return registrations.get(key)
+  // 缓存目录可能在注册后才建出来，那时才解析得到真实路径；后一次用真实路径注册
+  // 要认出前一次的字面注册，不能再挂一套 hook。
+  for (const existing of registrations.values()) {
+    if (identity(existing.archive) === archive && identity(existing.cache) === cache)
+      return existing
+  }
   const packages = new Map()
   const completed = new Set()
   const archived = archive.endsWith('.asar')
@@ -520,8 +526,10 @@ module.exports = function registerNativePackages(archive, cache) {
   process.env.DSH_CORE_NATIVE_CACHE = cache
   handOffWindowsRunner()
   const registration = {
+    archive,
+    cache,
     deregister() {
-      if (!registrations.has(key))
+      if (!registrations.has(key) && !registrations.has(requested))
         return
       hook.deregister()
       if (Module._resolveFilename === resolveFromArchive)
@@ -536,8 +544,12 @@ module.exports = function registerNativePackages(archive, cache) {
       if (previousCache === undefined)
         delete process.env.DSH_CORE_NATIVE_CACHE
       else process.env.DSH_CORE_NATIVE_CACHE = previousCache
-      registrations.delete(key)
-      registrations.delete(requested)
+      // 联接可能已经改指向，缓存下来的真实路径不能跨注册沿用。
+      realpaths.clear()
+      for (const [name, value] of registrations) {
+        if (value === registration)
+          registrations.delete(name)
+      }
     },
   }
   registrations.set(key, registration)
