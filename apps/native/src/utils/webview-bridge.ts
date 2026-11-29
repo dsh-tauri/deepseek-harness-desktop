@@ -370,20 +370,21 @@ export function createNotificationShim(origin: string, nonce: string, nativeSafe
   if (document.readyState === 'complete') ready();
   else window.addEventListener('load', ready, { once: true });
   // Why: 手机软键盘的回车是换行手势，发送交给发送按钮；内核默认把普通回车当提交。
-  // 先让 execCommand 真正插入换行，成功后才吞掉事件；失败就原样放行，不制造「按了没反应」。
-  function isComposerEnter(event) {
-    if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
-    if (event.isComposing || event.keyCode === 229) return false;
+  // 内核 composer 是 Lexical 受控编辑器，execCommand 直接改 DOM 会把整段草稿换成换行（#1642），
+  // 所以改发一次 Shift+Enter 交给编辑器自己插入；编辑器没接住就原样放行。
+  function composerRoot(event) {
+    if (event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return null;
+    if (event.isComposing || event.keyCode === 229) return null;
     var target = event.target;
-    return !!(target && typeof target.closest === 'function' && target.closest('[data-composer-input]'));
+    if (!target || typeof target.closest !== 'function') return null;
+    return target.closest('[data-composer-input]');
   }
   function insertComposerLineBreak(event) {
-    if (!isComposerEnter(event)) return;
-    var inserted = false;
-    try {
-      inserted = typeof document.execCommand === 'function' && document.execCommand('insertLineBreak') === true;
-    } catch (_) {}
-    if (!inserted) return;
+    var root = composerRoot(event);
+    if (!root) return;
+    var lineBreak = new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true });
+    root.dispatchEvent(lineBreak);
+    if (!lineBreak.defaultPrevented) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }
