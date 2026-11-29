@@ -1093,7 +1093,9 @@ test('re-registering after a junction retarget resolves the new target', { skip:
   fs.mkdirSync(second)
   fs.symlinkSync(first, junction, 'junction')
   const initial = register(junction, path.join(cache, 'one'))
+  let retargeted
   t.after(() => {
+    retargeted?.deregister()
     initial.deregister()
     fs.rmSync(root, { recursive: true, force: true })
   })
@@ -1109,7 +1111,7 @@ test('re-registering after a junction retarget resolves the new target', { skip:
   fs.writeFileSync(path.join(second, 'node_modules/pkg/index.js'), 'module.exports = "two"')
   fs.writeFileSync(path.join(second, 'node_modules/pkg/binding.node'), 'not loaded')
   const cacheTwo = path.join(cache, 'two')
-  const retargeted = register(junction, cacheTwo)
+  retargeted = register(junction, cacheTwo)
   assert.equal(createRequire(path.join(junction, 'entry.cjs'))('pkg'), 'two')
   assert.equal(fs.existsSync(path.join(cacheTwo, 'node_modules/pkg/index.js')), true)
 })
