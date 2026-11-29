@@ -36,7 +36,7 @@ afterEach(() => {
 })
 
 describe('rounded frame chrome mode', () => {
-  it('removes hosted navbar clearance when an unframed macOS window enters fullscreen', async () => {
+  it('keeps hosted navbar clearance when the main macOS window enters fullscreen', async () => {
     vi.stubGlobal('__TAURI_INTERNALS__', {})
     vi.stubGlobal('__DSH_HOSTED__', true)
     let resize: (() => void) | undefined
@@ -48,6 +48,26 @@ describe('rounded frame chrome mode', () => {
     renderHook(useFrameChrome)
     await waitFor(() => expect(mocks.isFullscreen).toHaveBeenCalled())
     expect(document.documentElement.style.getPropertyValue('--dsh-windows-titlebar-height')).toBe('44px')
+    mocks.isFullscreen.mockResolvedValue(true)
+    await act(async () => resize!())
+    await waitFor(() => expect(mocks.isFullscreen).toHaveBeenCalledTimes(2))
+    expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(true)
+    expect(document.documentElement.style.getPropertyValue('--dsh-windows-titlebar-height')).toBe('44px')
+  })
+
+  it('drops hosted navbar clearance when the reading-only full sidebar window enters fullscreen', async () => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    vi.stubGlobal('__DSH_HOSTED__', true)
+    vi.stubGlobal('__DSH_NAVIGATION__', { presentation: 'full-sidebar' })
+    let resize: (() => void) | undefined
+    mocks.onResized.mockImplementation(async (handler) => {
+      resize = handler
+      return vi.fn()
+    })
+    mocks.isFullscreen.mockResolvedValue(false)
+    renderHook(useFrameChrome)
+    await waitFor(() => expect(mocks.isFullscreen).toHaveBeenCalled())
+    expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(true)
     mocks.isFullscreen.mockResolvedValue(true)
     await act(async () => resize!())
     await waitFor(() => expect(document.documentElement.hasAttribute('data-windows-titlebar')).toBe(false))
