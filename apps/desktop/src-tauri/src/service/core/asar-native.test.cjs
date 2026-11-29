@@ -223,6 +223,53 @@ for (const [runtime, platform, electron] of [
   })
 }
 
+function directoryFixture(t) {
+  const root = fs.mkdtempSync(path.join(scratch, 'directory-'))
+  function write(filename, content) {
+    const destination = path.join(root, filename)
+    fs.mkdirSync(path.dirname(destination), { recursive: true })
+    fs.writeFileSync(destination, content)
+    return destination
+  }
+  const load = createRequire(path.join(root, 'entry.cjs'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  return { root, write, load }
+}
+
+test('Electron on Linux refuses sharp prebuilt binaries for a directory core', (t) => {
+  const f = directoryFixture(t)
+  f.write('node_modules/@img/sharp-linux-x64/sharp.node', 'prebuilt binary')
+  f.write('node_modules/@img/sharp-libvips-linux-x64/package.json', JSON.stringify({ name: '@img/sharp-libvips-linux-x64' }))
+  f.write('node_modules/@img/sharp-wasm32/package.json', JSON.stringify({ name: '@img/sharp-wasm32' }))
+  f.write('node_modules/@scope/plain/index.js', 'module.exports = "plain"')
+  runtimeVariant(t, 'linux', '44.7.0')
+  const guard = register.guardElectronLinuxSharp()
+  t.after(() => guard.deregister())
+  assert.throws(() => f.load('@img/sharp-linux-x64/sharp.node'), { code: 'ERR_DSH_SHARP_ELECTRON_LINUX', message: /issues #1490, #1641/ })
+  assert.throws(() => f.load('@img/sharp-libvips-linux-x64/package.json'), { code: 'ERR_DSH_SHARP_ELECTRON_LINUX' })
+  assert.equal(f.load('@img/sharp-wasm32/package.json').name, '@img/sharp-wasm32')
+  assert.equal(f.load('@scope/plain'), 'plain')
+})
+
+test('plain Node keeps sharp prebuilt binaries loadable for a directory core', (t) => {
+  const f = directoryFixture(t)
+  f.write('node_modules/@img/sharp-linux-x64/sharp.node', 'prebuilt binary')
+  runtimeVariant(t, 'linux', undefined)
+  const guard = register.guardElectronLinuxSharp()
+  t.after(() => guard.deregister())
+  assert.throws(() => f.load('@img/sharp-linux-x64/sharp.node'), { code: 'ERR_DLOPEN_FAILED' })
+})
+
+test('directory core guard stops refusing once deregistered', (t) => {
+  const f = directoryFixture(t)
+  f.write('node_modules/@img/sharp-linux-x64/package.json', JSON.stringify({ name: '@img/sharp-linux-x64' }))
+  runtimeVariant(t, 'linux', '44.7.0')
+  const guard = register.guardElectronLinuxSharp()
+  assert.throws(() => f.load('@img/sharp-linux-x64/package.json'), { code: 'ERR_DSH_SHARP_ELECTRON_LINUX' })
+  guard.deregister()
+  assert.equal(f.load('@img/sharp-linux-x64/package.json').name, '@img/sharp-linux-x64')
+})
+
 test('pure JavaScript parent remains archived when only a nested dependency is native', (t) => {
   const f = fixture(t)
   f.write('node_modules/outer/index.js', 'module.exports = __dirname')

@@ -1,6 +1,7 @@
 mod legacy;
 mod local;
 mod native;
+mod renderer;
 mod runtime;
 mod source;
 mod version;
@@ -9,6 +10,7 @@ pub(crate) use legacy::is_directory_core;
 pub use legacy::retire_directory_core;
 pub use local::{local_core_package_dir, update_local_core};
 pub(crate) use native::prepare_native_bridge;
+pub(crate) use renderer::apply as apply_renderer_patch;
 pub(crate) use runtime::prepare_active_runtime;
 #[allow(unused_imports)]
 pub use source::{
