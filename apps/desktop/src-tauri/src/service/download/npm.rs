@@ -54,6 +54,12 @@ pub fn sorted_versions(versions: impl IntoIterator<Item = String>) -> Vec<String
     parsed.into_iter().map(|(_, version)| version).collect()
 }
 
+/// 更新提示的载荷：只暴露干净版本号（构建号留在发布侧）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct UpdateInfo {
+    pub version: String,
+}
+
 /// 更新判定结果（调用方据此提示用户或修正记录）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateCheck {

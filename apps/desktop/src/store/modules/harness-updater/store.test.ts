@@ -26,7 +26,7 @@ vi.mock('../harness', () => ({
   },
 }))
 
-const UPDATE = { tag: 'dsh-0.2.2-rc.3-43434887577', commit: '4343488757' }
+const UPDATE = { version: '0.2.2-rc.3' }
 
 let harnessUpdater: (typeof import('./store'))['harnessUpdater']
 
@@ -66,7 +66,7 @@ it('renders the prompt with the clean version and replays the update action', as
   harnessUpdater.showToast(onUpdate)
   expect(mocks.toast).toHaveBeenCalledTimes(1)
   const [message, options] = mocks.toast.mock.calls[0] as [string, { actionProps: { onPress: () => void }, description?: string }]
-  // 构建号（tag 尾部的工作流 ID）只留在内部记录与日志里，弹窗只呈现干净版本号
+  // 载荷已是干净版本号：弹窗不再出现 pkg tag 尾部的构建号
   expect(message).toBe('update.available:0.2.2-rc.3')
   expect(options.description).toBeUndefined()
   options.actionProps.onPress()
@@ -89,7 +89,7 @@ it('surfaces a newer release after the announced one', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const announced = harnessUpdater.updateInfo
-  const newer = { tag: 'dsh-0.2.2-rc.4-43450000000', commit: '4345000000' }
+  const newer = { version: '0.2.2-rc.4' }
   mocks.invoke.mockResolvedValue(newer)
   await harnessUpdater.checkForUpdate()
   expect(harnessUpdater.updateInfo).not.toBe(announced)

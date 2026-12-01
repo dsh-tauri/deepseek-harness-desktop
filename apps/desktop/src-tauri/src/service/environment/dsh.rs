@@ -92,10 +92,7 @@ pub async fn install(
         }
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
+    command.creation_flags(0x0800_0000);
 
     let output = command
         .output()
