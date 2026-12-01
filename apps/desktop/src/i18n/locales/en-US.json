@@ -448,6 +448,7 @@
   "core.remote_versions": "Available versions",
   "core.uninstall": "Uninstall",
   "core.not_downloaded": "not downloaded",
+  "core.switch": "Switch",
   "core.switch_confirm_title": "Switch version",
   "core.switch_confirm_desc": "Switch to the {{version}} version? The running engine will change to this copy.",
   "core.activate_toast": "Switched to {{version}}",

@@ -200,6 +200,20 @@ describe('核心下载的进度气泡', () => {
 })
 
 describe('核心下载的切换', () => {
+  it('下载失败后切换入口不生效，不会写入激活设置也不重启', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.invoke.mockRejectedValueOnce(new Error('CORE_DOWNLOAD_FAILED: network unreachable'))
+    await coreDownload.start('dsh-0.2.3', '0.2.3')
+    expect(lastToastCall().title).toBe('core.download_failed')
+
+    mocks.invoke.mockClear()
+    await coreDownload.activate('dsh-0.2.3')
+
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
+    expect(mocks.restart).not.toHaveBeenCalled()
+    error.mockRestore()
+  })
+
   it('切换失败时收起气泡并重新给出失败提示', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     mocks.invoke.mockResolvedValueOnce(CORE)

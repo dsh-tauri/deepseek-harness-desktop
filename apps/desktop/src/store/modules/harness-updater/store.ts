@@ -3,6 +3,7 @@ import type { DshUpdateInfo } from './types'
 import { invoke } from '@tauri-apps/api/core'
 import i18next, { t } from 'i18next'
 import { defineStore } from 'valtio-define'
+import { normalizeCoreVersion } from '@/utils/core-version'
 import { toast } from '@/utils/toast'
 import { harness } from '../harness'
 
@@ -84,7 +85,7 @@ export const harnessUpdater = defineStore({
     showToast(onUpdate: () => void) {
       if (!this.updateInfo)
         return
-      toast(t('update.available', { tag: this.updateInfo.tag }), {
+      toast(t('update.available', { tag: normalizeCoreVersion(this.updateInfo.tag) }), {
         actionProps: {
           children: t('update.now'),
           onPress: () => {
@@ -94,7 +95,6 @@ export const harnessUpdater = defineStore({
           variant: 'tertiary',
         },
         placement: 'bottom end',
-        description: this.updateInfo.commit.slice(0, 7),
         variant: 'default',
       })
     },

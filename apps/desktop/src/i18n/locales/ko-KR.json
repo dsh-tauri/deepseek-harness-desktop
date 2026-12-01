@@ -448,6 +448,7 @@
   "core.remote_versions": "사용 가능한 버전",
   "core.uninstall": "제거",
   "core.not_downloaded": "다운로드되지 않음",
+  "core.switch": "전환",
   "core.switch_confirm_title": "버전 전환",
   "core.switch_confirm_desc": "{{version}} 버전으로 전환하시겠습니까? 실행 중인 엔진이 이 사본으로 변경됩니다.",
   "core.activate_toast": "{{version}} 버전으로 전환했습니다",

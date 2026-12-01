@@ -59,14 +59,16 @@ it('keeps the failed check observable instead of throwing into the caller', asyn
   warn.mockRestore()
 })
 
-it('renders the prompt with the new tag and replays the update action', async () => {
+it('renders the prompt with the clean version and replays the update action', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const onUpdate = vi.fn()
   harnessUpdater.showToast(onUpdate)
   expect(mocks.toast).toHaveBeenCalledTimes(1)
-  const [message, options] = mocks.toast.mock.calls[0] as [string, { actionProps: { onPress: () => void } }]
-  expect(message).toBe(`update.available:${UPDATE.tag}`)
+  const [message, options] = mocks.toast.mock.calls[0] as [string, { actionProps: { onPress: () => void }, description?: string }]
+  // 构建号（tag 尾部的工作流 ID）只留在内部记录与日志里，弹窗只呈现干净版本号
+  expect(message).toBe('update.available:0.2.2-rc.3')
+  expect(options.description).toBeUndefined()
   options.actionProps.onPress()
   expect(onUpdate).toHaveBeenCalledTimes(1)
 })

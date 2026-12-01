@@ -1,6 +1,6 @@
 import type { DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
-import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
-import { Button, Checkbox, Chip, Description, Label, Spinner, Switch } from '@heroui/react'
+import { ArrowRotateRight, ChevronRight, FolderOpen } from '@gravity-ui/icons'
+import { Button, Chip, Description, Label, Spinner, Switch } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -234,8 +234,8 @@ export function ConfigCore() {
     }
   }
 
-  async function onActivate(core: HarnessCore) {
-    if (core.active || busy || !core.present || isUnavailableApp(core))
+  async function onSwitch(core: HarnessCore) {
+    if (core.active || busy || isUnavailableApp(core))
       return
     if (isUnsupportedLocal(core)) {
       toast(t('core.local_unsupported_toast'), {
@@ -261,34 +261,36 @@ export function ConfigCore() {
       return
     }
     try {
-      // 激活后由 restart 完成时统一失效核心查询；这里不等待联网列表重拉，
-      // 避免 setting 已切换但旧服务仍运行期间人为扩大竞态窗口。
-      await runBusy(core.id, () => activate.mutateAsync(core.id))
-      const key = toast(t('core.activate_toast', { version: displayVersion(core) }), {
-        variant: 'accent',
-        description: t('core.switch_restart_hint'),
-        timeout: 10_000,
+      await runBusy(core.id, async () => {
+        // 未下载的版本行：先走下载 store 的进度/结果气泡，装好后再由它切换与重启
+        if (!core.present) {
+          await store.coreDownload.start(core.tag, displayVersion(core))
+          await store.coreDownload.activate(core.tag)
+          return
+        }
+        // 激活后由 restart 完成时统一失效核心查询；这里不等待联网列表重拉，
+        // 避免 setting 已切换但旧服务仍运行期间人为扩大竞态窗口。
+        await activate.mutateAsync(core.id)
+        const key = toast(t('core.activate_toast', { version: displayVersion(core) }), {
+          variant: 'accent',
+          description: t('core.switch_restart_hint'),
+          timeout: 10_000,
+        })
+        // 需求 5：切换核心后自动重启服务；等待重启完成后再收起提示 toast，
+        // 避免切换请求返回后旧 webview 与新核心启动流程并发运行。
+        try {
+          await store.harness.restart()
+          toast.close(key)
+        }
+        catch (e) {
+          silence(e, 'core switch: restart failure already shown by app error state')
+        }
       })
-      // 需求 5：切换核心后自动重启服务；等待重启完成后再收起提示 toast，
-      // 避免切换请求返回后旧 webview 与新核心启动流程并发运行。
-      try {
-        await store.harness.restart()
-        toast.close(key)
-      }
-      catch (e) {
-        silence(e, 'core switch: restart failure already shown by app error state')
-      }
     }
     catch (err) {
       console.error('[ConfigCore] switch failed:', err)
       toast(t('core.switch_failed'), {})
     }
-  }
-
-  function onDownload(core: HarnessCore) {
-    if (busy)
-      return
-    void store.coreDownload.start(core.tag, displayVersion(core))
   }
 
   /** 打开核心所在目录（文件夹图标） */
@@ -546,7 +548,7 @@ export function ConfigCore() {
               </If>
               <Item
                 className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
-                onClick={core.present && !core.active && !isUnavailableApp(core) ? () => onActivate(core) : undefined}
+                onClick={core.present && !core.active && !isUnavailableApp(core) ? () => void onSwitch(core) : undefined}
                 footer={(
                   <If cond={core.source === 'app' && !!core.error}>
                     <Description className="text-xs text-danger">
@@ -606,36 +608,26 @@ export function ConfigCore() {
                 )}
                 right={(
                   <>
-                    {/* 已下载：切换（选中当前使用版本） */}
-                    <If cond={core.present}>
-                      <Checkbox
-                        isSelected={core.active}
-                        isDisabled={busy || isUnavailableApp(core)}
-                        onChange={() => onActivate(core)}
-                        aria-label={core.version || core.id}
-                        className="shrink-0"
-                      >
-                        <Checkbox.Content>
-                          <Checkbox.Control>
-                            <Checkbox.Indicator />
-                          </Checkbox.Control>
-                        </Checkbox.Content>
-                      </Checkbox>
+                    {/* 使用中：状态标记，不再提供切换入口 */}
+                    <If cond={core.active}>
+                      <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium">
+                        {t('core.active')}
+                      </Chip>
                     </If>
-                    {/* 未下载（app 版本）：下载入口（进度与日志在右下角浮窗展示） */}
-                    <If cond={!core.present && core.source === 'app'}>
+                    {/* 未使用中：一个「切换」动作；未下载的版本行先下载再激活（进度在右下角浮窗展示） */}
+                    <If cond={!core.active}>
                       <Button
                         size="sm"
                         variant="tertiary"
                         className="h-7 text-xs"
-                        isDisabled={busy}
+                        isDisabled={busy || busyId !== null || isUnavailableApp(core)}
                         onClick={(event) => {
                           event.stopPropagation()
-                          onDownload(core)
+                          void onSwitch(core)
                         }}
                       >
-                        <DownloadIcon className="size-3.5" />
-                        {t('core.download')}
+                        <If cond={busyId === core.id} then={<Spinner size="sm" color="current" />} />
+                        {t('core.switch')}
                       </Button>
                     </If>
                     {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}

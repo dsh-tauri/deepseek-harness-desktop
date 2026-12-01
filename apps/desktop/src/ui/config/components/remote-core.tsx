@@ -1,7 +1,7 @@
 import type { RemoteCoreRow, RemoteCoreTarget } from './remote-core.rows'
 import type { GetApiTauriRemoteCoreProfilesResponse } from '@/apis/remote.types'
 import { ArrowRotateRight, ChevronRight, Copy, CircleArrowDown as DownloadIcon } from '@gravity-ui/icons'
-import { Button, Checkbox, Chip, Description, Label, Spinner } from '@heroui/react'
+import { Button, Chip, Description, Label, Spinner } from '@heroui/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -292,9 +292,6 @@ function RemoteCoreRowView({ row, hidden, downloading, busy, progress, canDownlo
           <>
             <Label className="min-w-0 truncate font-mono text-sm font-medium text-ink">{row.version}</Label>
             <Chip size="sm" variant="soft" color="accent" className="shrink-0 font-medium">{t('core.remote')}</Chip>
-            <If cond={row.active}>
-              <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium">{t('core.active')}</Chip>
-            </If>
             <If cond={row.preview}>
               <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">{t('core.preview')}</Chip>
             </If>
@@ -325,19 +322,8 @@ function RemoteCoreRowView({ row, hidden, downloading, busy, progress, canDownlo
         )}
         right={(
           <>
-            <If cond={row.present}>
-              <Checkbox
-                isSelected={row.active}
-                isDisabled
-                aria-label={row.version}
-                className="shrink-0"
-              >
-                <Checkbox.Content>
-                  <Checkbox.Control>
-                    <Checkbox.Indicator />
-                  </Checkbox.Control>
-                </Checkbox.Content>
-              </Checkbox>
+            <If cond={row.active}>
+              <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium">{t('core.active')}</Chip>
             </If>
             <If cond={!row.present && canDownload}>
               <Button

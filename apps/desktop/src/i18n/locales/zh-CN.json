@@ -448,6 +448,7 @@
   "core.remote_versions": "可用版本",
   "core.uninstall": "卸载",
   "core.not_downloaded": "未下载",
+  "core.switch": "切换",
   "core.switch_confirm_title": "切换版本",
   "core.switch_confirm_desc": "切换至 {{version}} 版本吗？运行中的引擎将切换为该副本。",
   "core.activate_toast": "已切换到 {{version}}",

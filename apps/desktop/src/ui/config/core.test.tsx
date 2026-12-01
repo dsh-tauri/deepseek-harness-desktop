@@ -12,6 +12,8 @@ import { ConfigCore } from './core'
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   restart: vi.fn(),
+  coreDownloadStart: vi.fn(),
+  coreDownloadActivate: vi.fn(),
   toast: Object.assign(vi.fn(), { close: vi.fn() }),
   loadRemoteMachines: vi.fn(),
   getCoreCurrent: vi.fn(),
@@ -23,7 +25,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }))
-vi.mock('@/store', () => ({ store: { harness: { restart: mocks.restart } } }))
+vi.mock('@/store', () => ({
+  store: {
+    harness: { restart: mocks.restart },
+    coreDownload: { start: mocks.coreDownloadStart, activate: mocks.coreDownloadActivate },
+  },
+}))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
 vi.mock('@/hooks/use-remote', () => ({
   dotClassOf: () => 'bg-success',
@@ -149,6 +156,8 @@ beforeEach(async () => {
     interpolation: { escapeValue: false },
   })
   mocks.restart.mockResolvedValue(undefined)
+  mocks.coreDownloadStart.mockResolvedValue(undefined)
+  mocks.coreDownloadActivate.mockResolvedValue(undefined)
   mocks.loadRemoteMachines.mockResolvedValue({ enabled: false, machines: [] })
   mocks.getCoreCurrent.mockResolvedValue({ item: undefined, error: 'REMOTE_CORE_UNAVAILABLE' })
   mocks.getCoreProfiles.mockResolvedValue({ items: [] })
@@ -211,14 +220,14 @@ describe('核心激活兼容性', () => {
     ['CORE_VERSION_LEGACY_DIRECTORY: directory cores are unsupported', 'This core uses an unsupported directory format. Download a current core.'],
     ['CORE_VERSION_INVALID_ASAR: invalid archive', 'This core is unavailable. Download it again.'],
     ['CORE_VERSION_LEGACY_DIRECTORY_EXTRA: other failure', 'This core is unavailable. Download it again.'],
-  ])('有错误的 app 行不可通过复选框或行点击激活：%s', async (error, hint) => {
+  ])('有错误的 app 行不可通过切换按钮或行点击激活：%s', async (error, hint) => {
     cores = [{ ...managedFixture, active: false, removable: true, orphaned: true, error }]
     renderCore()
 
-    const checkbox = await screen.findByRole('checkbox', { name: '0.2.2-rc.2' })
-    expect((checkbox as HTMLInputElement).disabled).toBe(true)
+    const action = await screen.findByRole('button', { name: 'Switch' })
+    expect((action as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText(hint).textContent).toBe(hint)
-    fireEvent.click(checkbox)
+    fireEvent.click(action)
     fireEvent.click(screen.getByText('0.2.2-rc.2'))
 
     expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -232,9 +241,9 @@ describe('核心激活兼容性', () => {
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Incompatible versions (1)' }))
 
-    const checkbox = screen.getByRole('checkbox', { name: version })
-    expect((checkbox as HTMLInputElement).disabled).toBe(true)
-    fireEvent.click(checkbox)
+    const action = screen.getByRole('button', { name: 'Switch' })
+    expect((action as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(action)
     fireEvent.click(screen.getByText(version))
 
     expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -245,9 +254,9 @@ describe('核心激活兼容性', () => {
     cores = [{ ...managedFixture, id: 'app-dsh-0.2.3-1', version: '0.2.3', tag: 'dsh-0.2.3-1', active: false }]
     renderCore()
 
-    const checkbox = await screen.findByRole('checkbox', { name: '0.2.3' })
-    expect((checkbox as HTMLInputElement).disabled).toBe(false)
-    fireEvent.click(checkbox)
+    const action = await screen.findByRole('button', { name: 'Switch' })
+    expect((action as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(action)
 
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
@@ -256,19 +265,80 @@ describe('核心激活兼容性', () => {
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
   })
 
-  it.each(['row', 'checkbox'])('远程已移除但无错误的 orphaned asar 核心仍可通过 %s 激活', async (target) => {
+  it.each(['row', 'button'])('远程已移除但无错误的 orphaned asar 核心仍可通过 %s 激活', async (target) => {
     cores = [{ ...managedFixture, path: '/fixture/managed/core.asar', active: false, orphaned: true, error: null }]
     renderCore()
 
-    const checkbox = await screen.findByRole('checkbox', { name: '0.2.2-rc.2' })
-    expect((checkbox as HTMLInputElement).disabled).toBe(false)
-    fireEvent.click(target === 'row' ? screen.getByText('0.2.2-rc.2') : checkbox)
+    const action = await screen.findByRole('button', { name: 'Switch' })
+    expect((action as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(target === 'row' ? screen.getByText('0.2.2-rc.2') : action)
 
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: managedFixture.id }))
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('未下载版本的下载后切换', () => {
+  const absentFixture: HarnessCore = {
+    id: 'app-dsh-0.2.6-1',
+    source: 'app',
+    version: '0.2.6',
+    tag: 'dsh-0.2.6-1',
+    path: '',
+    dir: '',
+    present: false,
+    active: false,
+    removable: false,
+    preview: false,
+    orphaned: false,
+    bundled: false,
+  }
+
+  it('点「切换」先下载再激活，只重启一次', async () => {
+    cores = [{ ...absentFixture }, { ...managedFixture }]
+    // 下载 store 的 activate 内部会重启服务：假实现转发给 harness，用来断言最终只重启一次
+    mocks.coreDownloadActivate.mockImplementation(() => mocks.restart())
+    renderCore()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
+    const dialog = await findDialog()
+    expect(within(dialog).getByRole('heading').textContent).toBe('Switch version')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.coreDownloadStart).toHaveBeenCalledWith('dsh-0.2.6-1', '0.2.6'))
+    await waitFor(() => expect(mocks.coreDownloadActivate).toHaveBeenCalledWith('dsh-0.2.6-1'))
+    await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
+  })
+
+  it('未下载的行不会被行点击装上', async () => {
+    cores = [{ ...absentFixture }, { ...managedFixture }]
+    renderCore()
+
+    fireEvent.click(await screen.findByText('0.2.6'))
+    await Promise.resolve()
+
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(mocks.coreDownloadStart).not.toHaveBeenCalled()
+  })
+
+  it('下载失败时组件不自行写入激活设置，失败提示由下载 store 负责', async () => {
+    cores = [{ ...absentFixture }, { ...managedFixture }]
+    // 失败气泡由下载 store 自己发（见 store 单测），组件不补提示、不切换
+    renderCore()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.coreDownloadStart).toHaveBeenCalledWith('dsh-0.2.6-1', '0.2.6'))
+    await waitFor(() => expect(mocks.coreDownloadActivate).toHaveBeenCalledWith('dsh-0.2.6-1'))
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
+    expect(mocks.toast).not.toHaveBeenCalled()
+    expect(mocks.restart).not.toHaveBeenCalled()
+    expect(screen.queryByText('Active')).toBeTruthy()
   })
 })
 
@@ -308,10 +378,10 @@ describe('本地核心更新档案安全', () => {
       timeout: 10_000,
     }))
     expect(mocks.invoke).toHaveBeenCalledWith('update_local_core')
-    expect((screen.getByRole('checkbox', { name: '0.2.2-rc.2' }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByText('Active')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Incompatible versions (1)' }))
-    const updatedLocal = screen.getByRole('checkbox', { name: '0.3.0-rc.1' })
-    expect((updatedLocal as HTMLInputElement).checked).toBe(false)
+    const updatedLocal = screen.getByRole('button', { name: 'Switch' })
+    expect((updatedLocal as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(updatedLocal)
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(mocks.toast).toHaveBeenLastCalledWith('Local core version is unsupported', {
@@ -375,7 +445,7 @@ describe('本地核心更新档案安全', () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to update the local core', {}))
     expect(errorLog).toHaveBeenCalledWith('[ConfigCore] update local core failed:', error)
     expectNoCoreOrProfileSwitch()
-    expect((screen.getByRole('checkbox', { name: '0.2.2-rc.1' }) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole('button', { name: 'Switch' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: 'Update Local Core' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
@@ -383,8 +453,8 @@ describe('本地核心更新档案安全', () => {
     updateVersion = '0.2.2'
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Update Local Core' }))
-    const updatedLocal = await screen.findByRole('checkbox', { name: '0.2.2' })
-    fireEvent.click(updatedLocal)
+    await waitFor(() => expect(screen.getByText('0.2.2')).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
 
     const dialog = await findDialog()
     expect(within(dialog).queryByRole('textbox')).toBeNull()
