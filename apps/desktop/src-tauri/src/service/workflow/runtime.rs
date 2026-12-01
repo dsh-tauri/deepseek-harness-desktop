@@ -13,8 +13,11 @@ use tauri_runtime_electron::Electron;
 
 use super::heap::{self, RuntimeHeapCap};
 
-/// 运行时上限探测结果：进程内只探测一次，失败不缓存（下次还会重试）。
-static HEAP_CAP: OnceLock<RuntimeHeapCap> = OnceLock::new();
+/// 运行时上限探测结果：进程内只探测一次，失败也缓存。
+///
+/// 失败多半是环境性的（NODE_OPTIONS 预加载、运行时缺失、探测超时），重复探测只会让
+/// 每次启动/设置查询再等一轮，甚至承担 30 秒超时；下次启动应用时再试。
+static HEAP_CAP: OnceLock<Option<RuntimeHeapCap>> = OnceLock::new();
 static HEAP_CAP_PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn client<R: tauri::Runtime>(
@@ -55,12 +58,18 @@ pub(crate) fn electron_executable<R: tauri::Runtime>(
 /// 真实上限。探测失败时返回 None，调用方回退到原有范围而不是凭空猜测。
 pub(crate) async fn runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
     if let Some(cap) = HEAP_CAP.get() {
-        return Some(*cap);
+        return *cap;
     }
     let _probe = HEAP_CAP_PROBE.lock().await;
     if let Some(cap) = HEAP_CAP.get() {
-        return Some(*cap);
+        return *cap;
     }
+    let cap = probe_runtime_heap_cap(binary).await;
+    let _ = HEAP_CAP.set(cap);
+    cap
+}
+
+async fn probe_runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
     // percentage 压过命令行 size，探测值不再代表这个运行时的能力，交给原有逻辑。
     if heap::node_options_has_percentage_flags_env() {
         log::warn!(
@@ -93,7 +102,6 @@ pub(crate) async fn runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
                 "Runtime heap probe: {probe} (max request {} MB)",
                 cap.max_request_mb
             );
-            let _ = HEAP_CAP.set(cap);
             Some(cap)
         }
         Err(error) => {

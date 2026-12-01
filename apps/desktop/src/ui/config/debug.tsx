@@ -228,6 +228,10 @@ function LocalApplication() {
 
   const { mutate: onSaveHeap } = useMutation({
     mutationFn: async (mb: number | null) => {
+      // 首次探测未返回时 runtimeMaxMb 只是绝对上限回退值，此时落库可能存进运行时给不了的数
+      if (heapLimit === undefined) {
+        throw new Error('HEAP_PROBE_PENDING')
+      }
       // 空输入 = 交回自动值；Rust 侧把 0 归一化为 None（物理内存一半，见 workflow/heap.rs）
       if (mb !== null && (!Number.isInteger(mb) || mb < HARNESS_HEAP_MIN_MB || mb > runtimeMaxMb)) {
         throw new Error('HEAP_INVALID')
