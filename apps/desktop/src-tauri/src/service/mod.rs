@@ -4,6 +4,7 @@ pub mod core;
 pub mod data_dir;
 pub mod deps_root;
 pub mod download;
+pub mod environment;
 pub mod fs_guard;
 pub mod migrate;
 pub mod perm;
