@@ -4,7 +4,7 @@
 //! 汇总进度与收尾状态。
 
 use crate::service::download::ProgressTracker;
-use crate::service::environment::{self, Environment};
+use crate::service::environment;
 
 use super::process::{has_owned_process, stop, terminate_stale_harness_processes};
 

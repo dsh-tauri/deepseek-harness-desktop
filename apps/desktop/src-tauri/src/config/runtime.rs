@@ -46,70 +46,9 @@ pub fn legacy_node_root<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     get_base_dir(app_handle).join(LEGACY_NODE_ROOT_DIR)
 }
 
-fn dsh_pkg_asset_stem(os: &str, arch: &str) -> Result<String, String> {
-    match (os, arch) {
-        ("windows", "x86_64") => Ok("deepseek-harness-pkg-windows".to_string()),
-        ("windows", "aarch64") => Ok("deepseek-harness-pkg-windows-arm64".to_string()),
-        ("macos", "aarch64") => Ok("deepseek-harness-pkg-macos-arm64".to_string()),
-        ("macos", "x86_64") => Ok("deepseek-harness-pkg-macos-x64".to_string()),
-        ("linux", "x86_64") => Ok("deepseek-harness-pkg-linux".to_string()),
-        ("linux", "aarch64") => Ok("deepseek-harness-pkg-linux-arm64".to_string()),
-        _ => Err(format!("Unsupported platform: {} {}", os, arch)),
-    }
-}
-
-/// Harness 发行版下载资产文件名：asar 核心是 `<平台>.asar.zip`（归档外层再套一层 zip），
-/// 目录核心是 `<平台>.zip`（解压后直接就是核心目录树）。
-fn dsh_pkg_asset_filename(os: &str, arch: &str, core_asar: bool) -> Result<String, String> {
-    let stem = dsh_pkg_asset_stem(os, arch)?;
-    Ok(if core_asar {
-        format!("{stem}.asar.zip")
-    } else {
-        format!("{stem}.zip")
-    })
-}
-
-/// 当前平台的核心发行版资产名：下载地址与 release 资产匹配共用这一处命名。
-pub fn dsh_pkg_asset_name(core_asar: bool) -> Result<String, String> {
-    dsh_pkg_asset_filename(env::consts::OS, env::consts::ARCH, core_asar)
-}
-
-/// 解压后落在托管根里的核心归档文件名（`deepseek-harness-pkg-<平台>.asar`）。
-pub fn dsh_core_asar_filename() -> Result<String, String> {
-    Ok(format!(
-        "{}.asar",
-        dsh_pkg_asset_stem(env::consts::OS, env::consts::ARCH)?
-    ))
-}
-
-pub fn core_archive_in(core_root: &Path) -> Option<PathBuf> {
-    let name = dsh_core_asar_filename().ok()?;
-    let archive = core_root.join(name);
-    archive.is_file().then_some(archive)
-}
-
-/// 路径上的第一个 asar 归档祖先（普通磁盘路径返回 `None`）。
-///
-/// asar 只读、只有 Electron 的 `fs` 能穿越，`std::fs` 对归档内部一律 ENOENT。
-pub fn asar_ancestor(path: &Path) -> Option<&Path> {
-    path.ancestors().find(|candidate| {
-        candidate
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("asar"))
-    })
-}
-
-// issue #1377：std::fs 无法穿越 asar，按归档索引检查入口。
+/// 核心入口是否存在（核心是普通目录树，按普通文件路径判定）。
 pub fn core_entry_exists(path: &Path) -> bool {
-    match asar_ancestor(path) {
-        Some(_) => super::asar::contains(path),
-        None => path.exists(),
-    }
-}
-
-/// 打包的 DeepSeek Harness 发行版下载地址（GitHub 官方直连，首选源）
-pub fn get_dsh_download_url(core_asar: bool) -> Result<String, String> {
-    Ok(format!("{DSH_CORE_URL}{}", dsh_pkg_asset_name(core_asar)?))
+    path.exists()
 }
 
 /// 为任意 GitHub Release 资产 URL 生成全部镜像兜底地址
@@ -119,19 +58,6 @@ pub fn mirror_download_urls(asset_url: &str) -> Vec<String> {
         .iter()
         .map(|prefix| format!("{prefix}{asset_url}"))
         .collect()
-}
-
-/// 指定 tag 的 DeepSeek Harness 发行版下载地址。
-///
-/// 把 latest 下载地址中的 `releases/latest/download/` 替换为
-/// `releases/download/<tag>/`，镜像/直连与平台文件名逻辑与最新版完全一致
-/// （GitHub 的 tag 下载路径是固定的 release 资产地址，可被确定性推导）。
-pub fn get_dsh_download_url_for_tag(tag: &str, core_asar: bool) -> Result<String, String> {
-    let base = DSH_CORE_URL.replace(
-        "releases/latest/download/",
-        &format!("releases/download/{tag}/"),
-    );
-    Ok(format!("{base}{}", dsh_pkg_asset_name(core_asar)?))
 }
 
 fn node_version_output(node: &Path, args: &[&str]) -> Option<std::process::Output> {
@@ -413,17 +339,9 @@ pub fn get_dsh_package_json_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathB
     manifest_in(&get_dsh_install_path(app_handle))
 }
 
-/// 托管根里的发行版清单路径：asar 核心的清单在归档内部。
-///
-/// 目录型核心读 `<根>/package.json`；asar 核心读 `<根>/<核心>.asar/package.json`。
-/// 归档不存在（尚未下载 / 旧的目录核心）时退回目录形态，让未安装与诊断路径不变。
+/// 托管根里的发行版清单路径（核心是普通目录树：`<根>/package.json`）。
 pub fn manifest_in(core_root: &Path) -> PathBuf {
-    match dsh_core_asar_filename() {
-        Ok(name) if core_root.join(&name).is_file() => {
-            core_root.join(name).join(DSH_MANIFEST_RELATIVE)
-        }
-        _ => core_root.join(DSH_MANIFEST_RELATIVE),
-    }
+    core_root.join(DSH_MANIFEST_RELATIVE)
 }
 
 /// 用户主目录（Windows 取 `%USERPROFILE%`，Unix 取 `$HOME`）。
@@ -506,11 +424,8 @@ pub fn get_dsh_version<R: Runtime>(app_handle: &AppHandle<R>) -> Option<String> 
 }
 
 pub(crate) fn dsh_version_at(manifest_path: &Path) -> Option<String> {
-    // 归档内的路径必须经 asar 解析：`std::fs` 对 `<核心>.asar/node_modules/...` 一律
-    // ENOENT，直接读会让每次版本判定都落到 tag 兜底，甚至误报「版本未安装」。
     let read = |path: &Path| {
-        super::asar::read_json(path)
-            .or_else(|| serde_json::from_slice::<serde_json::Value>(&fs::read(path).ok()?).ok())
+        serde_json::from_slice::<serde_json::Value>(&fs::read(path).ok()?).ok()
     };
     let manifest = read(manifest_path);
     if let Some(package) = manifest.as_ref().filter(|package| {
@@ -930,7 +845,7 @@ mod tests {
     /// 当前 DSH 明确支持 22.19+ 与 24+，不支持 22.18 及整个 Node 23 系列。
     #[test]
     fn mirror_urls_expand_every_prefix() {
-        let asset = "https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/v1.0.0/deepseek-harness-pkg-windows.zip";
+        let asset = "https://github.com/dsh-tauri/deepseek-harness-desktop/releases/download/v1.0.0/app.zip";
         let urls = mirror_download_urls(asset);
         assert_eq!(urls.len(), DSH_MIRROR_PREFIXES.len());
         for (url, prefix) in urls.iter().zip(DSH_MIRROR_PREFIXES) {
@@ -942,16 +857,6 @@ mod tests {
     fn pnpm_base_url_switches_on_region() {
         assert_eq!(pnpm_base_url(Region::Overseas), PNPM_BASE_URL);
         assert_eq!(pnpm_base_url(Region::Domestic), PNPM_MIRROR_BASE_URL);
-    }
-
-    #[test]
-    fn download_urls_keep_platform_filename_shape() {
-        // 无论哪个地域，URL 都以 https 开头并保留平台文件名（镜像只是换前缀）
-        for core_asar in [true, false] {
-            let dsh = get_dsh_download_url(core_asar).expect("dsh url");
-            assert!(dsh.starts_with("https://"));
-            assert!(dsh.ends_with(if core_asar { ".asar.zip" } else { ".zip" }));
-        }
     }
 
     #[test]
@@ -981,30 +886,4 @@ mod tests {
         assert_ne!(MINGIT_X64_SHA256, MINGIT_ARM64_SHA256);
     }
 
-    #[test]
-    fn dsh_pkg_asset_filename_matches_linux_architecture() {
-        // 同一 tag 同时发布两种形态：asar 归档（外层再套一层 zip）与解压后即目录树的 zip。
-        assert_eq!(
-            dsh_pkg_asset_filename("linux", "x86_64", true).unwrap(),
-            "deepseek-harness-pkg-linux.asar.zip"
-        );
-        assert_eq!(
-            dsh_pkg_asset_filename("linux", "aarch64", true).unwrap(),
-            "deepseek-harness-pkg-linux-arm64.asar.zip"
-        );
-        assert_eq!(
-            dsh_pkg_asset_filename("linux", "x86_64", false).unwrap(),
-            "deepseek-harness-pkg-linux.zip"
-        );
-        assert_eq!(
-            dsh_pkg_asset_filename("linux", "aarch64", false).unwrap(),
-            "deepseek-harness-pkg-linux-arm64.zip"
-        );
-        assert_eq!(
-            dsh_pkg_asset_stem("linux", "aarch64").unwrap(),
-            "deepseek-harness-pkg-linux-arm64"
-        );
-        assert!(dsh_pkg_asset_filename("linux", "riscv64", true).is_err());
-        assert!(dsh_pkg_asset_filename("linux", "riscv64", false).is_err());
-    }
 }

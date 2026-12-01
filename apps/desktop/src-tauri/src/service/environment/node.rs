@@ -1,7 +1,6 @@
 use crate::AppHandle;
 use crate::config;
 use async_trait::async_trait;
-use std::path::PathBuf;
 
 use super::{EnvTracker, Environment};
 
@@ -16,10 +15,6 @@ impl Environment for Node {
 
     fn title(&self) -> &'static str {
         "Node.js 运行时"
-    }
-
-    fn install_path(&self, app: &AppHandle) -> PathBuf {
-        config::get_base_dir(app).join("node")
     }
 
     fn version(&self, app: &AppHandle) -> Option<String> {

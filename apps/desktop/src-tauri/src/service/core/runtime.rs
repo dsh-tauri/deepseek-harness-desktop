@@ -190,17 +190,7 @@ fn entry_is_contained(path: &Path, scope_root: &Path) -> bool {
 }
 
 fn read_anchor_version(anchor_node_modules: &Path, name: &str) -> Option<String> {
-    let direct = anchor_node_modules.join(name).join("package.json");
-    if let Some(version) = read_package_version(&direct) {
-        return Some(version);
-    }
-    let core_root = anchor_node_modules.parent()?;
-    let archive = crate::config::core_archive_in(core_root)?;
-    let inner = archive.join("node_modules").join(name).join("package.json");
-    crate::config::asar::read_json(&inner)?
-        .get("version")?
-        .as_str()
-        .map(str::to_string)
+    read_package_version(&anchor_node_modules.join(name).join("package.json"))
 }
 
 fn remove_core_package_residue(path: &Path) -> Result<(), String> {
@@ -428,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn app_preparation_accepts_directory_and_archive_entries() {
+    fn app_preparation_accepts_directory_core_entries() {
         let root = tempfile::tempdir().unwrap();
         let core = root.path().join("core");
         std::fs::create_dir_all(&core).unwrap();
@@ -449,34 +439,15 @@ mod tests {
                 .unwrap_err()
                 .starts_with("CORE_RUNTIME_ENTRY_NOT_FOUND:")
         );
-
-        let archive = core.join(crate::config::dsh_core_asar_filename().unwrap());
-        let archived_binary = archive.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
-        std::fs::write(&archive, "not an archive").unwrap();
-        let archived_paths = RuntimePreparationPaths {
-            source: CoreSource::App,
-            core_root: &core,
-            core_binary: &archived_binary,
-            profile: root.path(),
-        };
-        assert!(
-            prepare_active_runtime_at(&archived_paths)
-                .unwrap_err()
-                .starts_with("CORE_RUNTIME_ENTRY_NOT_FOUND:")
-        );
-        write_core_archive(&core);
-        prepare_active_runtime_at(&archived_paths).unwrap();
-        assert!(!core.join("node_modules/dsh-tauri").exists());
     }
 
     #[test]
-    fn preparation_does_not_require_writable_core_node_modules() {
+    fn preparation_leaves_the_core_node_modules_untouched() {
         let root = tempfile::tempdir().unwrap();
         let core = root.path().join("core");
         std::fs::create_dir_all(&core).unwrap();
-        let core_binary = write_core_archive(&core);
-        let modules = core.join("node_modules");
-        std::fs::write(&modules, "installation-owned").unwrap();
+        let core_binary = write_core_tree(&core);
+        let anchor_manifest = core.join("node_modules/@deepseek-ai/dsh-api/package.json");
         let profile = root.path().join("profiles/desktop");
         std::fs::create_dir_all(&profile).unwrap();
         std::fs::write(profile.join("package.json"), "{}").unwrap();
@@ -488,17 +459,17 @@ mod tests {
         })
         .unwrap();
         assert_eq!(
-            std::fs::read_to_string(modules).unwrap(),
-            "installation-owned"
+            std::fs::read_to_string(anchor_manifest).unwrap(),
+            r#"{"version":"2.0.0"}"#
         );
     }
 
     #[test]
-    fn preparation_prunes_stale_core_packages_using_asar_versions() {
+    fn preparation_prunes_stale_core_packages_using_anchor_versions() {
         let root = tempfile::tempdir().unwrap();
         let core = root.path().join("core");
         std::fs::create_dir_all(&core).unwrap();
-        let core_binary = write_core_archive(&core);
+        let core_binary = write_core_tree(&core);
         let profiles = root.path().join("profiles");
         let profile = profiles.join("tauri");
         write_package_version(&profile.join("node_modules"), "dsh-api", "1.0.0");
@@ -511,7 +482,6 @@ mod tests {
         })
         .unwrap();
         assert!(!profile.join("node_modules/@deepseek-ai/dsh-api").exists());
-        assert!(!core.join("node_modules").exists());
         assert_eq!(
             read_anchor_version(&core.join("node_modules"), "@deepseek-ai/dsh-api").as_deref(),
             Some("2.0.0")
@@ -830,25 +800,16 @@ mod tests {
         .unwrap();
     }
 
-    fn write_core_archive(core: &Path) -> PathBuf {
-        let version = br#"{"version":"2.0.0"}"#;
-        let tree = serde_json::json!({"files": {"node_modules": {"files": {"@deepseek-ai": {"files": {
-            "dsh": {"files": {"lib": {"files": {"bin.js": {"size": 1, "offset": "0"}}}}},
-            "dsh-api": {"files": {"package.json": {"size": version.len(), "offset": "1"}}}
-        }}}}}});
-        let json = serde_json::to_vec(&tree).unwrap();
-        let header_size = 8 + json.len() + (4 - json.len() % 4) % 4;
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&4u32.to_le_bytes());
-        bytes.extend_from_slice(&(header_size as u32).to_le_bytes());
-        bytes.extend_from_slice(&(header_size as u32).to_le_bytes());
-        bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
-        bytes.extend_from_slice(&json);
-        bytes.resize(8 + header_size, 0);
-        bytes.push(b' ');
-        bytes.extend_from_slice(version);
-        let archive = core.join(crate::config::dsh_core_asar_filename().unwrap());
-        std::fs::write(&archive, bytes).unwrap();
-        archive.join("node_modules/@deepseek-ai/dsh/lib/bin.js")
+    fn write_core_tree(core: &Path) -> PathBuf {
+        let modules = core.join("node_modules/@deepseek-ai");
+        std::fs::create_dir_all(modules.join("dsh/lib")).unwrap();
+        std::fs::create_dir_all(modules.join("dsh-api")).unwrap();
+        std::fs::write(modules.join("dsh/lib/bin.js"), " ").unwrap();
+        std::fs::write(
+            modules.join("dsh-api/package.json"),
+            r#"{"version":"2.0.0"}"#,
+        )
+        .unwrap();
+        core.join("node_modules/@deepseek-ai/dsh/lib/bin.js")
     }
 }

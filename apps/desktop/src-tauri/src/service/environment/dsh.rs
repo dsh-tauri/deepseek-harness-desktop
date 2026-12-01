@@ -140,10 +140,6 @@ impl Environment for Dsh {
         "Harness 核心"
     }
 
-    fn install_path(&self, app: &AppHandle) -> PathBuf {
-        Dsh::managed_dir(app)
-    }
-
     fn version(&self, app: &AppHandle) -> Option<String> {
         config::get_dsh_version(app)
     }

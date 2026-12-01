@@ -32,7 +32,7 @@ fn active_dsh_version(app_handle: &AppHandle) -> Option<String> {
 fn installed_dsh_version(app_handle: &AppHandle) -> Option<String> {
     core::app_core_version(
         &config::get_dsh_install_path(app_handle),
-        config::get_dsh_pkg_tag(app_handle).as_deref(),
+        config::get_dsh_core_version(app_handle).as_deref(),
     )
     .or_else(|| config::get_dsh_version(app_handle))
 }

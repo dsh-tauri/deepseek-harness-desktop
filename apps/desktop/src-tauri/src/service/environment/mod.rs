@@ -10,13 +10,13 @@ mod node;
 mod pnpm;
 
 pub use dsh::Dsh;
+pub use dsh::install as install_core_into;
 pub use node::Node;
-pub use pnpm::Pnpm;
+pub use pnpm::{ensure_bundled as ensure_pnpm_bundled, Pnpm};
 
 use crate::AppHandle;
 use crate::service::download::ProgressTracker;
 use async_trait::async_trait;
-use std::path::PathBuf;
 
 pub type EnvTracker<'a> = ProgressTracker<'a, tauri_runtime_electron::ElectronRuntime>;
 
@@ -25,8 +25,6 @@ pub trait Environment: Send + Sync {
     /// 依赖映射键（见 `config::dependencies`）
     fn key(&self) -> &'static str;
     fn title(&self) -> &'static str;
-    /// 托管安装根
-    fn install_path(&self, app: &AppHandle) -> PathBuf;
     /// 当前可用版本（系统环境满足或托管目录里已装）
     fn version(&self, app: &AppHandle) -> Option<String>;
     /// 是否已就绪：系统合规版本存在，或托管目录可用

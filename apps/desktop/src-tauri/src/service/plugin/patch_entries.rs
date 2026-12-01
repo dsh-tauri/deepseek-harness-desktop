@@ -310,8 +310,7 @@ fn package_resolvable(profile_dir: &Path, install_anchor: Option<&Path>, name: &
 fn resolvable_from(anchor: &Path, name: &str) -> bool {
     anchor.ancestors().any(|dir| {
         let manifest = dir.join("node_modules").join(name).join("package.json");
-        // asar 核心的包在归档内部（issue #1377）：std::fs 看不到，必须经归档判定。
-        manifest.is_file() || crate::config::asar::contains(&manifest)
+        manifest.is_file()
     })
 }
 

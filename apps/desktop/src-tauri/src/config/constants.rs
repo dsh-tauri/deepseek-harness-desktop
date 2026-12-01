@@ -9,10 +9,6 @@ pub const LEGACY_NODE_ROOT_DIR: &str = "runtime";
 /// 核心发行包在 npm registry 上的包名：版本号即唯一身份（同一版本不可重发）。
 pub const DSH_NPM_NAME: &str = "@deepseek-ai/dsh";
 
-/// 旧的 pkg 发行仓地址（迁移期仍被下载层引用，删除 pkg 通道时一并移除）
-pub const DSH_CORE_URL: &str =
-    "https://github.com/dsh-tauri/deepseek-harness-pkg/releases/latest/download/";
-
 /// GitHub Release 的代理镜像前缀列表（透传官方 URL，下载内容一致、
 /// 仍可做 SHA-256 完整性校验），按实测延迟从低到高排列，官方直连失败时依次兜底。
 pub const DSH_MIRROR_PREFIXES: &[&str] = &[
@@ -22,7 +18,7 @@ pub const DSH_MIRROR_PREFIXES: &[&str] = &[
     "https://ghproxy.net/",
 ];
 
-/// 捆绑的 pnpm 版本（与 deepseek-harness-pkg 的 packageManager: pnpm@11.7.0 对齐）
+/// 捆绑的 pnpm 版本（与核心仓库的 packageManager: pnpm@11.7.0 对齐）
 pub const PNPM_VERSION: &str = "11.7.0";
 /// pnpm 11.7.0 官方 npm tarball 的 SHA-256；升级版本时必须同步更新。
 pub const PNPM_SHA256: &str = "deafa7ec98a1218b6a047289b92fbe2395c1e22d3495bb711653013218ee15ee";

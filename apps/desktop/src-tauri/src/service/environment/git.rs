@@ -2,7 +2,6 @@ use crate::AppHandle;
 use crate::config;
 use crate::service::download;
 use async_trait::async_trait;
-use std::path::PathBuf;
 
 use super::{EnvTracker, Environment};
 
@@ -17,10 +16,6 @@ impl Environment for Git {
 
     fn title(&self) -> &'static str {
         "Git 环境"
-    }
-
-    fn install_path(&self, app: &AppHandle) -> PathBuf {
-        config::get_mingit_install_path(app)
     }
 
     fn version(&self, app: &AppHandle) -> Option<String> {

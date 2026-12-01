@@ -11,7 +11,7 @@ use crate::{AppHandle, Window};
 use crate::config;
 use crate::service::cli;
 use crate::service::download;
-use crate::service::download::Installable;
+use crate::service::environment::ensure_pnpm_bundled;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
@@ -104,19 +104,8 @@ pub(super) async fn ensure_pnpm(
         },
     );
 
-    let tracker = download::ProgressTracker::new(window, 2);
-    let url = download::Pnpm.get_download_url()?;
-    let name = url.split('/').next_back().unwrap_or(&url).to_string();
-    let buffer = download::download_file(&tracker, url)
-        .await
-        .map_err(|e| format!("PNPM_DOWNLOAD_FAILED: {e}"))?;
-    download::verify_sha256(&buffer, config::PNPM_SHA256)
-        .map_err(|e| format!("PNPM_INTEGRITY_FAILED: {e}"))?;
-    let dest = download::Pnpm.get_install_path(app_handle);
-
-    download::ensure_extract(&tracker, name, buffer, dest.clone())
-        .await
-        .map_err(|e| format!("PNPM_EXTRACT_FAILED: {e}"))?;
+    let mut tracker = download::ProgressTracker::new(window, 2);
+    let dest = ensure_pnpm_bundled(app_handle, &mut tracker).await?;
     // 捆绑 pnpm 落盘后，该依赖的安装根即托管根（映射表随之更新）。
     config::dependencies::record(app_handle, config::dependencies::DEP_PNPM, Some(dest));
 

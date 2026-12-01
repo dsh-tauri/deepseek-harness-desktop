@@ -60,37 +60,6 @@ pub struct UpdateInfo {
     pub version: String,
 }
 
-/// 更新判定结果（调用方据此提示用户或修正记录）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateCheck {
-    /// 无更新
-    UpToDate,
-    /// 无更新，但本地记录滞后于实际安装文件，需要修正记录
-    HealUpToDate,
-    /// 有更新
-    UpdateAvailable,
-}
-
-/// 结合已装版本与 npm 上的最新版本判定是否有新版核心可用。
-///
-/// 版本号是唯一身份：比已装版本大即有更新；比已装版本小说明记录滞后于文件
-/// （例如手动装过高版本），此时只需修正记录而非提示更新。
-pub fn resolve_update(installed: Option<&str>, latest: Option<&str>) -> UpdateCheck {
-    let (Some(installed), Some(latest)) = (installed, latest) else {
-        return UpdateCheck::UpToDate;
-    };
-    match (
-        semver::Version::parse(installed).ok(),
-        semver::Version::parse(latest).ok(),
-    ) {
-        (Some(installed), Some(latest)) if installed == latest => UpdateCheck::UpToDate,
-        (Some(installed), Some(latest)) if latest > installed => UpdateCheck::UpdateAvailable,
-        (Some(_), Some(_)) => UpdateCheck::HealUpToDate,
-        _ if installed == latest => UpdateCheck::UpToDate,
-        _ => UpdateCheck::UpdateAvailable,
-    }
-}
-
 fn client<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> Result<reqwest::Client, String> {
     config::proxy::http_client_builder(app)?
         .user_agent("deepseek-harness-desktop")
@@ -186,23 +155,5 @@ mod tests {
             "garbage".to_string(),
         ]);
         assert_eq!(versions, ["0.2.3", "0.2.2-rc.10", "0.2.2-rc.9"]);
-    }
-
-    #[test]
-    fn update_check_compares_versions_not_tags() {
-        assert_eq!(resolve_update(None, None), UpdateCheck::UpToDate);
-        assert_eq!(resolve_update(Some("0.2.2-rc.5"), None), UpdateCheck::UpToDate);
-        assert_eq!(
-            resolve_update(Some("0.2.2-rc.5"), Some("0.2.2-rc.5")),
-            UpdateCheck::UpToDate
-        );
-        assert_eq!(
-            resolve_update(Some("0.2.2-rc.5"), Some("0.2.2-rc.10")),
-            UpdateCheck::UpdateAvailable
-        );
-        assert_eq!(
-            resolve_update(Some("0.2.3"), Some("0.2.2-rc.10")),
-            UpdateCheck::HealUpToDate
-        );
     }
 }

@@ -51,10 +51,6 @@ impl Environment for Pnpm {
         "pnpm 包管理器"
     }
 
-    fn install_path(&self, app: &AppHandle) -> PathBuf {
-        config::get_pnpm_install_path(app)
-    }
-
     fn version(&self, app: &AppHandle) -> Option<String> {
         let manifest = config::get_pnpm_install_path(app).join("package.json");
         config::dsh_version_at(&manifest)
