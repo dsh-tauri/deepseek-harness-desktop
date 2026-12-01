@@ -1,4 +1,4 @@
-import type { RuntimeInfo } from '@/types'
+import type { HeapLimitInfo, RuntimeInfo } from '@/types'
 import { ArrowRotateRight, ArrowsRotateRight, ArrowUpRightFromSquare, ChevronRight, CircleInfo, Copy, Power, TriangleExclamation } from '@gravity-ui/icons'
 import { Button, Chip, Description, Input, InputGroup, Link, Spinner, Switch, Tooltip } from '@heroui/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -73,6 +73,11 @@ function LocalApplication() {
     queryFn: () => invoke<RuntimeInfo>('get_runtime_info'),
   })
 
+  const { data: heapLimit } = useQuery({
+    queryKey: queryKeys.heapLimit,
+    queryFn: () => invoke<HeapLimitInfo>('get_heap_limit_info').catch(() => null),
+  })
+
   // 设置变更（如端口避让后服务地址变化）会让运行时信息过期，重拉一次
   useListen('setting_updated', () => {
     void refreshInfo()
@@ -86,6 +91,8 @@ function LocalApplication() {
   const heapValue = heapInput ?? String(savedHeapMb ?? '')
   /** 空输入代表自动值（null），其余按数字解析，非法值交给保存前的整数校验拦下 */
   const parsedHeap = heapValue.trim() === '' ? null : Number(heapValue)
+  /** 运行时实测上限；探测失败时退回设置允许的绝对上限，保持原有范围 */
+  const runtimeMaxMb = heapLimit?.runtime_max_mb ?? HARNESS_HEAP_MAX_MB
 
   const { data: cliStatus, refetch: refreshCliStatus } = useQuery({
     queryKey: queryKeys.cliStatus,
@@ -221,7 +228,7 @@ function LocalApplication() {
   const { mutate: onSaveHeap } = useMutation({
     mutationFn: async (mb: number | null) => {
       // 空输入 = 交回自动值；Rust 侧把 0 归一化为 None（物理内存一半，见 workflow/heap.rs）
-      if (mb !== null && (!Number.isInteger(mb) || mb < HARNESS_HEAP_MIN_MB || mb > HARNESS_HEAP_MAX_MB)) {
+      if (mb !== null && (!Number.isInteger(mb) || mb < HARNESS_HEAP_MIN_MB || mb > runtimeMaxMb)) {
         throw new Error('HEAP_INVALID')
       }
       await store.setting.update({ harnessMaxHeapMb: mb ?? 0 })
@@ -241,7 +248,7 @@ function LocalApplication() {
     onError: (err: unknown) => {
       console.error('[ConfigDebug] save heap limit failed:', err)
       if (String(err).includes('HEAP_INVALID')) {
-        toast(t('messages.heap_invalid'), { variant: 'danger' })
+        toast(t('messages.heap_invalid', { max: runtimeMaxMb }), { variant: 'danger' })
       }
       else {
         toast(t('messages.heap_save_failed'), { variant: 'danger' })
@@ -459,30 +466,46 @@ function LocalApplication() {
             </Button>
           </div>
         </div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-ink">{t('ui.heap_limit')}</span>
-          <div className="flex items-center gap-1.5">
-            <InputGroup variant="secondary" className="w-24 h-8 min-h-8!">
-              <InputGroup.Input
-                type="number"
-                value={heapValue}
-                placeholder={t('ui.heap_limit_auto')}
-                onChange={e => setHeapInput(e.target.value)}
-                className="min-w-0 py-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                aria-label={t('ui.heap_limit')}
-                data-testid="dsh-config-heap-input"
-              />
-              <InputGroup.Suffix className="px-1.5" data-testid="dsh-config-heap-unit">MB</InputGroup.Suffix>
-            </InputGroup>
-            <Button
-              size="sm"
-              variant="primary"
-              className="h-8"
-              onPress={() => onSaveHeap(parsedHeap)}
-            >
-              {t('buttons.save')}
-            </Button>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-ink">{t('ui.heap_limit')}</span>
+            <div className="flex items-center gap-1.5">
+              <InputGroup variant="secondary" className="w-24 h-8 min-h-8!">
+                <InputGroup.Input
+                  type="number"
+                  value={heapValue}
+                  min={HARNESS_HEAP_MIN_MB}
+                  max={runtimeMaxMb}
+                  placeholder={t('ui.heap_limit_auto')}
+                  onChange={e => setHeapInput(e.target.value)}
+                  className="min-w-0 py-0 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  aria-label={t('ui.heap_limit')}
+                  data-testid="dsh-config-heap-input"
+                />
+                <InputGroup.Suffix className="px-1.5" data-testid="dsh-config-heap-unit">MB</InputGroup.Suffix>
+              </InputGroup>
+              <Button
+                size="sm"
+                variant="primary"
+                className="h-8"
+                onPress={() => onSaveHeap(parsedHeap)}
+                data-testid="dsh-config-heap-save"
+              >
+                {t('buttons.save')}
+              </Button>
+            </div>
           </div>
+          <If cond={heapLimit?.runtime_max_mb != null}>
+            <div className="text-right" data-testid="dsh-config-heap-runtime">
+              <Description className="text-[10px] text-muted/70">
+                <If
+                  cond={heapLimit?.clamped === true}
+                  then={t('ui.heap_limit_clamped', { max: runtimeMaxMb, effective: heapLimit?.effective_mb })}
+                  else={t('ui.heap_limit_runtime', { max: runtimeMaxMb })}
+                />
+              </Description>
+            </div>
+          </If>
         </div>
 
         <div className="border-t border-line/30" />

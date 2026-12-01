@@ -1,6 +1,7 @@
 import type { ReadinessPollResult, ReadinessProbeResult, StartupPhase } from './readiness'
 import type { InternalPluginsPhasePayload, StartupError } from './types'
 import type { PatchEntryStripReport, PatchQuarantineReport } from '@/types/plugin'
+import type { HeapLimitInfo } from '@/types/runtime'
 import { promiseTimeout } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
 import Anser from 'anser'
@@ -187,11 +188,19 @@ export async function attachStartupDiagnostics(err: unknown, processExited = fal
       diagnosed.inotifyLimitHint = i18next.t('errors.inotify_limit')
     }
     if (processExited && containsHeapOomError(lines)) {
-      const effectiveLimitMb = await invoke<number | null>('get_effective_heap_limit_mb').catch(() => null)
+      const heap = await invoke<HeapLimitInfo | null>('get_heap_limit_info').catch(() => null)
       const peakMb = heapPeakFromLogs(lines)
-      const hint = effectiveLimitMb
-        ? i18next.t('errors.heap_oom', { limit: effectiveLimitMb })
-        : i18next.t('errors.heap_oom_unknown')
+      // 运行时上限已知且当前已经顶到上限时，不能再让用户「调大试试」——那正是
+      // issue #1631 里填 15000 实际 4192 的死循环。
+      let hint = i18next.t('errors.heap_oom_unknown')
+      if (heap?.effective_mb != null && heap.runtime_max_mb != null) {
+        hint = heap.effective_mb >= heap.runtime_max_mb
+          ? i18next.t('errors.heap_oom_at_max', { limit: heap.effective_mb, max: heap.runtime_max_mb })
+          : i18next.t('errors.heap_oom', { limit: heap.effective_mb, max: heap.runtime_max_mb })
+      }
+      else if (heap?.effective_mb != null) {
+        hint = i18next.t('errors.heap_oom_limit', { limit: heap.effective_mb })
+      }
       diagnosed.heapOomHint = peakMb === undefined ? hint : `${hint} ${i18next.t('errors.heap_oom_peak', { peak: peakMb })}`
     }
   }

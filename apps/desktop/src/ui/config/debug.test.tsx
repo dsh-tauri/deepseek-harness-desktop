@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   harnessState: { serviceRunning: true, busyAction: null } as Record<string, unknown>,
   harnessUpdaterState: { updateInfo: null } as Record<string, unknown>,
   proxyTestResult: { ok: true, reason: null, status: 200, latency_ms: 12 } as Record<string, unknown>,
+  heapLimit: null as Record<string, unknown> | null,
   changeLanguage: vi.fn(async () => {}),
   openBrowser: vi.fn(),
   reloadWebview: vi.fn(),
@@ -95,6 +96,10 @@ function proxyInput(): HTMLInputElement {
   return screen.getByTestId('dsh-proxy-url') as HTMLInputElement
 }
 
+function heapInput(): HTMLInputElement {
+  return screen.getByTestId('dsh-config-heap-input') as HTMLInputElement
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.settingState.proxy_url = SAVED
@@ -105,6 +110,7 @@ beforeEach(() => {
   mocks.harnessState.busyAction = null
   mocks.harnessUpdaterState.updateInfo = null
   mocks.proxyTestResult = { ok: true, reason: null, status: 200, latency_ms: 12 }
+  mocks.heapLimit = null
   mocks.invoke.mockImplementation((command: string) => {
     if (command === 'get_app_config')
       return Promise.resolve({ ...mocks.settingState })
@@ -114,6 +120,8 @@ beforeEach(() => {
       return Promise.resolve({ enabled: false, shim_exists: false, path_registered: false, user_dsh_preserved: false, bin_dir: '', shim_path: '' })
     if (command === 'test_proxy')
       return Promise.resolve({ ...mocks.proxyTestResult })
+    if (command === 'get_heap_limit_info')
+      return Promise.resolve(mocks.heapLimit)
     return Promise.resolve(null)
   })
 })
@@ -188,6 +196,49 @@ describe('配置面板代理地址保存', () => {
     })
 
     await waitFor(() => expect(proxyInput().value).toBe(SAVED))
+  })
+})
+describe('配置面板服务内存上限', () => {
+  it('运行时上限已知时在输入框下方如实展示', async () => {
+    mocks.heapLimit = { effective_mb: 4096, runtime_max_mb: 4192, clamped: false }
+    renderDebug()
+
+    await waitFor(() => expect(heapInput().value).toBe(''))
+    await screen.findByTestId('dsh-config-heap-runtime')
+    expect(screen.getByTestId('dsh-config-heap-runtime').textContent).toBe('ui.heap_limit_runtime')
+    expect(heapInput().max).toBe('4192')
+  })
+
+  it('超过运行时上限的数值按非法输入拦下，不落库', async () => {
+    mocks.heapLimit = { effective_mb: 4096, runtime_max_mb: 4192, clamped: false }
+    renderDebug()
+
+    await screen.findByTestId('dsh-config-heap-runtime')
+    fireEvent.change(heapInput(), { target: { value: '5000' } })
+    fireEvent.click(screen.getByTestId('dsh-config-heap-save'))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('messages.heap_invalid', { variant: 'danger' }))
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('运行时上限内的数值正常保存', async () => {
+    mocks.heapLimit = { effective_mb: 4096, runtime_max_mb: 4192, clamped: false }
+    renderDebug()
+
+    await screen.findByTestId('dsh-config-heap-runtime')
+    fireEvent.change(heapInput(), { target: { value: '4096' } })
+    fireEvent.click(screen.getByTestId('dsh-config-heap-save'))
+
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ harnessMaxHeapMb: 4096 }))
+  })
+
+  it('已保存值被运行时收窄时说明实际生效值', async () => {
+    mocks.settingState.harness_max_heap_mb = 15000
+    mocks.heapLimit = { effective_mb: 4192, runtime_max_mb: 4192, clamped: true }
+    renderDebug()
+
+    await waitFor(() => expect(screen.getByTestId('dsh-config-heap-runtime').textContent).toBe('ui.heap_limit_clamped'))
+    expect(heapInput().value).toBe('15000')
   })
 })
 describe('配置面板 SOCKS 代理提示', () => {
