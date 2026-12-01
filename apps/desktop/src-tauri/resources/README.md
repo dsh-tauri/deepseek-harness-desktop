@@ -129,7 +129,8 @@ The staging install also allowlists the install scripts the core needs
 (`@deepseek-ai/dsh-subprocess-local`, `koffi`, `node-pty`); the `protobufjs`
 postinstall only prints a dependency-version warning and stays off. A new core
 dependency with an install script fails the build until it is allowlisted.
-Package-manager `.bin` shims are removed before the tree is copied.
+Package-manager bookkeeping (`node_modules/.pnpm`, `.bin`, `.modules.yaml`) is
+pruned before the tree is copied, so each package ships once in the flat layout.
 
 The bundled core version is the resolved `dist-tags.latest` of `@deepseek-ai/dsh`
 on `registry.npmjs.org` (falling back to `registry.npmmirror.com`), validated

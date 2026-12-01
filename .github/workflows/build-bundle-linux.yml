@@ -6,7 +6,8 @@ on:
       source_ref:
         required: true
         type: string
-      dsh_tag:
+      dsh_version:
+        description: npm version of @deepseek-ai/dsh installed as the built-in core
         required: true
         type: string
     secrets:
@@ -66,10 +67,10 @@ jobs:
         with:
           platform: linux
           arch: x64
-          dsh-tag: ${{ inputs.dsh_tag }}
+          dsh-version: ${{ inputs.dsh_version }}
 
-      # 只出 deb：AppImage 由 linuxdeploy 打包，而离线包往 AppDir 里塞了 300 MiB /
-      # 一万余文件，linuxdeploy 在这种规模的 AppDir 上直接失败（普通安装包没有这份
+      # 只出 deb：AppImage 由 linuxdeploy 打包，而离线包往 AppDir 里塞了数百 MiB /
+      # 数万文件，linuxdeploy 在这种规模的 AppDir 上直接失败（普通安装包没有这份
       # 资源所以不受影响）。内网离线部署本来也以 deb 为主；AppImage 留作后续单独排查。
       #
       # 已知限制：deb 把资源装到 /usr/lib/<product>/（root 所有），随包 dsh 内核因此

@@ -10,7 +10,8 @@ on:
       source_ref:
         required: true
         type: string
-      dsh_tag:
+      dsh_version:
+        description: npm version of @deepseek-ai/dsh installed as the built-in core
         required: true
         type: string
     secrets:
@@ -96,7 +97,7 @@ jobs:
         with:
           platform: macos
           arch: ${{ matrix.arch }}
-          dsh-tag: ${{ inputs.dsh_tag }}
+          dsh-version: ${{ inputs.dsh_version }}
 
       - name: Validate signing secrets
         if: steps.check.outputs.should_run == 'true'

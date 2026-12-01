@@ -6,7 +6,6 @@ export interface BundleAsset {
 
 export interface BundleAssets {
   pnpm: BundleAsset
-  dsh: BundleAsset
   git?: BundleAsset
 }
 
@@ -18,24 +17,22 @@ export interface BundleConstants {
   mingitBaseUrl: string
   mingitX64Sha256: string
   mingitArm64Sha256: string
-  dshCoreUrl: string
 }
 
 export type BundlePlatform = 'windows' | 'macos' | 'linux'
 export type BundleArch = 'x64' | 'arm64'
 
 export const BUNDLED_DIRS: Record<string, string>
-export const DSH_PKG_REPO: string
+export const DSH_NPM_NAME: string
+export const MINIMUM_DSH_VERSION: string
+export const NPM_MIRROR_URL: string
+export const NPM_REGISTRY_URL: string
 
 export function stripJsonc(raw: string): string
 
 export function readManifest(repo?: string): Record<string, unknown>
 
-export function parseVersionFromTag(tag: unknown): string | null
-
-export function dshAssetName(platform: BundlePlatform, arch: BundleArch): string
-
-export function dshArchiveName(platform: BundlePlatform, arch: BundleArch): string
+export function isSupportedDshVersion(version: unknown): boolean
 
 export function mingitAssetName(arch: BundleArch, version: string): string
 
@@ -47,7 +44,6 @@ export function bundleAssets(input: {
   platform: BundlePlatform
   arch: BundleArch
   constants: BundleConstants
-  dshTag: string
   withGit?: boolean
 }): BundleAssets
 
@@ -59,6 +55,6 @@ export function applyBundleManifest(input: {
   withGit?: boolean
 }): { file: string, applied: string[] }
 
-export function resolveLatestStableDshTag(
+export function resolveLatestDshVersion(
   fetchJson?: (url: string) => Promise<unknown>,
 ): Promise<string>

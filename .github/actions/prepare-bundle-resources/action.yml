@@ -1,9 +1,9 @@
 name: Prepare offline bundle resources
 description: >-
-  Download and unpack the Electron asar dsh core and pnpm into
-  apps/desktop/src-tauri/resources, then rewrite manifest.jsonc so every bundled dependency
-  resolves through `$Resources/...`. The resulting `tauri build` produces an
-  installer that needs no download on first launch.
+  Install the @deepseek-ai/dsh npm tree and pnpm into apps/desktop/src-tauri/resources,
+  then rewrite manifest.jsonc so every bundled dependency resolves through
+  `$Resources/...`. The resulting `tauri build` produces an installer that needs
+  no download on first launch.
 
 inputs:
   platform:
@@ -12,8 +12,8 @@ inputs:
   arch:
     description: Target architecture (x64 | arm64)
     required: true
-  dsh-tag:
-    description: deepseek-harness-pkg release tag bundled as the built-in core
+  dsh-version:
+    description: npm version of @deepseek-ai/dsh installed as the built-in core
     required: true
   bundle-git:
     description: >-
@@ -26,16 +26,17 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Download and unpack bundled runtimes
+    - name: Build bundled runtimes
       shell: bash
       env:
         PLATFORM: ${{ inputs.platform }}
         ARCH: ${{ inputs.arch }}
-        DSH_TAG: ${{ inputs.dsh-tag }}
+        DSH_VERSION: ${{ inputs.dsh-version }}
         BUNDLE_GIT: ${{ inputs.bundle-git }}
-        GH_TOKEN: ${{ github.token }}
       run: |
         set -euo pipefail
+
+        node scripts/bundle-metadata.mjs --validate-version "$DSH_VERSION"
 
         with_git=false
         if [ "$PLATFORM" = "windows" ] && [ "$BUNDLE_GIT" = "true" ]; then
@@ -121,19 +122,11 @@ runs:
         while IFS='|' read -r key name url sha; do
           [ -n "${key:-}" ] || continue
           case "$key" in
-            dsh) dsh_name="$name"; dsh_url="$url" ;;
             pnpm) pnpm_name="$name"; pnpm_url="$url"; pnpm_sha="$sha" ;;
             git) git_name="$name"; git_url="$url"; git_sha="$sha" ;;
           esac
         done <<< "$assets"
-        fetch "$dsh_url" "${workdir}/${dsh_name}"
-        dsh_digest="$(gh api "repos/dsh-tauri/deepseek-harness-pkg/releases/tags/${DSH_TAG}" \
-          --jq ".assets[] | select(.name == \"${dsh_name}\") | .digest" 2>/dev/null \
-          | sed 's/^sha256://' | head -n 1)"
-        verify "${workdir}/${dsh_name}" "$dsh_digest" "dsh core ${dsh_name}"
-        extract "${workdir}/${dsh_name}" "${workdir}/dsh"
-        flatten "${workdir}/dsh"
-        install_tree "${workdir}/dsh" "apps/desktop/src-tauri/resources/dsh"
+        [ -n "${pnpm_url:-}" ] || { echo "::error::bundle metadata did not resolve pnpm"; exit 1; }
         fetch "$pnpm_url" "${workdir}/${pnpm_name}"
         verify "${workdir}/${pnpm_name}" "$pnpm_sha" "pnpm ${pnpm_name}"
         extract "${workdir}/${pnpm_name}" "${workdir}/pnpm"
@@ -147,31 +140,78 @@ runs:
           install_tree "${workdir}/git" "apps/desktop/src-tauri/resources/git"
         fi
 
+        core="${workdir}/core"
+        mkdir -p "$core"
+        printf '%s\n' "{\"name\":\"dsh-desktop-bundle-core\",\"private\":true,\"version\":\"0.0.0\",\"dependencies\":{\"@deepseek-ai/dsh\":\"${DSH_VERSION}\"}}" > "$core/package.json"
+        printf '%s\n' \
+          'packages:' \
+          '  - .' \
+          'allowBuilds:' \
+          "  '@deepseek-ai/dsh-subprocess-local': true" \
+          '  koffi: true' \
+          '  node-pty: true' \
+          '  protobufjs: false' \
+          > "$core/pnpm-workspace.yaml"
+        (
+          cd "$core"
+          pnpm add "@deepseek-ai/dsh@${DSH_VERSION}" --config.node-linker=hoisted
+        )
+        rm -f "$core/pnpm-lock.yaml" "$core/pnpm-workspace.yaml"
+        rm -rf "$core/node_modules/.pnpm"
+        find "$core" -type d -name .bin -prune -exec rm -rf {} \;
+        rm -f "$core/node_modules/.modules.yaml" "$core/node_modules/.pnpm-workspace-state-v1.json"
+        symlink="$(find "$core" -type l -print | sed -n '1p')"
+        if [ -n "$symlink" ]; then
+          echo "::error::bundled core tree contains a symlink: $symlink"
+          exit 1
+        fi
+        install_tree "$core" "apps/desktop/src-tauri/resources/dsh"
+        printf '%s\n' "$DSH_VERSION" > apps/desktop/src-tauri/resources/dsh/.dsh-core-version
+
         node scripts/bundle-metadata.mjs --manifest --platform "$PLATFORM" --arch "$ARCH" $git_flag
 
     - name: Verify bundled entries
       shell: bash
       env:
-        PLATFORM: ${{ inputs.platform }}
-        ARCH: ${{ inputs.arch }}
+        DSH_VERSION: ${{ inputs.dsh-version }}
       run: |
         set -euo pipefail
-        dsh_archive="$(node scripts/bundle-metadata.mjs --archive-name --platform "$PLATFORM" --arch "$ARCH")"
-        entries="pnpm/bin/pnpm.cjs dsh/${dsh_archive}"
-        if grep -q '"managedRoot": "$Resources/git"' apps/desktop/src-tauri/resources/manifest.jsonc; then
+        resources="apps/desktop/src-tauri/resources"
+        entries="pnpm/bin/pnpm.cjs dsh/package.json dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
+        if grep -q '"managedRoot": "$Resources/git"' "$resources/manifest.jsonc"; then
           entries="$entries git/cmd/git.exe"
         fi
         missing=0
         for entry in $entries; do
-          if [ ! -e "apps/desktop/src-tauri/resources/${entry}" ]; then
-            echo "::error::bundled entry is missing: apps/desktop/src-tauri/resources/${entry}"
+          if [ ! -e "$resources/${entry}" ]; then
+            echo "::error::bundled entry is missing: $resources/${entry}"
             missing=1
           fi
         done
         [ "$missing" -eq 0 ] || exit 1
 
-        grep -q '"$Resources/' apps/desktop/src-tauri/resources/manifest.jsonc
+        asar="$(find "$resources/dsh" -name '*.asar' -print | sed -n '1p')"
+        if [ -n "$asar" ]; then
+          echo "::error::bundled core still contains an asar archive: $asar"
+          exit 1
+        fi
+        symlink="$(find "$resources/dsh" -type l -print | sed -n '1p')"
+        if [ -n "$symlink" ]; then
+          echo "::error::bundled core contains a symlink: $symlink"
+          exit 1
+        fi
+
+        core_version="$(cat "$resources/dsh/.dsh-core-version")"
+        installed_version="$(node -p "require('./$resources/dsh/node_modules/@deepseek-ai/dsh/package.json').version")"
+        declared_version="$(node -p "require('./$resources/dsh/package.json').dependencies['@deepseek-ai/dsh']")"
+        if [ "$core_version" != "$DSH_VERSION" ] || [ "$installed_version" != "$DSH_VERSION" ] || [ "$declared_version" != "$DSH_VERSION" ]; then
+          echo "::error::bundled core version mismatch: marker=$core_version installed=$installed_version declared=$declared_version expected=$DSH_VERSION"
+          exit 1
+        fi
+
+        grep -q '"$Resources/' "$resources/manifest.jsonc"
         echo "--- bundled resources ---"
-        du -sh apps/desktop/src-tauri/resources/dsh apps/desktop/src-tauri/resources/pnpm 2>/dev/null || true
-        [ -d apps/desktop/src-tauri/resources/git ] && du -sh apps/desktop/src-tauri/resources/git || true
-        sed -n '/"dependencies"/,/^  }/p' apps/desktop/src-tauri/resources/manifest.jsonc
+        du -sh "$resources/dsh" "$resources/pnpm" 2>/dev/null || true
+        [ -d "$resources/git" ] && du -sh "$resources/git" || true
+        sed -n '/"dependencies"/,/^  }/p' "$resources/manifest.jsonc"
+        echo "Bundled core: `$core_version` (npm tree)" >> "$GITHUB_STEP_SUMMARY"

@@ -1,7 +1,7 @@
 name: Build & Release (Offline Bundle)
 
 # 离线安装包：在普通发布流程（release.yml）成功后追加一次带资源构建。
-# 产物把 Node.js 运行时、推荐 dsh 内核、pnpm 随安装包分发，并在构建期把
+# 产物把 dsh 内核（npm 安装出的目录树）与 pnpm 随安装包分发，并在构建期把
 # `resources/manifest.jsonc` 的托管根改写成 `$Resources/...`，首次启动直接使用
 # 随包资源，全程不联网。只随包启动 dsh 必需的资源：MinGit 默认不携带（git 托管的
 # 能力在真正使用时才需要，`bundle_git` 可显式开启）。
@@ -68,7 +68,7 @@ jobs:
       prerelease: ${{ steps.release.outputs.prerelease }}
       version: ${{ steps.meta.outputs.version }}
       source_ref: ${{ steps.release.outputs.source_ref }}
-      dsh_tag: ${{ steps.meta.outputs.dsh_tag }}
+      dsh_version: ${{ steps.meta.outputs.dsh_version }}
     steps:
       - name: Checkout triggering commit
         uses: actions/checkout@v7
@@ -194,11 +194,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve bundled core tag
+      - name: Resolve bundled core version
         id: meta
         if: steps.release.outputs.should_build == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           # 产物名里的版本号取自 release 提交，而不是触发 dispatch 的那个 ref。
@@ -218,7 +216,7 @@ jobs:
     with:
       platform_filter: ${{ github.event_name == 'workflow_dispatch' && inputs.platform_filter || 'all' }}
       source_ref: ${{ needs.prepare.outputs.source_ref }}
-      dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
+      dsh_version: ${{ needs.prepare.outputs.dsh_version }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -240,7 +238,7 @@ jobs:
     uses: ./.github/workflows/build-bundle-windows.yml
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
-      dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
+      dsh_version: ${{ needs.prepare.outputs.dsh_version }}
       bundle_git: ${{ github.event_name == 'workflow_dispatch' && inputs.bundle_git || false }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -258,7 +256,7 @@ jobs:
     uses: ./.github/workflows/build-bundle-linux.yml
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
-      dsh_tag: ${{ needs.prepare.outputs.dsh_tag }}
+      dsh_version: ${{ needs.prepare.outputs.dsh_version }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -328,7 +326,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
-          DSH_TAG: ${{ needs.prepare.outputs.dsh_tag }}
+          DSH_VERSION: ${{ needs.prepare.outputs.dsh_version }}
           SOURCE_REF: ${{ needs.prepare.outputs.source_ref }}
         run: |
           set -euo pipefail
@@ -356,7 +354,7 @@ jobs:
           {
             echo "### Offline bundle assets"
             echo
-            echo "Bundled core: \`$DSH_TAG\` · resources mapped to \`\$Resources/{node,pnpm,dsh}\`"
+            echo "Bundled core: \`$DSH_VERSION\` · resources: \`\$Resources/pnpm\` and \`\$Resources/dsh\`"
             echo
             for asset in "${assets[@]}"; do
               echo "- \`$(basename "$asset")\`"
