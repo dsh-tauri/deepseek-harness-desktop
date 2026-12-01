@@ -73,14 +73,15 @@ function LocalApplication() {
     queryFn: () => invoke<RuntimeInfo>('get_runtime_info'),
   })
 
-  const { data: heapLimit } = useQuery({
+  const { data: heapLimit, refetch: refreshHeapLimit } = useQuery({
     queryKey: queryKeys.heapLimit,
     queryFn: () => invoke<HeapLimitInfo>('get_heap_limit_info').catch(() => null),
   })
 
-  // 设置变更（如端口避让后服务地址变化）会让运行时信息过期，重拉一次
+  // 设置变更（如端口避让后服务地址变化、内存上限改动）会让这两份数据过期，重拉一次
   useListen('setting_updated', () => {
     void refreshInfo()
+    void refreshHeapLimit()
   })
 
   const { port: savedPort, proxy_url: savedProxy, harness_max_heap_mb: savedHeapMb } = useStore(store.setting)
@@ -232,6 +233,7 @@ function LocalApplication() {
         throw new Error('HEAP_INVALID')
       }
       await store.setting.update({ harnessMaxHeapMb: mb ?? 0 })
+      void refreshHeapLimit()
       const key = toast(t('messages.heap_changed'), {
         variant: 'accent',
         description: t('messages.heap_restart_hint'),
