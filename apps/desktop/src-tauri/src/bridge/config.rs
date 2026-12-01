@@ -25,16 +25,19 @@ pub async fn get_app_config(
     .await
 }
 
-/// 当前设置下 Harness 进程实际生效的 V8 old-space 上限（MB）。
+/// 当前设置下 Harness 进程实际生效的堆上限，以及随包运行时实测的上限。
 ///
-/// 与启动链路共用 `workflow::heap` 的同一个判定：用户设置 > 进程环境
-/// `NODE_OPTIONS` 里的上限 > 按物理内存算出的自动值。崩溃提示要用它，避免
-/// 提示里写死一个与真实上限无关的数字。
+/// 启动链路、设置页与崩溃提示共用这一份判定：用户设置 > 进程环境
+/// `NODE_OPTIONS` 里的上限 > 按物理内存算出的自动值，再按运行时实测上限收窄。
+/// 运行时探测有缓存，重复调用不会反复拉起 Electron。
 #[tauri::command]
-pub fn get_effective_heap_limit_mb(app_handle: AppHandle) -> Option<u32> {
-    crate::service::workflow::effective_heap_limit_mb(
+pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service::workflow::HeapLimitInfo, String> {
+    let binary = crate::service::workflow::electron_executable(&app_handle)?;
+    let cap = crate::service::workflow::runtime_heap_cap(&binary).await;
+    Ok(crate::service::workflow::heap_limit_info(
         config::get_store_dat_setting(&app_handle).harness_max_heap_mb,
-    )
+        cap,
+    ))
 }
 
 /// 当前桌面端是否为 dev 构建（`tauri dev` / `pnpm dev:desktop`）。

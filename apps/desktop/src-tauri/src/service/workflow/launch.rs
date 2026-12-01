@@ -1043,13 +1043,18 @@ pub(super) async fn launch_prepared(
     }
     mark_phase("patch_entry_preflight", &mut phase_started);
 
+    // 先问运行时自己：Electron 的 V8 cage 会把超出的请求静默钳住，不问就会把
+    // 「已下发 15000」当成「已生效 15000」（issue #1631）。
+    let runtime_cap = super::runtime::runtime_heap_cap(&node_abs).await;
     let inherited_heap_mb = super::heap::node_options_heap_limit_mb();
     let inherited_heap_flags = super::heap::node_options_has_heap_flags_env();
-    let heap_mb = super::heap::resolve_heap_limit_mb(
+    let requested_heap_mb = super::heap::resolve_heap_limit_mb(
         setting.harness_max_heap_mb,
         inherited_heap_flags,
         super::heap::physical_memory_mb(),
     );
+    let (heap_mb, runtime_clamped) =
+        super::heap::clamp_launch_request(requested_heap_mb, inherited_heap_mb, runtime_cap);
     // 命令行 `--max-old-space-size` 压得住 NODE_OPTIONS 里的同名 flag，却压不住
     // `--max-old-space-size-percentage`（V8 实测：只写 percentage 时命令行上限被
     // 完全无视）。既然这次要显式下发用户设置，就把继承来的堆 flag 从子进程环境里
@@ -1070,7 +1075,9 @@ pub(super) async fn launch_prepared(
     // 还提示 8192」这种自相矛盾的诊断（详见 heap.rs 的优先级说明）。
     match super::heap::effective_limit_mb(heap_mb, inherited_heap_mb) {
         Some(mb) => log::info!(
-            "Starting Harness process with effective heap limit {mb} MB (configured={:?}, inherited_from_node_options={:?})",
+            "Starting Harness process with effective heap limit {mb} MB (requested={requested_heap_mb:?}, runtime_cap={:?}, runtime_enforced={:?}, runtime_clamped={runtime_clamped}, configured={:?}, inherited_from_node_options={:?})",
+            runtime_cap.map(|cap| cap.max_request_mb),
+            runtime_cap.map(|cap| cap.enforced_mb),
             setting.harness_max_heap_mb,
             inherited_heap_mb
         ),

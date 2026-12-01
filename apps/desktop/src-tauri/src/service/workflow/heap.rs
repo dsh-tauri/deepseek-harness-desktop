@@ -1,3 +1,4 @@
+use crate::config::HARNESS_HEAP_MAX_MB;
 use std::ffi::OsString;
 
 const AUTO_HEAP_MIN_MB: u64 = 2048;
@@ -17,6 +18,9 @@ const INHERITED_HEAP_LIMIT_MB: u32 = 0;
 
 /// 显式表达 old-space 上限的 flag（含 V8 接受的下划线变体）。
 const HEAP_LIMIT_FLAGS: [&str; 2] = ["--max-old-space-size", "--max_old_space_size"];
+
+/// 运行时上限探测的请求值：取设置允许的绝对上限，运行时兑现不了的部分会被钳回真实值。
+pub(super) const RUNTIME_HEAP_PROBE_MB: u64 = HARNESS_HEAP_MAX_MB as u64;
 
 /// 百分比形式的 old-space 上限。它的优先级高于 `--max-old-space-size`（V8 实测：
 /// NODE_OPTIONS 里只写 percentage 时，命令行 `--max-old-space-size=1600` 会被无视，
@@ -140,8 +144,132 @@ pub(super) fn node_options_has_heap_flags_env() -> bool {
     std::env::var("NODE_OPTIONS").is_ok_and(|value| node_options_has_heap_flags(&value))
 }
 
+/// 会让探测进程常驻或污染 stdout 的预加载选项：API 没有单独隔离子进程环境的口子。
+const HEAP_PRELOAD_FLAGS: [&str; 5] = [
+    "--require",
+    "-r",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+];
+
+fn node_options_has_preload_flags(node_options: &str) -> bool {
+    node_options.split_whitespace().any(|token| {
+        let bare = token.trim_matches(['"', '\'']);
+        HEAP_PRELOAD_FLAGS
+            .iter()
+            .any(|flag| bare == *flag || bare.starts_with(&format!("{flag}=")))
+    })
+}
+
+/// 当前进程环境里的 NODE_OPTIONS 是否有预加载：探测进程会继承它，无法单独摘掉。
+pub(super) fn node_options_has_preload_flags_env() -> bool {
+    std::env::var("NODE_OPTIONS").is_ok_and(|value| node_options_has_preload_flags(&value))
+}
+
+/// 当前进程环境里的 NODE_OPTIONS 是否带了 percentage：它压过命令行 size，会让探测失真。
+pub(super) fn node_options_has_percentage_flags_env() -> bool {
+    std::env::var("NODE_OPTIONS").is_ok_and(|value| {
+        let mut found = false;
+        for_each_heap_flag(&value, |flag, _, is_limit| {
+            found |= is_limit && HEAP_PERCENTAGE_FLAGS.contains(&flag);
+        });
+        found
+    })
+}
+
 pub(super) fn auto_heap_limit_mb(total_mb: u64) -> u32 {
     (total_mb / 2).clamp(AUTO_HEAP_MIN_MB, AUTO_HEAP_MAX_MB) as u32
+}
+
+/// 随包运行时实测的堆上限。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RuntimeHeapCap {
+    /// 用户可请求的最大 `--max-old-space-size`（MB）
+    pub(crate) max_request_mb: u32,
+    /// 运行时 `v8.getHeapStatistics().heap_size_limit` 的实测值（MB）
+    pub(crate) enforced_mb: u32,
+}
+
+impl RuntimeHeapCap {
+    /// 把一次 `Electron::heap_size_limit` 探测折算成可对外承诺的请求上限。
+    ///
+    /// 未被钳制说明运行时能兑现探测请求（设置允许的绝对上限），请求上限保持不变；
+    /// 被钳制时 `limit_mib` 就是这个运行时能兑现的最高请求，再高只会被静默钳回。
+    pub(crate) fn from_probe(limit_mib: u64, is_clamped: bool) -> Self {
+        let enforced_mb = limit_mib.min(u64::from(u32::MAX)) as u32;
+        let max_request_mb = if is_clamped {
+            enforced_mb.min(HARNESS_HEAP_MAX_MB)
+        } else {
+            HARNESS_HEAP_MAX_MB
+        };
+        Self {
+            max_request_mb,
+            enforced_mb,
+        }
+    }
+}
+
+/// 当前设置下进程实际会拿到的上限、是否被运行时钳制与运行时上限（设置页与崩溃提示共用）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct HeapLimitInfo {
+    pub(crate) effective_mb: Option<u32>,
+    pub(crate) runtime_max_mb: Option<u32>,
+    pub(crate) clamped: bool,
+}
+
+/// 按运行时实测上限收窄本次下发的请求（MB）；`bool` 表示是否真的收窄了。
+///
+/// 哨兵 `0`（交给 NODE_OPTIONS）本来就不下发数值，不参与收窄。
+pub(super) fn clamp_runtime_request(
+    requested: Option<u32>,
+    cap: Option<RuntimeHeapCap>,
+) -> (Option<u32>, bool) {
+    match (requested, cap) {
+        (Some(mb), Some(cap)) if mb > cap.max_request_mb => (Some(cap.max_request_mb), true),
+        _ => (requested, false),
+    }
+}
+
+/// 启动链路用的收窄：继承自 NODE_OPTIONS 的数值超过运行时上限时改为显式下发上限。
+///
+/// V8 无论如何都会把继承值钳到同一个上限；只有显式下发，日志、设置页和崩溃
+/// 提示才能看到真实生效值，而不是继承来的那个兑现不了的数字。
+pub(super) fn clamp_launch_request(
+    requested: Option<u32>,
+    inherited: Option<u32>,
+    cap: Option<RuntimeHeapCap>,
+) -> (Option<u32>, bool) {
+    match (requested, cap) {
+        (Some(INHERITED_HEAP_LIMIT_MB), Some(cap)) => match inherited {
+            Some(mb) if mb > cap.max_request_mb => (Some(cap.max_request_mb), true),
+            _ => (requested, false),
+        },
+        _ => clamp_runtime_request(requested, cap),
+    }
+}
+
+fn limit_info_from_request(requested: Option<u32>, cap: Option<RuntimeHeapCap>) -> HeapLimitInfo {
+    let (effective_mb, clamped) = clamp_runtime_request(requested, cap);
+    HeapLimitInfo {
+        effective_mb,
+        runtime_max_mb: cap.map(|cap| cap.max_request_mb),
+        clamped,
+    }
+}
+
+/// 当前设置下服务进程实际生效的堆上限（崩溃提示与设置页共用）。
+pub(crate) fn heap_limit_info(configured: Option<u32>, cap: Option<RuntimeHeapCap>) -> HeapLimitInfo {
+    let inherited = node_options_heap_limit_mb();
+    let requested = match resolve_heap_limit_mb(
+        configured,
+        node_options_has_heap_flags_env(),
+        physical_memory_mb(),
+    ) {
+        Some(INHERITED_HEAP_LIMIT_MB) => inherited,
+        other => other,
+    };
+    limit_info_from_request(requested, cap)
 }
 
 /// 本次启动要给 Node 传的堆上限（MB）。
@@ -186,21 +314,6 @@ pub(super) fn heap_option_arg(heap_mb: Option<u32>) -> Option<OsString> {
         .map(|mb| OsString::from(format!("--max-old-space-size={mb}")))
 }
 
-/// 按当前设置与进程环境算出「进程真正会拿到」的上限（MB）。
-///
-/// 崩溃提示与启动链路共用这一个判定，避免提示里说的上限与进程实际拿到的
-/// 上限各说各话。
-pub(crate) fn effective_heap_limit_mb(configured: Option<u32>) -> Option<u32> {
-    let inherited = node_options_heap_limit_mb();
-    effective_limit_mb(
-        resolve_heap_limit_mb(
-            configured,
-            node_options_has_heap_flags_env(),
-            physical_memory_mb(),
-        ),
-        inherited,
-    )
-}
 
 #[cfg(windows)]
 pub(super) fn physical_memory_mb() -> Option<u64> {
@@ -397,6 +510,103 @@ mod tests {
         assert_eq!(
             heap_option_arg(Some(2048)),
             Some(OsString::from("--max-old-space-size=2048"))
+        );
+    }
+
+    #[test]
+    fn preload_flags_are_detected_before_the_runtime_probe() {
+        for options in [
+            "--require C:/probe.cjs",
+            "-r C:/probe.cjs",
+            "--import=file:///C:/probe.mjs",
+            "--loader ts-node/esm",
+            "--experimental-loader=loader.mjs",
+            "--trace-warnings --require C:/probe.cjs",
+        ] {
+            assert!(node_options_has_preload_flags(options), "{options}");
+        }
+        for options in ["", "--trace-warnings", "--max-old-space-size=8192"] {
+            assert!(!node_options_has_preload_flags(options), "{options}");
+        }
+    }
+
+    #[test]
+    fn a_clamped_probe_becomes_the_max_request_the_runtime_can_honour() {
+        // Electron 44.7.0 Windows x64 实测：请求 32768 MB 只拿到 4192 MB。
+        let cap = RuntimeHeapCap::from_probe(4192, true);
+        assert_eq!(cap.max_request_mb, 4192);
+        assert_eq!(cap.enforced_mb, 4192);
+    }
+
+    #[test]
+    fn an_honoured_probe_keeps_the_configured_range() {
+        // 系统 Node（未开 pointer compression）能兑现 32768 MB，设置范围不变。
+        let cap = RuntimeHeapCap::from_probe(33056, false);
+        assert_eq!(cap.max_request_mb, HARNESS_HEAP_MAX_MB);
+        assert_eq!(cap.enforced_mb, 33056);
+    }
+
+    #[test]
+    fn requests_above_the_runtime_cap_are_narrowed_and_flagged() {
+        let cap = Some(RuntimeHeapCap::from_probe(4192, true));
+        assert_eq!(clamp_runtime_request(Some(15000), cap), (Some(4192), true));
+        assert_eq!(clamp_runtime_request(Some(4096), cap), (Some(4096), false));
+        assert_eq!(
+            clamp_runtime_request(Some(INHERITED_HEAP_LIMIT_MB), cap),
+            (Some(INHERITED_HEAP_LIMIT_MB), false)
+        );
+        assert_eq!(clamp_runtime_request(None, cap), (None, false));
+        // 探测失败时保持原有行为，不凭猜测收窄。
+        assert_eq!(clamp_runtime_request(Some(15000), None), (Some(15000), false));
+    }
+
+    #[test]
+    fn inherited_values_above_the_cap_are_passed_explicitly_instead_of_left_to_node_options() {
+        let cap = Some(RuntimeHeapCap::from_probe(4192, true));
+        assert_eq!(
+            clamp_launch_request(
+                Some(INHERITED_HEAP_LIMIT_MB),
+                Some(15000),
+                cap
+            ),
+            (Some(4192), true)
+        );
+        assert_eq!(
+            clamp_launch_request(Some(INHERITED_HEAP_LIMIT_MB), Some(2048), cap),
+            (Some(INHERITED_HEAP_LIMIT_MB), false)
+        );
+        assert_eq!(
+            clamp_launch_request(Some(15000), None, cap),
+            (Some(4192), true)
+        );
+    }
+
+    #[test]
+    fn limit_info_reports_what_the_child_will_really_get() {
+        let cap = Some(RuntimeHeapCap::from_probe(4192, true));
+        assert_eq!(
+            limit_info_from_request(Some(15000), cap),
+            HeapLimitInfo {
+                effective_mb: Some(4192),
+                runtime_max_mb: Some(4192),
+                clamped: true,
+            }
+        );
+        assert_eq!(
+            limit_info_from_request(Some(2048), cap),
+            HeapLimitInfo {
+                effective_mb: Some(2048),
+                runtime_max_mb: Some(4192),
+                clamped: false,
+            }
+        );
+        assert_eq!(
+            limit_info_from_request(None, cap),
+            HeapLimitInfo {
+                effective_mb: None,
+                runtime_max_mb: Some(4192),
+                clamped: false,
+            }
         );
     }
 

@@ -79,7 +79,7 @@ commands.allow = [
   "runtime_ready",
   "get_app_config",
   "update_app_config",
-  "get_effective_heap_limit_mb",
+  "get_heap_limit_info",
   "test_proxy",
   "get_launch_on_login",
   "set_launch_on_login",

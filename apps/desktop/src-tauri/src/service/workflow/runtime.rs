@@ -6,8 +6,19 @@
 //! 在别处另立路径解析。
 
 use crate::AppHandle;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use tauri::Manager;
+use tauri_runtime_electron::Electron;
+
+use super::heap::{self, RuntimeHeapCap};
+
+/// 运行时上限探测结果：进程内只探测一次，失败也缓存。
+///
+/// 失败多半是环境性的（NODE_OPTIONS 预加载、运行时缺失、探测超时），重复探测只会让
+/// 每次启动/设置查询再等一轮，甚至承担 30 秒超时；下次启动应用时再试。
+static HEAP_CAP: OnceLock<Option<RuntimeHeapCap>> = OnceLock::new();
+static HEAP_CAP_PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn client<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
@@ -38,6 +49,66 @@ pub(crate) fn electron_executable<R: tauri::Runtime>(
     path.is_file()
         .then_some(path.clone())
         .ok_or_else(|| format!("ELECTRON_EXECUTABLE_MISSING: {}", path.display()))
+}
+
+/// 随包运行时真实能兑现的堆上限（MB）。
+///
+/// 用 `Electron::heap_size_limit` 以设置允许的最大请求探测一次：Electron 的 V8 带
+/// pointer compression cage，超过 4 GB 的请求会被静默钳住，只有运行时自己知道
+/// 真实上限。探测失败时返回 None，调用方回退到原有范围而不是凭空猜测。
+pub(crate) async fn runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
+    if let Some(cap) = HEAP_CAP.get() {
+        return *cap;
+    }
+    let _probe = HEAP_CAP_PROBE.lock().await;
+    if let Some(cap) = HEAP_CAP.get() {
+        return *cap;
+    }
+    let cap = probe_runtime_heap_cap(binary).await;
+    let _ = HEAP_CAP.set(cap);
+    cap
+}
+
+async fn probe_runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
+    // percentage 压过命令行 size，探测值不再代表这个运行时的能力，交给原有逻辑。
+    if heap::node_options_has_percentage_flags_env() {
+        log::warn!(
+            "Runtime heap probe skipped: NODE_OPTIONS carries a heap percentage flag"
+        );
+        return None;
+    }
+    // 预加载模块可能让 Node 事件循环常驻或往 stdout 写东西；API 无法只隔离探测子进程
+    // 的环境，跳过比让每次启动/设置查询都等 30 秒超时更可控。
+    if heap::node_options_has_preload_flags_env() {
+        log::warn!(
+            "Runtime heap probe skipped: NODE_OPTIONS preloads a module that could outlive the probe"
+        );
+        return None;
+    }
+    match Electron::from_env()
+        .binary(binary)
+        .heap_size_limit(heap::RUNTIME_HEAP_PROBE_MB)
+        .await
+    {
+        Ok(probe) => {
+            if probe.limit_mib() < u64::from(crate::config::HARNESS_HEAP_MIN_MB) {
+                log::warn!(
+                    "Runtime heap probe answered below the minimum setting: {probe}"
+                );
+                return None;
+            }
+            let cap = RuntimeHeapCap::from_probe(probe.limit_mib(), probe.is_clamped());
+            log::info!(
+                "Runtime heap probe: {probe} (max request {} MB)",
+                cap.max_request_mb
+            );
+            Some(cap)
+        }
+        Err(error) => {
+            log::warn!("Runtime heap probe failed: {error}");
+            None
+        }
+    }
 }
 
 /// 测试用：本机随包 Electron 可执行文件（Node 模式）。
