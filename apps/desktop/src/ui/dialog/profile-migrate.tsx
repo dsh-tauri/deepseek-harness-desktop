@@ -74,7 +74,7 @@ export function ProfileMigrateDialog(props: PropsWithOverlays) {
   const sources = profiles.filter(profile => !profile.active)
 
   const activeCore = cores?.find(core => core.active)
-  const coreVersion = activeCore ? activeCore.version || activeCore.tag : ''
+  const coreVersion = activeCore?.version ?? ''
   const plugins = analysis?.plugins ?? []
   const dataItems = analysis?.data ?? []
 

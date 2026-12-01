@@ -48,7 +48,6 @@ const localFixture: HarnessCore = {
   id: 'local',
   source: 'local',
   version: '0.2.2-rc.1',
-  tag: '',
   path: '/fixture/local/bin.js',
   dir: '/fixture/local',
   present: true,
@@ -59,10 +58,9 @@ const localFixture: HarnessCore = {
   bundled: false,
 }
 const managedFixture: HarnessCore = {
-  id: 'app-dsh-0.2.2-rc.2-41234040595',
+  id: 'app-0.2.2-rc.2',
   source: 'app',
   version: '0.2.2-rc.2',
-  tag: 'dsh-0.2.2-rc.2-41234040595',
   path: '/fixture/managed',
   dir: '/fixture/managed',
   present: true,
@@ -77,8 +75,6 @@ let cores: HarnessCore[]
 let translations = createInstance()
 let updateVersion: string
 let updateError: string | Error | null
-let coreAsar: boolean
-let coreAsarError: string | Error | null
 let depsRoot: DependenciesRootStatus
 let depsPreview: DependenciesRootPreview
 let depsPick: string | null
@@ -130,8 +126,6 @@ beforeEach(async () => {
   cores = [{ ...localFixture }, { ...managedFixture }]
   updateVersion = '0.3.0-rc.1'
   updateError = null
-  coreAsar = true
-  coreAsarError = null
   depsRoot = {
     root: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
     defaultRoot: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
@@ -166,8 +160,6 @@ beforeEach(async () => {
   mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
     if (command === 'get_cores')
       return cores.map(core => ({ ...core }))
-    if (command === 'get_core_asar')
-      return coreAsar
     if (command === 'get_dependencies_root_status')
       return { ...depsRoot }
     if (command === 'pick_dependencies_root')
@@ -179,12 +171,6 @@ beforeEach(async () => {
         throw depsMigrateError
       depsRoot = { ...depsRoot, root: args?.path as string, custom: true }
       return { source: depsPreview.source, target: args?.path, movedTo: '', files: 120, bytes: 2048 }
-    }
-    if (command === 'set_core_asar') {
-      if (coreAsarError)
-        throw coreAsarError
-      coreAsar = args?.enabled === true
-      return undefined
     }
     if (command === 'set_active_core')
       return { ...managedFixture, active: true }
@@ -218,7 +204,7 @@ describe('核心激活兼容性', () => {
   it.each([
     ['CORE_VERSION_LEGACY_DIRECTORY', 'This core uses an unsupported directory format. Download a current core.'],
     ['CORE_VERSION_LEGACY_DIRECTORY: directory cores are unsupported', 'This core uses an unsupported directory format. Download a current core.'],
-    ['CORE_VERSION_INVALID_ASAR: invalid archive', 'This core is unavailable. Download it again.'],
+    ['CORE_VERSION_INVALID_PACKAGE: invalid package', 'This core is unavailable. Download it again.'],
     ['CORE_VERSION_LEGACY_DIRECTORY_EXTRA: other failure', 'This core is unavailable. Download it again.'],
   ])('有错误的 app 行不可通过切换按钮或行点击激活：%s', async (error, hint) => {
     cores = [{ ...managedFixture, active: false, removable: true, orphaned: true, error }]
@@ -251,7 +237,7 @@ describe('核心激活兼容性', () => {
   })
 
   it('0.2.3 系列的 app 版本按受支持版本激活', async () => {
-    cores = [{ ...managedFixture, id: 'app-dsh-0.2.3-1', version: '0.2.3', tag: 'dsh-0.2.3-1', active: false }]
+    cores = [{ ...managedFixture, id: 'app-0.2.3', version: '0.2.3', active: false }]
     renderCore()
 
     const action = await screen.findByRole('button', { name: 'Switch' })
@@ -261,12 +247,12 @@ describe('核心激活兼容性', () => {
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: 'app-dsh-0.2.3-1' }))
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: 'app-0.2.3' }))
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
   })
 
-  it.each(['row', 'button'])('远程已移除但无错误的 orphaned asar 核心仍可通过 %s 激活', async (target) => {
-    cores = [{ ...managedFixture, path: '/fixture/managed/core.asar', active: false, orphaned: true, error: null }]
+  it.each(['row', 'button'])('远程已移除但无错误的 orphaned 核心仍可通过 %s 激活', async (target) => {
+    cores = [{ ...managedFixture, path: '/fixture/managed/bin.js', active: false, orphaned: true, error: null }]
     renderCore()
 
     const action = await screen.findByRole('button', { name: 'Switch' })
@@ -283,10 +269,9 @@ describe('核心激活兼容性', () => {
 
 describe('未下载版本的下载后切换', () => {
   const absentFixture: HarnessCore = {
-    id: 'app-dsh-0.2.6-1',
+    id: 'app-0.2.6',
     source: 'app',
     version: '0.2.6',
-    tag: 'dsh-0.2.6-1',
     path: '',
     dir: '',
     present: false,
@@ -308,8 +293,8 @@ describe('未下载版本的下载后切换', () => {
     expect(within(dialog).getByRole('heading').textContent).toBe('Switch version')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
-    await waitFor(() => expect(mocks.coreDownloadStart).toHaveBeenCalledWith('dsh-0.2.6-1', '0.2.6'))
-    await waitFor(() => expect(mocks.coreDownloadActivate).toHaveBeenCalledWith('dsh-0.2.6-1'))
+    await waitFor(() => expect(mocks.coreDownloadStart).toHaveBeenCalledWith('0.2.6'))
+    await waitFor(() => expect(mocks.coreDownloadActivate).toHaveBeenCalledWith('0.2.6'))
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
   })
@@ -333,8 +318,8 @@ describe('未下载版本的下载后切换', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
     fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
 
-    await waitFor(() => expect(mocks.coreDownloadStart).toHaveBeenCalledWith('dsh-0.2.6-1', '0.2.6'))
-    await waitFor(() => expect(mocks.coreDownloadActivate).toHaveBeenCalledWith('dsh-0.2.6-1'))
+    await waitFor(() => expect(mocks.coreDownloadStart).toHaveBeenCalledWith('0.2.6'))
+    await waitFor(() => expect(mocks.coreDownloadActivate).toHaveBeenCalledWith('0.2.6'))
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
     expect(mocks.toast).not.toHaveBeenCalled()
     expect(mocks.restart).not.toHaveBeenCalled()
@@ -465,92 +450,6 @@ describe('本地核心更新档案安全', () => {
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expectNoCoreOrProfileSwitch()
-  })
-})
-
-describe('核心格式（ASAR）开关', () => {
-  async function openAdvanced() {
-    renderCore()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
-    const toggle = await screen.findByRole('switch', { name: 'ASAR' })
-    await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false))
-    return toggle
-  }
-
-  it('高级选项默认收起，展开后显示默认开启的 ASAR 开关', async () => {
-    renderCore()
-    expect(screen.queryByRole('switch', { name: 'ASAR' })).toBeNull()
-
-    fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
-
-    const toggle = await screen.findByRole('switch', { name: 'ASAR' })
-    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true))
-    const hint = enUS['core.asar_hint']
-    expect(screen.getByText(hint).textContent).toBe(hint)
-  })
-
-  it('关闭 ASAR 先确认，确认后切换格式并重启服务', async () => {
-    const toggle = await openAdvanced()
-    fireEvent.click(toggle)
-
-    const dialog = await findDialog()
-    expect(within(dialog).getByRole('heading').textContent).toBe(enUS['core.asar_confirm_title'])
-    const description = enUS['core.asar_confirm_desc']
-    expect(within(dialog).getByText(description).textContent).toBe(description)
-    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
-
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
-
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_core_asar', { enabled: false }))
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Switched to the directory core', {
-      variant: 'accent',
-      description: 'Core switched — restarting the service…',
-      timeout: 10_000,
-    }))
-    await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
-    expect((toggle as HTMLInputElement).checked).toBe(false)
-  })
-
-  it('取消确认框不切换格式、不重启', async () => {
-    const toggle = await openAdvanced()
-    fireEvent.click(toggle)
-
-    const dialog = await findDialog()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
-    expect(mocks.restart).not.toHaveBeenCalled()
-    expect((toggle as HTMLInputElement).checked).toBe(true)
-  })
-
-  it('随包内核构建禁用 ASAR 开关', async () => {
-    cores = [{ ...managedFixture, id: 'app-bundled', bundled: true }]
-    renderCore()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
-
-    const toggle = await screen.findByRole('switch', { name: 'ASAR' })
-    expect((toggle as HTMLButtonElement).disabled).toBe(true)
-  })
-
-  it('本地核心生效时禁用 ASAR 开关', async () => {
-    cores = [{ ...localFixture, active: true }, { ...managedFixture, active: false }]
-    renderCore()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
-    expect((await screen.findByRole('switch', { name: 'ASAR' }) as HTMLInputElement).disabled).toBe(true)
-  })
-
-  it('切换失败时提示失败并保留原格式', async () => {
-    coreAsarError = 'CORE_ASAR_SWITCH_FAILED: download unavailable'
-    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const toggle = await openAdvanced()
-    fireEvent.click(toggle)
-    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
-
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to switch the core format', { variant: 'danger', description: coreAsarError }))
-    expect(errorLog).toHaveBeenCalledWith('[ConfigCore] switch core format failed:', coreAsarError)
-    expect(mocks.restart).not.toHaveBeenCalled()
-    expect((toggle as HTMLInputElement).checked).toBe(true)
   })
 })
 
