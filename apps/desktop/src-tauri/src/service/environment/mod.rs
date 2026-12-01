@@ -4,6 +4,7 @@
 //! 安装细节（下载、pnpm、校验、映射回写）各自收在实现里，调用方不再按安装类型分支。
 
 mod dsh;
+#[cfg(windows)]
 mod git;
 mod node;
 mod pnpm;
