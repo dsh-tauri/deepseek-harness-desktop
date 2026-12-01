@@ -410,6 +410,50 @@ jobs:
             "${args[@]}"
           fi
 
+      # E2E 的内核在 CI 侧预装一次：应用内的 pnpm 安装在共享 runner 上会超过装配超时
+      # （hoisted 树在 Windows 上是 4 万级文件），预装 + 缓存后 E2E 直接读这份目录树。
+      - name: Resolve E2E core version
+        if: env.DSH_DESKTOP_SCOPE == 'true'
+        id: e2e_core
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -e "fetch('https://registry.npmjs.org/@deepseek-ai%2Fdsh',{headers:{accept:'application/vnd.npm.install-v1+json'}}).then(r=>r.json()).then(j=>process.stdout.write(j['dist-tags'].latest))")
+          echo "E2E core version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache E2E core tree
+        if: env.DSH_DESKTOP_SCOPE == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dsh-e2e-core
+          key: dsh-e2e-core-${{ steps.e2e_core.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install E2E core tree
+        if: env.DSH_DESKTOP_SCOPE == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          core_root="$RUNNER_TEMP/dsh-e2e-core"
+          if [ -f "$core_root/node_modules/@deepseek-ai/dsh/lib/bin.js" ]; then
+            echo "E2E core tree restored from cache: $core_root"
+            exit 0
+          fi
+          rm -rf "$core_root"
+          mkdir -p "$core_root"
+          printf '{"name":"dsh-e2e-core","private":true}\n' > "$core_root/package.json"
+          cat > "$core_root/pnpm-workspace.yaml" <<'CORE_EOF'
+          packages:
+            - '.'
+          allowBuilds:
+            '@deepseek-ai/dsh-subprocess-local': true
+            koffi: true
+            node-pty: true
+            protobufjs: false
+          CORE_EOF
+          ( cd "$core_root" && pnpm add "@deepseek-ai/dsh@${{ steps.e2e_core.outputs.version }}" --config.node-linker=hoisted )
+          test -f "$core_root/node_modules/@deepseek-ai/dsh/lib/bin.js"
+
       # 二进制已编译完成，两条车道互不依赖：并发跑，总耗时取较慢的一方而不是相加。
       # E2E 只起 Electron 进程、不再调用 cargo，不会和 cargo test 抢 target 目录锁；
       # 每条车道加 [rust] / [e2e] 前缀流式打印，卡在哪一侧一眼能看出来。
@@ -433,6 +477,7 @@ jobs:
           }
 
           e2e_lane() {
+            export DSH_E2E_CORE_ROOT="$RUNNER_TEMP/dsh-e2e-core"
             export DSH_E2E_BINARY="$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
             if [[ "$RUNNER_OS" == "Windows" ]]; then DSH_E2E_BINARY="$DSH_E2E_BINARY.exe"; export DSH_E2E_BINARY; fi
             if [[ "$RUNNER_OS" == "Linux" ]]; then

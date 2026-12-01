@@ -8,6 +8,9 @@ use tokio::process::Command;
 
 use super::{EnvTracker, Environment};
 
+/// 核心安装目录的 pnpm build 脚本白名单（与离线包 CI 使用同一份配置）。
+const ALLOW_BUILDS: &str = "packages:\n  - '.'\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: false\n";
+
 /// 核心引擎：以 `pnpm add @deepseek-ai/dsh@<version>` 装进托管目录。
 pub struct Dsh;
 
@@ -51,14 +54,27 @@ pub async fn install(
     tracker: &mut EnvTracker<'_>,
 ) -> Result<(), String> {
     let node = crate::service::workflow::electron_executable(app)?;
-    let pnpm = config::get_pnpm_binary_path(app);
-    if !pnpm.is_file() {
-        return Err("PNPM_MISSING: bundled pnpm is required to install the core".to_string());
-    }
+    let bundled_pnpm = config::get_pnpm_binary_path(app);
+    // 优先用随包 pnpm（版本可校验）；没有捆绑版时回落到系统 pnpm，避免离线包/CI 里
+    // 仅因缺捆绑版就装不了核心。
+    let (program, prefix, uses_bundled) = if bundled_pnpm.is_file() {
+        (node.clone(), vec![bundled_pnpm.into_os_string()], true)
+    } else if let Some(user_pnpm) = crate::service::cli::find_user_pnpm(app) {
+        (user_pnpm, Vec::new(), false)
+    } else {
+        return Err("PNPM_MISSING: pnpm is required to install the core".to_string());
+    };
     std::fs::create_dir_all(dir).map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
     let manifest = dir.join(config::DSH_MANIFEST_RELATIVE);
     if !manifest.is_file() {
         std::fs::write(&manifest, "{\"name\":\"dsh-core\",\"private\":true}\n")
+            .map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
+    }
+    // pnpm 11 会在缺少 build 脚本白名单时以 ERR_PNPM_IGNORED_BUILDS 中止：核心依赖的原生
+    // 模块（koffi / node-pty / subprocess-local）必须显式放行，protobufjs 保持禁用。
+    let workspace = dir.join("pnpm-workspace.yaml");
+    if !workspace.is_file() {
+        std::fs::write(&workspace, ALLOW_BUILDS)
             .map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
     }
 
@@ -70,15 +86,17 @@ pub async fn install(
         format!("pnpm add {spec} in {}", dir.display()),
     );
 
-    let mut command = Command::new(&node);
+    let mut command = Command::new(&program);
+    if uses_bundled {
+        command.env("ELECTRON_RUN_AS_NODE", "1");
+    }
     command
-        .arg(&pnpm)
+        .args(&prefix)
         .arg("add")
         .arg(&spec)
         .arg("--config.confirmModulesPurge=false")
         .arg("--reporter=append-only")
         .current_dir(dir)
-        .env("ELECTRON_RUN_AS_NODE", "1")
         .env("npm_config_registry", npm::registry_base(config::detect_region()))
         .env_remove("NODE_OPTIONS");
     if let Some(path) = std::env::var_os("PATH") {
