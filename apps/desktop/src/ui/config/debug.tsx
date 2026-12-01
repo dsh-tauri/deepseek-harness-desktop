@@ -491,6 +491,7 @@ function LocalApplication() {
                 variant="primary"
                 className="h-8"
                 onPress={() => onSaveHeap(parsedHeap)}
+                isDisabled={heapLimit === undefined}
                 data-testid="dsh-config-heap-save"
               >
                 {t('buttons.save')}

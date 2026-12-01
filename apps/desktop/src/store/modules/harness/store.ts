@@ -599,6 +599,7 @@ export const harness = defineStore({
       // 使侧边栏相关查询缓存失效，重新打开/已挂载时自动拉取最新值。
       void queryClient.invalidateQueries({ queryKey: queryKeys.info })
       void queryClient.invalidateQueries({ queryKey: queryKeys.cliStatus })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.heapLimit })
       // 档案/核心切换后重启：当前档案的插件列表、核心来源状态一并刷新
       void queryClient.invalidateQueries({ queryKey: queryKeys.plugins })
       void queryClient.invalidateQueries({ queryKey: queryKeys.profiles })

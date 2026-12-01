@@ -144,6 +144,29 @@ pub(super) fn node_options_has_heap_flags_env() -> bool {
     std::env::var("NODE_OPTIONS").is_ok_and(|value| node_options_has_heap_flags(&value))
 }
 
+/// 会让探测进程常驻或污染 stdout 的预加载选项：API 没有单独隔离子进程环境的口子。
+const HEAP_PRELOAD_FLAGS: [&str; 5] = [
+    "--require",
+    "-r",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+];
+
+fn node_options_has_preload_flags(node_options: &str) -> bool {
+    node_options.split_whitespace().any(|token| {
+        let bare = token.trim_matches(['"', '\'']);
+        HEAP_PRELOAD_FLAGS
+            .iter()
+            .any(|flag| bare == *flag || bare.starts_with(&format!("{flag}=")))
+    })
+}
+
+/// 当前进程环境里的 NODE_OPTIONS 是否有预加载：探测进程会继承它，无法单独摘掉。
+pub(super) fn node_options_has_preload_flags_env() -> bool {
+    std::env::var("NODE_OPTIONS").is_ok_and(|value| node_options_has_preload_flags(&value))
+}
+
 /// 当前进程环境里的 NODE_OPTIONS 是否带了 percentage：它压过命令行 size，会让探测失真。
 pub(super) fn node_options_has_percentage_flags_env() -> bool {
     std::env::var("NODE_OPTIONS").is_ok_and(|value| {
@@ -488,6 +511,23 @@ mod tests {
             heap_option_arg(Some(2048)),
             Some(OsString::from("--max-old-space-size=2048"))
         );
+    }
+
+    #[test]
+    fn preload_flags_are_detected_before_the_runtime_probe() {
+        for options in [
+            "--require C:/probe.cjs",
+            "-r C:/probe.cjs",
+            "--import=file:///C:/probe.mjs",
+            "--loader ts-node/esm",
+            "--experimental-loader=loader.mjs",
+            "--trace-warnings --require C:/probe.cjs",
+        ] {
+            assert!(node_options_has_preload_flags(options), "{options}");
+        }
+        for options in ["", "--trace-warnings", "--max-old-space-size=8192"] {
+            assert!(!node_options_has_preload_flags(options), "{options}");
+        }
     }
 
     #[test]

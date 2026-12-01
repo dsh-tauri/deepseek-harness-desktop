@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   harnessUpdaterState: { updateInfo: null } as Record<string, unknown>,
   proxyTestResult: { ok: true, reason: null, status: 200, latency_ms: 12 } as Record<string, unknown>,
   heapLimit: null as Record<string, unknown> | null,
+  heapLimitDeferred: false,
+  resolveHeapLimit: null as ((value: unknown) => void) | null,
   changeLanguage: vi.fn(async () => {}),
   openBrowser: vi.fn(),
   reloadWebview: vi.fn(),
@@ -111,6 +113,8 @@ beforeEach(() => {
   mocks.harnessUpdaterState.updateInfo = null
   mocks.proxyTestResult = { ok: true, reason: null, status: 200, latency_ms: 12 }
   mocks.heapLimit = null
+  mocks.heapLimitDeferred = false
+  mocks.resolveHeapLimit = null
   mocks.invoke.mockImplementation((command: string) => {
     if (command === 'get_app_config')
       return Promise.resolve({ ...mocks.settingState })
@@ -121,7 +125,7 @@ beforeEach(() => {
     if (command === 'test_proxy')
       return Promise.resolve({ ...mocks.proxyTestResult })
     if (command === 'get_heap_limit_info')
-      return Promise.resolve(mocks.heapLimit)
+      return mocks.heapLimitDeferred ? new Promise((resolve) => { mocks.resolveHeapLimit = resolve }) : Promise.resolve(mocks.heapLimit)
     return Promise.resolve(null)
   })
 })
@@ -199,6 +203,21 @@ describe('配置面板代理地址保存', () => {
   })
 })
 describe('配置面板服务内存上限', () => {
+  it('运行时上限探测完成前禁用保存，避免按旧范围落库', async () => {
+    mocks.heapLimitDeferred = true
+    renderDebug()
+
+    await screen.findByTestId('dsh-config-heap-input')
+    expect((screen.getByTestId('dsh-config-heap-save') as HTMLButtonElement).disabled).toBe(true)
+
+    await act(async () => {
+      mocks.resolveHeapLimit?.({ effective_mb: 4096, runtime_max_mb: 4192, clamped: false })
+      await Promise.resolve()
+    })
+    await screen.findByTestId('dsh-config-heap-runtime')
+    expect((screen.getByTestId('dsh-config-heap-save') as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('运行时上限已知时在输入框下方如实展示', async () => {
     mocks.heapLimit = { effective_mb: 4096, runtime_max_mb: 4192, clamped: false }
     renderDebug()

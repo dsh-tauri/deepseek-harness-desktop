@@ -68,6 +68,14 @@ pub(crate) async fn runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
         );
         return None;
     }
+    // 预加载模块可能让 Node 事件循环常驻或往 stdout 写东西；API 无法只隔离探测子进程
+    // 的环境，跳过比让每次启动/设置查询都等 30 秒超时更可控。
+    if heap::node_options_has_preload_flags_env() {
+        log::warn!(
+            "Runtime heap probe skipped: NODE_OPTIONS preloads a module that could outlive the probe"
+        );
+        return None;
+    }
     match Electron::from_env()
         .binary(binary)
         .heap_size_limit(heap::RUNTIME_HEAP_PROBE_MB)
