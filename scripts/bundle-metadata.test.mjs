@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
-import { MINIMUM_DSH_VERSION, NPM_MIRROR_URL, NPM_REGISTRY_URL, applyBundleManifest, bundleAssets, isSupportedDshVersion, readBuildConstants, readManifest, resolveLatestDshVersion, toAssetTable } from './bundle-metadata.mjs'
+import { applyBundleManifest, bundleAssets, isSupportedDshVersion, MINIMUM_DSH_VERSION, NPM_MIRROR_URL, NPM_REGISTRY_URL, readBuildConstants, readManifest, resolveLatestDshVersion, toAssetTable } from './bundle-metadata.mjs'
 
 vi.mock('../packages/builtin-plugin-remote/src/host/service/gateway.auth.ts', () => ({ gatewayAuthHtml: async () => '' }))
 
