@@ -474,7 +474,7 @@ export function ConfigCore() {
                 footer={(
                   <If cond={core.source === 'app' && !!core.error}>
                     <Description className="text-xs text-danger">
-                      {t(core.error === 'CORE_VERSION_LEGACY_DIRECTORY' || core.error?.startsWith('CORE_VERSION_LEGACY_DIRECTORY:') ? 'core.legacy_directory_hint' : 'core.unavailable_hint')}
+                      {t('core.unavailable_hint')}
                     </Description>
                   </If>
                 )}

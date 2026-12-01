@@ -459,7 +459,6 @@
   "core.orphaned": "已废弃",
   "core.preview": "预览版",
   "core.incompatible_title": "不兼容版本（{{count}}）",
-  "core.legacy_directory_hint": "该核心使用不支持的旧目录格式，请下载新版核心。",
   "core.unavailable_hint": "该核心不可用，请重新下载。",
   "core.update_local": "更新本地核心",
   "core.update_local_requires_app": "请先切换到受管核心再更新",

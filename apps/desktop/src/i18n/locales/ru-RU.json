@@ -459,7 +459,6 @@
   "core.orphaned": "Оставшиеся",
   "core.preview": "Предпросмотр",
   "core.incompatible_title": "Несовместимые версии ({{count}})",
-  "core.legacy_directory_hint": "Устаревший формат каталога ядра не поддерживается. Загрузите новое ядро.",
   "core.unavailable_hint": "Это ядро недоступно. Загрузите его заново.",
   "core.update_local": "Обновить локальное ядро",
   "core.update_local_requires_app": "Переключитесь на управляемое ядро перед обновлением",

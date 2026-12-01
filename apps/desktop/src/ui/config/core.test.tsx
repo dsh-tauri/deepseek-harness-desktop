@@ -202,10 +202,8 @@ afterEach(async () => {
 
 describe('核心激活兼容性', () => {
   it.each([
-    ['CORE_VERSION_LEGACY_DIRECTORY', 'This core uses an unsupported directory format. Download a current core.'],
-    ['CORE_VERSION_LEGACY_DIRECTORY: directory cores are unsupported', 'This core uses an unsupported directory format. Download a current core.'],
-    ['CORE_VERSION_INVALID_PACKAGE: invalid package', 'This core is unavailable. Download it again.'],
-    ['CORE_VERSION_LEGACY_DIRECTORY_EXTRA: other failure', 'This core is unavailable. Download it again.'],
+    ['CORE_APP_UNSUPPORTED: app dsh 0.1.6 is outside the supported 0.2 core series', 'This core is unavailable. Download it again.'],
+    ['CORE_VERSION_NOT_DOWNLOADED: 0.2.3', 'This core is unavailable. Download it again.'],
   ])('有错误的 app 行不可通过切换按钮或行点击激活：%s', async (error, hint) => {
     cores = [{ ...managedFixture, active: false, removable: true, orphaned: true, error }]
     renderCore()

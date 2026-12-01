@@ -459,7 +459,6 @@
   "core.orphaned": "Orphaned",
   "core.preview": "Preview",
   "core.incompatible_title": "Incompatible versions ({{count}})",
-  "core.legacy_directory_hint": "This core uses an unsupported directory format. Download a current core.",
   "core.unavailable_hint": "This core is unavailable. Download it again.",
   "core.update_local": "Update Local Core",
   "core.update_local_requires_app": "Switch to a managed core before updating",
