@@ -99,6 +99,26 @@ fn create_file_with_retry(outpath: &Path) -> Result<fs::File, String> {
 }
 
 /// 解压 ZIP 文件到指定目录
+/// 发行版压缩包通常带一层同名顶层目录（如 node-v22.x-win-x64/）。
+/// 若所有条目共享同一个顶层目录，解压时剥掉它，避免多出一层。
+fn single_root_dir<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> Option<String> {
+    let mut root: Option<String> = None;
+    for i in 0..archive.len() {
+        let file = archive.by_index(i).ok()?;
+        let name = file.enclosed_name()?;
+        let first = name.components().next()?;
+        let first = first.as_os_str().to_string_lossy().to_string();
+        match &root {
+            None => root = Some(first),
+            Some(existing) if *existing == first => {}
+            Some(_) => return None,
+        }
+    }
+    root
+}
+
 pub fn extract_zip<'a, R: Runtime>(
     tracker: &ProgressTracker<'a, R>,
     buffer: &[u8],
@@ -113,6 +133,7 @@ pub fn extract_zip<'a, R: Runtime>(
     let total_files = archive.len();
     log::debug!("ZIP file contains {} files", total_files);
 
+    let strip_root = single_root_dir(&mut archive);
     let mut declared = ExtractedEntries::default();
     let mut skipped = 0usize;
 
@@ -122,7 +143,16 @@ pub fn extract_zip<'a, R: Runtime>(
 
         // 2. 获取并清理输出路径（防止路径穿越漏洞）
         let outpath = match file.enclosed_name() {
-            Some(path) => dest.join(path),
+            Some(path) => {
+                let relative: std::path::PathBuf = match &strip_root {
+                    Some(root) => path
+                        .strip_prefix(root)
+                        .map(|rest| rest.to_path_buf())
+                        .unwrap_or_else(|_| path.to_path_buf()),
+                    None => path.to_path_buf(),
+                };
+                dest.join(relative)
+            }
             None => {
                 skipped += 1;
                 continue;
