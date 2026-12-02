@@ -8,9 +8,7 @@
     "remote-*",
     "window-*"
   ],
-  "permissions": [
-    "electron-window:allow-set-effects"
-  ],
+  "permissions": [],
   "platforms": [
     "windows",
     "macOS"

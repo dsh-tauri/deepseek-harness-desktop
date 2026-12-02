@@ -1,5 +1,3 @@
-use tauri::Manager;
-
 pub(super) fn launch_url_in(text: &str, port: u16) -> Option<String> {
     text.lines()
         .filter_map(|line| line.trim().strip_prefix("dsh web: "))
@@ -40,25 +38,57 @@ pub fn launch_url(port: u16) -> Result<String, String> {
         .ok_or_else(|| "HARNESS_NOT_READY: waiting for this Harness process launch URL".into())
 }
 
+/// 已认证 Harness 文档的身份。
+///
+/// Electron 版由主进程 `authenticate_web_host` 建立按窗口隔离的宿主机（session
+/// partition + 每请求注入 Cookie 头）；CEF 只有进程级共享 cookie jar，没有 per-host
+/// 绑定，也不是按窗口隔离。这里只保留 origin 与文档地址：登录态由首次导航到带
+/// `token` 的 launch URL 时服务端的 Set-Cookie 落进共享 jar。
+#[derive(Clone, Debug)]
+pub(crate) struct HarnessHost {
+    document_url: String,
+    backend_origin: String,
+}
+
+impl HarnessHost {
+    pub fn document_url(&self) -> &str {
+        &self.document_url
+    }
+
+    pub fn backend_origin(&self) -> &str {
+        &self.backend_origin
+    }
+
+    /// 从共享 cookie jar 里取出该文档 origin 的 Cookie 请求头。
+    pub fn cookie_header(&self, webview: &tauri::Webview) -> Result<String, String> {
+        let url = tauri::Url::parse(&self.document_url).map_err(|error| error.to_string())?;
+        let cookies = webview
+            .cookies_for_url(url)
+            .map_err(|error| format!("HARNESS_COOKIE_FAILED: {error}"))?;
+        Ok(cookies
+            .iter()
+            .map(|cookie| format!("{}={}", cookie.name(), cookie.value()))
+            .collect::<Vec<_>>()
+            .join("; "))
+    }
+}
+
 pub(crate) async fn authenticated_host(
-    app: &crate::AppHandle,
+    _app: &tauri::AppHandle,
     port: u16,
-) -> Result<tauri_runtime_electron::AuthenticatedWebHost, String> {
-    let instance = super::instances::instance();
+) -> Result<HarnessHost, String> {
     let launch = launch_url(port)?;
-    let mut cached = instance.authenticated_host.lock().await;
+    let mut cached = super::instances::instance().authenticated_host.lock().await;
     if let Some((generation, host)) = cached.as_ref()
         && generation == &launch
     {
         return Ok(host.clone());
     }
-    let client = app
-        .state::<tauri_runtime_electron::ElectronClient>()
-        .inner()
-        .clone();
-    let host = tauri_runtime_electron::authenticate_web_host(&client, &launch)
-        .await
-        .map_err(|error| format!("HARNESS_AUTH_FAILED: {error}"))?;
+    let url = tauri::Url::parse(&launch).map_err(|error| format!("HARNESS_AUTH_FAILED: {error}"))?;
+    let host = HarnessHost {
+        document_url: launch.clone(),
+        backend_origin: url.origin().ascii_serialization(),
+    };
     if launch_url(port)? != launch {
         return Err("HARNESS_AUTH_STALE: launch URL changed during authentication".into());
     }

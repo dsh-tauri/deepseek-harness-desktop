@@ -1,12 +1,9 @@
 [submodule "crates/tauri-plugin-notifications"]
 	path = crates/tauri-plugin-notifications
 	url = https://github.com/hairyf/tauri-plugin-notifications
-[submodule "crates/tauri-runtime-electron"]
-	path = crates/tauri-runtime-electron
-	url = https://github.com/hairyf/tauri-runtime-electron
-[submodule "crates/electron-rs"]
-	path = crates/electron-rs
-	url = https://github.com/hairyf/electron-rs
 [submodule "source/deepseek-harness"]
 	path = source/deepseek-harness
 	url = https://github.com/deepseek-ai/deepseek-harness
+[submodule "crates/tauri-cef-webview"]
+	path = crates/tauri-cef-webview
+	url = https://github.com/hairyf/tauri-cef-webview

@@ -1,7 +1,4 @@
-pub type AppHandle<R = tauri_runtime_electron::ElectronRuntime> = tauri::AppHandle<R>;
-pub type WebviewWindow<R = tauri_runtime_electron::ElectronRuntime> = tauri::WebviewWindow<R>;
-pub type Webview<R = tauri_runtime_electron::ElectronRuntime> = tauri::Webview<R>;
-pub type Window<R = tauri_runtime_electron::ElectronRuntime> = tauri::Window<R>;
+pub use tauri::{AppHandle, Webview, WebviewWindow, Window};
 
 mod bridge;
 mod config;
@@ -10,34 +7,30 @@ mod logger;
 mod service;
 mod utils;
 
-fn application_context() -> tauri::Context<tauri_runtime_electron::ElectronRuntime> {
+fn application_context() -> tauri::Context {
     tauri::generate_context!()
 }
 
-/// 声明 Windows 任务栏身份，让固定项重启本应用而不是内嵌的 Electron 运行时。
+/// 声明 Windows 任务栏身份，与安装器写进快捷方式的 AUMID 保持一致。
 ///
-/// 图钉由 Windows 按窗口所属进程创建：壳窗口的属主是内嵌运行时进程，缺 relaunch
-/// 命令时只能「裸 exe + 空参数」重启，于是打开 Electron 自带的默认欢迎页（用户
-/// 看到的 `path-to-app`）。这里补上安装器写进快捷方式的同一 AUMID，并把重启命令
-/// 指回主程序，图钉与开始菜单因此指向同一个入口。
+/// 图钉、开始菜单与窗口因此归到同一个应用。CEF 没有 Electron 时代的内嵌运行时
+/// 进程，固定项重启的就是本可执行文件，不再需要 relaunch 命令与显示名。
 #[cfg(windows)]
-fn declare_taskbar_identity(context: &tauri::Context<tauri_runtime_electron::ElectronRuntime>) {
+fn declare_taskbar_identity(context: &tauri::Context) {
+    use std::os::windows::ffi::OsStrExt;
     let identifier = context.config().identifier.clone();
-    let display_name = context
-        .config()
-        .product_name
-        .clone()
-        .unwrap_or_else(|| identifier.clone());
-    let Ok(executable) = std::env::current_exe() else {
-        log::warn!("TASKBAR_IDENTITY_FAILED: current executable unavailable");
-        return;
+    let wide: Vec<u16> = std::ffi::OsStr::new(&identifier)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let status = unsafe {
+        windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(wide.as_ptr())
     };
-    let executable = executable.to_string_lossy();
-    tauri_runtime_electron::set_app_details(
-        identifier,
-        format!("\"{executable}\""),
-        display_name,
-    );
+    if status < 0 {
+        log::warn!(
+            "TASKBAR_IDENTITY_FAILED: SetCurrentProcessExplicitAppUserModelID failed: {status:#x}"
+        );
+    }
 }
 
 pub fn run() -> Result<(), String> {
@@ -79,10 +72,7 @@ pub fn run() -> Result<(), String> {
         Some(instance) => std::sync::Arc::new(instance),
         None => return Ok(()),
     };
-    // 任务栏固定项按窗口所属进程创建：壳窗口跑在内嵌 Electron 运行时进程里，
-    // 没有 relaunch 命令时 Windows 只能裸启动该 exe，落到 Electron 默认页而不是
-    // 本应用（0.30 用户的「升级后打不开」即此）。显式声明与安装器一致的 AUMID，
-    // 并让重启目标回到主程序。
+    // 显式声明与安装器一致的 AUMID，让图钉/开始菜单按同一个应用归组。
     #[cfg(windows)]
     declare_taskbar_identity(&context);
     desktop::builder()

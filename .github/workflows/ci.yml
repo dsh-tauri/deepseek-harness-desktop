@@ -310,8 +310,8 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $exe.DirectoryName
           Write-Host "pnpm.exe: $($exe.FullName)"
 
-      # 不能加 --ignore-scripts：桌面端 E2E 依赖 electron 的 postinstall 落
-      # node_modules/electron/dist，缺了 dist 二进制就只能等运行时再下载。
+      # 不能加 --ignore-scripts：工作区依赖的 postinstall 要落原生二进制与
+      # 生成文件，跳过就只能等运行时再下载或直接跑不起来。
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -322,10 +322,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
+          # cmake/ninja 编译 CEF 的 libcef_dll_wrapper（cef-dll-sys 硬编码 Ninja 生成器）。
           for attempt in 1 2 3; do
             if sudo apt-get -o Acquire::Retries=3 update \
               && sudo apt-get -y -o Acquire::Retries=3 install dbus libappindicator3-dev \
-                 librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb; then
+                 librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb \
+                 cmake ninja-build; then
               echo "apt-get succeeded on attempt ${attempt}"
               exit 0
             fi
@@ -335,14 +337,36 @@ jobs:
           echo "::error::apt-get failed after 3 attempts"
           exit 1
 
-      - name: Cache Electron distribution
+      # cef-dll-sys 硬编码 Ninja 生成器；Linux 的 apt 步骤已装 cmake/ninja-build，
+      # macOS/Windows runner 不保证两份都在，缺哪个补哪个（pip 轮子最快且免管理员）。
+      - name: Ensure CMake and Ninja
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          command -v cmake >/dev/null 2>&1 || missing+=(cmake)
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            if command -v python3 >/dev/null 2>&1; then
+              python3 -m pip install --disable-pip-version-check --quiet "${missing[@]}"
+            else
+              python -m pip install --disable-pip-version-check --quiet "${missing[@]}"
+            fi
+          fi
+          cmake --version | head -n1
+          ninja --version
+
+      # CEF 发行版按平台各 130~310 MB，构建期由 CLI 落到这些共享缓存目录；
+      # key 用 CEF 版本（cef-dll-sys 154.5.0+154.0.34），升级 Cargo.lock 时必须同步。
+      - name: Cache CEF distribution
         uses: actions/cache@v4
         with:
           path: |
-            ~/.cache/electron
-            ~/Library/Caches/electron
-            ~/AppData/Local/electron/Cache
-          key: electron-45.0.0-${{ runner.os }}-${{ runner.arch }}
+            ~/.cache/tauri-cef
+            ~/Library/Caches/tauri-cef
+            ~/AppData/Local/tauri-cef
+          key: cef-154.0.34-${{ runner.os }}-${{ runner.arch }}
 
       # 工具链固定到仓库验证过的版本（issue #1384）：@stable 会在任意一次运行时换
       # 版本，rustup 组件下载与校验随之抖动，日志里表现为莫名的 checksum 失败重试。
@@ -383,32 +407,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/dsh-e2e"
           cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop* "$RUNNER_TEMP/dsh-e2e/"
-
-      - name: Runtime IPC readiness regression
-        if: env.DSH_DESKTOP_SCOPE == 'true'
-        shell: bash
-        run: |
-          root=$(node -p 'process.cwd().split(String.fromCharCode(92)).join(String.fromCharCode(47))')
-          config=(--manifest-path crates/tauri-runtime-electron/Cargo.toml --features tauri
-            --config "patch.crates-io.tauri-runtime.path=\"$root/apps/desktop/src-tauri/vendor/tauri-runtime\""
-            --config "patch.\"https://github.com/hairyf/electron-rs.git\".electron-rs.path=\"$root/crates/electron-rs\"")
-          sub_lock=crates/tauri-runtime-electron/Cargo.lock
-          cp "$sub_lock" "$sub_lock.orig"
-          trap 'mv -f "$sub_lock.orig" "$sub_lock"' EXIT
-          cp apps/desktop/src-tauri/Cargo.lock "$sub_lock"
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          cargo metadata "${config[@]}" --offline --filter-platform "$host" --format-version 1 > /dev/null
-          args=(cargo test "${config[@]}" --target-dir apps/desktop/src-tauri/target --locked --offline --lib ipc_readiness_)
-          listing=$("${args[@]}" -- --list)
-          if [[ "$listing" != *"runtime::tests::ipc_readiness_waits_for_manager_across_iterations: test"* ]]; then
-            echo "Runtime IPC readiness regression was not collected"
-            exit 1
-          fi
-          if [[ "$RUNNER_OS" == "Linux" ]]; then
-            xvfb-run --auto-servernum "${args[@]}"
-          else
-            "${args[@]}"
-          fi
 
       # E2E 的内核在 CI 侧预装一次：应用内的 pnpm 安装在共享 runner 上会超过装配超时
       # （hoisted 树在 Windows 上是 4 万级文件），预装 + 缓存后 E2E 直接读这份目录树。
@@ -455,7 +453,7 @@ jobs:
           test -f "$core_root/node_modules/@deepseek-ai/dsh/lib/bin.js"
 
       # 二进制已编译完成，两条车道互不依赖：并发跑，总耗时取较慢的一方而不是相加。
-      # E2E 只起 Electron 进程、不再调用 cargo，不会和 cargo test 抢 target 目录锁；
+      # E2E 只起桌面进程、不再调用 cargo，不会和 cargo test 抢 target 目录锁；
       # 每条车道加 [rust] / [e2e] 前缀流式打印，卡在哪一侧一眼能看出来。
       # 稳定性和 macOS 登录项变体验证需要多轮，按需在本地/手动触发执行，
       # 仍随 PR 跑的是 Rust 侧既有用例，准入前需本地连跑 5 次无 Flake（issue #1059）。
@@ -466,13 +464,9 @@ jobs:
           pids=()
 
           rust_lane() {
-            cargo test --manifest-path crates/tauri-runtime-electron/tools/macos-sign/Cargo.toml --locked || return 1
             ( cd apps/desktop/src-tauri && cargo test --all-features --locked ) || return 1
             if [[ "$RUNNER_OS" == "Windows" ]]; then
               cargo test --manifest-path crates/tauri-plugin-notifications/Cargo.toml --lib --no-default-features || return 1
-            fi
-            if [[ "$RUNNER_OS" == "macOS" ]]; then
-              cargo test --locked --manifest-path crates/tauri-runtime-electron/Cargo.toml --lib --test macos_native_loop --target-dir apps/desktop/src-tauri/target || return 1
             fi
           }
 

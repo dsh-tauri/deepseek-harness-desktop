@@ -17,14 +17,13 @@ crate-type = [
 ]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
-tauri-utils = "2"
+tauri-build = { version = "=3.0.0-alpha.4", features = [] }
+tauri-utils = "=3.0.0-alpha.4"
 serde_json = "1"
 json-patch = "3"
-tauri-runtime-electron = { version = "0.1.0", path = "../../../crates/tauri-runtime-electron" }
 
 [dependencies]
-tauri = { version = "2", default-features = false, features = [
+tauri = { version = "=3.0.0-alpha.6", default-features = false, features = [
   "tray-icon",
   "image-png",
   "devtools",
@@ -32,27 +31,29 @@ tauri = { version = "2", default-features = false, features = [
   "unstable",
   "dynamic-acl"
 ] }
-tauri-runtime-electron = { version = "0.1.0", path = "../../../crates/tauri-runtime-electron", features = [
-  "tauri",
-  "devtools"
-] }
-electron-rs = { git = "https://github.com/hairyf/electron-rs.git", rev = "025fe1a3fdb6bf5214bf2698815e23db2cc08a89" }
-tauri-plugin-single-instance = { version = "2", features = [ "deep-link" ] }
-tauri-plugin-deep-link = "2"
-tauri-plugin-opener = "2"
-tauri-plugin-fs = "2"
-tauri-plugin-store = "2"
-tauri-plugin-window-state = "2"
-tauri-plugin-notification = "2"
-tauri-plugin-notifications = { version = "0.5.0-rc.14", default-features = false }
-tauri-plugin-autostart = "2"
-tauri-plugin-http = { version = "2.6", default-features = false, features = [
+tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = [ "devtools" ] }
+tauri-plugin-cef-webview = { path = "../../../crates/tauri-cef-webview/crates/tauri-plugin-cef-webview" }
+tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = [ "deep-link" ] }
+tauri-plugin-deep-link = "=3.0.0-alpha.3"
+tauri-plugin-opener = "=3.0.0-alpha.3"
+tauri-plugin-fs = "=3.0.0-alpha.3"
+tauri-plugin-store = "=3.0.0-alpha.3"
+# 3.x 只发到 alpha.2（crates.io 上没有 alpha.3）。
+tauri-plugin-window-state = "=3.0.0-alpha.2"
+tauri-plugin-notification = "=3.0.0-alpha.3"
+# TODO(T-081/M3): 仓库内这份 tauri-plugin-notifications 仍只支持 tauri 2（其 Cargo.toml 的
+# tauri = "2"）。tauri 2/3 都声明了 links = "Tauri"，同时进依赖图会让 cargo 直接报
+# "multiple packages link to native library"，因此先摘出依赖图；移植到 tauri 3 后取消注释，
+# 并在 desktop/builder.rs 恢复插件注册。
+# tauri-plugin-notifications = { version = "0.5.0-rc.14", path = "../../../crates/tauri-plugin-notifications", default-features = false }
+tauri-plugin-autostart = "=3.0.0-alpha.3"
+tauri-plugin-http = { version = "=3.0.0-alpha.3", default-features = false, features = [
   "rustls-tls",
   "http2",
   "charset",
   "system-proxy"
 ] }
-tauri-plugin-os = "2.3"
+tauri-plugin-os = "=3.0.0-alpha.3"
 image = { version = "0.25", default-features = false, features = [ "png" ] }
 arboard = { version = "3", features = [ "wayland-data-control" ] }
 base64 = "0.22"
@@ -94,7 +95,7 @@ rdev = "0.5.3"
 
 [dev-dependencies]
 auto-launch = "0.5"
-tauri = { version = "2", default-features = false, features = [ "test" ] }
+tauri = { version = "=3.0.0-alpha.6", default-features = false, features = [ "test" ] }
 tempfile = "3"
 
 [target.'cfg(any(windows, target_os = "macos", target_os = "linux"))'.dependencies]
@@ -130,14 +131,6 @@ objc2-application-services = { version = "0.3", default-features = false, featur
 [target.'cfg(unix)'.dependencies]
 fix-path-env = { git = "https://github.com/tauri-apps/fix-path-env-rs", rev = "c4c45d503ea115a839aae718d02f79e7c7f0f673" }
 libc = "0.2"
-
-[patch.crates-io]
-tauri-plugin-notifications = { path = "../../../crates/tauri-plugin-notifications" }
-tauri-runtime = { path = "vendor/tauri-runtime" }
-tauri-plugin-window-state = { path = "vendor/tauri-plugin-window-state" }
-
-[patch."https://github.com/hairyf/electron-rs.git"]
-electron-rs = { path = "../../../crates/electron-rs" }
 
 [profile.dev]
 debug = 1

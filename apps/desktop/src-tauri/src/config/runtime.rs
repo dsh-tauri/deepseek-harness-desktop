@@ -40,8 +40,8 @@ pub(crate) fn base_dir_from(app_data: impl FnOnce() -> PathBuf) -> PathBuf {
 
 /// 旧版独立 Node 运行时的托管根（`$AppData/runtime`）。
 ///
-/// 仅用于启动时清理：dsh 与 pnpm 已改为以随包 Electron 的 Node 模式运行，这个
-/// 目录只可能是历史安装留下的残留。
+/// 仅用于启动时清理：独立 Node 现由依赖托管根（`dependencies/node`，离线包为
+/// `$Resources/node`）承担，这个旧目录只可能是历史安装留下的残留。
 pub fn legacy_node_root<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     get_base_dir(app_handle).join(LEGACY_NODE_ROOT_DIR)
 }
@@ -63,10 +63,7 @@ pub fn mirror_download_urls(asset_url: &str) -> Vec<String> {
 fn node_version_output(node: &Path, args: &[&str]) -> Option<std::process::Output> {
     let mut command = std::process::Command::new(node);
     // 版本查询不应执行用户的 preload；真实服务仍沿用其 NODE_OPTIONS。
-    command
-        .args(args)
-        .env("ELECTRON_RUN_AS_NODE", "1")
-        .env_remove("NODE_OPTIONS");
+    command.args(args).env_remove("NODE_OPTIONS");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -138,20 +135,139 @@ fn cached_node_version(
     Some(version)
 }
 
-/// 获取指定可执行文件的 Node 版本号（例如 "24.21.0"）
-///
-/// Electron 在 Node 模式下报告的是它内置的 Node 版本，探测方式与独立 node 相同。
+/// 获取指定可执行文件的 Node 版本号（例如 "22.23.5"）
 pub fn get_node_version_of_path(node: &Path) -> Option<String> {
     cached_node_version(node, &NODE_VERSION_CACHE, || probe_node_version(node))
 }
 
-/// 运行 dsh/pnpm 的唯一运行时：随包分发的 Electron（`ELECTRON_RUN_AS_NODE=1`）。
+/// 随包 Node 的依赖键（依赖映射表与清单 `dependencies.node` 共用）。
+pub const DEP_NODE: &str = "node";
+
+/// 随包分发的 Node.js 发行版版本。
 ///
-/// 拉起进程一律经 [`crate::service::workflow::launch::node_command`]，它由
-/// `ElectronClient` 给出同一个二进制并已带好 Node 模式环境；本函数只服务需要
-/// 提前知道路径的场景（CLI shim 烘焙、诊断展示）。
+/// CEF 运行时不带 Node，dsh 与 pnpm 因此一律跑独立发行版。版本与 pnpm/MinGit 一样
+/// 按发行包 SHA-256 固定，并刻意对齐 CI 与打包链路的 Node 22 LTS：离线包里的原生
+/// 依赖（node-pty、koffi）就是在这条链路的 Node 上装出来的，换大版本会撞 ABI。
+///
+/// 这几个常量属于发布期元数据（与 `constants.rs` 的 pnpm/MinGit 锁同类），
+/// `scripts/bundle-metadata.mjs` 直接从这里读取离线包资产。
+pub const NODE_VERSION: &str = "22.23.5";
+/// Node.js 官方发行目录前缀（资产地址为 `<前缀>v<版本>/<资产名>`）。
+pub const NODE_BASE_URL: &str = "https://nodejs.org/dist/";
+/// Node.js npmmirror 镜像前缀（国内直连 nodejs.org 不通时兜底）。
+pub const NODE_MIRROR_BASE_URL: &str = "https://npmmirror.com/mirrors/node/";
+/// Node.js 22.23.5 发行包 SHA-256（官方 SHASUMS256.txt）。
+pub const NODE_WINDOWS_X64_SHA256: &str =
+    "4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3";
+pub const NODE_WINDOWS_ARM64_SHA256: &str =
+    "c1856817f611738c77534efbff8a5a17990593eab24046bc8d2c23a77a160d13";
+pub const NODE_DARWIN_X64_SHA256: &str =
+    "c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422";
+pub const NODE_DARWIN_ARM64_SHA256: &str =
+    "e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d";
+pub const NODE_LINUX_X64_SHA256: &str =
+    "c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1";
+pub const NODE_LINUX_ARM64_SHA256: &str =
+    "8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3";
+
+/// Node.js 发行资产文件名（`node-v<版本>-<平台>-<架构>.<扩展名>`）。
+pub(crate) fn node_asset_name_for(os: &str, arch: &str) -> Result<String, String> {
+    let arch = match arch {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        arch => return Err(format!("NODE_PLATFORM_UNSUPPORTED: {arch}")),
+    };
+    let (os, extension) = match os {
+        "windows" => ("win", "zip"),
+        "macos" => ("darwin", "tar.gz"),
+        "linux" => ("linux", "tar.gz"),
+        os => return Err(format!("NODE_PLATFORM_UNSUPPORTED: {os}")),
+    };
+    Ok(format!("node-v{NODE_VERSION}-{os}-{arch}.{extension}"))
+}
+
+fn node_asset_name() -> Result<String, String> {
+    node_asset_name_for(env::consts::OS, env::consts::ARCH)
+}
+
+/// Node.js 各平台发行包固定 SHA-256。
+pub(crate) fn node_sha256_for(os: &str, arch: &str) -> Result<&'static str, String> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok(NODE_WINDOWS_X64_SHA256),
+        ("windows", "aarch64") => Ok(NODE_WINDOWS_ARM64_SHA256),
+        ("macos", "x86_64") => Ok(NODE_DARWIN_X64_SHA256),
+        ("macos", "aarch64") => Ok(NODE_DARWIN_ARM64_SHA256),
+        ("linux", "x86_64") => Ok(NODE_LINUX_X64_SHA256),
+        ("linux", "aarch64") => Ok(NODE_LINUX_ARM64_SHA256),
+        (os, arch) => Err(format!("NODE_PLATFORM_UNSUPPORTED: {os} {arch}")),
+    }
+}
+
+/// 当前平台的 Node.js 发行包 SHA-256。
+pub fn get_node_sha256() -> Result<&'static str, String> {
+    node_sha256_for(env::consts::OS, env::consts::ARCH)
+}
+
+/// Node.js 发行目录前缀（国内走 npmmirror 镜像，其余直连 nodejs.org）。
+fn node_base_url(region: Region) -> &'static str {
+    match region {
+        Region::Domestic => NODE_MIRROR_BASE_URL,
+        Region::Overseas => NODE_BASE_URL,
+    }
+}
+
+/// Node.js 发行包下载地址。
+pub fn get_node_download_url() -> Result<String, String> {
+    Ok(format!(
+        "{}v{}/{}",
+        node_base_url(detect_region()),
+        NODE_VERSION,
+        node_asset_name()?
+    ))
+}
+
+/// Node.js 安装根：离线包为 `$Resources/node`，普通安装为依赖托管根。
+pub fn get_node_install_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
+    dependencies::active_root(app_handle, DEP_NODE)
+}
+
+/// Node.js 可执行文件入口（清单 `dependencies.node.entry`）。
+pub fn get_node_binary_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
+    dependencies::binary_path(app_handle, DEP_NODE)
+}
+
+/// 运行 dsh/pnpm 的唯一运行时：随包（或补装到托管根）的独立 Node.js 发行版。
+///
+/// 拉起进程一律经 [`crate::service::workflow::launch::node_command`]，它必须用同一个
+/// 二进制；本函数只服务需要提前知道路径的场景（CLI shim 烘焙、堆上限探测、诊断展示）。
+///
+/// debug 构建在托管根缺失时回落到 `PATH` 上的 node：开发与 E2E 直接复用仓库工具链的
+/// Node，不必为每次 `pnpm tauri dev` 下载一份发行版；release 构建永远只认随包发行版。
 pub fn node_executable<R: Runtime>(app_handle: &AppHandle<R>) -> Result<PathBuf, String> {
-    crate::service::workflow::electron_executable(app_handle)
+    let bundled = get_node_binary_path(app_handle);
+    if bundled.is_file() {
+        return Ok(bundled);
+    }
+    #[cfg(debug_assertions)]
+    {
+        if let Some(system) = system_node_binary() {
+            return Ok(system);
+        }
+    }
+    Err(format!(
+        "NODE_RUNTIME_MISSING: bundled Node.js distribution is missing at {}",
+        bundled.display()
+    ))
+}
+
+/// `PATH` 上的系统 node（debug 构建的回落与版本探测用例共用）。
+#[cfg_attr(not(debug_assertions), allow(dead_code))] // 仅 debug 回落与单测使用
+fn system_node_binary() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "node.exe" } else { "node" };
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
 }
 
 /// Harness 发行版安装目录
@@ -409,8 +525,9 @@ pub(crate) fn service_log_path_from(base: &Path, profile: Option<&str>) -> PathB
 
 /// 当前实际使用的 Node.js 版本号
 ///
-/// 运行时只有一个：随包 Electron（Node 模式）。直接探测它自己报告的版本，界面
-/// 展示与实际拉起 dsh 的可执行文件必然一致；探测失败时回落空串（前端显示 `-`）。
+/// 运行时只有一个：随包（或补装到托管根）的独立 Node.js 发行版。直接探测它自己
+/// 报告的版本，界面展示与实际拉起 dsh 的可执行文件必然一致；探测失败时回落空串
+/// （前端显示 `-`）。
 pub fn get_active_node_version<R: Runtime>(app_handle: &AppHandle<R>) -> String {
     node_executable(app_handle)
         .ok()
@@ -716,7 +833,7 @@ mod tests {
 
     #[test]
     fn node_version_cache_executes_the_actual_node_probe_once() {
-        let Some(candidate) = crate::service::workflow::test_runtime_executable() else {
+        let Some(candidate) = system_node_binary() else {
             return;
         };
         let (_, actual) = probe_node_version(&candidate).expect("working Node.js required");
@@ -875,6 +992,70 @@ mod tests {
     fn mingit_pkg_filename_rejects_unsupported_architecture() {
         let error = mingit_pkg_filename("x86").expect_err("unsupported MinGit architecture");
         assert_eq!(error, "MINGIT_PLATFORM_UNSUPPORTED: windows x86");
+    }
+
+    /// 六个受支持平台的 Node 发行包名与发布资产命名一致（node-vX-<os>-<arch>.<ext>）。
+    #[test]
+    fn node_asset_names_cover_supported_platforms() {
+        for (os, arch, expected) in [
+            ("windows", "x86_64", "node-v22.23.5-win-x64.zip"),
+            ("windows", "aarch64", "node-v22.23.5-win-arm64.zip"),
+            ("macos", "x86_64", "node-v22.23.5-darwin-x64.tar.gz"),
+            ("macos", "aarch64", "node-v22.23.5-darwin-arm64.tar.gz"),
+            ("linux", "x86_64", "node-v22.23.5-linux-x64.tar.gz"),
+            ("linux", "aarch64", "node-v22.23.5-linux-arm64.tar.gz"),
+        ] {
+            assert_eq!(
+                node_asset_name_for(os, arch).as_deref(),
+                Ok(expected),
+                "{os} {arch}"
+            );
+        }
+        assert_eq!(
+            node_asset_name_for("freebsd", "x86_64").unwrap_err(),
+            "NODE_PLATFORM_UNSUPPORTED: freebsd"
+        );
+        assert_eq!(
+            node_asset_name_for("linux", "mips").unwrap_err(),
+            "NODE_PLATFORM_UNSUPPORTED: mips"
+        );
+    }
+
+    #[test]
+    fn node_release_metadata_is_pinned_and_https() {
+        assert!(NODE_BASE_URL.starts_with("https://nodejs.org/dist/"));
+        assert!(NODE_MIRROR_BASE_URL.starts_with("https://npmmirror.com/mirrors/node/"));
+        let mut digests = std::collections::BTreeSet::new();
+        for (os, arch) in [
+            ("windows", "x86_64"),
+            ("windows", "aarch64"),
+            ("macos", "x86_64"),
+            ("macos", "aarch64"),
+            ("linux", "x86_64"),
+            ("linux", "aarch64"),
+        ] {
+            let digest = node_sha256_for(os, arch).unwrap();
+            assert_eq!(digest.len(), 64, "{os} {arch}");
+            assert!(
+                digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                "{os} {arch}"
+            );
+            digests.insert(digest);
+        }
+        assert_eq!(digests.len(), 6, "each platform must pin its own archive");
+        assert_eq!(
+            node_sha256_for("freebsd", "x86_64").unwrap_err(),
+            "NODE_PLATFORM_UNSUPPORTED: freebsd x86_64"
+        );
+    }
+
+    #[test]
+    fn node_download_url_joins_region_prefix_and_release_tag() {
+        let name = node_asset_name().expect("host platform ships a Node.js release");
+        let expected = format!("{}v{NODE_VERSION}/{name}", node_base_url(detect_region()));
+        assert_eq!(get_node_download_url().unwrap(), expected);
+        assert_eq!(node_base_url(Region::Domestic), NODE_MIRROR_BASE_URL);
+        assert_eq!(node_base_url(Region::Overseas), NODE_BASE_URL);
     }
 
     #[test]

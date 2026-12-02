@@ -18,7 +18,7 @@ use crate::AppHandle;
 use crate::service::download::ProgressTracker;
 use async_trait::async_trait;
 
-pub type EnvTracker<'a> = ProgressTracker<'a, tauri_runtime_electron::ElectronRuntime>;
+pub type EnvTracker<'a> = ProgressTracker<'a, tauri::DynRuntime>;
 
 #[async_trait]
 pub trait Environment: Send + Sync {

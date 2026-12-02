@@ -45,6 +45,28 @@ jobs:
         with:
           toolchain: 1.98.1
 
+      # cef-dll-sys 硬编码 Ninja 生成器；Windows runner 不保证 cmake/ninja 都在。
+      - name: Ensure CMake and Ninja
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          command -v cmake >/dev/null 2>&1 || missing+=(cmake)
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            python -m pip install --disable-pip-version-check --quiet "${missing[@]}"
+          fi
+          cmake --version | head -n1
+          ninja --version
+
+      # CEF 发行版（windows64 165 MB）构建期由 CLI 落到 %LOCALAPPDATA%\tauri-cef。
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/tauri-cef
+          key: cef-154.0.34-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
@@ -58,6 +80,32 @@ jobs:
 
       - name: Build offline application
         run: pnpm tauri build --no-bundle
+
+      # 最容易漏的回归：CEF 运行时与随包 Node 没进产物。这两份由 cef-dll-sys/CLI
+      # 与 prepare-bundle-resources 分别落盘，缺了安装包能装却起不来。
+      - name: Verify packaged runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="apps/desktop/src-tauri/target/release"
+          missing=0
+          for file in "$release/libcef.dll" "$release/resources/node/node.exe"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::missing bundled runtime: $file"
+              missing=1
+            fi
+          done
+          if ! find "$release/locales" -name "*.pak" -print -quit | grep -q .; then
+            echo "::error::missing CEF locales: $release/locales"
+            missing=1
+          fi
+          if ! find "$release" -maxdepth 1 -name "*.pak" -print -quit | grep -q .; then
+            echo "::error::missing CEF pak files: $release"
+            missing=1
+          fi
+          [ "$missing" -eq 0 ] || exit 1
+          "$release/resources/node/node.exe" --version
+          du -sh "$release/libcef.dll" "$release/locales" "$release/resources/node" 2>/dev/null || true
 
       - name: Build offline installer
         env:

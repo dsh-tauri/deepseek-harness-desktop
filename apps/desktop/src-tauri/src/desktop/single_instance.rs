@@ -1,6 +1,8 @@
 #![cfg(windows)]
 
-use crate::AppHandle;
+use tauri::AppHandle;
+use tauri::Manager;
+use tauri_plugin_deep_link::DeepLink;
 
 use std::{
     ffi::c_void,
@@ -10,8 +12,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use tauri::{ Manager};
-use tauri_plugin_deep_link::DeepLink;
+
 use windows_sys::Win32::{
     Foundation::{
         GetLastError, SetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
@@ -123,7 +124,7 @@ fn dispatch(inbox: &Arc<Mutex<Inbox>>, app: &AppHandle) -> Result<(), String> {
     app.run_on_main_thread(move || {
         let pending = std::mem::take(&mut inbox.lock().unwrap_or_else(|e| e.into_inner()).pending);
         for request in pending {
-            if let Some(deep_link) = handle.try_state::<DeepLink<tauri_runtime_electron::ElectronRuntime>>() {
+            if let Some(deep_link) = handle.try_state::<DeepLink<tauri::DynRuntime>>() {
                 deep_link.handle_cli_arguments(request.args.iter());
             }
             crate::utils::show_main_window(&handle);
@@ -360,7 +361,7 @@ impl SingleInstance {
     #[cfg(not(debug_assertions))]
     pub fn attach(&self, app: &AppHandle) -> Result<(), String> {
         if crate::utils::shell_window(app).is_none()
-            || app.try_state::<DeepLink<tauri_runtime_electron::ElectronRuntime>>().is_none()
+            || app.try_state::<DeepLink<tauri::DynRuntime>>().is_none()
         {
             return Err("SINGLE_INSTANCE_NOT_READY: attach after the main window and deep-link plugin are ready".into());
         }

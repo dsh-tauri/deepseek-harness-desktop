@@ -1,28 +1,23 @@
-use crate::{AppHandle, Webview, Window};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
 };
-use tauri::Manager;
-use tauri::{Emitter, Runtime, Url, webview::DownloadEvent};
-use tauri_runtime_electron::{NewWindowFeatures, NewWindowResponse};
+use tauri::webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent};
+use tauri::{AppHandle, Emitter, EventLoopMessage, Manager, Runtime, Url, Webview, Window};
 
 use crate::config;
 use crate::desktop::payload::DownloadFinishedPayload;
 
 pub fn on_new_window(
-    app_handle: crate::AppHandle<tauri_runtime_electron::ElectronRuntime>,
+    _app_handle: AppHandle,
     url: Url,
-    _features: NewWindowFeatures,
-) -> NewWindowResponse {
+    _features: NewWindowFeatures<EventLoopMessage, tauri::DynRuntime>,
+) -> NewWindowResponse<tauri::DynRuntime> {
     if matches!(url.scheme(), "http" | "https") {
-        let client = app_handle
-            .state::<tauri_runtime_electron::ElectronClient>()
-            .inner()
-            .clone();
+        // Electron 由主进程 shell 打开外部浏览器；CEF 没有主进程 shell，改用 opener 插件。
         let target = url.to_string();
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = tauri_runtime_electron::open_external(&client, &target).await {
+            if let Err(e) = tauri_plugin_opener::open_url(&target, None::<&str>) {
                 log::warn!("[new-window] open in browser failed {e}");
             }
         });
@@ -148,15 +143,13 @@ struct HarnessDocument {
 }
 
 impl HarnessDocument {
-    fn advance(&mut self, event: tauri_runtime_electron::WebviewLoadState) -> u64 {
-        use tauri_runtime_electron::WebviewLoadState;
+    /// CEF 只上报 Started/Finished；渲染进程崩溃没有 per-webview 回调
+    /// （只能挂在 app 级 Builder 上），所以 `crashed` 保持 false。
+    fn advance(&mut self, event: PageLoadEvent) -> u64 {
         self.revision += 1;
-        self.loaded = event == WebviewLoadState::Finished;
+        self.loaded = event == PageLoadEvent::Finished;
         self.alive = false;
-        self.crashed = matches!(
-            event,
-            WebviewLoadState::Failed | WebviewLoadState::ProcessGone
-        );
+        self.crashed = false;
         self.revision
     }
 
@@ -408,8 +401,12 @@ pub async fn prepare_harness_restart(app: AppHandle, webview: Webview, id: Strin
     if url == bootstrap {
         return Ok(true);
     }
-    tauri_runtime_electron::navigate_webview_with_trusted_origin(&webview, &harness_bootstrap_origin(&bootstrap)?, bootstrap.as_str())
-        .await.map_err(|error| format!("HARNESS_RESTART_NAVIGATE_FAILED: {error}"))?;
+    // Electron 版先做 trusted-origin 导航绑定；CEF 没有这个闸门，导航本身不受限，
+    // guest 的 IPC 授权仍由 capability 的 remote.urls 决定。
+    harness_bootstrap_origin(&bootstrap)?;
+    webview
+        .navigate(bootstrap)
+        .map_err(|error| format!("HARNESS_RESTART_NAVIGATE_FAILED: {error}"))?;
     Ok(true)
 }
 
@@ -537,8 +534,9 @@ pub async fn host_harness_document(
         forget_harness_restart(&app, webview.window().label());
         return Err("HARNESS_DOCUMENT_PROFILE_CHANGED".into());
     }
-    tauri_runtime_electron::bind_authenticated_web_host(&webview, &host)
-        .map_err(|error| format!("HARNESS_AUTH_BIND_FAILED: {error}"))?;
+    // Electron 版把 webview 绑到已认证 host（per-window session + 每请求 Cookie 注入）；
+    // CEF 只有进程级共享 cookie jar，没有绑定这一步，导航时服务端的 Set-Cookie 直接落盘。
+    log::debug!("[harness] hosting {} against {}", url, host.backend_origin());
     app.manage(HostedOrigins::default());
     app.state::<HostedOrigins>()
         .0
@@ -564,7 +562,7 @@ async fn authenticate_harness_host(
     app: &AppHandle,
     webview: &Webview,
     url: &Url,
-) -> Result<tauri_runtime_electron::AuthenticatedWebHost, String> {
+) -> Result<crate::service::workflow::auth::HarnessHost, String> {
     let profile = crate::service::workflow::instances::window_profile(app, webview.window().label());
     let port = crate::service::workflow::instances::scope_sync(profile.clone(), || {
         crate::service::workflow::instances::port(app)
@@ -577,45 +575,21 @@ async fn authenticate_harness_host(
     ).await
 }
 
-fn track_harness_document(app: &AppHandle, guest: &Webview, owner: &str, url: &Url) -> Result<(), String> {
+fn harness_document(app: &AppHandle, label: &str, owner: &str) -> Arc<Mutex<HarnessDocument>> {
     app.manage(HarnessDocuments::default());
     let document = Arc::new(Mutex::new(HarnessDocument {
-        label: guest.label().to_owned(), owner: owner.to_owned(), ..Default::default()
+        label: label.to_owned(), owner: owner.to_owned(), ..Default::default()
     }));
-    app.state::<HarnessDocuments>().0.lock().unwrap().insert(guest.label().to_owned(), document.clone());
-    let app = app.clone();
-    let view = guest.clone();
-    let proof = format!(
+    app.state::<HarnessDocuments>().0.lock().unwrap().insert(label.to_owned(), document.clone());
+    document
+}
+
+fn harness_document_proof(url: &Url, label: &str) -> String {
+    format!(
         "Boolean(location.origin === {} && Array.isArray(window.__DSH_BOOT__?.entries) && window.__TAURI_INTERNALS__?.metadata?.currentWebview?.label === {})",
         serde_json::to_string(&url.origin().ascii_serialization()).unwrap(),
-        serde_json::to_string(guest.label()).unwrap()
-    );
-    tauri_runtime_electron::on_webview_load_state(guest, move |event| {
-        let (revision, snapshot) = {
-            let mut document = document.lock().unwrap();
-            let revision = document.advance(event);
-            (revision, document.clone())
-        };
-        snapshot.emit(&app);
-        if event == tauri_runtime_electron::WebviewLoadState::Finished {
-            let document = document.clone();
-            let app = app.clone();
-            if let Err(error) = view.eval_with_callback(proof.clone(), move |value| {
-                let snapshot = {
-                    let mut document = document.lock().unwrap();
-                    document
-                        .confirm(revision, value == "true")
-                        .then(|| document.clone())
-                };
-                if let Some(snapshot) = snapshot {
-                    snapshot.emit(&app);
-                }
-            }) {
-                log::warn!("[Webview] document verification failed: {error}");
-            }
-        }
-    })
-    .map_err(|error| error.to_string())
+        serde_json::to_string(label).unwrap()
+    )
 }
 
 #[tauri::command]
@@ -690,17 +664,21 @@ pub async fn prepare_harness_webview(
     require_shell(&webview)?;
     let url = harness_guest_url(&url)?;
     let remote = webview.label().starts_with("remote-");
-    let host = if remote {
-        None
-    } else {
-        Some(authenticate_harness_host(&app, &webview, &url).await?)
-    };
     static NEXT_GUEST: AtomicU64 = AtomicU64::new(1);
     let label = format!("harness-{}", NEXT_GUEST.fetch_add(1, Ordering::Relaxed));
+    if !remote {
+        // CEF 没有按窗口隔离的宿主机（Electron 的 authenticated_web_host），这里只保留
+        // 端口校验；登录态落在进程级共享 cookie jar，随导航时的 Set-Cookie 建立。
+        let host = authenticate_harness_host(&app, &webview, &url).await?;
+        log::debug!("[harness] guest {label} authenticated against {}", host.backend_origin());
+    }
     let origin = url.origin();
     let mut builder = tauri::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url.clone()))
         .transparent(true)
-        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        // CEF 不读 background_throttling（webview.rs 明确忽略），后台节流关不掉；
+        // 需要时在 Cef 初始化里加 command_line_arg("disable-background-timer-throttling")。
+        .position(tauri::LogicalPosition::new(-1., -1.))
+        .size(tauri::LogicalSize::new(1., 1.))
         .initialization_script(include_str!("browser.js.inc"))
         .initialization_script(super::builder::native_notifications_script(&app))
         .initialization_script(super::builder::page_locale_script(
@@ -743,73 +721,80 @@ pub async fn prepare_harness_webview(
     let capability = harness_capability(&label, &url)?;
     app.add_capability(capability.to_string())
         .map_err(|error| error.to_string())?;
-    // keep:effect 宿主路径只有 preload 隔离世界里的 webUtils 读得到，而远程 Harness
-    // 读不到本机路径，所以桥只注入本地 guest，远程拖入回落成上传（issue #1325）。
-    let setup = tauri_runtime_electron::WebviewSetup::new(&label).browser_host();
-    let _setup = if remote {
-        setup
-    } else {
-        setup
-            .authenticated_web_host(host.as_ref().ok_or("HARNESS_AUTH_HOST_MISSING")?)
-            .preload_script(include_str!("preload.js.inc"))
+    // preload 隔离世界与 authenticated host 都没有 CEF 对应物：keep:effect 的宿主路径桥
+    // （issue #1325）随之消失，拖入本机文件会回落成上传。
+    let app_handle = app.clone();
+    let builder = builder.on_new_window(move |url, features| {
+        on_new_window(app_handle.clone(), url, features)
+    });
+    let document = harness_document(&app, &label, webview.window().label());
+    let proof = harness_document_proof(&url, &label);
+    let tracker = app.clone();
+    let builder = builder.on_page_load(move |view, payload| {
+        let (revision, snapshot) = {
+            let mut document = document.lock().unwrap();
+            let revision = document.advance(payload.event());
+            (revision, document.clone())
+        };
+        snapshot.emit(&tracker);
+        if payload.event() != PageLoadEvent::Finished {
+            return;
+        }
+        let document = document.clone();
+        let app = tracker.clone();
+        if let Err(error) = view.eval_with_callback(proof.clone(), move |value| {
+            let snapshot = {
+                let mut document = document.lock().unwrap();
+                document
+                    .confirm(revision, value == "true")
+                    .then(|| document.clone())
+            };
+            if let Some(snapshot) = snapshot {
+                snapshot.emit(&app);
+            }
+        }) {
+            log::warn!("[Webview] document verification failed: {error}");
+        }
+    });
+    let guest = match webview.window().add_child(builder) {
+        Ok(guest) => guest,
+        Err(error) => {
+            if let Some(documents) = app.try_state::<HarnessDocuments>() {
+                documents.0.lock().unwrap().remove(&label);
+            }
+            return Err(error.to_string());
+        }
     };
-    let guest = webview
-        .window()
-        .add_child(
-            builder,
-            tauri::LogicalPosition::new(-1., -1.),
-            tauri::LogicalSize::new(1., 1.),
-        )
-        .map_err(|error| error.to_string())?;
     if let Err(error) = guest.hide() {
         let _ = guest.close();
         return Err(error.to_string());
     }
-    let owner = guest.clone();
-    if let Err(error) = tauri_runtime_electron::on_browser_open_requested(&guest, move |lease, url| {
-        let _ = owner.emit_to(tauri::EventTarget::webview(owner.label()), "dsh-browser-open-requested", serde_json::json!({ "lease": lease, "url": url }));
-    }) {
-        let _ = guest.close();
-        return Err(error.to_string());
-    }
-    let app_handle = app.clone();
-    if let Err(error) = tauri_runtime_electron::on_new_window(&guest, move |url, features| {
-        on_new_window(app_handle.clone(), url, features)
-    }) {
-        let _ = guest.close();
-        return Err(error.to_string());
-    }
-    if let Err(error) = track_harness_document(&app, &guest, webview.window().label(), &url) {
-        let _ = release_harness_webview(app.clone(), webview, label.clone()).await;
-        return Err(error);
-    }
     Ok(label)
 }
 
-pub(super) fn connect_browser_events(webview: &Webview) -> tauri::Result<()> {
-    let owner = webview.clone();
-    tauri_runtime_electron::on_browser_open_requested(webview, move |lease, url| {
-        let _ = owner.emit_to(
-            tauri::EventTarget::webview(owner.label()),
-            "dsh-browser-open-requested",
-            serde_json::json!({ "lease": lease, "url": url }),
-        );
-    })
+/// CEF 没有 Electron `<webview>` 的 browser guest 体系，也就没有「页内请求开新窗口」
+/// 事件；浏览器面板改由 tauri-plugin-cef-webview 的 `<webview>` 元素承载。
+pub(super) fn connect_browser_events(_webview: &Webview) -> tauri::Result<()> {
+    Ok(())
 }
+
+/// CEF 没有 Electron `<webview>` 的 guest 租约：浏览器面板改由
+/// tauri-plugin-cef-webview 的 `<webview>` 元素承载，命令保留以维持权限清单与
+/// 前端调用面，调用方会拿到明确的不可用错误。
+const BROWSER_GUEST_UNAVAILABLE: &str =
+    "BROWSER_GUEST_UNAVAILABLE: CEF has no Electron webview guest; use the cef-webview element";
 
 #[tauri::command]
 pub async fn acquire_browser_guest(
-    webview: Webview,
-    workspace: String,
-) -> Result<tauri_runtime_electron::BrowserGuestReservation, String> {
-    tauri_runtime_electron::acquire_browser_guest(&webview, &workspace)
-        .map_err(|error| error.to_string())
+    _webview: Webview,
+    _workspace: String,
+) -> Result<String, String> {
+    Err(BROWSER_GUEST_UNAVAILABLE.into())
 }
 
 #[tauri::command]
-pub async fn release_browser_guest(webview: Webview, lease: String) -> Result<(), String> {
-    tauri_runtime_electron::release_browser_guest(&webview, &lease)
-        .map_err(|error| error.to_string())
+pub async fn release_browser_guest(_webview: Webview, _lease: String) -> Result<(), String> {
+    Err(BROWSER_GUEST_UNAVAILABLE.into())
 }
 
 fn harness_capability(label: &str, url: &Url) -> Result<serde_json::Value, String> {
@@ -1089,8 +1074,8 @@ mod harness_restart_tests {
 
 #[cfg(test)]
 #[test]
-fn harness_document_discards_proof_after_navigation_crash_and_release() {
-    use tauri_runtime_electron::WebviewLoadState::{Started, Finished, Failed, ProcessGone};
+fn harness_document_discards_proof_after_navigation_and_release() {
+    use tauri::webview::PageLoadEvent::{Finished, Started};
     let mut document = HarnessDocument::default();
     let first = document.advance(Finished);
     assert!(document.confirm(first, true));
@@ -1098,12 +1083,6 @@ fn harness_document_discards_proof_after_navigation_crash_and_release() {
     document.advance(Started);
     assert!(!document.loaded && !document.alive && !document.crashed);
     assert!(!document.confirm(first, true));
-    for failure in [Failed, ProcessGone] {
-        let revision = document.advance(Finished);
-        document.advance(failure);
-        assert!(document.crashed && !document.alive);
-        assert!(!document.confirm(revision, true));
-    }
     let current = document.advance(Finished);
     assert!(document.confirm(current, false));
     assert!(!document.alive);
@@ -1172,8 +1151,8 @@ const PRESENTATION_FULL_SIDEBAR: &str = "full-sidebar";
 /// 需要主线程事件循环回包，主线程调用会死锁（与窗口创建路径同约束）。
 #[tauri::command]
 pub async fn create_app_window(
-    app_handle: AppHandle<tauri_runtime_electron::ElectronRuntime>,
-    window: Window<tauri_runtime_electron::ElectronRuntime>,
+    app_handle: AppHandle,
+    window: Window,
     session_id: Option<String>,
     presentation: Option<String>,
     profile: Option<String>,
@@ -1295,12 +1274,12 @@ mod session_navigation_tests {
 /// 壳层导航栏「文件 → 退出」：与托盘「退出」同语义，走 `exit(0)` 完整退出
 /// （触发 `RunEvent::ExitRequested` 的主窗口几何保存与 `RunEvent::Exit` 的进程回收）。
 #[tauri::command]
-pub fn quit_app(app_handle: AppHandle<tauri_runtime_electron::ElectronRuntime>) {
+pub fn quit_app(app_handle: AppHandle) {
     app_handle.exit(0);
 }
 
 #[tauri::command]
-pub fn toggle_devtools(window: Webview<tauri_runtime_electron::ElectronRuntime>) {
+pub fn toggle_devtools(window: Webview) {
     if window.is_devtools_open() {
         window.close_devtools();
     } else {

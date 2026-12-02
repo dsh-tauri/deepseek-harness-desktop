@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
-import { applyBundleManifest, bundleAssets, isSupportedDshVersion, MINIMUM_DSH_VERSION, NPM_MIRROR_URL, NPM_REGISTRY_URL, readBuildConstants, readManifest, resolveLatestDshVersion, toAssetTable } from './bundle-metadata.mjs'
+import { applyBundleManifest, bundleAssets, isSupportedDshVersion, MINIMUM_DSH_VERSION, nodeAssetName, NPM_MIRROR_URL, NPM_REGISTRY_URL, readBuildConstants, readManifest, resolveLatestDshVersion, toAssetTable } from './bundle-metadata.mjs'
 
 vi.mock('../packages/builtin-plugin-remote/src/host/service/gateway.auth.ts', () => ({ gatewayAuthHtml: async () => '' }))
 
@@ -94,14 +94,19 @@ it.each(['0.2.2-rc.0', '0.2.1', '0.1.9', '0.3.0', '0.2.3-alpha.1', '0.2.3-next.1
   expect(isSupportedDshVersion(version)).toBe(false)
 })
 
-it('generates offline pnpm and MinGit assets without a core archive', () => {
+it('generates offline pnpm, Node.js and MinGit assets without a core archive', () => {
   const constants = readBuildConstants(repoRoot)
   const assets = bundleAssets({ platform: 'windows', arch: 'arm64', constants, withGit: true })
-  expect(Object.keys(assets)).toEqual(['pnpm', 'git'])
+  expect(Object.keys(assets)).toEqual(['pnpm', 'node', 'git'])
   expect(assets.pnpm).toEqual({
     name: `pnpm-${constants.pnpmVersion}.tgz`,
     url: `${constants.pnpmBaseUrl}pnpm-${constants.pnpmVersion}.tgz`,
     sha256: constants.pnpmSha256,
+  })
+  expect(assets.node).toEqual({
+    name: `node-v${constants.nodeVersion}-win-arm64.zip`,
+    url: `${constants.nodeBaseUrl}v${constants.nodeVersion}/node-v${constants.nodeVersion}-win-arm64.zip`,
+    sha256: constants.nodeSha256['windows-arm64'],
   })
   expect(assets.git.name).toBe('MinGit-2.53.0.2-arm64.zip')
 })
@@ -111,7 +116,23 @@ it.each([
   ['linux', false],
 ])('omits MinGit for %s when Git is not bundled', (platform, withGit) => {
   const assets = bundleAssets({ platform, arch: 'x64', constants: readBuildConstants(repoRoot), withGit })
-  expect(Object.keys(assets)).toEqual(['pnpm'])
+  expect(Object.keys(assets)).toEqual(['pnpm', 'node'])
+})
+
+it.each([
+  ['windows', 'x64', 'node-v{version}-win-x64.zip'],
+  ['windows', 'arm64', 'node-v{version}-win-arm64.zip'],
+  ['macos', 'x64', 'node-v{version}-darwin-x64.tar.gz'],
+  ['macos', 'arm64', 'node-v{version}-darwin-arm64.tar.gz'],
+  ['linux', 'x64', 'node-v{version}-linux-x64.tar.gz'],
+  ['linux', 'arm64', 'node-v{version}-linux-arm64.tar.gz'],
+])('names the %s %s Node.js release %s', (platform, arch, pattern) => {
+  const { nodeVersion } = readBuildConstants(repoRoot)
+  expect(nodeAssetName(platform, arch, nodeVersion)).toBe(pattern.replace('{version}', nodeVersion))
+})
+
+it('rejects a Node.js release for an unsupported platform', () => {
+  expect(() => nodeAssetName('windows', 'ia32', '22.23.5')).toThrow(/Node\.js is not available for windows ia32/)
 })
 
 it('renders the asset table consumed by the composite action', () => {
@@ -130,11 +151,12 @@ it.each([
     mkdirSync(resources, { recursive: true })
     const file = path.join(resources, 'manifest.jsonc')
     writeFileSync(file, JSON.stringify({
-      dependencies: { pnpm: {}, dsh: {}, git: { managedRoot: 'unchanged' } },
+      dependencies: { pnpm: {}, node: {}, dsh: {}, git: { managedRoot: 'unchanged' } },
     }))
     expect(applyBundleManifest({ repo, platform, withGit }).file).toBe(file)
     expect(JSON.parse(readFileSync(file, 'utf8')).dependencies).toEqual({
       pnpm: { managedRoot: '$Resources/pnpm', overridable: false },
+      node: { managedRoot: '$Resources/node', overridable: false },
       dsh: { managedRoot: '$Resources/dsh', overridable: true },
       git: platform === 'windows' && withGit ? { managedRoot: '$Resources/git', overridable: false } : { managedRoot: 'unchanged' },
     })

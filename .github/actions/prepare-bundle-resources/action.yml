@@ -123,6 +123,7 @@ runs:
           [ -n "${key:-}" ] || continue
           case "$key" in
             pnpm) pnpm_name="$name"; pnpm_url="$url"; pnpm_sha="$sha" ;;
+            node) node_name="$name"; node_url="$url"; node_sha="$sha" ;;
             git) git_name="$name"; git_url="$url"; git_sha="$sha" ;;
           esac
         done <<< "$assets"
@@ -132,6 +133,17 @@ runs:
         extract "${workdir}/${pnpm_name}" "${workdir}/pnpm"
         flatten "${workdir}/pnpm"
         install_tree "${workdir}/pnpm" "apps/desktop/src-tauri/resources/pnpm"
+
+        # CEF 运行时不带 Node：dsh 与 pnpm 一律跑这份独立发行版。
+        # 只裁掉 C++ 头文件与文档目录，执行文件与 lib/node_modules 原样保留。
+        [ -n "${node_url:-}" ] || { echo "::error::bundle metadata did not resolve Node.js"; exit 1; }
+        fetch "$node_url" "${workdir}/${node_name}"
+        verify "${workdir}/${node_name}" "$node_sha" "Node.js ${node_name}"
+        extract "${workdir}/${node_name}" "${workdir}/node"
+        flatten "${workdir}/node"
+        rm -rf "${workdir}/node/include" "${workdir}/node/share"
+        install_tree "${workdir}/node" "apps/desktop/src-tauri/resources/node"
+
         if [ -n "${git_name:-}" ]; then
           fetch "$git_url" "${workdir}/${git_name}"
           verify "${workdir}/${git_name}" "$git_sha" "MinGit ${git_name}"
@@ -178,6 +190,10 @@ runs:
         set -euo pipefail
         resources="apps/desktop/src-tauri/resources"
         entries="pnpm/bin/pnpm.cjs dsh/package.json dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
+        case "${{ inputs.platform }}" in
+          windows) entries="$entries node/node.exe" ;;
+          *) entries="$entries node/bin/node" ;;
+        esac
         if grep -q '"managedRoot": "$Resources/git"' "$resources/manifest.jsonc"; then
           entries="$entries git/cmd/git.exe"
         fi
@@ -211,7 +227,7 @@ runs:
 
         grep -q '"$Resources/' "$resources/manifest.jsonc"
         echo "--- bundled resources ---"
-        du -sh "$resources/dsh" "$resources/pnpm" 2>/dev/null || true
+        du -sh "$resources/dsh" "$resources/pnpm" "$resources/node" 2>/dev/null || true
         [ -d "$resources/git" ] && du -sh "$resources/git" || true
         sed -n '/"dependencies"/,/^  }/p' "$resources/manifest.jsonc"
         echo "Bundled core: `$core_version` (npm tree)" >> "$GITHUB_STEP_SUMMARY"

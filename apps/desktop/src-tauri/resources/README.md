@@ -12,13 +12,17 @@ directory (the Tauri app-data dir for identifier `dsh-tauri`, e.g.
 
 - `dependencies/dsh/` — the DeepSeek Harness distribution installed from the npm
   registry (`@deepseek-ai/dsh`)
+- `dependencies/node/` — the standalone Node.js distribution (see below); offline
+  bundles resolve it from `$Resources/node` instead
 - `data/dsh/` — **legacy** `$DSH_HOME` location (pre-migration builds only; see below)
 - `logs/` — application and `dsh` service logs
 - `.store.dat` — desktop settings (port, auto-start, language, etc.)
 
-The installed Electron runtime runs dsh and pnpm in Node mode. No standalone
-Node.js runtime is downloaded or bundled; historical `runtime/` copies are removed
-on startup.
+The desktop no longer drives dsh and pnpm through an Electron runtime. Chromium
+now comes from CEF (Tauri 3), and Node.js is a **separate distribution** that is
+shipped by the offline bundle or downloaded on first launch (exactly like pnpm).
+Historical `runtime/` (standalone Node) and `target/electron` copies are removed or
+ignored; both paths are gone from the bundle configuration.
 
 On the first launch after the identifier was shortened from
 `io.github.hairyf.deepseek-harness-desktop` to `dsh-tauri`, the app **moves** the
@@ -40,6 +44,113 @@ The app no longer migrates data out of those legacy locations: it starts from
 the current `$DSH_HOME` directly. Any data still sitting in an old
 `%APPDATA%/.../data/dsh` (or under the pre-rename app-data identifier) is
 neither read nor deleted.
+
+## CEF runtime (Tauri 3)
+
+The webview runtime is `tauri-runtime-cef` (`cef-dll-sys` `154.5.0+154.0.34`, i.e.
+CEF **154.0.34**). Nothing here is committed: CEF binaries are downloaded at
+**build time** and shipped by the bundler, while this directory only carries the
+manifest, the bundled Node/pnpm/core trees and documentation.
+
+### Where the distribution comes from
+
+`cef-dll-sys` resolves a CEF directory and downloads it when missing; the Tauri CLI
+keeps that distribution in one shared cache per machine (and hands it to the build
+as `CEF_PATH`). The first build on a machine downloads one archive per platform:
+
+| OS | Cache directory | `windows64` / `linux64` / `macosx64` archive size |
+| --- | --- | --- |
+| Windows | `%LOCALAPPDATA%\tauri-cef` | 165 MB |
+| Linux | `~/.cache/tauri-cef` | 311 MB |
+| macOS | `~/Library/Caches/tauri-cef` | 132 MB |
+
+`CEF_PATH` overrides the cache location. Layout inside it:
+`<CEF_PATH>/154.0.34/cef_<os>_<arch>/` (`cef_windows_x86_64`,
+`cef_linux_x86_64`, `cef_macos_aarch64`, …) plus the downloaded
+`cef_binary_*.tar.bz2` and its `archive.json` marker. **Do not prune
+`archive.json`** — `cef-dll-sys` re-validates a cached directory against it and
+re-downloads when it is missing.
+
+CI caches that directory with key `cef-154.0.34-<os>-<arch>` (`ci.yml` and the
+three `build-bundle-*.yml`); the CEF version in the key must follow
+`Cargo.lock` (`cef-dll-sys 154.5.0+154.0.34`) whenever it is bumped.
+
+### Build prerequisites
+
+`cef-dll-sys` compiles `libcef_dll_wrapper` through CMake with the **Ninja**
+generator hardcoded, so CMake **and** Ninja are required on every build host —
+Windows, macOS and Linux alike. `ci.yml` installs `cmake ninja-build` via apt on
+Linux and falls back to `pip install cmake ninja` where a runner lacks either.
+
+### What ships, per platform
+
+Windows and Linux: the build script copies the whole distribution directory **and**
+its `locales/` subdirectory next to the compiled binary
+(`apps/desktop/src-tauri/target/<profile>/`), so `cargo run` already has a
+working runtime. The Tauri bundler ships that set with the installer. Files that
+must be present (CEF 154 minimal distribution):
+
+| File | Purpose |
+| --- | --- |
+| `libcef.dll` / `libcef.so` | Chromium runtime linked by the app |
+| `chrome_elf.dll` | Crashpad ELF loader (Windows) |
+| `icudtl.dat` | ICU data |
+| `*.pak` (`resources.pak`, `chrome_100_percent.pak`, `chrome_200_percent.pak`) | UI, strings, resources |
+| `locales/*.pak` | Per-locale strings; `en-US.pak` is mandatory |
+| `v8_context_snapshot.bin` | V8 startup snapshot |
+| `d3dcompiler_47.dll`, `vk_swiftshader.dll`, `vulkan-1.dll`, `vk_swiftshader_icd.json` | GPU fallbacks (Windows) |
+| `libvk_swiftshader.so`, `vk_swiftshader_icd.json`, `chrome-sandbox` (`04755`) | GPU fallback and setuid sandbox helper (Linux) |
+
+CEF 152 dropped the separate `libEGL.dll`/`libGLESv2.dll` files; the bundler
+has its own hardcoded list, so always assert against the real distribution
+instead of trusting this table blindly.
+
+macOS differs: `cef-dll-sys` deliberately does **not** copy anything, and the CLI
+ships `Chromium Embedded Framework.framework` into `Contents/Frameworks` and signs
+the app with the Chromium entitlements (`com.apple.security.cs.allow-jit`,
+`com.apple.security.cs.disable-library-validation`). The `pak`/`icudtl.dat` files
+live inside the framework, not next to the binary.
+
+### Node.js runtime — `resources/node`
+
+CEF has no Node integration, so `dsh` and `pnpm` run on a standalone Node.js
+distribution. Pinned in `src-tauri/src/config/runtime.rs` as `NODE_VERSION`
+(`22.23.5`) plus one SHA-256 per platform; the version tracks the Node 22 LTS used
+by CI and by the offline-bundle install step, because the core's native modules
+(`node-pty`, `koffi`) are built there and `node-pty` is ABI-specific.
+
+The offline bundle downloads `node-v22.23.5-<platform>-<arch>.zip|tar.gz`, verifies
+it against those pins, prunes `include/` and `share/` and installs the tree as
+`resources/node`:
+
+| Platform | Entry inside `resources/node` |
+| --- | --- |
+| Windows | `node.exe` |
+| macOS / Linux | `bin/node` |
+
+Non-offline installers ship no copy: on first launch the app downloads the same
+archive into `$AppData/dependencies/node` after verifying it — the same
+download/verify/extract path pnpm already uses. Debug builds fall back to the
+`node` on `PATH` (dev and E2E reuse the repository toolchain) and never download.
+
+### Verifying a bundle
+
+The bundle workflows fail when a package cannot start a browser or run dsh:
+
+- Windows: `target/release/libcef.dll`, `*.pak`, `locales/*.pak` and
+  `resources/node/node.exe` must exist, and the bundled node must print its
+  version.
+- Linux: `dpkg-deb -c` must list `libcef.so`, `locales/*.pak` and
+  `resources/node/bin/node`. The deb installs resources under
+  `/usr/lib/<product>/` while the binary lives in `/usr/bin/`; `tauri-build` only
+  links `-Wl,-rpath,$ORIGIN`, so the shipped layout for `libcef.so` on Linux is
+  still an open packaging question — the assertion proves the file ships, not that
+  the loader finds it.
+- macOS: the `.app` must contain
+  `Contents/Frameworks/Chromium Embedded Framework.framework` with Chromium
+  resources, the Chromium entitlements, and a runnable
+  `Contents/Resources/resources/node/bin/node` (the native-addon smoke test runs
+  on that binary).
 
 ## Resource manifest — `manifest.jsonc`
 
@@ -107,11 +218,13 @@ in `src-tauri` has to move.
 
 ### Offline bundle
 
-`Build & Release (Offline Bundle)` prepares pnpm and the npm-installed core under
-`resources/`. Electron is already provided by the desktop build.
+`Build & Release (Offline Bundle)` prepares Node.js, pnpm and the npm-installed
+core under `resources/`. CEF is shipped by the Tauri bundler itself (see the CEF
+section above), so it needs no entry here.
 
 | Directory | Bundled contents |
 | --------- | ---------------- |
+| `resources/node` | Node.js distribution (`node.exe` / `bin/node`, `include/` and `share/` pruned) |
 | `resources/pnpm` | pnpm distribution (`bin/pnpm.cjs`) |
 | `resources/dsh` | `@deepseek-ai/dsh` npm tree: root `package.json` plus `node_modules/@deepseek-ai/dsh/lib/bin.js` |
 | `resources/git` | MinGit, only with the `bundle_git` opt-in |
@@ -142,21 +255,25 @@ step summary. Every platform in a release bundles the same version. The offline
 bundle no longer contains a `deepseek-harness-pkg` release archive or any
 `.asar` file.
 
-pnpm and optional MinGit still use the SHA-256 pins in
-`src-tauri/src/config/constants.rs`; the action verifies those archives on disk,
-then rewrites `manifest.jsonc` in the build workspace:
+Node.js, pnpm and optional MinGit use fixed SHA-256 pins (Node.js in
+`src-tauri/src/config/runtime.rs`, pnpm/MinGit in
+`src-tauri/src/config/constants.rs`); `scripts/bundle-metadata.mjs` reads those
+pins, the action verifies every archive on disk, then rewrites `manifest.jsonc`
+in the build workspace:
 
 ```jsonc
 {
   "dependencies": {
     "pnpm": { "entry": "bin/pnpm.cjs", "managedRoot": "$Resources/pnpm", "overridable": false },
+    "node": { "entry": { "windows": "node.exe", "default": "bin/node" }, "managedRoot": "$Resources/node", "overridable": false },
     "dsh": { "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js", "managedRoot": "$Resources/dsh", "overridable": true }
   }
 }
 ```
 
-The committed manifest keeps its `$AppData/...` defaults. Bundled pnpm and optional
-MinGit are pinned to resources so stale dependency mappings cannot override them.
+The committed manifest keeps its `$AppData/...` defaults. Bundled Node.js, pnpm and
+optional MinGit are pinned to resources so stale dependency mappings cannot
+override them; a bundled app therefore always runs the Node.js it was built with.
 The core stays overridable: users can switch between its read-only bundled tree
 and downloaded slots in app data. The bundled tree uses the same layout the app
 installs from npm into app data, so directory cores need no separate handling.

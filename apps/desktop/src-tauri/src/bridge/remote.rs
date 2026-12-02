@@ -160,21 +160,21 @@ async fn remote_request_authenticated(
 
 #[tauri::command]
 pub async fn remote(
-    window: crate::Window,
+    webview: crate::Webview,
     app_handle: AppHandle,
     method: String,
     payload: Option<Value>,
 ) -> Result<Value, String> {
     let (method, path) = remote_method(&method)?;
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
+    let label = webview.label().to_owned();
+    let profile = crate::service::workflow::instances::window_profile(&app_handle, &label);
     let port = crate::service::workflow::instances::scope_sync(profile.clone(), || {
         crate::service::workflow::instances::port(&app_handle)
     });
     let host = crate::service::workflow::instances::scope(profile,
         crate::service::workflow::auth::authenticated_host(&app_handle, port),
     ).await?;
-    let client = app_handle.state::<tauri_runtime_electron::ElectronClient>();
-    let cookie = host.cookie_header(client.inner()).await.map_err(|error| format!("REMOTE_AUTH_FAILED: {error}"))?;
+    let cookie = host.cookie_header(&webview).map_err(|error| format!("REMOTE_AUTH_FAILED: {error}"))?;
     remote_request_authenticated(port, method, path, payload, Some(&cookie)).await
 }
 
@@ -189,7 +189,7 @@ pub async fn navigate_remote_harness(app: AppHandle, webview: crate::Webview, ma
     crate::desktop::window::require_shell(&webview)?;
     let label = webview.window().label().to_owned();
     if let Some(machine_id) = machine_id {
-        let machines = remote(webview.window(), app.clone(), "GET /api/tauri/remote/machines".into(), None).await?;
+        let machines = remote(webview.clone(), app.clone(), "GET /api/tauri/remote/machines".into(), None).await?;
         let url = machine_tunnel_url(&machines, &machine_id)?;
         let origin = url.origin().ascii_serialization();
         let mut capability: Value = serde_json::from_str(include_str!("../../capabilities/hosted-shell.json")).map_err(|error| error.to_string())?;
@@ -197,7 +197,6 @@ pub async fn navigate_remote_harness(app: AppHandle, webview: crate::Webview, ma
         capability["webviews"] = serde_json::json!([webview.label()]);
         capability["remote"] = serde_json::json!({"urls": [format!("{origin}/*")]});
         app.add_capability(capability.to_string()).map_err(|error| error.to_string())?;
-        tauri_runtime_electron::set_webview_trusted_origin(&webview, &origin).map_err(|error| error.to_string())?;
         crate::desktop::window::set_remote_shell(&app, &label, Some(crate::desktop::window::RemoteShellState { machine_id, trusted_origin: origin }));
         webview.navigate(url).map_err(|error| error.to_string())
     } else {

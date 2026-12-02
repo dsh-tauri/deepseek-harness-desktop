@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use tauri::{Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder, ipc::Invoke};
 use tauri_plugin_window_state::WindowExt;
-use tauri_runtime_electron::ElectronRuntime;
 
 #[cfg(windows)]
 use windows_sys::Win32::UI::{
@@ -21,8 +20,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::menu::{PredefinedMenuItem, Submenu};
 
 #[cfg(target_os = "macos")]
-static MACOS_FULLSCREEN_MENU_ITEM: OnceLock<Mutex<Option<MenuItem<ElectronRuntime>>>> =
-    OnceLock::new();
+static MACOS_FULLSCREEN_MENU_ITEM: OnceLock<Mutex<Option<MenuItem>>> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
 const MACOS_VIEW_COMMANDS: [(&str, &str); 4] = [
@@ -192,7 +190,7 @@ fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn install_macos_menu(app: &crate::AppHandle<ElectronRuntime>) -> tauri::Result<()> {
+pub fn install_macos_menu(app: &crate::AppHandle) -> tauri::Result<()> {
     let setting = crate::config::get_store_dat_setting(app);
     crate::config::i18n::set_language(crate::config::i18n::lang_from_setting(&setting.language));
 
@@ -595,10 +593,7 @@ pub struct ViewMenuEntry {
 }
 
 #[tauri::command]
-pub fn sync_view_menu(
-    window: crate::Window<ElectronRuntime>,
-    entries: Vec<ViewMenuEntry>,
-) -> Result<(), String> {
+pub fn sync_view_menu(window: crate::Window, entries: Vec<ViewMenuEntry>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         if !window.is_focused().unwrap_or(false) {
@@ -648,7 +643,7 @@ pub fn sync_view_menu(
 }
 
 #[cfg(target_os = "macos")]
-fn sync_macos_fullscreen_menu(window: &crate::Window<ElectronRuntime>) {
+fn sync_macos_fullscreen_menu(window: &crate::Window) {
     if !window.is_focused().unwrap_or(false) {
         return;
     }
@@ -718,7 +713,7 @@ fn shared_exe_icons() -> Option<(HICON, HICON)> {
 }
 
 #[cfg(windows)]
-fn apply_windows_window_icon(window: &crate::WebviewWindow<ElectronRuntime>) {
+fn apply_windows_window_icon(window: &crate::WebviewWindow) {
     let Some((large, small)) = shared_exe_icons() else {
         log::warn!("[icon] exe icon resource unavailable, taskbar keeps the degraded small icon");
         return;
@@ -757,7 +752,7 @@ fn shell_frame_for(transparent: bool) -> bool {
 
 struct NativeNotificationsAvailable(bool);
 
-pub(super) fn native_notifications_script(app: &crate::AppHandle<ElectronRuntime>) -> String {
+pub(super) fn native_notifications_script(app: &crate::AppHandle) -> String {
     format!(
         "window.__DSH_NOTIFICATIONS_AVAILABLE__ = {};",
         app.state::<NativeNotificationsAvailable>().inner().0
@@ -794,9 +789,9 @@ pub(super) fn page_locale_script(setting: &crate::config::Setting) -> String {
 }
 
 fn with_shell_chrome<'a>(
-    app: &'a crate::AppHandle<ElectronRuntime>,
-    builder: WebviewWindowBuilder<'a, ElectronRuntime, crate::AppHandle<ElectronRuntime>>,
-) -> tauri::Result<WebviewWindowBuilder<'a, ElectronRuntime, crate::AppHandle<ElectronRuntime>>> {
+    app: &'a crate::AppHandle,
+    builder: WebviewWindowBuilder<'a, tauri::DynRuntime, crate::AppHandle>,
+) -> tauri::Result<WebviewWindowBuilder<'a, tauri::DynRuntime, crate::AppHandle>> {
     let appearance = crate::config::get_store_dat_setting(app).appearance;
     let transparent = shell_window_transparent(&appearance);
     let frame = shell_frame_for(transparent);
@@ -866,7 +861,7 @@ fn with_shell_chrome<'a>(
 
 /// 主窗口壳层注入的初始主题：显式偏好直接取；跟随系统时按窗口拿到的系统外观折算。
 fn main_shell_theme(
-    app: &crate::AppHandle<ElectronRuntime>,
+    app: &crate::AppHandle,
     system: Option<tauri::Theme>,
 ) -> crate::desktop::shell::Theme {
     use crate::desktop::shell::Theme;
@@ -878,21 +873,11 @@ fn main_shell_theme(
     }
 }
 
-pub fn build_main_window(
-    app: &crate::AppHandle<ElectronRuntime>,
-) -> tauri::Result<crate::WebviewWindow<ElectronRuntime>> {
+pub fn build_main_window(app: &crate::AppHandle) -> tauri::Result<crate::WebviewWindow> {
     let app_handle = app.clone();
 
-    let _geometry_restore = tauri_plugin_window_state::GeometryRestoreGuard::begin();
-
-    let _host_paths =
-        tauri_runtime_electron::WebviewSetup::new(MAIN_WINDOW_LABEL)
-            .authenticated_web_host_session_key(
-                crate::desktop::session_key::window_authenticated_session_key(app, MAIN_WINDOW_LABEL),
-            )
-            .browser_host()
-            .preload_script(include_str!("preload.js.inc"));
-
+    // TODO(T-081/M3): Electron 的 WebviewSetup（preload / authenticated host / browser host）
+    // 在 CEF 下没有对应实现，壳层初始化脚本改由 builder 直接承载。
     let setting = crate::config::get_store_dat_setting(app);
     let mut webview_builder =
         WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
@@ -920,17 +905,21 @@ pub fn build_main_window(
             tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
             _ => tauri::webview::PermissionResponse::Default,
         })
+        .on_page_load(|webview_window, payload| {
+            if let Err(error) =
+                crate::desktop::zoom::apply_zoom_on_load(webview_window.as_ref(), payload.event())
+            {
+                log::warn!("[zoom] document zoom hook was not registered: {error}");
+            }
+        })
+        .on_new_window(move |url, features| {
+            crate::desktop::window::on_new_window(app_handle.clone(), url, features)
+        })
         .build()?;
     crate::desktop::window::connect_browser_events(webview_window.as_ref())?;
-    tauri_runtime_electron::on_new_window(webview_window.as_ref(), move |url, features| {
-        crate::desktop::window::on_new_window(app_handle.clone(), url, features)
-    })?;
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
-    if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &webview_window) {
-        log::warn!("[zoom] document zoom hook was not registered: {error}");
-    }
 
     if let Err(error) = webview_window.restore_state(WINDOW_STATE_FLAGS) {
         log::warn!("[window-state] geometry restore failed: {error}");
@@ -941,10 +930,7 @@ pub fn build_main_window(
     Ok(webview_window)
 }
 
-fn apply_window_background(
-    app: &crate::AppHandle<ElectronRuntime>,
-    window: &crate::WebviewWindow<ElectronRuntime>,
-) {
+fn apply_window_background(app: &crate::AppHandle, window: &crate::WebviewWindow) {
     let appearance = crate::config::get_store_dat_setting(app).appearance;
     let background = if shell_window_transparent(&appearance) {
         Some(tauri::webview::Color(0, 0, 0, 0))
@@ -960,20 +946,15 @@ fn apply_window_background(
 }
 
 pub fn build_shell_window(
-    app: &crate::AppHandle<ElectronRuntime>,
+    app: &crate::AppHandle,
     label: String,
     title: &str,
     path: std::path::PathBuf,
     navigation_script: Option<&str>,
-) -> tauri::Result<crate::WebviewWindow<ElectronRuntime>> {
+) -> tauri::Result<crate::WebviewWindow> {
     let app_handle = app.clone();
 
-    let _setup = tauri_runtime_electron::WebviewSetup::new(&label)
-        .authenticated_web_host_session_key(
-            crate::desktop::session_key::window_authenticated_session_key(app, &label),
-        )
-        .browser_host()
-        .preload_script(include_str!("preload.js.inc"));
+    // TODO(T-081/M3): 同主窗口，CEF 没有 WebviewSetup / preload / authenticated host。
     let setting = crate::config::get_store_dat_setting(app);
     let mut webview_builder = with_shell_chrome(
         app,
@@ -1002,29 +983,33 @@ pub fn build_shell_window(
             tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
             _ => tauri::webview::PermissionResponse::Default,
         })
+        .on_page_load(|webview_window, payload| {
+            if let Err(error) =
+                crate::desktop::zoom::apply_zoom_on_load(webview_window.as_ref(), payload.event())
+            {
+                log::warn!("[zoom] document zoom hook was not registered: {error}");
+            }
+        })
+        .on_new_window(move |url, features| {
+            crate::desktop::window::on_new_window(app_handle.clone(), url, features)
+        })
         .build()?;
     crate::desktop::window::connect_browser_events(window.as_ref())?;
-    tauri_runtime_electron::on_new_window(window.as_ref(), move |url, features| {
-        crate::desktop::window::on_new_window(app_handle.clone(), url, features)
-    })?;
     #[cfg(windows)]
     apply_windows_window_icon(&window);
     apply_window_background(app, &window);
 
-    if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &window) {
-        log::warn!("[zoom] document zoom hook was not registered: {error}");
-    }
     let _ = window.set_focus();
 
     Ok(window)
 }
 
 pub fn build_extra_window(
-    app: &crate::AppHandle<ElectronRuntime>,
+    app: &crate::AppHandle,
     path: std::path::PathBuf,
     profile: &str,
     navigation_script: Option<&str>,
-) -> tauri::Result<crate::WebviewWindow<ElectronRuntime>> {
+) -> tauri::Result<crate::WebviewWindow> {
     let sequence = EXTRA_WINDOW_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let label = format!("window-{sequence}");
     crate::service::workflow::instances::bind_window(&label, profile);
@@ -1356,8 +1341,8 @@ mod macos_bundle_tests {
     }
 }
 
-pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'static {
-    let handler: fn(Invoke<ElectronRuntime>) -> bool = tauri::generate_handler![
+pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
+    let handler: fn(Invoke) -> bool = tauri::generate_handler![
         crate::desktop::window::host_harness_document,
         crate::desktop::window::begin_harness_restart,
         crate::desktop::window::get_harness_restart,
@@ -1550,10 +1535,10 @@ fn menu_action_window_label<'a>(
     main
 }
 
-pub fn builder() -> tauri::Builder<ElectronRuntime> {
-    let builder = tauri::Builder::<tauri_runtime_electron::ElectronRuntime>::new()
-        .plugin(tauri_runtime_electron::init())
-        .plugin(tauri_runtime_electron::window::init());
+pub fn builder() -> tauri::Builder {
+    let builder = tauri::Builder::default()
+        .runtime(tauri_runtime_cef::Cef::default())
+        .plugin(tauri_plugin_cef_webview::init());
 
     let builder = builder
         .setup(|app| {
@@ -1717,15 +1702,13 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
 
     let builder = builder
         .plugin(
+            // TODO(T-081/M3): vendor/tauri-plugin-window-state 的补丁（legacy store 迁移、
+            // GeometryRestoreGuard）没有 tauri 3 版本；升级到上游 3.0.0-alpha.2 后只保留
+            // 通用能力，旧 .store.dat 里的窗口几何不再迁移。
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(WINDOW_STATE_FLAGS)
                 .with_filter(|label| label == MAIN_WINDOW_LABEL)
                 .skip_initial_state(MAIN_WINDOW_LABEL)
-                .with_legacy_store(
-                    crate::config::store_dat_file_name(),
-                    crate::config::STORE_WINDOW_STATE_KEY,
-                    MAIN_WINDOW_LABEL,
-                )
                 .build(),
         )
         .plugin(tauri_plugin_opener::init())
@@ -1735,22 +1718,10 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_os::init());
 
-    #[cfg(target_os = "macos")]
-    let in_app_bundle = std::env::current_exe()
-        .map(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"))
-        .unwrap_or(false);
-    #[cfg(not(target_os = "macos"))]
-    let in_app_bundle = true;
-    let builder = builder.manage(NativeNotificationsAvailable(in_app_bundle));
-    let builder = if in_app_bundle {
-        builder.plugin(tauri_plugin_notifications::init())
-    } else {
-        log::info!(
-            "未运行在 .app 包内，跳过 tauri-plugin-notifications：macOS 的系统通知需要 .app 包，\
-             打包后自动生效"
-        );
-        builder
-    };
+    // TODO(T-081/M3): tauri-plugin-notifications（仓库内 crate）仍是 tauri 2 插件，与 tauri 3
+    // 的 links = "Tauri" 冲突，暂不能进入依赖图；移植后恢复注册，并把可用性改回
+    // `in_app_bundle`（macOS 需要 .app 包），在此之前通知降级为页面级实现。
+    let builder = builder.manage(NativeNotificationsAvailable(false));
 
     #[cfg(not(debug_assertions))]
     let builder = builder.plugin(tauri_plugin_deep_link::init());

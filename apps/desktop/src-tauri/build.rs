@@ -29,13 +29,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(target_os = "macos")]
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
-    let attributes = tauri_build::Attributes::new().plugin(
-        "electron-window",
-        tauri_build::InlinedPlugin::new().commands(&["set_effects"]),
-    );
+    let attributes = tauri_build::Attributes::new();
     let attributes = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
+        // TODO(T-081/M3): 自有 manifest 顶掉了 tauri-build 的 windows-cef-app-manifest.xml，
+        // 而 CEF 需要其中的 compatibility（supportedOS / maxversiontested）节点。打包前必须把
+        // 这些节点并进 windows-app-manifest.xml，否则 new_without_app_manifest 会让它们丢失。
         let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("windows-app-manifest.xml");
         println!("cargo:rerun-if-changed={}", manifest.display());
@@ -46,41 +46,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         attributes
     };
     tauri_build::try_build(attributes)?;
-    #[cfg(unix)]
-    mirror_directory_links()?;
-    Ok(())
-}
-
-#[cfg(unix)]
-fn mirror_directory_links() -> Result<(), Box<dyn std::error::Error>> {
-    use std::path::{Path, PathBuf};
-
-    fn walk(from: &Path, to: &Path) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(from)? {
-            let entry = entry?;
-            let source = entry.path();
-            let target = to.join(entry.file_name());
-            let kind = entry.file_type()?;
-            if kind.is_symlink() {
-                if std::fs::symlink_metadata(&target).is_err() && source.is_dir() {
-                    std::os::unix::fs::symlink(std::fs::read_link(&source)?, &target)?;
-                }
-            } else if kind.is_dir() && target.is_dir() {
-                walk(&source, &target)?;
-            }
-        }
-        Ok(())
-    }
-
-    let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").ok_or("missing manifest dir")?);
-    let source = manifest.join("target/electron");
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").ok_or("missing OUT_DIR")?);
-    let Some(profile) = out.ancestors().nth(3) else {
-        return Ok(());
-    };
-    let target = profile.join("runtime");
-    if source.is_dir() && target.is_dir() {
-        walk(&source, &target)?;
-    }
     Ok(())
 }

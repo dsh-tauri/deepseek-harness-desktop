@@ -10,7 +10,27 @@ const MINIMUM_DSH_VERSION = '0.2.2-rc.1'
 const RESOURCES_TOKEN = '$Resources'
 const SUPPORTED_DSH_VERSION = /^0\.2\.(\d+)(?:-rc\.([1-9]\d*))?(?:\+[0-9A-Za-z.-]+)?$/
 
-const BUNDLED_DIRS = { pnpm: 'pnpm', dsh: 'dsh', git: 'git' }
+const BUNDLED_DIRS = { node: 'node', pnpm: 'pnpm', dsh: 'dsh', git: 'git' }
+
+const RUNTIME_CONSTANTS_PATH = 'apps/desktop/src-tauri/src/config/runtime.rs'
+
+const NODE_SHA_CONSTS = {
+  'windows-x64': 'NODE_WINDOWS_X64_SHA256',
+  'windows-arm64': 'NODE_WINDOWS_ARM64_SHA256',
+  'macos-x64': 'NODE_DARWIN_X64_SHA256',
+  'macos-arm64': 'NODE_DARWIN_ARM64_SHA256',
+  'linux-x64': 'NODE_LINUX_X64_SHA256',
+  'linux-arm64': 'NODE_LINUX_ARM64_SHA256',
+}
+
+const NODE_TARGETS = {
+  'windows-x64': ['win-x64', 'zip'],
+  'windows-arm64': ['win-arm64', 'zip'],
+  'macos-x64': ['darwin-x64', 'tar.gz'],
+  'macos-arm64': ['darwin-arm64', 'tar.gz'],
+  'linux-x64': ['linux-x64', 'tar.gz'],
+  'linux-arm64': ['linux-arm64', 'tar.gz'],
+}
 
 function bundleError(message, cause) {
   const error = new Error(`BUNDLE_METADATA: ${message}`)
@@ -110,15 +130,26 @@ export function mingitAssetName(arch, version) {
   throw bundleError(`MinGit is not available for windows ${arch}`)
 }
 
-export function readBuildConstants(repo = process.cwd()) {
-  const constantsPath = path.join(repo, 'apps/desktop/src-tauri', 'src', 'config', 'constants.rs')
-  let source
+export function nodeAssetName(platform, arch, version) {
+  const target = NODE_TARGETS[`${platform}-${arch}`]
+  if (!target)
+    throw bundleError(`Node.js is not available for ${platform} ${arch}`)
+  return `node-v${version}-${target[0]}.${target[1]}`
+}
+
+function readRustFile(repo, ...segments) {
+  const file = path.join(repo, ...segments)
   try {
-    source = readFileSync(constantsPath, 'utf8')
+    return readFileSync(file, 'utf8')
   }
   catch (error) {
-    throw bundleError(`cannot read ${constantsPath}`, error)
+    throw bundleError(`cannot read ${file}`, error)
   }
+}
+
+export function readBuildConstants(repo = process.cwd()) {
+  const source = readRustFile(repo, 'apps/desktop/src-tauri', 'src', 'config', 'constants.rs')
+  const runtime = readRustFile(repo, ...RUNTIME_CONSTANTS_PATH.split('/'))
   return {
     pnpmVersion: readRustStringConst(source, 'PNPM_VERSION'),
     pnpmBaseUrl: readRustStringConst(source, 'PNPM_BASE_URL'),
@@ -127,22 +158,33 @@ export function readBuildConstants(repo = process.cwd()) {
     mingitBaseUrl: readRustStringConst(source, 'MINGIT_BASE_URL'),
     mingitX64Sha256: readRustStringConst(source, 'MINGIT_X64_SHA256'),
     mingitArm64Sha256: readRustStringConst(source, 'MINGIT_ARM64_SHA256'),
+    nodeVersion: readRustStringConst(runtime, 'NODE_VERSION'),
+    nodeBaseUrl: readRustStringConst(runtime, 'NODE_BASE_URL'),
+    nodeSha256: Object.fromEntries(
+      Object.entries(NODE_SHA_CONSTS).map(([target, name]) => [target, readRustStringConst(runtime, name)]),
+    ),
   }
 }
 
 export function bundleTargets(platform, { withGit = false } = {}) {
-  const keys = ['pnpm', 'dsh']
+  const keys = ['pnpm', 'node', 'dsh']
   if (platform === 'windows' && withGit)
     keys.push('git')
   return keys
 }
 
 export function bundleAssets({ platform, arch, constants, withGit = false }) {
+  const nodeName = nodeAssetName(platform, arch, constants.nodeVersion)
   const assets = {
     pnpm: {
       name: `pnpm-${constants.pnpmVersion}.tgz`,
       url: `${constants.pnpmBaseUrl}pnpm-${constants.pnpmVersion}.tgz`,
       sha256: constants.pnpmSha256,
+    },
+    node: {
+      name: nodeName,
+      url: `${constants.nodeBaseUrl}v${constants.nodeVersion}/${nodeName}`,
+      sha256: constants.nodeSha256[`${platform}-${arch}`],
     },
   }
   if (platform === 'windows' && withGit) {
@@ -286,6 +328,7 @@ async function main() {
   const dshVersion = await resolveLatestDshVersion()
   appendOutputs(process.env.GITHUB_OUTPUT, {
     pnpm_version: constants.pnpmVersion,
+    node_version: constants.nodeVersion,
     mingit_version: constants.mingitVersion,
     dsh_version: dshVersion,
   })
@@ -307,6 +350,7 @@ export {
   BUNDLED_DIRS,
   DSH_NPM_NAME,
   MINIMUM_DSH_VERSION,
+  NODE_SHA_CONSTS,
   NPM_MIRROR_URL,
   NPM_REGISTRY_URL,
 }

@@ -30,6 +30,18 @@
       "managedRoot": "$AppData/dependencies/pnpm",
       "overridable": true
     },
+    // CEF 运行时不带 Node：dsh 与 pnpm 一律跑独立分发的 Node.js 发行版。
+    // 离线包把托管根改写成 $Resources/node，普通安装包首次启动补装到托管根
+    // （版本与 SHA-256 固定见 src/config/runtime.rs 的 NODE_* 常量）。
+    "node": {
+      "engine": ">=22.19.0 <23 || >=24.0.0",
+      "entry": {
+        "windows": "node.exe",
+        "default": "bin/node"
+      },
+      "managedRoot": "$AppData/dependencies/node",
+      "overridable": true
+    },
     "dsh": {
       "engine": {
         "minimum": "0.2.2-rc.1"

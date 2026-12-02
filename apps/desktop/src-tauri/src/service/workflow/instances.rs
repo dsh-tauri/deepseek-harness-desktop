@@ -19,8 +19,7 @@ pub(super) type LaunchUrl = Arc<Mutex<Option<(u16, String)>>>;
 pub(super) struct Instance {
     pub process: Mutex<Option<super::process::OwnedProcess>>,
     pub launch_url: Mutex<LaunchUrl>,
-    pub authenticated_host:
-        tokio::sync::Mutex<Option<(String, tauri_runtime_electron::AuthenticatedWebHost)>>,
+    pub authenticated_host: tokio::sync::Mutex<Option<(String, super::auth::HarnessHost)>>,
     pub launching: Arc<std::sync::atomic::AtomicBool>,
     pub status: Mutex<Status>,
     pub port: Mutex<Option<u16>>,
@@ -107,7 +106,7 @@ pub fn profiles() -> Vec<String> {
         .collect()
 }
 
-pub fn window_profile<R: tauri::Runtime>(app: &crate::AppHandle<R>, label: &str) -> String {
+pub fn window_profile<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &str) -> String {
     let profile = registry()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -191,7 +190,7 @@ pub fn is_attached(profile: &str) -> bool {
 }
 
 pub fn emit<R: tauri::Runtime, S: serde::Serialize + Clone>(
-    app: &crate::AppHandle<R>,
+    app: &tauri::AppHandle<R>,
     event: &str,
     payload: S,
 ) {
@@ -217,7 +216,7 @@ pub fn emit<R: tauri::Runtime, S: serde::Serialize + Clone>(
     }
 }
 
-pub fn port<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> u16 {
+pub fn port<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> u16 {
     instance()
         .port
         .lock()
@@ -226,7 +225,7 @@ pub fn port<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> u16 {
 }
 
 /// 主窗口文档即 DSH 时，本机服务在 origin 层面的地址；其它窗口返回 `None`。
-pub fn dsh_service_origin(webview: &crate::Webview) -> Option<tauri::Url> {
+pub fn dsh_service_origin(webview: &tauri::Webview) -> Option<tauri::Url> {
     use tauri::Manager;
     if webview.label() != webview.window().label() {
         return None;

@@ -6,6 +6,7 @@ export interface BundleAsset {
 
 export interface BundleAssets {
   pnpm: BundleAsset
+  node: BundleAsset
   git?: BundleAsset
 }
 
@@ -17,6 +18,9 @@ export interface BundleConstants {
   mingitBaseUrl: string
   mingitX64Sha256: string
   mingitArm64Sha256: string
+  nodeVersion: string
+  nodeBaseUrl: string
+  nodeSha256: Record<string, string>
 }
 
 export type BundlePlatform = 'windows' | 'macos' | 'linux'
@@ -25,6 +29,7 @@ export type BundleArch = 'x64' | 'arm64'
 export const BUNDLED_DIRS: Record<string, string>
 export const DSH_NPM_NAME: string
 export const MINIMUM_DSH_VERSION: string
+export const NODE_SHA_CONSTS: Record<string, string>
 export const NPM_MIRROR_URL: string
 export const NPM_REGISTRY_URL: string
 
@@ -35,6 +40,8 @@ export function readManifest(repo?: string): Record<string, unknown>
 export function isSupportedDshVersion(version: unknown): boolean
 
 export function mingitAssetName(arch: BundleArch, version: string): string
+
+export function nodeAssetName(platform: BundlePlatform, arch: BundleArch, version: string): string
 
 export function readBuildConstants(repo?: string): BundleConstants
 

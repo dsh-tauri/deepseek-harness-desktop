@@ -57,7 +57,16 @@ jobs:
             sleep 10
           done
           [ "$apt_ok" = "1" ] || { echo "apt-get update 连续 3 次失败，中止"; exit 1; }
-          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf unzip
+          # cmake/ninja 编译 CEF 的 libcef_dll_wrapper（cef-dll-sys 硬编码 Ninja 生成器）。
+          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf unzip cmake ninja-build
+
+      # CEF 发行版（linux64 311 MB）构建期由 CLI 落到 ~/.cache/tauri-cef。
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/tauri-cef
+          key: cef-154.0.34-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -82,6 +91,27 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build --bundles deb
+
+      # 最容易漏的回归：CEF 运行时与随包 Node 没进 deb。
+      - name: Verify packaged runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb="$(find apps/desktop/src-tauri/target/release/bundle/deb -name "*.deb" -print -quit)"
+          if [ -z "$deb" ]; then
+            echo "::error::the .deb package was not produced"
+            exit 1
+          fi
+          listing="$(dpkg-deb -c "$deb")"
+          missing=0
+          for pattern in "libcef.so$" "resources/node/bin/node$" "locales/.*\.pak$"; do
+            if ! printf "%s\n" "$listing" | grep -Eq "$pattern"; then
+              echo "::error::the .deb does not ship $pattern"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          printf "%s\n" "$listing" | grep -E "libcef|resources/node/bin/node" | head -n 10
 
       - name: Upload build outputs
         uses: actions/upload-artifact@v6
