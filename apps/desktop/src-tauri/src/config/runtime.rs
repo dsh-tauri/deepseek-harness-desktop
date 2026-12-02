@@ -248,11 +248,9 @@ pub fn node_executable<R: Runtime>(app_handle: &AppHandle<R>) -> Result<PathBuf,
     if bundled.is_file() {
         return Ok(bundled);
     }
-    #[cfg(debug_assertions)]
-    {
-        if let Some(system) = system_node_binary() {
-            return Ok(system);
-        }
+    // 与旧版一致：本机已装可用的 node 就直接用，不为了跑 dsh 再下一份运行时。
+    if let Some(system) = system_node_binary() {
+        return Ok(system);
     }
     Err(format!(
         "NODE_RUNTIME_MISSING: bundled Node.js distribution is missing at {}",
