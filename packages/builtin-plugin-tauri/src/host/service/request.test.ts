@@ -5,7 +5,7 @@ import { H3 } from 'h3'
 import { toNodeHandler } from 'h3/node'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inject } from '../../index'
-import { guard } from './request'
+import { createGuard } from './request'
 
 let listener: Server | undefined
 let origin = ''
@@ -13,6 +13,8 @@ let origin = ''
 beforeEach(async () => {
   const connection = {
     admit(request: { headers: IncomingMessage['headers'] }) {
+      if (request.headers.origin === 'https://no-inject.example')
+        throw new Error('cannot get property "connection.authentication" without inject')
       if (request.headers.origin === 'https://untrusted.example')
         return { rejection: 403 as const }
       if (request.headers.origin === 'https://unavailable.example')
@@ -21,11 +23,12 @@ beforeEach(async () => {
     },
   }
   const context = { connection }
+  const fallback = { admit: () => ({ rejection: 401 as const }) }
   const app = new H3()
   app.use((event) => {
     Object.assign(event.context, { __host_instance: { context } })
   })
-  app.use(guard)
+  app.use(createGuard(fallback))
   app.get('/api/known', () => 'authorized route')
   app.post('/api/mutation', () => 'mutation route')
   listener = createServer(toNodeHandler(app))
@@ -57,6 +60,12 @@ describe('desktop carrier request authorization', () => {
   it.each(['0', '1'])('preserves kernel 401 rejection with embedded=%s', async (embedded) => {
     vi.stubEnv('DSH_TAURI_EMBEDDED', embedded)
     const response = await fetch(`${origin}/api/known`)
+    expect(response.status).toBe(401)
+    expect(await response.json()).toEqual({ error: 'unauthorized' })
+  })
+
+  it('falls back to the plugin connection when the request context rejects the nested service', async () => {
+    const response = await fetch(`${origin}/api/known`, { headers: { origin: 'https://no-inject.example' } })
     expect(response.status).toBe(401)
     expect(await response.json()).toEqual({ error: 'unauthorized' })
   })
