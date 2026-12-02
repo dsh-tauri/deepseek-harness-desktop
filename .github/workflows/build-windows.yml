@@ -139,6 +139,7 @@ jobs:
         if: ${{ !inputs.portable }}
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path 'D:	' | Out-Null
           $link = 'apps/desktop/src-tauri/target'
           if (Test-Path $link) { Remove-Item $link -Recurse -Force }
           New-Item -ItemType Junction -Path $link -Target 'D:\t' | Out-Null
