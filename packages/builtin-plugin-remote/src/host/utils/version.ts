@@ -84,9 +84,17 @@ export function parseVersionFromTag(tag: string): string | undefined {
 
 const PREVIEW_MARKERS = ['preview', 'beta', 'alpha', 'canary', 'next'] as const
 
+/**
+ * pkg 仓库已作为正式发行发布的预览版本号：release 未标 Pre-release，按稳定版处理。
+ * 与桌面端 Rust `PROMOTED_PREVIEW_VERSIONS` 保持一致。
+ */
+const PROMOTED_PREVIEW_VERSIONS = new Set(['0.2.3-alpha.3'])
+
 export function isPreviewTag(tag: string): boolean {
   const version = parseVersionFromTag(tag)
   if (version === undefined)
+    return false
+  if (PROMOTED_PREVIEW_VERSIONS.has(version))
     return false
   const pre = version.split('-').slice(1).join('-')
   if (pre === '')

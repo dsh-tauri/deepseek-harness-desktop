@@ -27,6 +27,23 @@ describe('pickReleaseTag', () => {
     expect(resolved.candidates).toEqual(['dsh-0.2.2-rc.1-2'])
   })
 
+  it('已提升的 alpha.3 与 rc.1 同时存在时选 alpha.3', () => {
+    const resolved = pickReleaseTag([
+      { tag: 'dsh-0.2.3-alpha.3-46155976809', prerelease: false },
+      { tag: 'dsh-0.2.3-rc.1-100', prerelease: false },
+    ])
+    expect(resolved.source).toBe('latest-stable')
+    expect(resolved.tag).toBe('dsh-0.2.3-alpha.3-46155976809')
+  })
+
+  it('未提升的 alpha 版本仍按预览版过滤', () => {
+    const resolved = pickReleaseTag([
+      { tag: 'dsh-0.2.3-alpha.2-45029022450', prerelease: false },
+      { tag: 'dsh-0.2.3-rc.1-100', prerelease: false },
+    ])
+    expect(resolved.tag).toBe('dsh-0.2.3-rc.1-100')
+  })
+
   it('显式 pin 直接生效', () => {
     const resolved = pickReleaseTag(undefined, { ref: 'dsh-0.2.2-rc.1-999' })
     expect(resolved.source).toBe('pin')
