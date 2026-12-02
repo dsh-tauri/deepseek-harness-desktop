@@ -13,6 +13,7 @@ interface ThemeFrame {
   background: string
   scheme: string
   source: string | undefined
+  systemDark: boolean
 }
 
 function recordThemeFrames() {
@@ -24,6 +25,7 @@ function recordThemeFrames() {
         background: getComputedStyle(document.body).backgroundColor,
         scheme: getComputedStyle(document.documentElement).colorScheme,
         source: document.documentElement.dataset.dsThemeSource,
+        systemDark: matchMedia('(prefers-color-scheme: dark)').matches,
       }
       if (JSON.stringify(frames.at(-1)) !== JSON.stringify(frame))
         frames.push(frame)
@@ -33,48 +35,15 @@ function recordThemeFrames() {
   requestAnimationFrame(sample)
 }
 
-async function nativeSystemTheme(output: string, dark?: boolean) {
-  const endpoint = output.split('Debugger listening on ')[1]?.split(String.fromCharCode(13))[0]?.split(String.fromCharCode(10))[0]
-  expect(endpoint, '隔离 Electron 必须开放动态本机主进程调试端点').toBeTruthy()
-  const socket = new WebSocket(endpoint!)
-  try {
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener('open', () => resolve(), { once: true })
-      socket.addEventListener('error', () => reject(new Error('Electron 主进程调试连接失败')), { once: true })
-    })
-    const result = new Promise<{ result?: { result?: { value?: { dark: boolean, source: string, contents: { url: string, attached: boolean }[] } }, exceptionDetails?: object } }>((resolve, reject) => {
-      socket.addEventListener('message', (event) => {
-        const response = JSON.parse(String(event.data))
-        if (response.id === 1)
-          resolve(response)
-      })
-      socket.addEventListener('error', () => reject(new Error('Electron 主进程主题设置失败')), { once: true })
-    })
-    socket.send(JSON.stringify({
-      id: 1,
-      method: 'Runtime.evaluate',
-      params: {
-        expression: `(() => { const electron = process.getBuiltinModule('module').createRequire(process.cwd() + '/theme-test.cjs')('electron'); ${dark === undefined ? '' : `electron.nativeTheme.themeSource = '${dark ? 'dark' : 'light'}';`} return {dark: electron.nativeTheme.shouldUseDarkColors, source: electron.nativeTheme.themeSource, contents: electron.webContents.getAllWebContents().map(contents => ({url: contents.getURL().split('?')[0], attached: contents.debugger.isAttached()}))}; })()`,
-        returnByValue: true,
-      },
-    }))
-    const response = await result
-    expect(response.result?.exceptionDetails, '真实原生主题设置不能发生异常').toBeUndefined()
-    if (dark !== undefined)
-      expect(response.result?.result?.value?.dark, '隔离 Electron 原生系统主题必须与保存偏好相反').toBe(dark)
-    return response.result?.result?.value
-  }
-  finally {
-    socket.close()
-  }
-}
-
 // 只跑 light 一个变体：两个变体走的是同一条水合路径，差别仅在配置文件里的偏好值
 // 和期望画布色。各自都要冷启一整套应用，CI 上与 Rust lane 并发时这是最贵的一笔开销。
 for (const preference of ['light'] as const) {
+  // CEF 渲染进程没有 Node 也没有 electron 模块，系统主题改由 CDP 媒体模拟表达；
+  // 保存偏好必须在相反系统主题下仍然决定启动画布色。
+  const systemScheme = preference === 'light' ? 'dark' : 'light'
+
   it(`preserves saved ${preference} through native Harness hydration on the opposite system theme`, async () => {
     const app = await startShellApp({
-      electronArgs: ['--inspect=127.0.0.1:0'],
       prepareHome: async (home) => {
         const profile = path.join(home, 'home', '.dsh.dev', 'profiles', 'desktop')
         await mkdir(profile, { recursive: true })
@@ -109,6 +78,7 @@ for (const preference of ['light'] as const) {
         ...await page.evaluate(() => ({
           origin: location.origin,
           systemDark: matchMedia('(prefers-color-scheme: dark)').matches,
+          shellTheme: (globalThis as typeof globalThis & { __DSH_SHELL_THEME__?: 'dark' | 'light' }).__DSH_SHELL_THEME__,
           source: document.documentElement.dataset.dsThemeSource,
           inlineScheme: document.documentElement.style.colorScheme,
           scheme: getComputedStyle(document.documentElement).colorScheme,
@@ -118,25 +88,39 @@ for (const preference of ['light'] as const) {
           buttons: [...document.querySelectorAll('[role="dialog"] button[aria-pressed]')].map(button => ({ text: button.textContent, pressed: button.getAttribute('aria-pressed') })),
         })),
         patch: await readFile(patchFile, 'utf8'),
-        nativeTheme: await invoke(page, 'get_dsh_theme'),
-        nativeAppearance: await nativeSystemTheme(app.output()),
+        savedPreference: await invoke(page, 'get_dsh_theme'),
         appConfig: await invoke<{ active_profile: string }>(page, 'get_app_config').then(config => ({ activeProfile: config.active_profile })),
         runtime: await invoke<{ data_dir: string }>(page, 'get_runtime_info').then(runtime => ({ dataDir: runtime.data_dir })),
       })
     }
+
     try {
       await page.locator(SHELL_ROOT).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
       await page.context().addInitScript(recordThemeFrames)
-      await page.emulateMedia({ colorScheme: null })
-      await nativeSystemTheme(app.output(), preference === 'light')
+      await page.emulateMedia({ colorScheme: systemScheme })
       await completePreinstall(page, ASSEMBLY_TIMEOUT_MS)
       const info = await invoke<{ service_url: string, data_dir: string }>(page, 'get_runtime_info')
       await expect.poll(() => new URL(page.url()).origin, { message: '产品必须自动导航到真实 Harness 文档' }).toBe(new URL(info.service_url).origin)
       await page.locator('div[class$="_frame"]').waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
       const background = preference === 'light' ? 'rgb(255, 255, 255)' : 'rgb(21, 21, 23)'
+      await expect.poll(
+        () => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches),
+        { message: '进入 Harness 文档时系统主题必须仍是保存偏好的相反值' },
+      ).toBe(systemScheme === 'dark')
+      expect(await invoke(page, 'get_dsh_theme'), '应用设置接口必须读回保存的主题偏好').toBe(preference)
+      expect(
+        await page.evaluate(() => (globalThis as typeof globalThis & { __DSH_SHELL_THEME__?: 'dark' | 'light' }).__DSH_SHELL_THEME__),
+        '壳层启动必须按保存偏好注入初始主题',
+      ).toBe(preference)
+      await expect.poll(
+        () => page.evaluate(() => document.documentElement.dataset.dsThemeSource),
+        { message: '宿主引导必须按保存偏好写入主题来源' },
+      ).toBe(preference)
       const bootFrames = await page.evaluate(() => window.__dshThemeFrames)
       expect(bootFrames.length, '必须采集真实原生文档首帧').toBeGreaterThan(0)
+      expect(bootFrames.filter(frame => frame.systemDark !== (systemScheme === 'dark')), '启动首帧必须在相反系统主题下采样').toEqual([])
       expect(bootFrames.filter(frame => frame.background !== background), '原生启动至DSH首屏不能出现相反画布帧').toEqual([])
+      expect(bootFrames.filter(frame => frame.scheme !== preference), '启动全链路不能出现与持久主题相反的配色方案').toEqual([])
       const accountMenu = page.getByRole('button', { name: /账号菜单|Account menu/, exact: true })
       if (!await accountMenu.isVisible())
         await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
@@ -154,9 +138,9 @@ for (const preference of ['light'] as const) {
       await expect.poll(() => systemButton.getAttribute('aria-pressed'), { message: '系统主题按钮必须完成选中状态更新' }).toBe('true')
       await captureTheme('after-system')
       await expect.poll(() => readFile(patchFile, 'utf8'), { message: '跟随系统偏好必须先完成真实持久化' }).toContain('preference: system')
-      await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), { timeout: WINDOW_TIMEOUT_MS, message: '跟随系统必须在原生主题监控周期内恢复真实系统主题' }).toBe(preference === 'light')
+      await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), { timeout: WINDOW_TIMEOUT_MS, message: '跟随系统必须在系统主题监控周期内解析为当前系统主题' }).toBe(systemScheme === 'dark')
       await expect.poll(() => page.evaluate(() => document.documentElement.dataset.dsThemeSource), { message: '初始化交接后必须允许用户选择跟随系统' }).toBe('system')
-      await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor), { timeout: WINDOW_TIMEOUT_MS, message: '用户切换跟随系统必须在原生主题监控周期内切换画布色' }).toBe(preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
+      await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor), { timeout: WINDOW_TIMEOUT_MS, message: '用户切换跟随系统必须在系统主题监控周期内切换画布色' }).toBe(preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
       await captureTheme('before-opposite')
       const oppositeButton = dialog.getByRole('button', { name: preference === 'light' ? /深色|Dark/ : /浅色|Light/, exact: true })
       await oppositeButton.click()
@@ -176,7 +160,7 @@ for (const preference of ['light'] as const) {
     }
     catch (error) {
       await captureTheme('failure').catch(captureError => runtimeErrors.push(String(captureError)))
-      console.error('NATIVE_THEME_DIAGNOSTICS', JSON.stringify({ preference, themeTrace, runtimeErrors, settingsWrites }))
+      console.error('NATIVE_THEME_DIAGNOSTICS', JSON.stringify({ preference, systemScheme, themeTrace, runtimeErrors, settingsWrites }))
       console.error(await diagnose(app))
       throw error
     }
