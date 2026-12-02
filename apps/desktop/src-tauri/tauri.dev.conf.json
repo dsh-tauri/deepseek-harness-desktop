@@ -1,6 +1,9 @@
 {
   "build": {
-    "beforeDevCommand": "pnpm dev",
+    "features": [
+      "dsh-shell-dev"
+    ],
+    "beforeDevCommand": "pnpm build:shell && pnpm dev:page",
     "devUrl": "http://localhost:1420"
   }
 }
