@@ -1194,7 +1194,9 @@ mod window_size_tests {
 
     #[test]
     fn e2e_window_size_rejects_values_it_cannot_apply() {
-        for value in ["", "1024", "1024x", "x720", "0x720", "1024x0", "-1x720", "wide"] {
+        for value in [
+            "", "1024", "1024x", "x720", "0x720", "1024x0", "-1x720", "wide",
+        ] {
             assert_eq!(parse_window_size(value), None, "{value} should be rejected");
         }
     }
@@ -1831,7 +1833,7 @@ pub fn builder() -> tauri::Builder {
                     });
                 }
             }
-            tauri::WindowEvent::Resized(size) => {
+            tauri::WindowEvent::Resized(_size) => {
                 #[cfg(target_os = "macos")]
                 {
                     sync_macos_fullscreen_menu(window);

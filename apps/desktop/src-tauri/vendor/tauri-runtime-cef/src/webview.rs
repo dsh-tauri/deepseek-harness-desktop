@@ -514,6 +514,12 @@ pub(crate) struct AppWebview {
   /// stays available either way — the runtime's own startup rides on it.
   pub(crate) devtools_enabled: bool,
   pub(crate) bounds_rate: Option<BoundsRate>,
+  /// Whether this webview was created without explicit bounds, which makes it
+  /// the window-filling one. Such a webview has no bounds of its own: the
+  /// runtime keeps it on the parent surface instead of trusting the last
+  /// requested bounds, so a resize notification that reached the application
+  /// before the window took its final size cannot strand it short of the edge.
+  pub(crate) fills_window: bool,
   pub(crate) offscreen: Option<crate::OffscreenView>,
   pub(crate) page_fullscreen: PageFullscreen,
   /// Trusted origins and injected headers, shared with this webview's request handler.
@@ -549,15 +555,15 @@ impl AppWebview {
   }
 
   pub(crate) fn set_bounds(&mut self, parent_size: PhysicalSize<u32>, scale: f64, bounds: Rect) {
-    let position = bounds.position.to_physical::<i32>(scale);
-    let size = bounds.size.to_physical::<u32>(scale);
+    let (x, y, w, h) = if self.fills_window {
+      fill_bounds(parent_size)
+    } else {
+      let position = bounds.position.to_physical::<i32>(scale);
+      let size = bounds.size.to_physical::<u32>(scale);
+      (position.x, position.y, size.width as i32, size.height as i32)
+    };
 
-    let x = position.x;
-    let y = position.y;
-    let w = size.width as i32;
-    let h = size.height as i32;
-
-    if self.bounds_rate.is_some() {
+    if !self.fills_window && self.bounds_rate.is_some() {
       let win_w = parent_size.width.max(1) as f32;
       let win_h = parent_size.height.max(1) as f32;
       self.bounds_rate = Some(BoundsRate {
@@ -731,6 +737,7 @@ impl<T: UserEvent> WinitCefApp<T> {
       parent_size,
       scale,
     );
+    let fills_window = offscreen.is_none() && pending.webview_attributes.bounds.is_none();
     let devtools_enabled = context.devtools_allowed
       && (cfg!(debug_assertions) || cfg!(feature = "devtools"))
       && pending.webview_attributes.devtools.unwrap_or(true);
@@ -1000,6 +1007,7 @@ impl<T: UserEvent> WinitCefApp<T> {
             devtools_observer_registration,
             devtools_enabled,
             bounds_rate,
+            fills_window,
             offscreen,
             page_fullscreen: Default::default(),
             auth,
@@ -2263,6 +2271,19 @@ impl<T: UserEvent> WebviewDispatch<T> for CefWebviewDispatcher<T> {
   }
 }
 
+/// Bounds a window-filling webview occupies: the whole parent surface, in the
+/// physical pixels every platform's native view expects. `layout_app_window` and
+/// `AppWebview::set_bounds` share it so a webview that covers its window cannot end
+/// up with two different notions of "full".
+fn fill_bounds(parent_size: PhysicalSize<u32>) -> (i32, i32, i32, i32) {
+  (
+    0,
+    0,
+    parent_size.width.max(1) as i32,
+    parent_size.height.max(1) as i32,
+  )
+}
+
 /// Reposition every child webview to follow the parent window size.
 ///
 /// Children with a bounds rate (auto-resize / window-filling) are recomputed
@@ -2285,13 +2306,19 @@ pub(crate) fn layout_app_window(appwindow: &AppWindow) {
   let win_h = parent_size.height as f32;
   let scale = appwindow.window.scale_factor();
   for child in &appwindow.children {
-    let Some(rate) = child.bounds_rate else {
-      continue;
+    let (x, y, w, h) = if child.fills_window {
+      fill_bounds(parent_size)
+    } else {
+      let Some(rate) = child.bounds_rate else {
+        continue;
+      };
+      (
+        (rate.x * win_w).round() as i32,
+        (rate.y * win_h).round() as i32,
+        (rate.width * win_w).round() as i32,
+        (rate.height * win_h).round() as i32,
+      )
     };
-    let x = (rate.x * win_w).round() as i32;
-    let y = (rate.y * win_h).round() as i32;
-    let w = (rate.width * win_w).round() as i32;
-    let h = (rate.height * win_h).round() as i32;
     child.host.notify_move_or_resize_started();
     child.resize(scale, x, y, w, h);
     child.host.was_resized();
