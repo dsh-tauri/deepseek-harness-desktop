@@ -1536,8 +1536,13 @@ fn menu_action_window_label<'a>(
 }
 
 pub fn builder() -> tauri::Builder {
+    let cef = match std::env::var("DSH_CEF_REMOTE_DEBUGGING_PORT") {
+        Ok(port) => tauri_runtime_cef::Cef::default()
+            .command_line_arg("remote-debugging-port", Some(port)),
+        Err(_) => tauri_runtime_cef::Cef::default(),
+    };
     let builder = tauri::Builder::default()
-        .runtime(tauri_runtime_cef::Cef::default())
+        .runtime(cef)
         .plugin(tauri_plugin_cef_webview::init());
 
     let builder = builder

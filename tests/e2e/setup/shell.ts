@@ -261,6 +261,7 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
         TAURI_WEBDRIVER_PORT: '4445',
         TAURI_RUNTIME_ELECTRON_OWNER: path.basename(home),
         TAURI_RUNTIME_ELECTRON_ARGS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port} ${(options.electronArgs ?? []).join(' ')}`,
+        DSH_CEF_REMOTE_DEBUGGING_PORT: String(port),
       },
     })
 
