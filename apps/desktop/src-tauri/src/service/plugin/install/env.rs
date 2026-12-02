@@ -21,7 +21,7 @@ pub(crate) fn build_plugin_envs(
     app_handle: &AppHandle,
     prefer_bundled_pnpm: bool,
 ) -> Result<HashMap<String, String>, String> {
-    // 运行时只有一个：随包 Electron（Node 模式）。canonicalize 掉 Windows 的
+    // 运行时只有一个：随包 Node.js 发行版。canonicalize 掉 Windows 的
     // `\\?\` verbatim 前缀：cmd.exe 无法直接启动带该前缀的路径（issue #121）。
     let node = crate::service::workflow::node_executable(app_handle)?;
     let node_abs = dunce::canonicalize(&node).unwrap_or(node);
@@ -35,9 +35,6 @@ pub(crate) fn build_plugin_envs(
         ),
         ("DSH_TELEMETRY_DISABLED".to_string(), "1".to_string()),
         ("NO_COLOR".to_string(), "1".to_string()),
-        // 子进程的可执行文件就是 Electron：不进 Node 模式会当 GUI 启动并立刻退出
-        // （表现为 `dsh plugin exited with code -1`）。
-        ("ELECTRON_RUN_AS_NODE".to_string(), "1".to_string()),
         // pnpm 在非 TTY 子进程里拒绝「清空 node_modules 重建」，直接
         // `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY` 退出 1；pnpm 11 起也不再读
         // profile `.npmrc` 的 `confirmModulesPurge`，于是 `dsh plugin install` 每次
@@ -126,7 +123,7 @@ pub(crate) fn build_plugin_envs(
     envs.extend(config::proxy::proxy_child_env(
         &config::get_store_dat_setting(app_handle).proxy_url,
     ));
-    // `dsh plugin` 子进程跑在随包 Electron 的 Node 模式里，TLS 信任库默认只有 Node
+    // `dsh plugin` 子进程跑在随包 Node.js 运行时里，TLS 信任库默认只有 Node
     // 自带的 CA 列表：桌面端 Rust 侧读系统信任库、核心侧不读，走 TLS 中间人的企业
     // 代理时子进程（pnpm 拉取元数据与仓库）会报 UNABLE_TO_VERIFY_LEAF_SIGNATURE。
     // 与核心进程用同一个开关对齐（issue #1530）。

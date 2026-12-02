@@ -44,8 +44,8 @@ pub fn foreground_action(is_focused: bool, is_minimized: bool) -> ForegroundActi
 
 /// 把窗口带到前台并抢到焦点。
 ///
-/// 宿主只决定「要不要激活」；窗口归 Electron 子进程所有，`set_focus` 里的前台
-/// 提升由运行时按平台分流（Windows 见运行时的 activation 模块）。
+/// 宿主只决定「要不要激活」；`set_focus` 里的前台提升由运行时按平台分流
+/// （Windows 见运行时的 activation 模块）。
 pub fn bring_to_front<R: Runtime>(window: &Window<R>) {
     if foreground_action(
         window.is_focused().unwrap_or(false),

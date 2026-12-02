@@ -1,12 +1,3 @@
-/// Linux：窗口必须走 X11，Wayland 下透明置顶窗口不可用（设置项 `force_xwayland`）。
-///
-/// Electron 时代靠运行时读取 `TAURI_RUNTIME_ELECTRON_ARGS` 注入 `--ozone-platform=x11`；
-/// CEF 运行时在自己的初始化里对所有进程类型强制 `--ozone-platform=x11` 与
-/// `GDK_BACKEND=x11`（见 vendor/tauri-runtime-cef 的运行时初始化），这里因此不再
-/// 需要注入任何参数：X11 是运行时的固定行为，而不是启动参数。
-#[cfg(target_os = "linux")]
-pub(crate) fn prepare_force_xwayland() {}
-
 pub(crate) fn verify() -> Result<(), String> {
     crate::config::e2e_app_data_dir()?;
     #[cfg(windows)]

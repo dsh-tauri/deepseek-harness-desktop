@@ -844,7 +844,6 @@ pub(super) async fn launch_prepared(
         user_pnpm,
         core_version,
     } = plan;
-    let linux_guard = crate::service::core::prepare_linux_guard(&bin_dir)?;
     let mut envs: HashMap<String, String> = HashMap::new();
     envs.insert(
         "DSH_HOME".to_string(),
@@ -852,9 +851,8 @@ pub(super) async fn launch_prepared(
     );
     envs.insert("DSH_TELEMETRY_DISABLED".to_string(), "1".to_string());
     // 上游桌面组合读取 `DSH_CLIENT_VERSION` 作为产品埋点的 resource.service.version
-    // 与客户端版本元数据（Electron 壳在打包时注入）。Tauri 壳必须显式下发，否则
-    // `desktop-product-telemetry` 行会因缺少 serviceVersion 校验失败，依赖它的
-    // `product-analytics` 一直停在 pending。
+    // 与客户端版本元数据。壳必须显式下发，否则 `desktop-product-telemetry` 行会因
+    // 缺少 serviceVersion 校验失败，依赖它的 `product-analytics` 一直停在 pending。
     envs.insert(
         "DSH_CLIENT_VERSION".to_string(),
         env!("CARGO_PKG_VERSION").to_string(),
@@ -875,28 +873,17 @@ pub(super) async fn launch_prepared(
             .get()
             .ok_or("APP_HANDLE_UNAVAILABLE: launch handle was not set")?,
     )?)
-    .map_err(|error| format!("ELECTRON_EXECUTABLE_INVALID: {error}"))?;
+    .map_err(|error| format!("NODE_EXECUTABLE_INVALID: {error}"))?;
     envs.insert(
         "DSH_NODE".to_string(),
         node_abs.to_string_lossy().into_owned(),
     );
-    // 把「随包 Electron 可执行文件」本身显式交给插件子进程。
-    //
-    // `DSH_NODE` 的语义是「用 Node 模式跑 dsh 内核的运行时」，它可以被用户自装的核心
-    // 换成别的 Node，并不承诺「这是一个可供插件复用的 GUI Electron」。插件若想复用
-    // 宿主 Electron 去拉一个透明置顶窗口（桌宠等），只能靠 `DSH_NODE` 反推，且必须自己
-    // 摘掉下面那个 `ELECTRON_RUN_AS_NODE=1`，既不可靠也容易踩坑。
-    //
-    // `DSH_ELECTRON_PATH` 专门表达这件事：值就是桌面端自己启动 GUI 的同一个二进制，
-    // 插件拉起窗口时直接用它、并自行移除 `ELECTRON_RUN_AS_NODE` 即可。与 `DSH_NODE`
-    // 同源（同一个 `node_executable` 结果），不引入第二套路径解析。
+    // `DSH_ELECTRON_PATH` 与 `DSH_NODE` 同源：都是随包 Node 二进制。CEF 运行时没有
+    // 可供插件复用的 GUI 进程，该变量为兼容按旧契约读取它的插件保留。
     envs.insert(
         "DSH_ELECTRON_PATH".to_string(),
         node_abs.to_string_lossy().into_owned(),
     );
-    // 服务进程的可执行文件就是 Electron：不进 Node 模式会以 Chromium 启动，
-    // 派生 zygote/gpu/renderer 子进程而根本不执行 dsh（前端只看到端口没人监听）。
-    envs.insert("ELECTRON_RUN_AS_NODE".to_string(), "1".to_string());
 
     // 扩展 PATH，让 dsh 及其子进程能找到 node 与桌面端自动配置的 Git；Windows
     // 上再注入 Git Bash 的 bin 目录：persistent bash（--noprofile --norc）不执行
@@ -1026,7 +1013,7 @@ pub(super) async fn launch_prepared(
     }
     mark_phase("patch_entry_preflight", &mut phase_started);
 
-    // 先问运行时自己：Electron 的 V8 cage 会把超出的请求静默钳住，不问就会把
+    // 先问运行时自己：V8 会把超出的 `--max-old-space-size` 静默钳住，不问就会把
     // 「已下发 15000」当成「已生效 15000」（issue #1631）。
     let runtime_cap = super::runtime::runtime_heap_cap(&node_abs).await;
     let inherited_heap_mb = super::heap::node_options_heap_limit_mb();
@@ -1149,15 +1136,6 @@ pub(super) async fn launch_prepared(
                             report_path,
                             use_system_ca,
                         );
-                        if let Some(guard) = &linux_guard {
-                            args.splice(
-                                0..0,
-                                [
-                                    OsString::from("--require"),
-                                    guard.as_os_str().to_os_string(),
-                                ],
-                            );
-                        }
                         #[cfg(windows)]
                         {
                             use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -1508,7 +1486,7 @@ mod tests {
             use std::sync::{Arc, Mutex, atomic::AtomicUsize};
 
             let node = crate::service::workflow::test_runtime_executable()
-                .expect("bundled Electron runtime required for supervisor tests");
+                .expect("bundled Node runtime required for supervisor tests");
             let root = tempfile::tempdir().unwrap();
             let path = root.path().to_path_buf();
             let script_path = path.join("fixture.cjs");
@@ -1527,7 +1505,6 @@ mod tests {
                     path.join("AppData/Local").to_string_lossy().into_owned(),
                 ),
                 ("DSH_E2E_HOME".into(), path.to_string_lossy().into_owned()),
-                ("ELECTRON_RUN_AS_NODE".into(), "1".into()),
                 ("NODE_OPTIONS".into(), String::new()),
                 ("NODE_PATH".into(), String::new()),
             ]);

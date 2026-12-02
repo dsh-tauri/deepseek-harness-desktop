@@ -56,7 +56,7 @@ pub(crate) fn window_authenticated_session_key<R: tauri::Runtime>(
 mod tests {
     use super::authenticated_session_key;
 
-    /// 与 electron-rs `authenticated-host.ts` 的 SESSION_KEY 上限一致（128 字符）。
+    /// 会话键上限（128 字符）。
     const MAX_KEY_CHARS: usize = 128;
 
     fn is_valid_key(key: &str) -> bool {
@@ -101,7 +101,7 @@ mod tests {
     }
 
     #[test]
-    fn session_keys_stay_inside_the_electron_partition_charset() {
+    fn session_keys_stay_inside_the_partition_charset() {
         for (profile, label) in [
             ("desktop", "main"),
             ("", "main"),

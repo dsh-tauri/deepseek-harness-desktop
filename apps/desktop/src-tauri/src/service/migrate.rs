@@ -61,7 +61,7 @@ pub(crate) fn purge_carried_pnpm_metadata(root: &Path) {
 
 /// 启动自愈：删除历史遗留的独立 Node 运行时目录（`$AppData/runtime`）。
 ///
-/// dsh 与 pnpm 已改为以随包 Electron 的 Node 模式运行，该目录不再被任何路径
+/// dsh 与 pnpm 已改为以随包 Node.js 发行版运行，该目录不再被任何路径
 /// 使用；但旧安装可能残留一整套 node 发行版（debug 构建下含 corepack/npm 与
 /// `node_modules`），既占空间，也会让「打开运行环境目录」指向一个已废弃的运行时。
 ///

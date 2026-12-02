@@ -29,7 +29,7 @@ pub async fn get_app_config(
 ///
 /// 启动链路、设置页与崩溃提示共用这一份判定：用户设置 > 进程环境
 /// `NODE_OPTIONS` 里的上限 > 按物理内存算出的自动值，再按运行时实测上限收窄。
-/// 运行时探测有缓存，重复调用不会反复拉起 Electron。
+/// 运行时探测有缓存，重复调用不会反复拉起 Node 进程。
 #[tauri::command]
 pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service::workflow::HeapLimitInfo, String> {
     let binary = crate::service::workflow::node_executable(&app_handle)?;
@@ -218,17 +218,17 @@ pub fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
     config::get_dsh_theme(&app_handle)
 }
 
-/// Linux 下是否强制 Electron 走 X11（Wayland 下透明置顶窗口不可用）
+/// 是否强制走 X11（仅 Linux）。CEF 运行时固定使用 X11，该设置目前恒为真。
 #[tauri::command]
 pub fn get_force_xwayland(app: AppHandle) -> bool {
     cfg!(target_os = "linux") && config::get_store_dat_setting(&app).force_xwayland
 }
 
-/// 切换强制 X11 开关（仅 Linux 支持）
+/// 切换强制 X11 开关（仅 Linux 支持；CEF 运行时固定 X11，该设置目前恒为真）
 #[tauri::command]
 pub fn set_force_xwayland(app: AppHandle, enabled: bool) -> Result<bool, String> {
     if !cfg!(target_os = "linux") {
-        return Err("FORCE_XWAYLAND_UNSUPPORTED: only Linux supports Electron X11 mode".into());
+        return Err("FORCE_XWAYLAND_UNSUPPORTED: only Linux supports X11 mode".into());
     }
     Ok(config::update_store_dat_setting(&app, |setting| {
         setting.force_xwayland = enabled;

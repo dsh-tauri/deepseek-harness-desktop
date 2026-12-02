@@ -1638,7 +1638,6 @@ mod tests {
         let mut child = Command::new(node)
             .args(["-e", r#"process.stderr.write('dsh web: http://127.0.0.1:41010/?token=stderr\n'); process.stdout.write('Starting plugins...\ndsh web: http://127.0.0.1:41010/?token=owned-ready\r\n')"#])
             .env("DSH_E2E_HOME", root.path())
-            .env("ELECTRON_RUN_AS_NODE", "1")
             .env("NODE_OPTIONS", "")
             .env("NODE_PATH", "")
             .stdout(std::process::Stdio::piped())

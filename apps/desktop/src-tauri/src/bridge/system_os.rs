@@ -96,7 +96,7 @@ pub async fn copy_service_url(
 ///
 /// 目标程序由 Core 按目录所属应用拉起，壳只负责让位。Windows 不允许非前台进程
 /// 激活自己没有创建的窗口，页内 detached spawn 拉起来的窗口因此落在 DSH 后面；
-/// 这里改由 Electron 主进程的 `shell` 重新交接一次同一目录，激活走的是与双击
+/// 这里改由壳进程通过 opener 插件重新交接一次同一目录，激活走的是与双击
 /// 一致的系统路径。只有 Core 受理成功才会调到本命令，失败时页面保留窗口与错误。
 ///
 /// 只接受壳内嵌的本地 Harness guest（label 形如 `harness-N`）：远程窗口的

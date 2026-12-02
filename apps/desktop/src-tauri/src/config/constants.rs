@@ -2,8 +2,8 @@ use std::time::Duration;
 
 /// 旧版独立 Node 运行时的托管目录名（`$AppData/runtime`）。
 ///
-/// 仅用于启动时清理历史安装：dsh 与 pnpm 现在一律以随包 Electron 的 Node 模式
-/// 运行，不再下载、安装或解析独立 Node。
+/// 仅用于启动时清理历史安装：dsh 与 pnpm 现在一律以随包 Node.js 发行版运行，
+/// 不再下载、安装或解析独立 Node。
 pub const LEGACY_NODE_ROOT_DIR: &str = "runtime";
 
 /// 核心发行包在 npm registry 上的包名：版本号即唯一身份（同一版本不可重发）。

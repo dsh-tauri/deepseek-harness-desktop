@@ -1,11 +1,9 @@
-mod guard;
 mod local;
 mod runtime;
 mod source;
 mod version;
 
 pub use local::{local_core_package_dir, update_local_core};
-pub(crate) use guard::prepare_linux_guard;
 pub(crate) use runtime::prepare_active_runtime;
 #[allow(unused_imports)]
 pub use source::{

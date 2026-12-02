@@ -192,7 +192,7 @@ pub(crate) struct RuntimeHeapCap {
 }
 
 impl RuntimeHeapCap {
-    /// 把一次 `Electron::heap_size_limit` 探测折算成可对外承诺的请求上限。
+    /// 把一次 `v8.getHeapStatistics().heap_size_limit` 探测折算成可对外承诺的请求上限。
     ///
     /// 未被钳制说明运行时能兑现探测请求（设置允许的绝对上限），请求上限保持不变；
     /// 被钳制时 `limit_mib` 就是这个运行时能兑现的最高请求，再高只会被静默钳回。
@@ -532,7 +532,7 @@ mod tests {
 
     #[test]
     fn a_clamped_probe_becomes_the_max_request_the_runtime_can_honour() {
-        // Electron 44.7.0 Windows x64 实测：请求 32768 MB 只拿到 4192 MB。
+        // 被钳制的运行时实测：请求 32768 MB 只拿到 4192 MB。
         let cap = RuntimeHeapCap::from_probe(4192, true);
         assert_eq!(cap.max_request_mb, 4192);
         assert_eq!(cap.enforced_mb, 4192);

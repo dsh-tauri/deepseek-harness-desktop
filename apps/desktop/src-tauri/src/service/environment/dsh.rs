@@ -57,10 +57,10 @@ pub async fn install(
     let bundled_pnpm = config::get_pnpm_binary_path(app);
     // 优先用随包 pnpm（版本可校验）；没有捆绑版时回落到系统 pnpm，避免离线包/CI 里
     // 仅因缺捆绑版就装不了核心。
-    let (program, prefix, uses_bundled) = if bundled_pnpm.is_file() {
-        (node.clone(), vec![bundled_pnpm.into_os_string()], true)
+    let (program, prefix) = if bundled_pnpm.is_file() {
+        (node.clone(), vec![bundled_pnpm.into_os_string()])
     } else if let Some(user_pnpm) = crate::service::cli::find_user_pnpm(app) {
-        (user_pnpm, Vec::new(), false)
+        (user_pnpm, Vec::new())
     } else {
         return Err("PNPM_MISSING: pnpm is required to install the core".to_string());
     };
@@ -87,9 +87,6 @@ pub async fn install(
     );
 
     let mut command = Command::new(&program);
-    if uses_bundled {
-        command.env("ELECTRON_RUN_AS_NODE", "1");
-    }
     command
         .args(&prefix)
         .arg("add")

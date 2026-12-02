@@ -135,7 +135,7 @@ pub async fn test(proxy_url: &str, target: &str, timeout: Duration) -> ProxyTest
 }
 
 /// Node 的系统信任库开关：让 Node 用操作系统的 CA 信任库做 TLS 校验，而不是只信
-/// 自带的 CA 列表（Node 22.15 起提供，Electron 的 Node 模式同样支持）。
+/// 自带的 CA 列表（Node 22.15 起提供）。
 ///
 /// 桌面端 Rust 侧（reqwest + native-tls）读的本来就是系统信任库，核心侧不读就是
 /// 两侧信任不一致：走 TLS 中间人的企业代理时核心报 UNABLE_TO_VERIFY_LEAF_SIGNATURE，

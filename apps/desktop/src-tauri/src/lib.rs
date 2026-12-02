@@ -13,8 +13,8 @@ fn application_context() -> tauri::Context {
 
 /// 声明 Windows 任务栏身份，与安装器写进快捷方式的 AUMID 保持一致。
 ///
-/// 图钉、开始菜单与窗口因此归到同一个应用。CEF 没有 Electron 时代的内嵌运行时
-/// 进程，固定项重启的就是本可执行文件，不再需要 relaunch 命令与显示名。
+/// 图钉、开始菜单与窗口因此归到同一个应用。固定项重启的就是本可执行文件，
+/// 不再需要 relaunch 命令与显示名。
 #[cfg(windows)]
 fn declare_taskbar_identity(context: &tauri::Context) {
     use std::os::windows::ffi::OsStrExt;
@@ -43,8 +43,6 @@ pub fn run() -> Result<(), String> {
         eprintln!("STARTUP_PATH_RESTORE_FAILED: {error}");
     }
     desktop::startup::verify()?;
-    #[cfg(target_os = "linux")]
-    desktop::startup::prepare_force_xwayland();
     #[cfg(target_os = "linux")]
     config::proxy::prepare_inherited_proxy();
     // 初始化日志系统
