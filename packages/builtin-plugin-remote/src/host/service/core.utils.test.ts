@@ -145,6 +145,9 @@ describe('remote core switch script', () => {
     const script = scriptOf({
       remotePort: port,
       startCommand: `node -e "const s=require('http').createServer((q,r)=>r.end('ok'));s.listen(${port});setTimeout(()=>process.exit(0), 8000)" >/dev/null 2>&1 &`,
+      // 就绪探测要覆盖 node 冷启动：1 次 × 200ms 在 CI 上必然踩空。
+      healthPollAttempts: 15,
+      healthPollIntervalMs: 500,
     })
 
     const result = runSwitch(home, script)
