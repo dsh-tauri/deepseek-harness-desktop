@@ -34,26 +34,33 @@ function release(tag_name, overrides = {}) {
 
 afterEach(() => vi.restoreAllMocks())
 
-it('selects a 0.2.2 release with every supported asar asset instead of newer incompatible releases', async () => {
+it('selects a supported 0.2.3 release with every supported asar asset instead of newer incompatible releases', async () => {
   const tag = await resolveLatestStableDshTag(async () => [
     release('dsh-0.3.0-110'),
-    release('dsh-0.2.3-109'),
-    release('dsh-0.2.2-beta.1-108'),
-    release('dsh-0.2.2-rc.6-107', { draft: true }),
-    release('dsh-0.2.2-rc.5-106', { prerelease: true }),
-    release('dsh-0.2.2-rc.4-105', { assets: [] }),
-    release('dsh-0.2.2-rc.3-104'),
-    release('dsh-0.2.1-rc.5-103'),
+    release('dsh-0.2.4-alpha.1-109'),
+    release('dsh-0.2.3-alpha.4-108'),
+    release('dsh-0.2.3-rc.2-107', { draft: true }),
+    release('dsh-0.2.3-rc.1-106', { prerelease: true }),
+    release('dsh-0.2.3-105', { assets: [] }),
+    release('dsh-0.2.3-104'),
+    release('dsh-0.2.2-rc.5-103'),
+    release('dsh-0.2.1-rc.5-102'),
   ])
-  expect(tag).toBe('dsh-0.2.2-rc.3-104')
+  expect(tag).toBe('dsh-0.2.3-104')
+})
+
+it('accepts the promoted 0.2.3-alpha.3 packaged release', async () => {
+  await expect(resolveLatestStableDshTag(async () => [release('dsh-0.2.3-alpha.3-46155976809')]))
+    .resolves
+    .toBe('dsh-0.2.3-alpha.3-46155976809')
 })
 
 it.each(assetNames)('skips a release missing the %s asset', async (missing) => {
-  const incomplete = release('dsh-0.2.2-rc.2-102')
+  const incomplete = release('dsh-0.2.3-rc.2-102')
   incomplete.assets = incomplete.assets.filter(asset => asset.name !== missing)
-  await expect(resolveLatestStableDshTag(async () => [incomplete, release('dsh-0.2.2-rc.1-101')]))
+  await expect(resolveLatestStableDshTag(async () => [incomplete, release('dsh-0.2.3-101')]))
     .resolves
-    .toBe('dsh-0.2.2-rc.1-101')
+    .toBe('dsh-0.2.3-101')
 })
 
 it.each([
@@ -61,19 +68,19 @@ it.each([
   { digest: null },
   { digest: 'sha256:invalid' },
 ])('skips releases whose asar cannot be verified: %j', async (override) => {
-  const incomplete = release('dsh-0.2.2-rc.2-102')
+  const incomplete = release('dsh-0.2.3-rc.2-102')
   Object.assign(incomplete.assets[0], override)
-  await expect(resolveLatestStableDshTag(async () => [incomplete, release('dsh-0.2.2-rc.1-101')]))
+  await expect(resolveLatestStableDshTag(async () => [incomplete, release('dsh-0.2.3-101')]))
     .resolves
-    .toBe('dsh-0.2.2-rc.1-101')
+    .toBe('dsh-0.2.3-101')
 })
 
-it.each(['dsh-0.2.2-100', 'dsh-0.2.2-rc.1-100'])('accepts supported stable tag %s', async (tag) => {
+it.each(['dsh-0.2.3-100', 'dsh-0.2.3-rc.0-100', 'dsh-0.2.3-rc.1-100', 'dsh-0.2.3-alpha.3-100', 'dsh-0.2.4-100'])('accepts supported stable tag %s', async (tag) => {
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
 })
 
-it.each(['dsh-0.2.2-preview.1-100', 'dsh-0.2.2-alpha.1-100', 'dsh-0.2.2-rc.0-100', 'dsh-0.2.2-rc.1.preview-100', 'dsh-0.2.1-rc.5-100', 'dsh-0.2.3-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
-  await expect(resolveLatestStableDshTag(async () => [release(tag)])).rejects.toThrow(/no stable 0\.2\.2.*asar/)
+it.each(['dsh-0.2.3-preview.1-100', 'dsh-0.2.3-alpha.2-100', 'dsh-0.2.3-alpha.4-100', 'dsh-0.2.3-beta.1-100', 'dsh-0.2.3-rc.1.preview-100', 'dsh-0.2.2-rc.5-100', 'dsh-0.2.1-rc.5-100', 'dsh-0.3.0-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
+  await expect(resolveLatestStableDshTag(async () => [release(tag)])).rejects.toThrow(/no supported 0\.2 core.*asar/)
 })
 
 it('rejects malformed GitHub release responses', async () => {
@@ -93,15 +100,15 @@ it.each([
 })
 
 it('generates offline assets from current Electron build constants without standalone Node', () => {
-  const assets = bundleAssets({ platform: 'windows', arch: 'arm64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.2.2-rc.1-100', withGit: true })
+  const assets = bundleAssets({ platform: 'windows', arch: 'arm64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.2.3-alpha.3-100', withGit: true })
   expect(Object.keys(assets)).toEqual(['pnpm', 'dsh', 'git'])
-  expect(assets.dsh.url).toBe('https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.2.2-rc.1-100/deepseek-harness-pkg-windows-arm64.asar.zip')
+  expect(assets.dsh.url).toBe('https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.2.3-alpha.3-100/deepseek-harness-pkg-windows-arm64.asar.zip')
   expect(assets.git.name).toBe('MinGit-2.53.0.2-arm64.zip')
 })
 
 it('rejects unsupported explicitly selected bundle tags', () => {
   expect(() => bundleAssets({ platform: 'linux', arch: 'x64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.2.1-rc.5-100' }))
-    .toThrow(/unsupported.*0\.2\.2/)
+    .toThrow(/unsupported.*0\.2 core/)
 })
 
 it('preserves the empty core digest field in the action asset table', () => {

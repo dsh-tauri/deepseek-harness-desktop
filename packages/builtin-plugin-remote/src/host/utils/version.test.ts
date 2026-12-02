@@ -1,3 +1,4 @@
+import semver from 'semver'
 import { describe, expect, it } from 'vitest'
 import { FALLBACK_DSH_TAG, FALLBACK_DSH_TAGS, MINIMUM_DSH_VERSION, parseVersionFromTag, pickReleaseTag } from './version'
 
@@ -7,13 +8,13 @@ describe('pickReleaseTag', () => {
     expect(resolved.source).toBe('fallback')
     expect(resolved.tag).toBe(FALLBACK_DSH_TAG)
     expect(resolved.candidates).toEqual([...FALLBACK_DSH_TAGS])
-    expect(resolved.version).toBe('0.2.2-rc.1')
+    expect(resolved.version).toBe('0.2.3-alpha.3')
   })
 
   it('release 列表里没有稳定版时同样给出候选列表', () => {
     const resolved = pickReleaseTag([{ tag: 'dsh-0.2.2-alpha.1-1', prerelease: true }])
     expect(resolved.source).toBe('fallback')
-    expect(resolved.candidates.length).toBeGreaterThan(1)
+    expect(resolved.candidates.length).toBeGreaterThan(0)
   })
 
   it('正常列表下选最新的稳定 release', () => {
@@ -39,7 +40,7 @@ describe('fALLBACK_DSH_TAGS', () => {
     for (const tag of FALLBACK_DSH_TAGS) {
       const version = parseVersionFromTag(tag)
       expect(version, tag).toBeDefined()
-      expect(version).toBe(MINIMUM_DSH_VERSION)
+      expect(semver.satisfies(version!, `>=${MINIMUM_DSH_VERSION}`, { includePrerelease: true }), tag).toBe(true)
     }
   })
 
