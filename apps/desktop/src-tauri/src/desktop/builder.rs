@@ -1711,9 +1711,8 @@ pub fn builder() -> tauri::Builder {
 
     let builder = builder
         .plugin(
-            // TODO(T-081/M3): vendor/tauri-plugin-window-state 的补丁（legacy store 迁移、
-            // GeometryRestoreGuard）没有 tauri 3 版本；升级到上游 3.0.0-alpha.2 后只保留
-            // 通用能力，旧 .store.dat 里的窗口几何不再迁移。
+            // tauri 3 下改用上游 window-state 插件：旧 vendor 补丁（legacy store 迁移、
+            // GeometryRestoreGuard）不再维护，旧 .store.dat 里的窗口几何不再迁移。
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(WINDOW_STATE_FLAGS)
                 .with_filter(|label| label == MAIN_WINDOW_LABEL)
