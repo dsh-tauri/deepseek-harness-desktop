@@ -119,6 +119,10 @@ jobs:
 
       - name: Build packages
         env:
+          # CEF 的 libcef_dll_wrapper 源文件路径很长，MSVC 默认 /Zi 会把 PDB 路径塞进
+          # 命令行并触发 "Cannot open compiler generated file: ''"（C1083）失败；
+          # /Z7 把调试信息内嵌进 .obj，路径长度不再受限于 PDB 文件名。
+          _CL_: /Z7
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config release-msi-version.tmp.json
