@@ -3,7 +3,7 @@ import { PLUGIN_ID } from './shared/constants'
 export const name = PLUGIN_ID
 
 /** 宿主服务依赖：`webServer`（注册路由）、`connection`（路由鉴权闸门，注册期必需）与 `workspaceRegistry`（判定会话是否已归档）。 */
-export const inject = ['webServer', 'connection', 'connection.authentication', 'workspaceRegistry']
+export const inject = ['webServer', 'connection', 'workspaceRegistry']
 
 /**
  * 宿主半边只负责回答一个问题：这个会话的回合为什么结束。

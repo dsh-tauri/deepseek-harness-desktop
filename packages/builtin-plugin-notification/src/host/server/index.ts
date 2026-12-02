@@ -1,11 +1,8 @@
-import type { HostContext } from 'dsh-tauri'
 import { defineWebServer } from 'dsh-h3'
-import { createGuard } from 'dsh-tauri'
+import { guard } from 'dsh-tauri'
 import turnEnd from './routes/turn-end.get'
 
-export function server(ctx: HostContext) {
-  return defineWebServer((app) => {
-    app.use(createGuard(ctx))
-    app.get('/api/tauri/notification/turn-end', turnEnd)
-  })(ctx)
-}
+export const server = defineWebServer((app) => {
+  app.use(guard)
+  app.get('/api/tauri/notification/turn-end', turnEnd)
+})
