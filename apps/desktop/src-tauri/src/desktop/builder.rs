@@ -1536,10 +1536,14 @@ fn menu_action_window_label<'a>(
 }
 
 pub fn builder() -> tauri::Builder {
-    let cef = match std::env::var("DSH_CEF_REMOTE_DEBUGGING_PORT") {
-        Ok(port) => tauri_runtime_cef::Cef::default()
-            .command_line_arg("remote-debugging-port", Some(port)),
-        Err(_) => tauri_runtime_cef::Cef::default(),
+    let cef = match std::env::var("DSH_CEF_REMOTE_DEBUGGING_PORT")
+        .ok()
+        .and_then(|port| port.parse::<u16>().ok())
+    {
+        Some(port) => tauri_runtime_cef::Cef::default().remote_debugging(
+            tauri_runtime_cef::RemoteDebugging::Port { port, allowed_origins: Vec::new() },
+        ),
+        None => tauri_runtime_cef::Cef::default(),
     };
     let builder = tauri::Builder::default()
         .runtime(cef)
