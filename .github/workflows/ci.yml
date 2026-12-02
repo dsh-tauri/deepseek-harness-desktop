@@ -429,7 +429,10 @@ jobs:
           if [ "$RUNNER_OS" = "macOS" ]; then
             fw="$bin/Chromium Embedded Framework.framework"
             if [ ! -d "$fw" ]; then
-              echo "::error::macOS 缺少 CEF framework：$fw"
+              fw="$(find apps/desktop/src-tauri/target "$HOME/Library/Caches" "$HOME/.cargo" -maxdepth 8 -name 'Chromium Embedded Framework.framework' -print -quit 2>/dev/null || true)"
+            fi
+            if [ -z "$fw" ] || [ ! -d "$fw" ]; then
+              echo "::error::macOS 找不到 CEF framework（target 与缓存目录均无）"
               exit 1
             fi
             mkdir -p "$RUNNER_TEMP/Frameworks"
