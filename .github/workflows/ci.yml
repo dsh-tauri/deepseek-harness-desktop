@@ -412,6 +412,8 @@ jobs:
       - name: Stage E2E binary
         if: env.DSH_DESKTOP_SCOPE == 'true'
         shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.os == 'Windows' && 'D:\t' || '' }}
         run: |
           set -euo pipefail
           stage="$RUNNER_TEMP/dsh-e2e"
