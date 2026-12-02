@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import process from 'node:process'
 import { dirname, join } from 'pathe'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { clearHostRuntime, migrateLegacyState, setHostConfig } from './runtime'
+import { captureLaunchToken, clearHostRuntime, migrateLegacyState, mintAuthenticatedUrl, setCurrentHostInstance, setHostConfig } from './runtime'
 
 let home = ''
 
@@ -134,5 +134,39 @@ describe('migrateLegacyState', () => {
     expect(migrateLegacyState()).toBeUndefined()
 
     expect(existsSync(join(home, 'remote.ssh'))).toBe(false)
+  })
+})
+
+describe('mintAuthenticatedUrl', () => {
+  beforeEach(() => {
+    setCurrentHostInstance({
+      webServer: { register: () => () => {} },
+      effect: () => {},
+    })
+  })
+
+  it('captures the process token from an entry URL and stamps it on the mint URL', async () => {
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBeUndefined()
+
+    captureLaunchToken([{ url: 'http://127.0.0.1:3080/?token=launch-token' }])
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBe('http://127.0.0.1:3080/?token=launch-token')
+  })
+
+  it('ignores tokenless entries and keeps the first captured token', async () => {
+    captureLaunchToken([{ url: 'http://127.0.0.1:3080/' }])
+    captureLaunchToken([{ url: 'http://127.0.0.1:3080/?token=first' }, { url: 'http://127.0.0.1:3080/?token=second' }])
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBe('http://127.0.0.1:3080/?token=first')
+  })
+
+  it('prefers the legacy connection.authenticatedUrl when an older core still exposes it', async () => {
+    setCurrentHostInstance({
+      webServer: { register: () => () => {} },
+      effect: () => {},
+      connection: { authenticatedUrl: () => 'http://127.0.0.1:3080/?token=legacy' } as never,
+    })
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBe('http://127.0.0.1:3080/?token=legacy')
   })
 })

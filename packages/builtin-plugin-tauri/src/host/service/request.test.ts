@@ -11,10 +11,12 @@ let origin = ''
 
 beforeEach(async () => {
   const connection = {
-    requestRejection(request: IncomingMessage): 401 | 403 | undefined {
-      if (request.headers.origin === 'https://untrusted.example' && request.method === 'GET')
-        return 403
-      return request.headers.cookie === 'dsh-auth-test=session' ? undefined : 401
+    admit(request: { headers: IncomingMessage['headers'] }) {
+      if (request.headers.origin === 'https://untrusted.example')
+        return { rejection: 403 as const }
+      if (request.headers.origin === 'https://unavailable.example')
+        return { rejection: 503 as const }
+      return request.headers.cookie === 'dsh-auth-test=session' ? { peer: {} } : { rejection: 401 as const }
     },
   }
   const context = { connection }
@@ -54,6 +56,12 @@ describe('desktop carrier request authorization', () => {
     expect(await response.json()).toEqual({ error: 'unauthorized' })
   })
 
+  it('forwards a kernel authentication-unavailable 503 rejection', async () => {
+    const response = await fetch(`${origin}/api/known`, { headers: { origin: 'https://unavailable.example' } })
+    expect(response.status).toBe(503)
+    expect(await response.json()).toEqual({ error: 'unavailable' })
+  })
+
   it('preserves a kernel cross-origin 403 rejection', async () => {
     const response = await fetch(`${origin}/api/known`, { headers: { origin: 'https://untrusted.example' } })
     expect(response.status).toBe(403)
@@ -73,7 +81,7 @@ describe('desktop carrier request authorization', () => {
   })
 
   it('rejects an authenticated cross-origin POST', async () => {
-    const response = await fetch(`${origin}/api/mutation`, { method: 'POST', headers: { origin: 'https://untrusted.example', cookie: 'dsh-auth-test=session' } })
+    const response = await fetch(`${origin}/api/mutation`, { method: 'POST', headers: { origin: 'https://mutating.example', cookie: 'dsh-auth-test=session' } })
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: 'cross-origin-request' })
   })

@@ -269,4 +269,5 @@ export interface RemoteSession {
 export interface RemoteHostContext {
   effect: (execute: () => (() => void) | void, label?: string) => unknown
   logger?: { error: (message: string) => void, warn?: (message: string) => void }
+  on?: (event: 'webserver/entry-url', listener: (baseUrl: string, entries: readonly { readonly url: string }[]) => void) => () => boolean
 }

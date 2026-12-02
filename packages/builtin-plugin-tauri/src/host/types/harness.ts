@@ -1,14 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import type { SessionStore } from '@deepseek-ai/dsh-session'
-import type { IncomingMessage } from 'node:http'
 
 export type { Context } from '@deepseek-ai/cordis'
 export type { Agent, AgentHandle, AgentRegistry, ModelSelection } from '@deepseek-ai/dsh-agent'
 export type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-model'
 export type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
 export type {
-  ConnectionRequestRejection,
   ConnectionTrustRequest,
   HostConnectionFetch,
   HostConnectionHandle,
@@ -26,9 +25,7 @@ export type {
 } from '@deepseek-ai/dsh-tools'
 export type { WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 
-export interface ConnectionGate {
-  requestRejection: (request: IncomingMessage) => 401 | 403 | undefined
-}
+export type ConnectionGate = Pick<HostConnectionHandle, 'admit'>
 
 export type HostRoute = WebRoute
 export type RouteHandler = WebRoute['handler']

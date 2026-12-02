@@ -28,7 +28,7 @@ Synced `0.2.0-rc.1` → `0.2.0-rc.2`:
 
 - `ui-settings-models/` — this package's derived source — carries no code change across the range; only its `package.json` version string moves.
 - The release's third-party model-catalog and compatibility refresh (`pi-ai` 0.87.1) needs nothing here: no `pi-ai` compat field is named in this package (`deferredToolsMode`, `supportsToolReferences`, `supportsMidConvo*`, `sessionAffinityFormat`, `mistral-conversations` are all absent), `model-compat.ts` keeps writing `thinkingFormat` / `chatTemplateKwargs` / `supportsDeveloperRole`, and the preset catalog is sourced from the live LiteLLM index instead of `pi-ai`'s bundled model ids.
-- `ModelListEditor.tsx`: the fetched-model picker takes the release's model-picker search posture. `rankByName` from `@deepseek-ai/dsh-client-ui-primitives` replaces the substring filter, and the search field gains ArrowUp / ArrowDown (wrapping), Home / End, Enter to toggle the active row, and Escape to close, with the active row scrolled into view and highlighted.
+- `ModelListEditor.tsx`: the fetched-model picker takes the release's model-picker search posture. `rankByName` (ported into `dsh-tauri-ui/client` from `@deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.2`, because `0.2.3-alpha.3` dropped the export) replaces the substring filter, and the search field gains ArrowUp / ArrowDown (wrapping), Home / End, Enter to toggle the active row, and Escape to close, with the active row scrolled into view and highlighted.
 
 Synced `0.1.7-alpha.1` → `0.1.7-rc.2`:
 

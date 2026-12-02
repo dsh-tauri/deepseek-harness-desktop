@@ -17,10 +17,10 @@ export const guard: Middleware = async (event, next) => {
   }
 
   const connection = ctx.connection as ConnectionGate | undefined
-  const rejection = connection?.requestRejection?.(req)
-  if (rejection !== undefined) {
-    event.res.status = rejection
-    return { error: rejection === 401 ? 'unauthorized' : 'forbidden' }
+  const admission = connection?.admit({ headers: req.headers, socket: { destroyed: req.socket.destroyed } })
+  if (admission !== undefined && 'rejection' in admission) {
+    event.res.status = admission.rejection
+    return { error: admission.rejection === 401 ? 'unauthorized' : admission.rejection === 503 ? 'unavailable' : 'forbidden' }
   }
 
   if (MUTATION_METHODS.has(event.req.method)) {
