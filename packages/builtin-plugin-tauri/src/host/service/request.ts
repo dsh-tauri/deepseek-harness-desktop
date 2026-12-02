@@ -1,3 +1,5 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type { ConnectionAuthentication } from '@deepseek-ai/dsh-client-connection'
 import type { Middleware } from 'h3'
 import type { IncomingMessage } from 'node:http'
 import type { TLSSocket } from 'node:tls'
@@ -8,7 +10,16 @@ const LOCALHOST_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 const INJECT_ERROR = 'without inject'
 
-function makeGuard(fallback?: ConnectionGate): Middleware {
+/** 插件上下文里可用的认证子服务；只在请求上下文的 admit 被 inject 检查拒绝后使用。 */
+export interface GuardFallback {
+  authenticate: ConnectionAuthentication['authenticate']
+}
+
+function isInjectError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes(INJECT_ERROR)
+}
+
+function makeGuard(fallback?: GuardFallback): Middleware {
   return async (event, next) => {
     const ctx = getServerContext(event)
     const req = event.runtime?.node?.req as IncomingMessage | undefined
@@ -26,10 +37,11 @@ function makeGuard(fallback?: ConnectionGate): Middleware {
     }
     catch (error) {
       // macOS 上 event.context.__host_instance 可能指向内核实例上下文，缺少 connection.authentication
-      // 的 inject；此时退回插件自己的 connection，Linux/Windows 仍走上面的请求上下文。
-      if (fallback === undefined || !(error instanceof Error) || !error.message.includes(INJECT_ERROR))
+      // 的 inject。admit 在抛错前已完成 Host/Origin 校验，因此这里直接复用认证子服务完成凭据校验；
+      // Linux/Windows 仍走上面的请求上下文。
+      if (fallback === undefined || !isInjectError(error))
         throw error
-      admission = fallback.admit(request)
+      admission = fallback.authenticate(request)
     }
     if (admission !== undefined && 'rejection' in admission) {
       event.res.status = admission.rejection
@@ -64,12 +76,12 @@ function makeGuard(fallback?: ConnectionGate): Middleware {
 export const guard: Middleware = makeGuard()
 
 /**
- * 用插件上下文里的 connection 为请求上下文补一个兜底，避免 macOS 上
- * `event.context.__host_instance` 指向缺少 `connection.authentication` inject 的内核上下文。
+ * 用插件上下文里的 `connection.authentication` 为请求上下文补一个认证兜底，避免
+ * macOS 上 `event.context.__host_instance` 指向缺少该 inject 的内核上下文。
  *
- * @param fallback - 插件 own context 的 connection，可缺省。
+ * @param ctx - 插件上下文，通过 `get` 读取认证子服务。
  * @returns 带兜底的请求守卫。
  */
-export function createGuard(fallback: ConnectionGate | undefined): Middleware {
-  return makeGuard(fallback)
+export function createGuard(ctx: Pick<Context, 'get'>): Middleware {
+  return makeGuard(ctx.get('connection.authentication') as GuardFallback | undefined)
 }

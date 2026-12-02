@@ -23,7 +23,7 @@ beforeEach(async () => {
     },
   }
   const context = { connection }
-  const fallback = { admit: () => ({ rejection: 401 as const }) }
+  const fallback = { get: (name: string) => name === 'connection.authentication' ? { authenticate: () => ({ rejection: 401 as const }) } : undefined }
   const app = new H3()
   app.use((event) => {
     Object.assign(event.context, { __host_instance: { context } })

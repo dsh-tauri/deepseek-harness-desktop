@@ -6,7 +6,7 @@ import archiveEvents from './routes/archive.events.get'
 
 export function server(ctx: HostContext) {
   return defineWebServer((app) => {
-    app.use(createGuard(ctx.connection))
+    app.use(createGuard(ctx))
     app.get(ARCHIVE_STREAM_PATH, archiveEvents)
   })(ctx)
 }
