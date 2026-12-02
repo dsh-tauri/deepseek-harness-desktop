@@ -401,15 +401,37 @@ jobs:
 
       # E2E 用的二进制先复制到 RUNNER_TEMP：并发跑的 rust_lane 里 cargo test 会重建
       # target/debug 下的同名产物，Windows 上被占用的 exe 还会让链接直接失败。
+      # CEF 的运行时文件由 cef-dll-sys 的构建脚本放在 target/debug（macOS 例外，那里
+      # 交给打包流程），必须与二进制一起搬过去：缺 libcef 进程根本起不来，缺
+      # *.pak / locales 会在渲染首帧前 FATAL，两者都表现成 DevTools 端口连不上。
       - name: Stage E2E binary
         if: env.DSH_DESKTOP_SCOPE == 'true'
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/dsh-e2e"
+          set -euo pipefail
+          stage="$RUNNER_TEMP/dsh-e2e"
           bin=apps/desktop/src-tauri/target/debug
-          cp "$bin"/deepseek-harness-desktop* "$RUNNER_TEMP/dsh-e2e/"
-          cp "$bin"/libcef.so "$bin"/*.pak "$bin"/icudtl.dat "$bin"/v8_context_snapshot.bin "$RUNNER_TEMP/dsh-e2e/" 2>/dev/null || true
-          cp -r "$bin"/locales "$RUNNER_TEMP/dsh-e2e/" 2>/dev/null || true
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          cp "$bin"/deepseek-harness-desktop* "$stage"/
+          cef_core=''
+          case "$RUNNER_OS" in
+            Linux) cef_core=libcef.so ;;
+            Windows) cef_core=libcef.dll ;;
+          esac
+          if [ -n "$cef_core" ]; then
+            find "$bin" -maxdepth 1 -type f \( -name '*.so' -o -name '*.dll' -o -name '*.pak' \
+              -o -name '*.dat' -o -name '*.bin' -o -name '*.json' -o -name 'chrome-sandbox' \) \
+              -exec cp {} "$stage"/ \;
+            for dir in locales resources; do
+              if [ -d "$bin/$dir" ]; then cp -r "$bin/$dir" "$stage"/; fi
+            done
+            if [ ! -f "$stage/$cef_core" ]; then
+              echo "::error::CEF 运行时缺失：$bin/$cef_core 不存在，E2E 二进制无法启动"
+              exit 1
+            fi
+          fi
+          ls -l "$stage"
 
       # E2E 的内核在 CI 侧预装一次：应用内的 pnpm 安装在共享 runner 上会超过装配超时
       # （hoisted 树在 Windows 上是 4 万级文件），预装 + 缓存后 E2E 直接读这份目录树。
@@ -454,6 +476,28 @@ jobs:
           CORE_EOF
           ( cd "$core_root" && pnpm add "@deepseek-ai/dsh@${{ steps.e2e_core.outputs.version }}" --config.node-linker=hoisted )
           test -f "$core_root/node_modules/@deepseek-ai/dsh/lib/bin.js"
+
+      # Ubuntu 24.04 默认用 AppArmor 限制非特权 user namespace，Chromium 的 namespace
+      # sandbox 因此不可用：zygote 初始化阶段直接 FATAL（"No usable sandbox!"），浏览器
+      # 进程在 DevTools 端口开始监听之前就退出，E2E 侧只能看到一个连不上的端口。
+      # runner 是临时 VM，放开这条限制让 CEF 用它默认的沙箱跑；应用侧的
+      # DSH_CEF_DISABLE_SANDBOX 是同一件事的第二条路径（见 tests/e2e/setup/shell.ts）。
+      - name: Allow unprivileged user namespaces for the CEF sandbox
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -uo pipefail
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 \
+              || echo "::warning::无法关闭 AppArmor 的 user namespace 限制"
+          fi
+          if [ -e /proc/sys/kernel/unprivileged_userns_clone ]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1 \
+              || echo "::warning::无法开启 unprivileged_userns_clone"
+          fi
+          printf 'apparmor_restrict_unprivileged_userns=%s\n' "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
+          printf 'unprivileged_userns_clone=%s\n' "$(cat /proc/sys/kernel/unprivileged_userns_clone 2>/dev/null || echo absent)"
+          printf 'max_user_namespaces=%s\n' "$(cat /proc/sys/user/max_user_namespaces 2>/dev/null || echo absent)"
 
       # 二进制已编译完成，两条车道互不依赖：并发跑，总耗时取较慢的一方而不是相加。
       # E2E 只起桌面进程、不再调用 cargo，不会和 cargo test 抢 target 目录锁；

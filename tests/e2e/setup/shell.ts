@@ -103,32 +103,82 @@ interface CdpTarget {
   url: string
 }
 
-async function targetsOf(port: number): Promise<CdpTarget[]> {
-  const response = await fetch(`http://localhost:${port}/json/list`, { signal: AbortSignal.timeout(2_000) })
-  return await response.json() as CdpTarget[]
+interface CdpVersion {
+  webSocketDebuggerUrl?: string
 }
 
-async function waitForShellTarget(port: number, child: ChildProcess, tail: () => string): Promise<void> {
-  const deadline = Date.now() + 120_000
+/**
+ * CEF 的 DevTools HTTP 服务只在浏览器进程真正起来后才监听端口：此前每次连接都是
+ * ECONNREFUSED，undici 会把它包装成 `TypeError: fetch failed`，从中看不出「还没起来」
+ * 还是「起不来」。所以先问 `/json/version`（证明服务在监听，不要求已有页面），
+ * 再问 `/json/list`（要求至少一个 page target）。
+ *
+ * Chromium 在监听之后还会校验 Host 头必须是字面 IP 或 localhost，两个候选都满足；CEF
+ * 只监听 IPv4 回环，所以 127.0.0.1 优先、localhost 兜底。
+ */
+const CDP_HOSTS = ['127.0.0.1', 'localhost'] as const
+
+async function cdpJson<T>(host: string, port: number, resource: string): Promise<T> {
+  const response = await fetch(`http://${host}:${port}${resource}`, { signal: AbortSignal.timeout(2_000) })
+  if (!response.ok)
+    throw new Error(`${host}:${port}${resource} -> HTTP ${response.status}`)
+  return await response.json() as T
+}
+
+async function probeCdp(port: number): Promise<{ base: string, version: CdpVersion, targets: CdpTarget[] }> {
+  const errors: string[] = []
+  for (const host of CDP_HOSTS) {
+    try {
+      const version = await cdpJson<CdpVersion>(host, port, '/json/version')
+      const targets = await cdpJson<CdpTarget[]>(host, port, '/json/list').catch(() => [] as CdpTarget[])
+      return { base: `http://${host}:${port}`, version, targets }
+    }
+    catch (error) {
+      errors.push(`${host}: ${String(error)}`)
+    }
+  }
+  throw new Error(errors.join('；'))
+}
+
+/**
+ * Chromium 在沙箱不可用时会在 zygote 初始化阶段 FATAL 退出（Ubuntu 24.04 默认用 AppArmor
+ * 限制非特权 user namespace）。此时进程是被信号杀掉的，`exitCode` 永远是 null，
+ * 只有这段输出能说明原因，所以提前认出来而不是等满超时。
+ */
+function sandboxUnavailable(output: string): boolean {
+  return output.includes('No usable sandbox') || output.includes('SUID sandbox helper binary was found')
+}
+
+async function waitForShellTarget(port: number, child: ChildProcess, tail: () => string): Promise<string> {
+  const deadline = Date.now() + WINDOW_TIMEOUT_MS
   let lastError = '还没有 CDP target'
   while (Date.now() < deadline) {
+    const output = tail()
+    if (sandboxUnavailable(output)) {
+      throw new Error(`Chromium 沙箱不可用，浏览器进程在监听 DevTools 之前就退出了（最后一个错误：${lastError}）
+E2E 需要 unprivileged user namespace：宿主机执行 sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0，或让应用读 DSH_CEF_DISABLE_SANDBOX=1 关掉沙箱。
+${output}`)
+    }
     if (!child.pid || child.exitCode !== null || child.signalCode) {
-      throw new Error(`主进程已退出（code=${child.exitCode}）：${lastError}
-${tail()}`)
+      throw new Error(`主进程已退出（code=${child.exitCode} signal=${child.signalCode}）：${lastError}
+${output}`)
     }
 
     try {
-      const targets = await targetsOf(port)
+      const { base, version, targets } = await probeCdp(port)
       if (targets.some(target => target.type === 'page'))
-        return
-      lastError = `targets=${JSON.stringify(targets.map(target => target.url))}`
+        return base
+      // browser 端点存在与否决定了能不能走 connectOverCDP：CEF 若只暴露 page 目标，
+      // 这条日志里的 targets 就是唯一线索。
+      lastError = `DevTools 已在 ${base} 监听（browser 端点 ${version.webSocketDebuggerUrl ? '有' : '无'}），`
+        + `但还没有 page target（targets=${JSON.stringify(targets.map(target => target.url))}）`
     }
     catch (error) {
       lastError = String(error)
     }
     await new Promise(resolve => setTimeout(resolve, 500))
   }
-  throw new Error(`等待 Electron CDP 就绪超时：${lastError}
+  throw new Error(`等待 CEF DevTools 就绪超时：${lastError}
 ${tail()}`)
 }
 
@@ -179,7 +229,7 @@ export async function diagnose(app: ShellApp): Promise<string> {
     let text = ''
     child.stdout.on('data', chunk => text += chunk.toString())
     child.on('error', () => resolve(''))
-    child.on('close', () => resolve(text.split('\n').filter(line => /dsh|node|pnpm|Electron|deepseek/i.test(line)).slice(0, 40).join('\n')))
+    child.on('close', () => resolve(text.split('\n').filter(line => /dsh|node|pnpm|cef|chrome|deepseek/i.test(line)).slice(0, 40).join('\n')))
   })
   return [
     `主进程 exit=${app.process.exitCode} signal=${app.process.signalCode}`,
@@ -263,6 +313,9 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
         TAURI_RUNTIME_ELECTRON_ARGS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port} ${(options.electronArgs ?? []).join(' ')}`,
         DSH_CEF_REMOTE_DEBUGGING_PORT: String(port),
         DSH_CEF_DEVTOOLS_ALLOWED: '1',
+        // Chromium 的沙箱在 CI 与 Ubuntu 24.04 上默认不可用（AppArmor 限制非特权 user
+        // namespace），E2E 不该依赖宿主的 sysctl 配置。
+        DSH_CEF_DISABLE_SANDBOX: '1',
       },
     })
 
@@ -273,12 +326,12 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
     child.stderr?.on('data', collect)
     child.on('error', error => collect(String(error)))
 
-    await waitForShellTarget(port, child, () => output)
-    browser = await chromium.connectOverCDP(`http://localhost:${port}`, { timeout: WINDOW_TIMEOUT_MS })
+    const cdpBase = await waitForShellTarget(port, child, () => output)
+    browser = await chromium.connectOverCDP(cdpBase, { timeout: WINDOW_TIMEOUT_MS })
 
     const connected = browser
     const context = connected.contexts()[0]
-    expect(context, '未获取到 Electron 默认上下文').toBeTruthy()
+    expect(context, '未获取到 CEF 默认上下文').toBeTruthy()
     let host: ShellWindow | undefined
     const deadline = Date.now() + WINDOW_TIMEOUT_MS
     while (Date.now() < deadline && !host) {
@@ -286,7 +339,7 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
       if (!host)
         await new Promise(resolve => setTimeout(resolve, 250))
     }
-    expect(host, 'CDP 页面必须暴露主 Electron 窗口元数据').toBeTruthy()
+    expect(host, 'CDP 页面必须暴露主窗口元数据').toBeTruthy()
     const shellWindow: ShellWindow = { label: MAIN_LABEL, page: host!.page }
 
     return {
