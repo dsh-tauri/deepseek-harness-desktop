@@ -2,9 +2,9 @@ use std::{
     collections::HashMap,
     sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
 };
-use tauri::webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent};
+use tauri::webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse};
 use tauri::{AppHandle, Emitter, EventLoopMessage, Manager, Runtime, Url, Webview, Window};
-use tauri_runtime_cef::{AsCefWebviewAttributes, WebviewCefExt};
+use tauri_runtime_cef::WebviewCefExt;
 
 use crate::config;
 use crate::desktop::payload::DownloadFinishedPayload;
@@ -128,53 +128,6 @@ pub(crate) fn require_shell(webview: &Webview) -> Result<(), String> {
     }
     Ok(())
 }
-
-#[derive(Clone, Default, serde::Serialize)]
-struct HarnessDocument {
-    label: String,
-    loaded: bool,
-    alive: bool,
-    crashed: bool,
-    #[serde(skip)]
-    owner: String,
-    #[serde(skip)]
-    revision: u64,
-    #[serde(skip)]
-    closed: bool,
-}
-
-impl HarnessDocument {
-    /// CEF 只上报 Started/Finished；渲染进程崩溃没有 per-webview 回调
-    /// （只能挂在 app 级 Builder 上），所以 `crashed` 保持 false。
-    fn advance(&mut self, event: PageLoadEvent) -> u64 {
-        self.revision += 1;
-        self.loaded = event == PageLoadEvent::Finished;
-        self.alive = false;
-        self.crashed = false;
-        self.revision
-    }
-
-    fn confirm(&mut self, revision: u64, alive: bool) -> bool {
-        if self.closed || self.revision != revision || !self.loaded {
-            return false;
-        }
-        self.alive = alive;
-        true
-    }
-
-    fn emit(&self, app: &AppHandle) {
-        if !self.closed {
-            let _ = app.emit_to(
-                tauri::EventTarget::window(&self.owner),
-                "harness-webview-state",
-                self,
-            );
-        }
-    }
-}
-
-#[derive(Default)]
-struct HarnessDocuments(Mutex<HashMap<String, Arc<Mutex<HarnessDocument>>>>);
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -505,16 +458,6 @@ pub(super) fn forget_harness_documents(app: &AppHandle, owner: &str) {
     if let Some(origins) = app.try_state::<HostedOrigins>() {
         origins.0.lock().unwrap_or_else(|error| error.into_inner()).remove(owner);
     }
-    if let Some(documents) = app.try_state::<HarnessDocuments>() {
-        documents.0.lock().unwrap().retain(|_, document| {
-            let mut document = document.lock().unwrap();
-            if document.owner != owner {
-                return true;
-            }
-            document.closed = true;
-            false
-        });
-    }
 }
 
 #[tauri::command]
@@ -598,221 +541,6 @@ async fn authenticate_harness_host(
     Ok(host)
 }
 
-fn harness_document(app: &AppHandle, label: &str, owner: &str) -> Arc<Mutex<HarnessDocument>> {
-    app.manage(HarnessDocuments::default());
-    let document = Arc::new(Mutex::new(HarnessDocument {
-        label: label.to_owned(), owner: owner.to_owned(), ..Default::default()
-    }));
-    app.state::<HarnessDocuments>().0.lock().unwrap().insert(label.to_owned(), document.clone());
-    document
-}
-
-fn harness_document_proof(url: &Url, label: &str) -> String {
-    format!(
-        "Boolean(location.origin === {} && Array.isArray(window.__DSH_BOOT__?.entries) && window.__TAURI_INTERNALS__?.metadata?.currentWebview?.label === {})",
-        serde_json::to_string(&url.origin().ascii_serialization()).unwrap(),
-        serde_json::to_string(label).unwrap()
-    )
-}
-
-#[tauri::command]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the arguments mirror the documented invoke payload, so folding them into a struct would only add a mirror type"
-)]
-pub async fn update_harness_webview(
-    app: AppHandle,
-    webview: Webview,
-    label: String,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    visible: bool,
-    zoom_factor: f64,
-) -> Result<(), String> {
-    require_shell(&webview)?;
-    if ![x, y, width, height, zoom_factor]
-        .iter()
-        .all(|value| value.is_finite())
-        || width < 0.
-        || height < 0.
-        || zoom_factor <= 0.
-    {
-        return Err("HARNESS_WEBVIEW_INVALID_BOUNDS".into());
-    }
-    if !label.starts_with("harness-") {
-        return Err("HARNESS_WEBVIEW_INVALID_LABEL".into());
-    }
-    let guest = app.get_webview(&label).ok_or("HARNESS_WEBVIEW_NOT_FOUND")?;
-    if guest.window().label() != webview.window().label() {
-        return Err("HARNESS_WEBVIEW_WINDOW_MISMATCH".into());
-    }
-    if !visible || width == 0. || height == 0. {
-        guest.hide().map_err(|error| error.to_string())?;
-    }
-    guest
-        .set_bounds(tauri::Rect {
-            position: tauri::LogicalPosition::new(x, y).into(),
-            size: tauri::LogicalSize::new(width.max(1.), height.max(1.)).into(),
-        })
-        .map_err(|error| error.to_string())?;
-    guest
-        .set_zoom(config::normalize_zoom_factor(zoom_factor))
-        .map_err(|error| error.to_string())?;
-    if visible && width > 0. && height > 0. {
-        guest.show().map_err(|error| error.to_string())?;
-    }
-    let snapshot = app.try_state::<HarnessDocuments>().and_then(|documents| {
-        documents
-            .0
-            .lock()
-            .unwrap()
-            .get(&label)
-            .map(|document| document.lock().unwrap().clone())
-    });
-    if let Some(snapshot) = snapshot {
-        snapshot.emit(&app);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn prepare_harness_webview(
-    app: AppHandle,
-    webview: Webview,
-    url: String,
-    navigation: Option<serde_json::Value>,
-) -> Result<String, String> {
-    require_shell(&webview)?;
-    let url = harness_guest_url(&url)?;
-    let remote = webview.label().starts_with("remote-");
-    static NEXT_GUEST: AtomicU64 = AtomicU64::new(1);
-    let label = format!("harness-{}", NEXT_GUEST.fetch_add(1, Ordering::Relaxed));
-    // 本机 guest 与承载它的窗口绑到同一个已认证 host：同一份会话、同一个 origin 闸门。
-    // 远程 guest 的登录态归远端 Harness，这里不注入本机会话。
-    let host = if remote {
-        None
-    } else {
-        let host = authenticate_harness_host(&app, &webview, &url).await?;
-        log::debug!("[harness] guest {label} authenticated against {}", host.backend_origin());
-        Some(host)
-    };
-    let origin = url.origin();
-    let mut builder: tauri::WebviewBuilder<tauri::DynRuntime> =
-        tauri::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url.clone()))
-        .transparent(true)
-        // CEF 不读 background_throttling（webview.rs 明确忽略），后台节流关不掉；
-        // 需要时在 Cef 初始化里加 command_line_arg("disable-background-timer-throttling")。
-        .position(tauri::LogicalPosition::new(-1., -1.))
-        .size(tauri::LogicalSize::new(1., 1.))
-        .initialization_script(include_str!("browser.js.inc"))
-        .initialization_script(super::builder::native_notifications_script(&app))
-        .initialization_script(super::builder::page_locale_script(
-            &crate::config::get_store_dat_setting(&app),
-        ))
-        // 「打开方式」必须由壳进程交给系统，页内 detached spawn
-        // 在 Windows 上无法激活目标窗口（issue #1346）。只注入本地 guest：远程
-        // Harness 的操作不该让本机窗口让位。
-        .initialization_script(if remote {
-            ""
-        } else {
-            include_str!("open_in_app.js.inc")
-        })
-        .on_navigation(move |next| next.origin() == origin)
-        .on_download(on_download)
-        .on_permission_request(|_, kind| match kind {
-            tauri::webview::PermissionKind::Microphone => tauri::webview::PermissionResponse::Allow,
-            _ => tauri::webview::PermissionResponse::Default,
-        });
-    if let Some(navigation) = navigation {
-        let session = navigation
-            .get("sessionId")
-            .and_then(serde_json::Value::as_str)
-            .ok_or("WINDOW_CREATE_FAILED: invalid sessionId")?;
-        let presentation = navigation
-            .get("presentation")
-            .and_then(serde_json::Value::as_str);
-        builder = builder.initialization_script(session_navigation_script(session, presentation)?);
-    }
-    if !remote {
-        // 远程 Harness 的失败由它自己的人机界面负责，壳层只接管本机 guest 的
-        // 官方失败卡片（「Failed to load plugins」）；壳层据此切错误页并定位插件。
-        builder = builder
-            .initialization_script(format!(
-                "globalThis.__DSH_SHELL__ = {};",
-                serde_json::json!({ "window": webview.window().label(), "guest": label })
-            ))
-            .initialization_script(include_str!("plugin_boot.js.inc"));
-    }
-    // guest 与窗口共用同一个 session partition，本机 guest
-    // 再带上注入的会话 Cookie 与 origin 闸门：创建时那次导航就已经按这个绑定走。
-    let partition =
-        crate::service::workflow::auth::session_partition(&app, webview.window().label());
-    if let Some(attributes) = builder
-        .runtime_specific_attributes_mut()
-        .as_cef_webview_attributes_mut()
-    {
-        attributes.session_partition = Some(partition);
-        if let Some(host) = host.as_ref() {
-            attributes.trusted_origins = vec![host.backend_origin().to_owned()];
-            attributes.request_headers = host.request_headers(&webview)?;
-        }
-    }
-    let capability = harness_capability(&label, &url)?;
-    app.add_capability(capability.to_string())
-        .map_err(|error| error.to_string())?;
-    // preload 的 Node API（keep:effect 的宿主路径桥，issue #1325）在 CEF 的隔离世界里
-    // 拿不到，拖入本机文件仍回落成上传。
-    let app_handle = app.clone();
-    let builder = builder.on_new_window(move |url, features| {
-        on_new_window(app_handle.clone(), url, features)
-    });
-    let document = harness_document(&app, &label, webview.window().label());
-    let proof = harness_document_proof(&url, &label);
-    let tracker = app.clone();
-    let builder = builder.on_page_load(move |view, payload| {
-        let (revision, snapshot) = {
-            let mut document = document.lock().unwrap();
-            let revision = document.advance(payload.event());
-            (revision, document.clone())
-        };
-        snapshot.emit(&tracker);
-        if payload.event() != PageLoadEvent::Finished {
-            return;
-        }
-        let document = document.clone();
-        let app = tracker.clone();
-        if let Err(error) = view.eval_with_callback(proof.clone(), move |value| {
-            let snapshot = {
-                let mut document = document.lock().unwrap();
-                document
-                    .confirm(revision, value == "true")
-                    .then(|| document.clone())
-            };
-            if let Some(snapshot) = snapshot {
-                snapshot.emit(&app);
-            }
-        }) {
-            log::warn!("[Webview] document verification failed: {error}");
-        }
-    });
-    let guest = match webview.window().add_child(builder) {
-        Ok(guest) => guest,
-        Err(error) => {
-            if let Some(documents) = app.try_state::<HarnessDocuments>() {
-                documents.0.lock().unwrap().remove(&label);
-            }
-            return Err(error.to_string());
-        }
-    };
-    if let Err(error) = guest.hide() {
-        let _ = guest.close();
-        return Err(error.to_string());
-    }
-    Ok(label)
-}
-
 /// CEF 没有 Electron `<webview>` 的 browser guest 体系，也就没有「页内请求开新窗口」
 /// 事件；浏览器面板改由 tauri-plugin-cef-webview 的 `<webview>` 元素承载。
 pub(super) fn connect_browser_events(_webview: &Webview) -> tauri::Result<()> {
@@ -836,51 +564,6 @@ pub async fn acquire_browser_guest(
 #[tauri::command]
 pub async fn release_browser_guest(_webview: Webview, _lease: String) -> Result<(), String> {
     Err(BROWSER_GUEST_UNAVAILABLE.into())
-}
-
-fn harness_capability(label: &str, url: &Url) -> Result<serde_json::Value, String> {
-    let mut capability: serde_json::Value =
-        serde_json::from_str(include_str!("../../capabilities/default.json"))
-            .map_err(|error| error.to_string())?;
-    capability["identifier"] = label.into();
-    capability["local"] = false.into();
-    capability["windows"] = serde_json::json!([]);
-    capability["webviews"] = serde_json::json!([label]);
-    capability["remote"] =
-        serde_json::json!({"urls": [format!("{}/*", url.origin().ascii_serialization())]});
-    for permission in capability["permissions"]
-        .as_array_mut()
-        .ok_or("HARNESS_CAPABILITY_INVALID")?
-    {
-        if permission.as_str() == Some("allow-shell-commands") {
-            *permission = "allow-harness-commands".into();
-        }
-    }
-    Ok(capability)
-}
-
-#[tauri::command]
-pub async fn release_harness_webview(
-    app: AppHandle,
-    webview: Webview,
-    label: String,
-) -> Result<(), String> {
-    require_shell(&webview)?;
-    if !label.starts_with("harness-") {
-        return Err("HARNESS_WEBVIEW_INVALID_LABEL".into());
-    }
-    if let Some(guest) = app.get_webview(&label) {
-        if guest.window().label() != webview.window().label() {
-            return Err("HARNESS_WEBVIEW_WINDOW_MISMATCH".into());
-        }
-        guest.close().map_err(|error| error.to_string())?;
-    }
-    if let Some(documents) = app.try_state::<HarnessDocuments>()
-        && let Some(document) = documents.0.lock().unwrap().remove(&label)
-    {
-        document.lock().unwrap().closed = true;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1113,51 +796,6 @@ mod harness_restart_tests {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn harness_document_discards_proof_after_navigation_and_release() {
-    use tauri::webview::PageLoadEvent::{Finished, Started};
-    let mut document = HarnessDocument::default();
-    let first = document.advance(Finished);
-    assert!(document.confirm(first, true));
-    assert!(document.alive);
-    document.advance(Started);
-    assert!(!document.loaded && !document.alive && !document.crashed);
-    assert!(!document.confirm(first, true));
-    let current = document.advance(Finished);
-    assert!(document.confirm(current, false));
-    assert!(!document.alive);
-    assert!(document.confirm(current, true));
-    document.closed = true;
-    assert!(!document.confirm(current, true));
-}
-
-#[cfg(test)]
-#[test]
-fn application_capabilities_separate_shell_and_harness_commands() {
-    use tauri::ipc::Origin;
-
-    let mut context = crate::application_context();
-    let authority = context.runtime_authority_mut();
-    let url = harness_guest_url("http://127.0.0.1:3080/?token=x").unwrap();
-    authority
-        .add_capability(harness_capability("harness-1", &url).unwrap().to_string())
-        .unwrap();
-    let allowed = |command: &str, webview: &str, origin: &Origin| {
-        authority.resolve_access(command, "main", webview, origin).is_some()
-    };
-    let guest = Origin::Remote { url };
-    let wrong_origin = Origin::Remote { url: Url::parse("http://127.0.0.1:3081/").unwrap() };
-    for command in ["host_harness_document", "begin_harness_restart", "get_harness_restart", "prepare_harness_restart", "resume_harness_restart", "finish_harness_restart", "get_dsh_theme", "get_runtime_info", "read_service_logs", "quit_app", "update_app_config", "prepare_harness_webview", "update_harness_webview", "release_harness_webview"] {
-        assert!(allowed(command, "main", &Origin::Local), "{command}");
-        assert!(!allowed(command, "harness-1", &guest), "{command}");
-    }
-    for command in ["acquire_browser_guest", "release_browser_guest", "open_external_url", "get_force_xwayland", "set_force_xwayland", "read_clipboard_text", "write_clipboard_text"] {
-        assert!(allowed(command, "harness-1", &guest), "{command}");
-        assert!(!allowed(command, "harness-2", &guest), "{command}");
-        assert!(!allowed(command, "harness-1", &wrong_origin), "{command}");
-    }
-}
 #[cfg(test)]
 #[test]
 fn harness_guest_urls_require_an_explicit_loopback_port() {
