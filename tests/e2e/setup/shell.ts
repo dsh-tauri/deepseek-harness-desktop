@@ -104,7 +104,7 @@ interface CdpTarget {
 }
 
 async function targetsOf(port: number): Promise<CdpTarget[]> {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2_000) })
+  const response = await fetch(`http://localhost:${port}/json/list`, { signal: AbortSignal.timeout(2_000) })
   return await response.json() as CdpTarget[]
 }
 
@@ -262,6 +262,7 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
         TAURI_RUNTIME_ELECTRON_OWNER: path.basename(home),
         TAURI_RUNTIME_ELECTRON_ARGS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port} ${(options.electronArgs ?? []).join(' ')}`,
         DSH_CEF_REMOTE_DEBUGGING_PORT: String(port),
+        DSH_CEF_DEVTOOLS_ALLOWED: '1',
       },
     })
 
@@ -273,7 +274,7 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
     child.on('error', error => collect(String(error)))
 
     await waitForShellTarget(port, child, () => output)
-    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: WINDOW_TIMEOUT_MS })
+    browser = await chromium.connectOverCDP(`http://localhost:${port}`, { timeout: WINDOW_TIMEOUT_MS })
 
     const connected = browser
     const context = connected.contexts()[0]
