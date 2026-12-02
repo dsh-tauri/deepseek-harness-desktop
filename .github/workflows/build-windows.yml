@@ -128,8 +128,8 @@ jobs:
       - name: Stub legacy ANGLE dlls for bundler
         shell: pwsh
         run: |
-          $arch = '${{ matrix.arch }}'
-          $dir = "$env:LOCALAPPDATA/tauri-cef/154.0.34/cef_windows_$arch"
+          $cefArch = if ('${{ matrix.target }}' -like 'aarch64*') { 'aarch64' } else { 'x86_64' }
+          $dir = "$env:LOCALAPPDATA/tauri-cef/154.0.34/cef_windows_$cefArch"
           foreach ($n in @('libEGL.dll','libGLESv2.dll')) {
             $f = Join-Path $dir $n
             if (-not (Test-Path $f)) { New-Item -ItemType File -Path $f | Out-Null }
