@@ -14,6 +14,7 @@
     "allow-shell-commands",
     "allow-harness-commands",
     "core:default",
+    "cef-webview:default",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:event:allow-emit",
