@@ -133,6 +133,15 @@ jobs:
             $f = Join-Path $dir $n
             if (-not (Test-Path $f)) { New-Item -ItemType File -Path $f | Out-Null }
           }
+      # 打包器（WiX/NSIS）按仓库内 target 路径找产物，而我们把 CARGO_TARGET_DIR 挪到了 D:\t；
+      # 建一个 junction 让两边指向同一份目录。
+      - name: Link short target dir for bundler
+        if: ${{ !inputs.portable }}
+        shell: pwsh
+        run: |
+          $link = 'apps/desktop/src-tauri/target'
+          if (Test-Path $link) { Remove-Item $link -Recurse -Force }
+          New-Item -ItemType Junction -Path $link -Target 'D:\t' | Out-Null
       - name: Build packages
         env:
           CARGO_TARGET_DIR: D:\t
