@@ -167,7 +167,14 @@ jobs:
           # 首次启动把 resources/*.tgz 解到 <exe 目录>/dependencies（见
           # src-tauri/src/service/environment/bundle.rs）。
           Copy-Item 'apps/desktop/src-tauri/resources' $src -Recurse -Force
-          Compress-Archive -Path (Join-Path $src '*') -DestinationPath 'dsh-cef-portable-${{ matrix.id }}.zip' -Force
+          # cargo 会把 build/ deps/ .fingerprint 放进 release 目录，便携包只要运行时文件。
+          $stage = 'portable-stage'
+          Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item (Join-Path $src 'deepseek-harness-desktop.exe') $stage
+          Get-ChildItem $src -File | Where-Object { $_.Name -match '\.(dll|pak|dat|bin|json)$' } | Copy-Item -Destination $stage
+          foreach ($dir in 'locales','resources') { if (Test-Path (Join-Path $src $dir)) { Copy-Item (Join-Path $src $dir) $stage -Recurse -Force } }
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath 'dsh-cef-portable-${{ matrix.id }}.zip' -Force
 
       - name: Upload portable artifact
         if: ${{ inputs.portable }}
