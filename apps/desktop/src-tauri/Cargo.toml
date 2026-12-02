@@ -132,6 +132,9 @@ objc2-application-services = { version = "0.3", default-features = false, featur
 fix-path-env = { git = "https://github.com/tauri-apps/fix-path-env-rs", rev = "c4c45d503ea115a839aae718d02f79e7c7f0f673" }
 libc = "0.2"
 
+[patch.crates-io]
+tauri-runtime-cef = { path = "vendor/tauri-runtime-cef" }
+
 [profile.dev]
 debug = 1
 
