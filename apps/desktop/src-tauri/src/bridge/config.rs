@@ -32,7 +32,7 @@ pub async fn get_app_config(
 /// 运行时探测有缓存，重复调用不会反复拉起 Electron。
 #[tauri::command]
 pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service::workflow::HeapLimitInfo, String> {
-    let binary = crate::service::workflow::electron_executable(&app_handle)?;
+    let binary = crate::service::workflow::node_executable(&app_handle)?;
     let cap = crate::service::workflow::runtime_heap_cap(&binary).await;
     Ok(crate::service::workflow::heap_limit_info(
         config::get_store_dat_setting(&app_handle).harness_max_heap_mb,

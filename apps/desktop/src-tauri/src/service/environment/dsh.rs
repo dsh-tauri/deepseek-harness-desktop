@@ -53,7 +53,7 @@ pub async fn install(
     version: &str,
     tracker: &mut EnvTracker<'_>,
 ) -> Result<(), String> {
-    let node = crate::service::workflow::electron_executable(app)?;
+    let node = crate::service::workflow::node_executable(app)?;
     let bundled_pnpm = config::get_pnpm_binary_path(app);
     // 优先用随包 pnpm（版本可校验）；没有捆绑版时回落到系统 pnpm，避免离线包/CI 里
     // 仅因缺捆绑版就装不了核心。

@@ -24,14 +24,14 @@ static HEAP_CAP_PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(()
 pub(crate) fn node_command<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
 ) -> Result<std::process::Command, String> {
-    Ok(std::process::Command::new(electron_executable(app_handle)?))
+    Ok(std::process::Command::new(node_executable(app_handle)?))
 }
 
 /// 随包 Node 可执行文件的路径（CLI shim 烘焙与诊断展示用）。
 ///
 /// 名字沿用 Electron 时代的调用面：改名会牵动 12 处调用点，可以后续统一成
 /// `node_executable`。
-pub(crate) fn electron_executable<R: tauri::Runtime>(
+pub(crate) fn node_executable<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
 ) -> Result<PathBuf, String> {
     crate::config::node_executable(app_handle)
