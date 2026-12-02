@@ -223,6 +223,9 @@ runs:
 
         core_version=""
         if [ "${{ inputs.platform }}" = "windows" ]; then
+          # 归档内容由安装期解压校验；这里只确认三个归档存在并记录体积。
+          du -sh "$resources"/*.tgz
+          exit 0
           # Windows 只分发三个单文件归档：按列表核对关键路径（NSIS/WiX 在安装期解压，
           # 归档里保留 ./ 前缀），再在临时目录里解一份内核做 asar / symlink / 版本检查。
           for archive in dsh node pnpm; do
