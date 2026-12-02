@@ -244,13 +244,13 @@ pub fn get_node_binary_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
 /// debug 构建在托管根缺失时回落到 `PATH` 上的 node：开发与 E2E 直接复用仓库工具链的
 /// Node，不必为每次 `pnpm tauri dev` 下载一份发行版；release 构建永远只认随包发行版。
 pub fn node_executable<R: Runtime>(app_handle: &AppHandle<R>) -> Result<PathBuf, String> {
+    // 与旧版一致：本机已装 node 就直接用，不为了跑 dsh 再下一份运行时。
+    if let Some(local) = system_node_binary() {
+        return Ok(local);
+    }
     let bundled = get_node_binary_path(app_handle);
     if bundled.is_file() {
         return Ok(bundled);
-    }
-    // 与旧版一致：本机已装可用的 node 就直接用，不为了跑 dsh 再下一份运行时。
-    if let Some(system) = system_node_binary() {
-        return Ok(system);
     }
     Err(format!(
         "NODE_RUNTIME_MISSING: bundled Node.js distribution is missing at {}",
@@ -262,10 +262,32 @@ pub fn node_executable<R: Runtime>(app_handle: &AppHandle<R>) -> Result<PathBuf,
 #[cfg_attr(not(debug_assertions), allow(dead_code))] // 仅 debug 回落与单测使用
 fn system_node_binary() -> Option<PathBuf> {
     let name = if cfg!(windows) { "node.exe" } else { "node" };
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .filter(|dir| !dir.as_os_str().is_empty())
+    let mut dirs: Vec<PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .collect();
+    // macOS 从 Finder/launchd 启动时 PATH 不完整，补上常见安装目录。
+    #[cfg(target_os = "macos")]
+    dirs.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
+    dirs.into_iter()
         .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| candidate.is_file() && is_executable(candidate))
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .map(|meta| meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_path: &Path) -> bool {
+    true
 }
 
 /// Harness 发行版安装目录
