@@ -512,9 +512,9 @@ mod tests {
                     tauri::webview::WebviewBuilder::new(
                         format!("guest-{label}"),
                         tauri::WebviewUrl::default(),
-                    ),
-                    tauri::LogicalPosition::new(0.0, 0.0),
-                    tauri::LogicalSize::new(800.0, 600.0),
+                    )
+                    .position(tauri::LogicalPosition::new(0.0, 0.0))
+                    .size(tauri::LogicalSize::new(800.0, 600.0)),
                 )
                 .unwrap();
             assert!(app.get_webview_window(label).is_none());

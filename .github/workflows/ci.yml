@@ -406,7 +406,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/dsh-e2e"
-          cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop* "$RUNNER_TEMP/dsh-e2e/"
+          bin=apps/desktop/src-tauri/target/debug
+          cp "$bin"/deepseek-harness-desktop* "$RUNNER_TEMP/dsh-e2e/"
+          cp "$bin"/libcef.so "$bin"/*.pak "$bin"/icudtl.dat "$bin"/v8_context_snapshot.bin "$RUNNER_TEMP/dsh-e2e/" 2>/dev/null || true
+          cp -r "$bin"/locales "$RUNNER_TEMP/dsh-e2e/" 2>/dev/null || true
 
       # E2E 的内核在 CI 侧预装一次：应用内的 pnpm 安装在共享 runner 上会超过装配超时
       # （hoisted 树在 Windows 上是 4 万级文件），预装 + 缓存后 E2E 直接读这份目录树。
@@ -472,6 +475,7 @@ jobs:
 
           e2e_lane() {
             export DSH_E2E_CORE_ROOT="$RUNNER_TEMP/dsh-e2e-core"
+            export LD_LIBRARY_PATH="$RUNNER_TEMP/dsh-e2e${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             export DSH_E2E_BINARY="$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
             if [[ "$RUNNER_OS" == "Windows" ]]; then DSH_E2E_BINARY="$DSH_E2E_BINARY.exe"; export DSH_E2E_BINARY; fi
             if [[ "$RUNNER_OS" == "Linux" ]]; then
