@@ -22,6 +22,11 @@ on:
         required: false
         default: false
         type: boolean
+      publish:
+        description: 只构建不发布（不发 GitHub Release，产物只留在 run 的 artifact）
+        required: false
+        default: true
+        type: boolean
       platform_filter:
         description: 选择需要打包的平台
         required: true
@@ -201,6 +206,7 @@ jobs:
     needs: [prepare, build-macos, build-windows, build-linux]
     if: >-
       always() && needs.prepare.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish) &&
       ((github.event_name != 'workflow_dispatch' &&
         needs.build-macos.result == 'success' &&
         needs.build-windows.result == 'success' &&
