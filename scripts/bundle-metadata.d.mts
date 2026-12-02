@@ -54,7 +54,7 @@ export function bundleAssets(input: {
   withGit?: boolean
 }): BundleAssets
 
-export function bundledManagedRoot(platform: BundlePlatform, key: string): string
+export function bundledManagedRoot(key: string): string
 
 export function toAssetTable(assets: BundleAssets): string
 

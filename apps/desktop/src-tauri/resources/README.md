@@ -13,8 +13,8 @@ directory (the Tauri app-data dir for identifier `dsh-tauri`, e.g.
 - `dependencies/dsh/` — the DeepSeek Harness distribution installed from the npm
   registry (`@deepseek-ai/dsh`)
 - `dependencies/node/` — the standalone Node.js distribution (see below); offline
-  bundles resolve it from the install directory instead (`$InstallDir/dependencies/node`
-  on Windows, `$Resources/node` on macOS/Linux)
+  bundles resolve it from the install directory instead (`$Resources/node` on every
+  platform)
 - `data/dsh/` — **legacy** `$DSH_HOME` location (pre-migration builds only; see below)
 - `logs/` — application and `dsh` service logs
 - `.store.dat` — desktop settings (port, auto-start, language, etc.)
@@ -125,7 +125,7 @@ it against those pins, prunes `include/` and `share/` and then:
 
 * Windows: packs the tree into the single archive `resources/node.tgz` (an entry
   named `./node.exe`). The installer unpacks it into
-  `<install dir>\dependencies\node` and deletes the archive.
+  `<install dir>\resources\node` and deletes the archive.
 * macOS / Linux: installs the tree as `resources/node/bin/node`.
 
 Windows needs the archive because NSIS/WiX walk every file they ship, and the npm
@@ -186,13 +186,12 @@ mapping entry**.
 }
 ```
 
-`managedRoot` (and every recorded mapping value) accepts three forms:
+`managedRoot` (and every recorded mapping value) accepts these forms:
 
 | Form | Resolves to |
 | ---- | ----------- |
 | `$AppData/...` | the app data directory (its `dev` sibling in debug builds) |
-| `$Resources/...` (legacy spelling: `resources/...`) | the installed app's resource root, falling back to app data when it cannot be probed |
-| `$InstallDir/...` | the install directory (the parent of the resource root); Windows installers unpack the bundled runtimes into `$InstallDir/dependencies/<name>` |
+| `$Resources/...` (legacy spelling: `resources/...`) | the installed app's resource root (`<install dir>/resources`), falling back to app data when it cannot be probed |
 | absolute path (`C:/anywhere/dsh`, `/opt/dsh`) | used verbatim — how a local bundle build points at a checkout |
 | any other relative path | app data directory |
 
@@ -218,15 +217,15 @@ Which root is actually used is recorded per machine in
 ```
 
 * a path → that root is used (an absolute location anywhere on disk, or an
-  `$AppData/...` / `$Resources/...` / `$InstallDir/...` token as described above);
+  `$AppData/...` / `$Resources/...` token as described above);
 * `null` → the system environment satisfies this dependency; a managed copy is
   still downloaded into `managedRoot` if one is ever needed (and the mapping is
   rewritten then);
 * a missing key → fall back to the manifest's `managedRoot` (under app data).
 
 This is what makes a future "bundled core" build a manifest-only change:
-point `managedRoot` (or the recorded root) at `$Resources/dsh` (macOS/Linux) or
-`$InstallDir/dependencies/dsh` (Windows installer) and no path logic in
+point `managedRoot` (or the recorded root) at `$Resources/dsh` (Windows installers
+unpack the bundled archive into the same place) and no path logic in
 `src-tauri` has to move.
 
 ### Offline bundle
@@ -246,14 +245,14 @@ The Windows archives contain the tree at the archive root (`./node_modules/...`,
 `./node.exe`) plus `.dsh-core-version` for the core. The installer is
 responsible for unpacking them — NSIS through `templates/nsis-hooks.nsh`
 (`NSIS_HOOK_POSTINSTALL`), MSI through the deferred custom actions in
-`templates/wix/bundle-actions.wxs` — into `<install dir>\dependencies\<name>`,
-after which the archive is deleted so an installed copy holds the unpacked tree
-only. Installer-less shapes (the portable zip, a dev image, or an MSI where the
-custom action did not run) are covered by
-`src-tauri/src/service/environment/bundle.rs`: it unpacks a leftover
-`resources/*.tgz` on first launch into the manifest's managed root, deletes the
-archive, and falls back to the user dependency root when the install directory
-is a read-only per-machine location.
+`templates/wix/bundle-actions.wxs` — into `<install dir>\resources\<name>`,
+the same layout macOS/Linux ship directly, after which the archive is deleted so
+an installed copy holds the unpacked tree only. Installer-less shapes (the
+portable zip, a dev image, or an MSI where the custom action did not run) are
+covered by `src-tauri/src/service/environment/bundle.rs`: it unpacks a leftover
+`resources/*.tgz` on first launch into `resources/<name>` (the manifest's
+managed root), then deletes the archive. A read-only resource root is a broken
+install, not a reason to fall back to the user dependency root.
 
 The core is installed on each target runner in a staging directory with the
 repository pnpm and a hoisted linker:
@@ -290,22 +289,19 @@ in the build workspace:
 ```jsonc
 {
   "dependencies": {
-    // Windows: the installer unpacks these archives into <install dir>/dependencies/
-    "pnpm": { "entry": "bin/pnpm.cjs", "managedRoot": "$InstallDir/dependencies/pnpm", "overridable": false },
-    "node": { "entry": { "windows": "node.exe", "default": "bin/node" }, "managedRoot": "$InstallDir/dependencies/node", "overridable": false },
-    "dsh": { "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js", "managedRoot": "$InstallDir/dependencies/dsh", "overridable": true },
-    // macOS/Linux keep the loose trees under the resource root
-    "pnpm": { "entry": "bin/pnpm.cjs", "managedRoot": "$Resources/pnpm", "overridable": false }
+    // every platform: macOS/Linux ship the trees here, Windows installers unpack
+    // their .tgz archives into the same place during setup
+    "pnpm": { "entry": "bin/pnpm.cjs", "managedRoot": "$Resources/pnpm", "overridable": false },
+    "node": { "entry": { "windows": "node.exe", "default": "bin/node" }, "managedRoot": "$Resources/node", "overridable": false },
+    "dsh": { "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js", "managedRoot": "$Resources/dsh", "overridable": true }
   }
 }
 ```
 
-(One `"dependencies"` object per build; the two spellings are shown together only
-to make the platform split visible.)
-
-The committed manifest keeps its `$AppData/...` defaults. Bundled Node.js, pnpm and
-optional MinGit are pinned to resources so stale dependency mappings cannot
-override them; a bundled app therefore always runs the Node.js it was built with.
+The committed manifest keeps its `$AppData/...` defaults; `--manifest` rewrites the
+build workspace only. Bundled Node.js, pnpm and optional MinGit are pinned to
+resources so stale dependency mappings cannot override them; a bundled app
+therefore always runs the Node.js it was built with.
 The core stays overridable: users can switch between its read-only bundled tree
 and downloaded slots in app data. The bundled tree uses the same layout the app
 installs from npm into app data, so directory cores need no separate handling.

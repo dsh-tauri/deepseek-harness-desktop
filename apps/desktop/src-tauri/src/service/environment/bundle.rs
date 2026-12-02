@@ -1,12 +1,12 @@
 //! 随包运行时归档（`resources/*.tgz`）：Windows 安装包只分发单文件，安装器在安装期
-//! 解压到 `dependencies/` 并删除归档（见 `.github/actions/prepare-bundle-resources`）。
+//! 解压到 `resources/<name>` 并删除归档（见 `.github/actions/prepare-bundle-resources`）。
 //!
 //! 安装器之外的形态（便携 zip、开发镜像、安装器未执行解压的降级路径）在这里于首次启动
 //! 时解一次并删除归档：正常安装路径上归档已在安装期被删掉，`pending` 直接返回 false。
 //!
-//! 落点是该依赖的托管根（Windows 清单写 `$InstallDir/dependencies/<name>`）。安装目录
-//! 对当前用户只读时（perMachine 安装到 Program Files）退到用户依赖根，并把映射写过去
-//! ——下载路径落盘的也是这个位置，两者不冲突。
+//! 落点与该依赖在清单里的托管根一致：全平台都是资源根下的 `<name>`（`$Resources/<name>`）。
+//! 随包运行时是只读基线，装不进资源根就是坏安装——不再退到用户依赖根，免得同一份内核
+//! 在安装目录与 AppData 各存一份。
 
 use crate::AppHandle;
 use crate::config;
@@ -39,7 +39,7 @@ pub fn pending(app: &AppHandle, key: &str) -> bool {
     archive_path(app, key).is_some()
 }
 
-/// 把随包归档解压到该依赖的托管根并回写映射；返回解压出来的安装根。
+/// 把随包归档解压到资源根下的 `<key>` 并删除归档；返回解压出来的安装根。
 pub async fn install(
     app: &AppHandle,
     key: &str,
@@ -47,26 +47,12 @@ pub async fn install(
 ) -> Result<PathBuf, String> {
     let archive = archive_path(app, key)
         .ok_or_else(|| format!("BUNDLE_ARCHIVE_MISSING: no bundled archive for {key}"))?;
-    let managed = dependencies::managed_root(app, key);
-    match extract(app, key, &archive, managed.clone(), tracker).await {
-        Ok(()) => {
-            dependencies::record(app, key, Some(managed.clone()));
-            Ok(managed)
-        }
-        Err(error) => {
-            let fallback = dependencies::deps_root(app).join(key);
-            if fallback == managed {
-                return Err(error);
-            }
-            log::warn!(
-                "BUNDLE_EXTRACT_FALLBACK: {key}: {error}; retrying under {}",
-                fallback.display()
-            );
-            extract(app, key, &archive, fallback.clone(), tracker).await?;
-            dependencies::record(app, key, Some(fallback.clone()));
-            Ok(fallback)
-        }
-    }
+    let root = config::manifest::resource_root(app).ok_or_else(|| {
+        format!("BUNDLE_RESOURCE_ROOT_MISSING: cannot locate the resource root for {key}")
+    })?;
+    let dest = root.join(key);
+    extract(app, key, &archive, dest.clone(), tracker).await?;
+    Ok(dest)
 }
 
 /// 解压归档并核对入口真的落盘（归档损坏时不留一个「看似装好」的托管根）。

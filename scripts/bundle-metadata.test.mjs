@@ -143,8 +143,9 @@ it('renders the asset table consumed by the composite action', () => {
 it.each([
   ['windows', false],
   ['windows', true],
+  ['macos', false],
   ['linux', true],
-])('rewrites only bundled roots for %s with Git set to %s', (platform, withGit) => {
+])('rewrites the bundled roots into the resource dir for %s with Git set to %s', (platform, withGit) => {
   const repo = mkdtempSync(path.join(tmpdir(), 'bundle-metadata-'))
   try {
     const resources = path.join(repo, 'apps/desktop/src-tauri/resources')
@@ -154,15 +155,12 @@ it.each([
       dependencies: { pnpm: {}, node: {}, dsh: {}, git: { managedRoot: 'unchanged' } },
     }))
     expect(applyBundleManifest({ repo, platform, withGit }).file).toBe(file)
-    // Windows 离线包把 node/pnpm/内核解压到安装目录的 dependencies/（安装期解压，
-    // 绕开 MAX_PATH），MinGit 仍摊在 resources/ 下；其余平台整棵树都留在 resources/。
-    const root = dependency => platform === 'windows' && dependency !== 'git'
-      ? `$InstallDir/dependencies/${dependency}`
-      : `$Resources/${dependency}`
+    // 所有平台统一：随包运行时（Windows 的 tgz 在安装期解压，其余平台直接摊开）
+    // 都落在资源根下的 <name>，安装目录里没有单独的 dependencies/ 层。
     expect(JSON.parse(readFileSync(file, 'utf8')).dependencies).toEqual({
-      pnpm: { managedRoot: root('pnpm'), overridable: false },
-      node: { managedRoot: root('node'), overridable: false },
-      dsh: { managedRoot: root('dsh'), overridable: true },
+      pnpm: { managedRoot: '$Resources/pnpm', overridable: false },
+      node: { managedRoot: '$Resources/node', overridable: false },
+      dsh: { managedRoot: '$Resources/dsh', overridable: true },
       git: platform === 'windows' && withGit ? { managedRoot: '$Resources/git', overridable: false } : { managedRoot: 'unchanged' },
     })
   }

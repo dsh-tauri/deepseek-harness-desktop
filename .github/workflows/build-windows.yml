@@ -164,7 +164,7 @@ jobs:
         run: |
           $src = 'D:/t/${{ matrix.target }}/release'
           # 与安装包同一套布局：resources 子目录（资源根 = <exe 目录>/resources），
-          # 首次启动把 resources/*.tgz 解到 <exe 目录>/dependencies（见
+          # 首次启动把 resources/*.tgz 解到 <exe 目录>/resources/<name>（见
           # src-tauri/src/service/environment/bundle.rs）。
           Copy-Item 'apps/desktop/src-tauri/resources' $src -Recurse -Force
           # cargo 会把 build/ deps/ .fingerprint 放进 release 目录，便携包只要运行时文件。

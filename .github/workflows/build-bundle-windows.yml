@@ -83,7 +83,7 @@ jobs:
 
       # 最容易漏的回归：CEF 运行时与随包运行时没进产物。这两份由 cef-dll-sys/CLI
       # 与 prepare-bundle-resources 分别落盘，缺了安装包能装却起不来。随包运行时是
-      # 三个单文件归档（安装期解压到 dependencies/），这里核对归档与关键条目。
+      # 三个单文件归档（安装期解压到 resources/），这里核对归档与关键条目。
       - name: Verify packaged runtimes
         shell: bash
         run: |
@@ -129,7 +129,7 @@ jobs:
           try {
             Set-Location S:\apps\desktop
             # 随包运行时是单个 .tgz，NSIS 与 WiX 都只处理这三个文件，不再受
-            # MAX_PATH 限制；安装期由各自钩子解压到 dependencies/。
+            # MAX_PATH 限制；安装期由各自钩子解压到 resources/。
             node ../../node_modules/@tauri-apps/cli/tauri.js bundle --bundles msi,nsis
             if ($LASTEXITCODE -ne 0) { throw "Offline installer build failed" }
           } finally {

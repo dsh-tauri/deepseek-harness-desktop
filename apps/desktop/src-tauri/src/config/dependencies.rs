@@ -350,31 +350,16 @@ pub(crate) fn active_root_from(
 /// 运行期下载在离线机器上必然失败：启动就绪判定据此放宽「补不上的依赖」，核心面板据此
 /// 把随包内核作为「本地」项置顶。
 ///
-/// 落点有两种：macOS/Linux 的安装包直接把内核摊在 `$Resources/dsh`；Windows 安装包
-/// 只分发一个 `.tgz`，由 NSIS/WiX 在安装期解压到 `<安装目录>/dependencies/dsh`
-/// （见 `bundledManagedRoot`）。两者都算随包构建。
+/// 落点全平台一致：安装包把运行时摊在 `$Resources/<name>`（Windows 的 `.tgz` 由
+/// NSIS/WiX 在安装期解压到同一位置，见 `bundledManagedRoot`）。
 ///
 /// 判定按**清单托管根**而不是当前生效根：随包核心始终是安装目录里那一份，与该依赖
 /// 当前是否被映射到别处的槽位无关。
 pub fn bundled_core_dir<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let root = manifest::resource_root(app)?;
     let managed = managed_root(app, DEP_DSH);
-    // 资源根自身不算：只有把核心托管到资源目录或安装目录的 dependencies/ 才是随包构建。
-    (managed != root && is_bundled_location(&root, &managed)).then_some(managed)
-}
-
-/// 随包运行时的落点判定：资源根之内，或安装目录下的 `dependencies/`。
-fn is_bundled_location(resources: &Path, managed: &Path) -> bool {
-    managed.starts_with(resources) || managed.starts_with(install_dependencies_root(resources))
-}
-
-/// 安装目录下的依赖托管根（Windows 安装器把随包运行时解压到这里）。
-pub fn install_dependencies_root(resources: &Path) -> PathBuf {
-    resources
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(|install| install.join(DEPS_DIR_NAME))
-        .unwrap_or_else(|| resources.join(DEPS_DIR_NAME))
+    // 资源根自身不算：它同时装着清单与其它资源，不是核心目录。
+    (managed != root && managed.starts_with(&root)).then_some(managed)
 }
 
 /// 入口相对路径（相对依赖根）：清单 `dependencies.<key>.entry`，未声明时用内置默认
@@ -599,30 +584,6 @@ mod tests {
         assert_eq!(
             deps_root_from(base, Some("  D:/DSH/dependencies  ")),
             base.join(DEPS_DIR_NAME)
-        );
-    }
-
-    #[test]
-    fn bundled_location_covers_resources_and_install_dependencies() {
-        let resources = PathBuf::from("/opt/DSH/resources");
-        assert!(is_bundled_location(&resources, &resources.join("dsh")));
-        assert!(is_bundled_location(
-            &resources,
-            &PathBuf::from("/opt/DSH/dependencies/dsh")
-        ));
-        // 默认依赖根（AppData）与任意其它位置都不算随包
-        assert!(!is_bundled_location(
-            &resources,
-            &PathBuf::from("/home/user/.config/dsh/dependencies/dsh")
-        ));
-        // 安装目录的其它子目录同样不算
-        assert!(!is_bundled_location(
-            &resources,
-            &PathBuf::from("/opt/DSH/other/dsh")
-        ));
-        assert_eq!(
-            install_dependencies_root(&resources),
-            PathBuf::from("/opt/DSH/dependencies")
         );
     }
 
