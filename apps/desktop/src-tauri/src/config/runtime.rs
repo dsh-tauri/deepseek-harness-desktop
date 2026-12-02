@@ -135,7 +135,7 @@ fn cached_node_version(
     Some(version)
 }
 
-/// 获取指定可执行文件的 Node 版本号（例如 "22.23.5"）
+/// 获取指定可执行文件的 Node 版本号（例如 "22.22.0"）
 pub fn get_node_version_of_path(node: &Path) -> Option<String> {
     cached_node_version(node, &NODE_VERSION_CACHE, || probe_node_version(node))
 }
@@ -151,24 +151,24 @@ pub const DEP_NODE: &str = "node";
 ///
 /// 这几个常量属于发布期元数据（与 `constants.rs` 的 pnpm/MinGit 锁同类），
 /// `scripts/bundle-metadata.mjs` 直接从这里读取离线包资产。
-pub const NODE_VERSION: &str = "22.23.5";
+pub const NODE_VERSION: &str = "22.22.0";
 /// Node.js 官方发行目录前缀（资产地址为 `<前缀>v<版本>/<资产名>`）。
 pub const NODE_BASE_URL: &str = "https://nodejs.org/dist/";
 /// Node.js npmmirror 镜像前缀（国内直连 nodejs.org 不通时兜底）。
 pub const NODE_MIRROR_BASE_URL: &str = "https://npmmirror.com/mirrors/node/";
-/// Node.js 22.23.5 发行包 SHA-256（官方 SHASUMS256.txt）。
+/// Node.js 22.22.0 发行包 SHA-256（官方 SHASUMS256.txt）。
 pub const NODE_WINDOWS_X64_SHA256: &str =
-    "4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3";
+    "c97fa376d2becdc8863fcd3ca2dd9a83a9f3468ee7ccf7a6d076ec66a645c77a";
 pub const NODE_WINDOWS_ARM64_SHA256: &str =
-    "c1856817f611738c77534efbff8a5a17990593eab24046bc8d2c23a77a160d13";
+    "5b44fd410df7b4cd0a1891a05a7b606f8fb7d8786a94997b996a372e82478d7a";
 pub const NODE_DARWIN_X64_SHA256: &str =
-    "c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422";
+    "5ea50c9d6dea3dfa3abb66b2656f7a4e1c8cef23432b558d45fb538c7b5dedce";
 pub const NODE_DARWIN_ARM64_SHA256: &str =
-    "e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d";
+    "5ed4db0fcf1eaf84d91ad12462631d73bf4576c1377e192d222e48026a902640";
 pub const NODE_LINUX_X64_SHA256: &str =
-    "c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1";
+    "c33c39ed9c80deddde77c960d00119918b9e352426fd604ba41638d6526a4744";
 pub const NODE_LINUX_ARM64_SHA256: &str =
-    "8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3";
+    "25ba95dfb96871fa2ef977f11f95ea90818c8fa15c0f2110771db08d4ba423be";
 
 /// Node.js 发行资产文件名（`node-v<版本>-<平台>-<架构>.<扩展名>`）。
 pub(crate) fn node_asset_name_for(os: &str, arch: &str) -> Result<String, String> {
@@ -998,12 +998,12 @@ mod tests {
     #[test]
     fn node_asset_names_cover_supported_platforms() {
         for (os, arch, expected) in [
-            ("windows", "x86_64", "node-v22.23.5-win-x64.zip"),
-            ("windows", "aarch64", "node-v22.23.5-win-arm64.zip"),
-            ("macos", "x86_64", "node-v22.23.5-darwin-x64.tar.gz"),
-            ("macos", "aarch64", "node-v22.23.5-darwin-arm64.tar.gz"),
-            ("linux", "x86_64", "node-v22.23.5-linux-x64.tar.gz"),
-            ("linux", "aarch64", "node-v22.23.5-linux-arm64.tar.gz"),
+            ("windows", "x86_64", "node-v22.22.0-win-x64.zip"),
+            ("windows", "aarch64", "node-v22.22.0-win-arm64.zip"),
+            ("macos", "x86_64", "node-v22.22.0-darwin-x64.tar.gz"),
+            ("macos", "aarch64", "node-v22.22.0-darwin-arm64.tar.gz"),
+            ("linux", "x86_64", "node-v22.22.0-linux-x64.tar.gz"),
+            ("linux", "aarch64", "node-v22.22.0-linux-arm64.tar.gz"),
         ] {
             assert_eq!(
                 node_asset_name_for(os, arch).as_deref(),
