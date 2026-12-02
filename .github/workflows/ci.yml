@@ -513,7 +513,7 @@ jobs:
           rust_lane() {
             ( cd apps/desktop/src-tauri && cargo test --all-features --locked ) || return 1
             if [[ "$RUNNER_OS" == "Windows" ]]; then
-              cargo test --manifest-path crates/tauri-plugin-notifications/Cargo.toml --lib --no-default-features || return 1
+              cargo test --manifest-path apps/desktop/src-tauri/vendor/tauri-plugin-notifications/Cargo.toml --lib --no-default-features || return 1
             fi
           }
 

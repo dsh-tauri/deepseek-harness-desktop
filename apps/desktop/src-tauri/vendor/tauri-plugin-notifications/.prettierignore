@@ -1,0 +1,12 @@
+.github
+.changeset
+.vscode
+.build
+pnpm-lock.yaml
+build
+node_modules
+schema.json
+cspell.json
+target
+**/gen/*
+**/.svelte-kit/

@@ -1031,6 +1031,24 @@ impl<T: UserEvent> WinitCefApp<T> {
       .create_window(attrs.inner.clone())
       .map_err(|e| Error::CreateWindow(Box::new(e)))?;
 
+    // Windows 11 只为带边框的窗口自动圆角；壳层是无边框透明窗，必须显式声明
+    // DWM 圆角偏好，否则四角保持直角。
+    #[cfg(windows)]
+    if !attrs.inner.decorations
+      && let Ok(hwnd) = window_effects_hwnd(&window)
+    {
+      const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
+      const DWMWCP_ROUND: i32 = 2;
+      unsafe {
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+          hwnd,
+          windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(DWMWA_WINDOW_CORNER_PREFERENCE),
+          &DWMWCP_ROUND as *const i32 as *const std::ffi::c_void,
+          std::mem::size_of::<i32>() as u32,
+        );
+      }
+    }
+
     #[cfg(any(
       target_os = "linux",
       target_os = "dragonfly",

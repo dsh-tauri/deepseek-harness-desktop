@@ -19,6 +19,8 @@ __pycache__/
 
 .worktrees/
 
+.zcode
+.qoder
 # expo / react-native（移动端）构建产物
 .expo/
 android/
@@ -28,3 +30,6 @@ expo-env.d.ts
 *.aab
 *.jks
 *.keystore
+# 仓库内 vendored 的 tauri-plugin-notifications 自带 Android/iOS 工程
+!apps/desktop/src-tauri/vendor/tauri-plugin-notifications/android/
+!apps/desktop/src-tauri/vendor/tauri-plugin-notifications/ios/

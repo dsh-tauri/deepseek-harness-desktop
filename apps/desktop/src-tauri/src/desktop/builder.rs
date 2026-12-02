@@ -745,9 +745,16 @@ fn shell_window_transparent(appearance: &crate::config::Appearance) -> bool {
         let _ = appearance;
         !crate::shell_window_opaque()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
         appearance.transparency
+    }
+    // Windows 保留系统边框：DWM 自己给圆角与投影，Acrylic/Mica 走窗框背景；
+    // 自绘无边框窗在 CEF 下拿不到稳定合成，只会露出直角。
+    #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
+    {
+        let _ = appearance;
+        false
     }
 }
 
@@ -872,8 +879,11 @@ fn with_shell_chrome<'a>(
             crate::config::DshTheme::Dark => Some(tauri::Theme::Dark),
         });
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let builder = builder.decorations(false);
+
+    #[cfg(windows)]
+    let builder = builder.decorations(true);
 
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = app;
@@ -1771,7 +1781,19 @@ pub fn builder() -> tauri::Builder {
                     });
                 }
             }
-            tauri::WindowEvent::Resized(_) => {
+            tauri::WindowEvent::Resized(size) => {
+                // CEF 的浏览器不会自动跟随宿主窗口：窗口放大后画面停在旧尺寸，
+                // 右侧留白。这里把窗口自己的 webview 重新铺满即可。
+                #[cfg(not(target_os = "macos"))]
+                if let Some(webview) = window
+                    .webviews()
+                    .into_iter()
+                    .find(|webview| webview.label() == window.label())
+                {
+                    let size = tauri::PhysicalSize::new(size.width, size.height);
+                    let _ = webview.set_size(size);
+                }
+
                 #[cfg(target_os = "macos")]
                 {
                     sync_macos_fullscreen_menu(window);
@@ -1807,10 +1829,22 @@ pub fn builder() -> tauri::Builder {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_os::init());
 
-    // TODO(T-081/M3): tauri-plugin-notifications（仓库内 crate）仍是 tauri 2 插件，与 tauri 3
-    // 的 links = "Tauri" 冲突，暂不能进入依赖图；移植后恢复注册，并把可用性改回
-    // `in_app_bundle`（macOS 需要 .app 包），在此之前通知降级为页面级实现。
-    let builder = builder.manage(NativeNotificationsAvailable(false));
+    #[cfg(target_os = "macos")]
+    let in_app_bundle = std::env::current_exe()
+        .map(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"))
+        .unwrap_or(false);
+    #[cfg(not(target_os = "macos"))]
+    let in_app_bundle = true;
+    let builder = builder.manage(NativeNotificationsAvailable(in_app_bundle));
+    let builder = if in_app_bundle {
+        builder.plugin(tauri_plugin_notifications::init())
+    } else {
+        log::info!(
+            "未运行在 .app 包内，跳过 tauri-plugin-notifications：macOS 的系统通知需要 .app 包，\
+             打包后自动生效"
+        );
+        builder
+    };
 
     #[cfg(not(debug_assertions))]
     let builder = builder.plugin(tauri_plugin_deep_link::init());

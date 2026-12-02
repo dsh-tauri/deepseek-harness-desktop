@@ -7,4 +7,4 @@ graph TD
     C --> D[git commit && git push<br/>提交并推送主仓]
 ```
 
-git submodule add https://github.com/hairyf/tauri-plugin-notifications crates/
+git submodule add https://github.com/hairyf/tauri-cef-webview crates/

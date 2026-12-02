@@ -41,11 +41,7 @@ tauri-plugin-store = "=3.0.0-alpha.3"
 # 3.x 只发到 alpha.2（crates.io 上没有 alpha.3）。
 tauri-plugin-window-state = "=3.0.0-alpha.2"
 tauri-plugin-notification = "=3.0.0-alpha.3"
-# TODO(T-081/M3): 仓库内这份 tauri-plugin-notifications 仍只支持 tauri 2（其 Cargo.toml 的
-# tauri = "2"）。tauri 2/3 都声明了 links = "Tauri"，同时进依赖图会让 cargo 直接报
-# "multiple packages link to native library"，因此先摘出依赖图；移植到 tauri 3 后取消注释，
-# 并在 desktop/builder.rs 恢复插件注册。
-# tauri-plugin-notifications = { version = "0.5.0-rc.14", path = "../../../crates/tauri-plugin-notifications", default-features = false }
+tauri-plugin-notifications = { version = "0.5.0-rc.14", path = "vendor/tauri-plugin-notifications", default-features = false }
 tauri-plugin-autostart = "=3.0.0-alpha.3"
 tauri-plugin-http = { version = "=3.0.0-alpha.3", default-features = false, features = [
   "rustls-tls",
