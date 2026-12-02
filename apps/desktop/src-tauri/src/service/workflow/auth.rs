@@ -96,11 +96,12 @@ pub(crate) fn session_partition<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     label: &str,
 ) -> String {
-    let mut key = format!(
-        "persist:dsh-{}-{label}",
+    let mut suffix = format!(
+        "{}-{label}",
         super::instances::window_profile(app, label)
     );
-    key.retain(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    suffix.retain(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    let mut key = format!("persist:dsh-{suffix}");
     key.truncate(128);
     key
 }

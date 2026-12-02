@@ -225,7 +225,7 @@ fn window_effects_accent(hwnd: HWND, state: i32, color: Option<Color>) -> bool {
     data: (&raw mut policy).cast(),
     size_of_data: std::mem::size_of::<WindowEffectsAccentPolicy>(),
   };
-  unsafe { set_window_composition_attribute(hwnd, &raw mut data) }
+  set_window_composition_attribute(hwnd, &raw mut data)
 }
 
 #[cfg(windows)]
