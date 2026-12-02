@@ -123,6 +123,17 @@ jobs:
           "
 
 
+      # CEF 152 起不再分发 libEGL.dll / libGLESv2.dll，但 tauri CLI 的打包器仍按
+      # 硬编码清单去拷；这里补两个空壳让 bundle 阶段有文件可拷（Chromium 不会加载它们）。
+      - name: Stub legacy ANGLE dlls for bundler
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          $dir = "$env:LOCALAPPDATA/tauri-cef/154.0.34/cef_windows_$arch"
+          foreach ($n in @('libEGL.dll','libGLESv2.dll')) {
+            $f = Join-Path $dir $n
+            if (-not (Test-Path $f)) { New-Item -ItemType File -Path $f | Out-Null }
+          }
       - name: Build packages
         env:
           CARGO_TARGET_DIR: D:\t
