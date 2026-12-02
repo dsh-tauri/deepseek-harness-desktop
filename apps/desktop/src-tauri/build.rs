@@ -33,11 +33,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let attributes = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
-        // TODO(T-081/M3): 自有 manifest 顶掉了 tauri-build 的 windows-cef-app-manifest.xml，
-        // 而 CEF 需要其中的 compatibility（supportedOS / maxversiontested）节点。打包前必须把
-        // 这些节点并进 windows-app-manifest.xml，否则 new_without_app_manifest 会让它们丢失。
+        // 自有 manifest 顶掉了 tauri-build 按 CEF 自动切换的 windows-cef-app-manifest.xml，
+        // CEF 需要的 compatibility（supportedOS / maxversiontested）只能维护在这个文件里。
+        // 少了它 Chromium 会把系统当成 Windows 8 兼容模式，GPU 与媒体路径随之退化。
         let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("windows-app-manifest.xml");
+        let contents = std::fs::read_to_string(&manifest)?;
+        if !contents.contains("urn:schemas-microsoft-com:compatibility.v1") {
+            return Err(format!(
+                "{} must keep the CEF compatibility node",
+                manifest.display()
+            )
+            .into());
+        }
         println!("cargo:rerun-if-changed={}", manifest.display());
         println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
         println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());

@@ -11,6 +11,13 @@ on:
         required: false
         type: string
         default: ''
+      dsh_version:
+        description: >-
+          @deepseek-ai/dsh 的 npm 版本。非空时把 Node.js、pnpm 与 dsh 内核一起装进安装包
+          （离线包）；普通发布不传，安装包首次启动再按需下载运行时。
+        required: false
+        type: string
+        default: ''
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -67,11 +74,29 @@ jobs:
             sleep 10
           done
           [ "$apt_ok" = "1" ] || { echo "apt-get update 连续 3 次失败，中止"; exit 1; }
-          # squashfs-tools 提供 mksquashfs，供 AppImage 宿主库剔除后重打包使用。
-          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf gstreamer1.0-plugins-good gstreamer1.0-plugins-bad squashfs-tools
+          # squashfs-tools 提供 mksquashfs，供 AppImage 宿主库剔除后重打包使用；
+          # cmake/ninja 编译 CEF 的 libcef_dll_wrapper（cef-dll-sys 硬编码 Ninja 生成器）。
+          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf gstreamer1.0-plugins-good gstreamer1.0-plugins-bad squashfs-tools cmake ninja-build
+
+      # CEF 发行版（linux64 311 MB）构建期落到 ~/.cache/tauri-cef；
+      # key 用 CEF 版本（cef-dll-sys 154.5.0+154.0.34），升级 Cargo.lock 时必须同步。
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/tauri-cef
+          key: cef-154.0.34-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Prepare bundled resources
+        if: inputs.dsh_version != ''
+        uses: ./.github/actions/prepare-bundle-resources
+        with:
+          platform: linux
+          arch: ${{ matrix.arch }}
+          dsh-version: ${{ inputs.dsh_version }}
 
       - name: Stamp injected version
         if: inputs.version != ''
@@ -96,6 +121,68 @@ jobs:
           for appimage in "${appimages[@]}"; do
             bash scripts/fix-appimage-host-libs.sh --require-removal "$appimage"
           done
+
+      # cef-dll-sys 编译期把 CEF 发行版拷到 target/release（只拷顶层文件与 locales/），
+      # tauri-build 再给二进制加 `-Wl,-rpath,$ORIGIN`：libcef.so 必须和可执行文件同目录。
+      # AppImage 侧的同一份断言在 scripts/fix-appimage-host-libs.sh 里做。
+      - name: Verify CEF runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=apps/desktop/src-tauri/target/release
+          missing=0
+          for file in libcef.so icudtl.dat v8_context_snapshot.bin resources.pak chrome_100_percent.pak chrome_200_percent.pak; do
+            if [ ! -f "$release/$file" ]; then
+              echo "::error::missing CEF runtime file: $release/$file"
+              missing=1
+            fi
+          done
+          if [ ! -f "$release/locales/en-US.pak" ]; then
+            echo "::error::missing CEF locale pak: $release/locales/en-US.pak"
+            missing=1
+          fi
+          # Chromium 的 setuid sandbox helper：内核对非特权 userns 不友好（或镜像挂载带
+          # nosuid）时靠它兜底，权限必须保持 4755，否则 CEF 直接拒绝启动。
+          if [ ! -f "$release/chrome-sandbox" ] || [ "$(stat -c %a "$release/chrome-sandbox")" != "4755" ]; then
+            echo "::error::chrome-sandbox is missing or not setuid root (mode $(stat -c %a "$release/chrome-sandbox" 2>/dev/null || echo missing)): $release/chrome-sandbox"
+            missing=1
+          fi
+          if [ -n "${{ inputs.dsh_version }}" ] && [ ! -x "$release/resources/node/bin/node" ]; then
+            echo "::error::bundled Node.js runtime is missing: $release/resources/node/bin/node"
+            missing=1
+          fi
+          [ "$missing" -eq 0 ] || exit 1
+
+      # .deb 是另一条打包路径：构建目录齐全不代表 dpkg 收了这些文件。
+      - name: Verify the .deb ships the CEF runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb="$(find apps/desktop/src-tauri/target/release/bundle/deb -name '*.deb' -print -quit)"
+          if [ -z "$deb" ]; then
+            echo "::error::the .deb package was not produced"
+            exit 1
+          fi
+          listing="$(dpkg-deb -c "$deb")"
+          missing=0
+          for pattern in "libcef[.]so$" "icudtl[.]dat$" "locales/en-US[.]pak$" "chrome-sandbox$" "resources/manifest[.]jsonc$"; do
+            if ! printf '%s\n' "$listing" | grep -Eq "$pattern"; then
+              echo "::error::the .deb does not ship $pattern"
+              missing=1
+            fi
+          done
+          # setuid 位由打包链路保留才算完整；缺失时 CEF 只能退回内核 userns sandbox，
+          # 极简发行版上会直接起不来，所以在 deb 阶段就把权限漂移暴露出来。
+          sandbox_line="$(printf '%s\n' "$listing" | grep -E 'chrome-sandbox$' || true)"
+          if [ -n "$sandbox_line" ] && ! printf '%s\n' "$sandbox_line" | grep -q '^-rws'; then
+            echo "::warning::chrome-sandbox lost its setuid bit in the .deb: $sandbox_line"
+          fi
+          if [ -n "${{ inputs.dsh_version }}" ] && ! printf '%s\n' "$listing" | grep -Eq "resources/node/bin/node$"; then
+            echo "::error::the .deb does not ship the bundled Node.js runtime"
+            missing=1
+          fi
+          [ "$missing" -eq 0 ] || exit 1
+          printf '%s\n' "$listing" | grep -E "libcef|resources/node/bin/node" | head -n 10 || true
 
       - name: Normalize release asset names
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/release/bundle/appimage apps/desktop/src-tauri/target/release/bundle/deb

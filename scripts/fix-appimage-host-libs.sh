@@ -86,7 +86,7 @@ readonly EXCLUDED_CRYPTO=(
 # #1407 残留：libcups.so.2 是镜像内唯一 DT_NEEDED libgssapi_krb5.so.2（gssapi_krb5_2_MIT）
 # 的 ELF，krb5 链交还宿主后它就变成悬空依赖；libprintbackend-cups.so 是 libcups 的唯一消费者。
 # libgcrypt.so.20 无人 NEEDED，且它自己 NEEDED 的 libgpg-error.so.0 从来没被打包进来。
-# 三者都不该留在镜像里：Electron 主程序本身就硬 NEEDED libcups.so.2，宿主必须提供，与 deb 一致。
+# 三者都不该留在镜像里：CEF 主程序本身就硬 NEEDED libcups.so.2，宿主必须提供，与 deb 一致。
 readonly EXCLUDED_LINKAGE=(
   'libcups.so.2*'
   'libprintbackend-cups.so*'
@@ -357,34 +357,47 @@ for required in AppRun AppRun.wrapped; do
     verdict=1
   fi
 done
-if ! python3 - "$verified" <<'PY_ELECTRON'
-import json
+if ! python3 - "$verified" <<'PY_CEF'
 import os
 from pathlib import Path
 import struct
 import sys
 
 root = Path(sys.argv[1])
-markers = list((root / 'usr/lib').glob('*/runtime/linux-*/electron-rs.json'))
-if len(markers) != 1:
-    sys.exit('fix-appimage-host-libs: verification failed, expected one bundled Linux Electron runtime')
-dist = markers[0].parent
-metadata = json.loads(markers[0].read_text())
-arch = metadata.get('arch')
-if metadata.get('target') != 'linux' or arch not in ('x64', 'arm64') or dist.name != f'linux-{arch}':
-    sys.exit('fix-appimage-host-libs: verification failed, incompatible Electron runtime metadata')
-binary = dist / metadata['binary']
-if not binary.resolve().is_relative_to(dist.resolve()) or not binary.is_file() or not os.access(binary, os.X_OK):
-    sys.exit('fix-appimage-host-libs: verification failed, Electron executable is missing or not executable')
-with binary.open('rb') as handle:
-    header = handle.read(20)
-if len(header) < 20 or header[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', header, 18)[0] != {'x64': 62, 'arm64': 183}[arch]:
-    sys.exit('fix-appimage-host-libs: verification failed, incompatible Electron ELF executable')
-for required in ('main.cjs', 'preload.cjs', 'icudtl.dat', 'resources.pak', 'libffmpeg.so', 'libvulkan.so.1', 'libvk_swiftshader.so', 'vk_swiftshader_icd.json'):
-    path = dist / required
+MACHINES = {62: 'x64', 183: 'arm64'}
+CEF_FILES = ('libcef.so', 'icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak', 'locales/en-US.pak')
+
+
+def elf_machine(path):
+    with path.open('rb') as handle:
+        header = handle.read(20)
+    if len(header) < 20 or header[:6] != b'\x7fELF\x02\x01':
+        return None
+    return MACHINES.get(struct.unpack_from('<H', header, 18)[0])
+
+
+bin_dir = root / 'usr/bin'
+if not bin_dir.is_dir():
+    sys.exit('fix-appimage-host-libs: verification failed, the AppImage has no usr/bin')
+# 主二进制就是 usr/bin 下唯一一个「不是 CEF 文件」的 ELF（Windows 上 os.access(X_OK)
+# 永远为真，所以可执行位只在 POSIX 上单独判）。
+executables = {path.name: elf_machine(path) for path in bin_dir.iterdir() if path.is_file() and path.name not in CEF_FILES}
+executables = {name: machine for name, machine in executables.items() if machine}
+if len(executables) != 1:
+    sys.exit(f'fix-appimage-host-libs: verification failed, expected one bundled executable, found {sorted(executables)}')
+name, arch = next(iter(executables.items()))
+if os.name == 'posix' and not os.access(bin_dir / name, os.X_OK):
+    sys.exit(f'fix-appimage-host-libs: verification failed, usr/bin/{name} is not executable')
+# CEF 的 libcef.so 由 tauri-build 的 rpath($ORIGIN) 从可执行文件旁边加载；locales 与 pak
+# 也必须同目录，缺一个 Chromium 就直接退出。
+for entry in CEF_FILES:
+    path = bin_dir / entry
     if not path.is_file() or path.stat().st_size == 0:
-        sys.exit(f'fix-appimage-host-libs: verification failed, Electron {required} is missing or empty')
-PY_ELECTRON
+        sys.exit(f'fix-appimage-host-libs: verification failed, CEF {entry} is missing or empty next to usr/bin/{name}')
+cef_arch = elf_machine(bin_dir / 'libcef.so')
+if cef_arch != arch:
+    sys.exit(f'fix-appimage-host-libs: verification failed, libcef.so is {cef_arch}, the executable is {arch}')
+PY_CEF
 then
   verdict=1
 fi

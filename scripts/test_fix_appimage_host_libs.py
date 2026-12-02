@@ -1,5 +1,4 @@
 import glob
-import json
 import os
 from pathlib import Path
 import shutil
@@ -10,8 +9,8 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name('fix-appimage-host-libs.sh')
-VALIDATOR = SCRIPT.read_text(encoding='utf-8').split("<<'PY_ELECTRON'\n", 1)[1].split('\nPY_ELECTRON', 1)[0]
-REQUIRED = ('main.cjs', 'preload.cjs', 'icudtl.dat', 'resources.pak', 'libffmpeg.so', 'libvulkan.so.1', 'libvk_swiftshader.so', 'vk_swiftshader_icd.json')
+VALIDATOR = SCRIPT.read_text(encoding='utf-8').split("<<'PY_CEF'\n", 1)[1].split('\nPY_CEF', 1)[0]
+REQUIRED = ('libcef.so', 'icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak', 'locales/en-US.pak')
 GTK_HOOK = Path('apprun-hooks/linuxdeploy-plugin-gtk.sh')
 BUNDLED_IMMODULES = Path('usr/lib/gtk-3.0/3.0.0/immodules.cache')
 HOST_IMMODULES_GLOBS = ('/usr/lib*/gtk-3.0/3.0.0/immodules.cache', '/usr/lib/*-linux-gnu*/gtk-3.0/3.0.0/immodules.cache')
@@ -33,6 +32,13 @@ def pack_image(root, image, fs, runtime):
     image.write_bytes(runtime + fs.read_bytes())
 
 
+def elf_header(arch):
+    header = bytearray(64)
+    header[:6] = b'\x7fELF\x02\x01'
+    struct.pack_into('<H', header, 18, {'x64': 62, 'arm64': 183}[arch])
+    return bytes(header)
+
+
 def host_immodules_caches():
     found = []
     for pattern in HOST_IMMODULES_GLOBS:
@@ -42,24 +48,18 @@ def host_immodules_caches():
 
 class AppImageTest(unittest.TestCase):
     def fixture(self, root, arch='x64'):
-        dist = root / f'usr/lib/DeepSeek Harness/runtime/linux-{arch}'
-        dist.mkdir(parents=True)
         (root / 'usr/bin').mkdir(parents=True)
-        for name in ('AppRun', 'AppRun.wrapped', 'usr/bin/deepseek-harness'):
+        for name in ('AppRun', 'AppRun.wrapped'):
             path = root / name
             path.write_bytes(b'#!/bin/sh\nexit 0\n')
             path.chmod(0o755)
-        (dist / 'electron-rs.json').write_text(json.dumps({
-            'version': 2, 'target': 'linux', 'arch': arch, 'binary': 'DeepSeek Harness',
-        }), encoding='utf-8')
-        header = bytearray(64)
-        header[:6] = b'\x7fELF\x02\x01'
-        struct.pack_into('<H', header, 18, {'x64': 62, 'arm64': 183}[arch])
-        binary = dist / 'DeepSeek Harness'
-        binary.write_bytes(header)
-        binary.chmod(0o755)
+        (root / 'usr/bin/deepseek-harness-desktop').write_bytes(elf_header(arch))
+        (root / 'usr/bin/deepseek-harness-desktop').chmod(0o755)
         for name in REQUIRED:
-            (dist / name).write_bytes(b'preserve-electron-' + name.encode())
+            path = root / 'usr/bin' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(elf_header(arch) if name == 'libcef.so' else b'preserve-cef-' + name.encode())
+        (root / 'usr/lib').mkdir(parents=True, exist_ok=True)
         (root / 'usr/lib/libwayland-client.so.0').write_bytes(b'old-host-library')
         hook = root / GTK_HOOK
         hook.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +67,7 @@ class AppImageTest(unittest.TestCase):
         cache = root / BUNDLED_IMMODULES
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text('# Created by /usr/lib/x86_64-linux-gnu/libgtk-3-0/gtk-query-immodules-3.0 from gtk+-3.24.33\n', encoding='utf-8')
-        return dist
+        return root / 'usr/bin'
 
     def validate(self, root):
         return subprocess.run([sys.executable, '-c', VALIDATOR, str(root)], capture_output=True, text=True)
@@ -82,34 +82,32 @@ class AppImageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
 
-    def test_electron_contract(self):
+    def test_cef_runtime_contract(self):
         with tempfile.TemporaryDirectory() as work:
             for arch in ('x64', 'arm64'):
                 root = Path(work) / arch
                 dist = self.fixture(root, arch)
-                self.assertEqual(self.validate(root).returncode, 0)
-                for name in (*REQUIRED, 'DeepSeek Harness', 'electron-rs.json'):
+                self.assertEqual(self.validate(root).returncode, 0, self.validate(root).stderr)
+                binary = dist / 'deepseek-harness-desktop'
+                for name in (*REQUIRED, binary.name):
                     path = dist / name
                     backup = path.read_bytes()
                     path.unlink()
-                    if name in REQUIRED:
-                        (root / 'usr/lib' / name).write_bytes(backup)
-                    result = self.validate(root)
-                    self.assertNotEqual(result.returncode, 0, name)
+                    self.assertNotEqual(self.validate(root).returncode, 0, name)
                     path.write_bytes(b'')
                     self.assertNotEqual(self.validate(root).returncode, 0, name)
                     path.write_bytes(backup)
-                    if name == 'DeepSeek Harness':
+                    if name == binary.name:
                         path.chmod(0o755)
-                binary = dist / 'DeepSeek Harness'
                 if sys.platform == 'linux':
                     binary.chmod(0o644)
                     self.assertNotEqual(self.validate(root).returncode, 0)
                     binary.chmod(0o755)
-                header = bytearray(binary.read_bytes())
-                struct.pack_into('<H', header, 18, {'x64': 183, 'arm64': 62}[arch])
-                binary.write_bytes(header)
+                # libcef.so 必须与主二进制同架构：交叉打包时最容易悄悄错配。
+                cef = dist / 'libcef.so'
+                cef.write_bytes(elf_header('arm64' if arch == 'x64' else 'x64'))
                 self.assertNotEqual(self.validate(root).returncode, 0)
+                cef.write_bytes(elf_header(arch))
                 binary.write_bytes(b'not-an-ELF-executable')
                 self.assertNotEqual(self.validate(root).returncode, 0)
 
@@ -122,7 +120,7 @@ class AppImageTest(unittest.TestCase):
             for arch in ('x64', 'arm64'):
                 root = work / arch
                 dist = self.fixture(root, arch)
-                original = {p.relative_to(dist): p.read_bytes() for p in dist.iterdir()}
+                original = {p.relative_to(dist): p.read_bytes() for p in dist.rglob('*') if p.is_file()}
                 host_libraries = []
                 for name in ('libmount.so.1', 'libpcre2-8.so.0', 'libselinux.so.1', 'libsystemd.so.0', 'libdbus-1.so.3',
                              'libnss3.so', 'libnssutil3.so', 'libsmime3.so', 'libnspr4.so', 'libplc4.so', 'libplds4.so',
@@ -150,13 +148,13 @@ class AppImageTest(unittest.TestCase):
                     removed = extracted / library.relative_to(root)
                     self.assertFalse(removed.exists() or removed.is_symlink(), library.name)
                 kept = extracted / dist.relative_to(root)
-                self.assertEqual({p.relative_to(kept): p.read_bytes() for p in kept.iterdir()}, original)
+                self.assertEqual({p.relative_to(kept): p.read_bytes() for p in kept.rglob('*') if p.is_file()}, original)
                 self.assertEqual(self.validate(extracted).returncode, 0)
                 before = image.read_bytes()
                 result = subprocess.run(['bash', str(SCRIPT), str(image)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(image.read_bytes(), before)
-                for missing in ('usr/lib/DeepSeek Harness/runtime', *(f'usr/lib/DeepSeek Harness/runtime/linux-{arch}/{name}' for name in ('libffmpeg.so', 'libvulkan.so.1', 'libvk_swiftshader.so', 'vk_swiftshader_icd.json')), 'AppRun.wrapped'):
+                for missing in ('usr/bin/libcef.so', 'usr/bin/icudtl.dat', 'usr/bin/resources.pak', 'usr/bin/locales', 'AppRun.wrapped'):
                     path = root / missing
                     backup = root / 'saved'
                     path.rename(backup)

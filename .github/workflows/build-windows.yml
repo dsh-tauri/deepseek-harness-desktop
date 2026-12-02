@@ -11,6 +11,13 @@ on:
         required: false
         type: string
         default: ''
+      dsh_version:
+        description: >-
+          @deepseek-ai/dsh 的 npm 版本。非空时把 Node.js、pnpm 与 dsh 内核一起装进安装包
+          （离线包）；普通发布不传，安装包首次启动再按需下载运行时。
+        required: false
+        type: string
+        default: ''
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -56,8 +63,39 @@ jobs:
           toolchain: 1.98.1
           targets: ${{ matrix.target }}
 
+      # cef-dll-sys 硬编码 Ninja 生成器；Windows runner 不保证 cmake/ninja 都在。
+      - name: Ensure CMake and Ninja
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          command -v cmake >/dev/null 2>&1 || missing+=(cmake)
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            python -m pip install --disable-pip-version-check --quiet "${missing[@]}"
+          fi
+          cmake --version | head -n1
+          ninja --version
+
+      # CEF 发行版（windows64 165 MB）构建期落到 %LOCALAPPDATA%\tauri-cef；
+      # key 用 CEF 版本（cef-dll-sys 154.5.0+154.0.34），升级 Cargo.lock 时必须同步。
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/tauri-cef
+          key: cef-154.0.34-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Prepare bundled resources
+        if: inputs.dsh_version != ''
+        uses: ./.github/actions/prepare-bundle-resources
+        with:
+          platform: windows
+          arch: ${{ matrix.arch }}
+          dsh-version: ${{ inputs.dsh_version }}
 
       # Windows runner 默认 PowerShell，$STAMP_VERSION 会被当成本地变量读成空串；显式用 bash。
       - name: Stamp injected version
@@ -85,34 +123,60 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config release-msi-version.tmp.json
 
-      # 安装包里的 Electron 运行时由 bundler 从这里取；缺了它 arm64 安装包会装上却启动不了。
-      - name: Verify arm64 Electron runtime
-        if: matrix.arch == 'arm64'
+      # cef-dll-sys 编译期把 CEF 发行版拷到 target/<triple>/release（只拷顶层文件与
+      # locales/）。缺一个文件安装包都装得上，但一启动就加载不到 Chromium 直接崩。
+      - name: Verify CEF runtime
         shell: bash
         run: |
-          runtime="apps/desktop/src-tauri/target/${{ matrix.target }}/release/runtime/win32-arm64"
-          marker="$runtime/electron-rs.json"
-          if [ ! -f "$marker" ]; then
-            echo "::error::$marker is missing; the arm64 installer would carry no usable runtime"
+          set -euo pipefail
+          release="apps/desktop/src-tauri/target/${{ matrix.target }}/release"
+          missing=0
+          for file in libcef.dll chrome_elf.dll icudtl.dat v8_context_snapshot.bin resources.pak chrome_100_percent.pak chrome_200_percent.pak; do
+            if [ ! -f "$release/$file" ]; then
+              echo "::error::missing CEF runtime file: $release/$file"
+              missing=1
+            fi
+          done
+          if [ ! -f "$release/locales/en-US.pak" ]; then
+            echo "::error::missing CEF locale pak: $release/locales/en-US.pak"
+            missing=1
+          fi
+          if [ -n "${{ inputs.dsh_version }}" ] && [ ! -f "$release/resources/node/node.exe" ]; then
+            echo "::error::bundled Node.js runtime is missing: $release/resources/node/node.exe"
+            missing=1
+          fi
+          [ "$missing" -eq 0 ] || exit 1
+          du -sh "$release/libcef.dll" "$release/locales" 2>/dev/null || true
+
+      # 构建目录里有 libcef.dll 不代表 NSIS 把它打了进去：NSIS 只收集二进制与 resources，
+      # CEF 文件是否随包由 tauri CLI 决定（3.x 才识别 CEF 运行时）。
+      - name: Verify the installer ships the CEF runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          installer="$(find "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis" -name "*.exe" -print -quit)"
+          if [ -z "$installer" ]; then
+            echo "::error::the NSIS installer was not produced"
             exit 1
           fi
-          binary="$(node -e 'const fs = require("node:fs"); const marker = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); process.stdout.write(String(marker.binary ?? ""))' "$marker")"
-          case "$binary" in
-            ''|/*|*:*|..|../*|*/..)
-              echo "::error::$marker does not name a safe relative runtime binary: $binary"
-              exit 1
-              ;;
-          esac
-          if [ ! -f "$runtime/$binary" ]; then
-            echo "::error::$runtime/$binary is missing; the arm64 installer would carry no usable runtime"
-            exit 1
+          listing=""
+          if command -v 7z >/dev/null 2>&1; then
+            listing="$(7z l "$installer")" || { echo "::error::cannot list $installer"; exit 1; }
           fi
-          shopt -s nullglob
-          dlls=("$runtime"/*.dll)
-          if [ "${#dlls[@]}" -eq 0 ]; then
-            echo "::error::$runtime has no Electron DLLs"
-            exit 1
-          fi
+          missing=0
+          for entry in libcef.dll chrome_elf.dll icudtl.dat v8_context_snapshot.bin en-US.pak manifest.jsonc; do
+            found=0
+            if [ -n "$listing" ]; then
+              printf '%s\n' "$listing" | grep -qiF -- "$entry" || found=1
+            else
+              grep -aqF -- "$entry" "$installer" || found=1
+            fi
+            if [ "$found" -eq 1 ]; then
+              echo "::error::the NSIS installer does not ship $entry; the CEF runtime must be bundled next to the executable"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
 
       - name: Normalize release asset names
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/msi

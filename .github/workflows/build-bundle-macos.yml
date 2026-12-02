@@ -170,7 +170,7 @@ jobs:
         run: |
           for attempt in 1 2 3; do
             log="tauri-build-$attempt.log"
-            if pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
+            if pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg 2>&1 | tee "$log"; then
               exit 0
             fi
             if [ "$attempt" -eq 3 ] || ! grep -Eq 'Notariz|notarize|NSURLError|Internet connection appears to be offline|codesign' "$log"; then

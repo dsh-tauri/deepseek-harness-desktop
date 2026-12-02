@@ -15,6 +15,13 @@ on:
         required: false
         type: string
         default: ''
+      dsh_version:
+        description: >-
+          @deepseek-ai/dsh 的 npm 版本。非空时把 Node.js、pnpm 与 dsh 内核一起装进 .app
+          （离线包）；普通发布不传，安装包首次启动再按需下载运行时。
+        required: false
+        type: string
+        default: ''
     secrets:
       TAURI_SIGNING_PRIVATE_KEY:
         required: false
@@ -46,9 +53,11 @@ jobs:
         include:
           - id: macos-aarch64
             target: aarch64-apple-darwin
+            arch: arm64
             runner: macos-26
           - id: macos-x86_64
             target: x86_64-apple-darwin
+            arch: x64
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -88,9 +97,42 @@ jobs:
           toolchain: 1.98.1
           targets: ${{ matrix.target }}
 
+      # cef-dll-sys 硬编码 Ninja 生成器；macOS runner 不保证 cmake/ninja 都在。
+      - name: Ensure CMake and Ninja
+        if: steps.check.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          command -v cmake >/dev/null 2>&1 || missing+=(cmake)
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            python3 -m pip install --disable-pip-version-check --quiet "${missing[@]}"
+          fi
+          cmake --version | head -n1
+          ninja --version
+
+      # CEF 发行版（macosx64 132 MB）构建期落到 ~/Library/Caches/tauri-cef；
+      # key 用 CEF 版本（cef-dll-sys 154.5.0+154.0.34），升级 Cargo.lock 时必须同步。
+      - name: Cache CEF distribution
+        if: steps.check.outputs.should_run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/tauri-cef
+          key: cef-154.0.34-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install frontend dependencies
         if: steps.check.outputs.should_run == 'true'
         run: pnpm install --frozen-lockfile
+
+      - name: Prepare bundled resources
+        if: steps.check.outputs.should_run == 'true' && inputs.dsh_version != ''
+        uses: ./.github/actions/prepare-bundle-resources
+        with:
+          platform: macos
+          arch: ${{ matrix.arch }}
+          dsh-version: ${{ inputs.dsh_version }}
 
       - name: Stamp injected version
         if: steps.check.outputs.should_run == 'true' && inputs.version != ''
@@ -141,7 +183,7 @@ jobs:
         run: |
           for attempt in 1 2 3; do
             log="tauri-build-$attempt.log"
-            if pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
+            if pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} 2>&1 | tee "$log"; then
               exit 0
             fi
             if [ "$attempt" -eq 3 ] || ! grep -Eq 'Notariz|notarize|NSURLError|Internet connection appears to be offline|codesign' "$log"; then
@@ -156,32 +198,71 @@ jobs:
         if: steps.check.outputs.should_run == 'true'
         shell: bash
         run: |
+          set -euo pipefail
           app_path="$(find "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos" -type d -name '*.app' -print -quit)"
           if [ -z "$app_path" ]; then
             echo '::error::Built macOS app bundle was not found'
             exit 1
           fi
-          inner_apps=("$app_path"/Contents/Resources/runtime/darwin-*/*.app)
-          [ "${#inner_apps[@]}" -eq 1 ]
-          inner_app="${inner_apps[0]}"
-          for framework in "Electron Framework" Mantle ReactiveObjC Squirrel; do
-            for link in "$framework" Resources Versions/Current; do
-              path="$inner_app/Contents/Frameworks/$framework.framework/$link"
-              if [ ! -L "$path" ]; then
-                echo "::error::Framework symlink was not preserved: $path"
-                exit 1
+
+          # CEF 的 macOS 运行时分成两半：tauri CLI 3.x 从发行版把 framework 拷进
+          # Contents/Frameworks，tauri-bundler 为每个主二进制派生 5 个 helper app
+          # （Renderer/GPU/Plugin/Alerts/基础）。缺任何一半都起不了窗口。
+          frameworks="$app_path/Contents/Frameworks"
+          framework="$frameworks/Chromium Embedded Framework.framework"
+          missing=0
+          if [ ! -x "$framework/Versions/A/Chromium Embedded Framework" ]; then
+            echo "::error::CEF framework is missing from $frameworks"
+            find "$app_path" -maxdepth 3 -name '*.framework' -print
+            missing=1
+          else
+            # 框架的标准布局：Versions/Current -> A 的符号链接 + Resources 里的 Chromium
+            # 资源。符号链接丢了（打包时被按文件拷贝）签名与加载都会失败。
+            for link in Versions/Current "Chromium Embedded Framework" Resources; do
+              if [ ! -L "$framework/$link" ]; then
+                echo "::error::CEF framework symlink was not preserved: $framework/$link"
+                missing=1
               fi
             done
+            for resource in resources.pak icudtl.dat; do
+              if [ ! -f "$framework/Versions/A/Resources/$resource" ]; then
+                echo "::error::CEF framework resource is missing: $framework/Versions/A/Resources/$resource"
+                missing=1
+              fi
+            done
+          fi
+          for helper in Helper "Helper (GPU)" "Helper (Renderer)" "Helper (Plugin)" "Helper (Alerts)"; do
+            if [ -z "$(find "$frameworks" -maxdepth 1 -type d -name "* $helper.app" -print -quit)" ]; then
+              echo "::error::the CEF helper app is missing from $frameworks: * $helper.app"
+              missing=1
+            fi
           done
-          codesign --verify --deep --strict --verbose=2 "$inner_app"
-          codesign --display --entitlements :- "$inner_app" > "$RUNNER_TEMP/electron-entitlements.plist"
-          python3 -c 'import plistlib, sys; e = plistlib.load(open(sys.argv[1], "rb")); assert all(e.get(key) is True for key in ("com.apple.security.cs.allow-jit", "com.apple.security.cs.disable-library-validation")), e' "$RUNNER_TEMP/electron-entitlements.plist"
-          npm install --prefix "$RUNNER_TEMP/native-addon-smoke" --cache "$RUNNER_TEMP/native-addon-smoke/npm-cache" --no-audit --no-fund node-addon-require-builtin@0.1.9
-          inner_binary=("$inner_app"/Contents/MacOS/*)
-          ELECTRON_RUN_AS_NODE=1 NARB_NATIVE_CACHE_DIR="$RUNNER_TEMP/native-addon-smoke/cache" "${inner_binary[0]}" --eval 'const { createRequire } = require("node:module"); const { resolve } = require("node:path"); const addon = createRequire(resolve(process.argv[1], "package.json"))("node-addon-require-builtin"); require("node:assert/strict").equal(typeof addon.requireBuiltin("internal/modules/esm/loader").getOrInitializeCascadedLoader, "function"); console.log(addon.getBindingInfo());' "$RUNNER_TEMP/native-addon-smoke"
+          if [ "$missing" -ne 0 ]; then
+            find "$frameworks" -maxdepth 1 -mindepth 1 -print || true
+          fi
+          [ "$missing" -eq 0 ] || exit 1
+
+          # 签名顺序由 bundler 负责（CEF 嵌套代码先签）；这里只验证签名链与 Chromium 的
+          # hardened runtime entitlements：缺 allow-jit 时 renderer/GPU 进程一启动就被内核杀掉。
+          codesign --verify --strict --verbose=2 "$framework"
           codesign --verify --deep --strict --verbose=2 "$app_path"
+          codesign --display --entitlements :- "$app_path" > "$RUNNER_TEMP/app-entitlements.plist"
+          python3 -c 'import plistlib, sys; e = plistlib.load(open(sys.argv[1], "rb")); assert all(e.get(key) is True for key in ("com.apple.security.cs.allow-jit", "com.apple.security.cs.disable-library-validation")), e' "$RUNNER_TEMP/app-entitlements.plist"
           xcrun stapler validate "$app_path"
           spctl --assess --type execute --verbose=4 "$app_path"
+
+          # 随包 Node.js 只在离线包里出现；普通安装包首次启动自己下载。
+          if [ -n "${{ inputs.dsh_version }}" ]; then
+            node_binary="$app_path/Contents/Resources/resources/node/bin/node"
+            if [ ! -x "$node_binary" ]; then
+              echo "::error::bundled Node.js runtime is missing: $node_binary"
+              exit 1
+            fi
+            "$node_binary" --version
+            npm install --prefix "$RUNNER_TEMP/native-addon-smoke" --cache "$RUNNER_TEMP/native-addon-smoke/npm-cache" --no-audit --no-fund node-addon-require-builtin@0.1.9
+            NARB_NATIVE_CACHE_DIR="$RUNNER_TEMP/native-addon-smoke/cache" "$node_binary" --eval 'const { createRequire } = require("node:module"); const { resolve } = require("node:path"); const addon = createRequire(resolve(process.argv[1], "package.json"))("node-addon-require-builtin"); require("node:assert/strict").equal(typeof addon.requireBuiltin("internal/modules/esm/loader").getOrInitializeCascadedLoader, "function"); console.log(addon.getBindingInfo());' "$RUNNER_TEMP/native-addon-smoke"
+          fi
+
           # 原生可选依赖按宿主平台落盘，交叉编译会漏掉目标架构那一份（issue #1326）。
           case "${{ matrix.target }}" in
             aarch64-apple-darwin) oxide=oxide-darwin-arm64 ;;

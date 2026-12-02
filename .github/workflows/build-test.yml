@@ -66,6 +66,29 @@ jobs:
           toolchain: 1.98.1
           targets: ${{ matrix.target }}
 
+      # cef-dll-sys 硬编码 Ninja 生成器；runner 不保证 cmake/ninja 都在。
+      - name: Ensure CMake and Ninja
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          command -v cmake >/dev/null 2>&1 || missing+=(cmake)
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            python3 -m pip install --disable-pip-version-check --quiet "${missing[@]}"
+          fi
+          cmake --version | head -n1
+          ninja --version
+
+      # CEF 发行版（macosx64 132 MB）构建期落到 ~/Library/Caches/tauri-cef；
+      # key 用 CEF 版本（cef-dll-sys 154.5.0+154.0.34），升级 Cargo.lock 时必须同步。
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/tauri-cef
+          key: cef-154.0.34-${{ runner.os }}-${{ runner.arch }}
+
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
@@ -85,7 +108,7 @@ jobs:
       # 不注入任何签名/公证 secrets，产出未签名（unsigned/no-notarized）bundle，
       # 依然完整走一遍 beforeBuildCommand（build:plugins + 前端）+ cargo release 构建。
       - name: Build package
-        run: pnpm tauri build --target ${{ matrix.target }} ${{ inputs.nightly && '--config src-tauri/tauri.nightly.conf.json' || '' }} --config src-tauri/tauri.macos-bundle.conf.json
+        run: pnpm tauri build --target ${{ matrix.target }} ${{ inputs.nightly && '--config src-tauri/tauri.nightly.conf.json' || '' }}
 
       - name: Normalize release asset names
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg
@@ -130,7 +153,16 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf squashfs-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+          # cmake/ninja 编译 CEF 的 libcef_dll_wrapper（cef-dll-sys 硬编码 Ninja 生成器）。
+          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf squashfs-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad cmake ninja-build
+
+      # CEF 发行版（linux64 311 MB）构建期落到 ~/.cache/tauri-cef。
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/tauri-cef
+          key: cef-154.0.34-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -193,6 +225,28 @@ jobs:
         uses: dtolnay/rust-toolchain@1.98.1
         with:
           toolchain: 1.98.1
+
+      # cef-dll-sys 硬编码 Ninja 生成器；runner 不保证 cmake/ninja 都在。
+      - name: Ensure CMake and Ninja
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          command -v cmake >/dev/null 2>&1 || missing+=(cmake)
+          command -v ninja >/dev/null 2>&1 || missing+=(ninja)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            python -m pip install --disable-pip-version-check --quiet "${missing[@]}"
+          fi
+          cmake --version | head -n1
+          ninja --version
+
+      # CEF 发行版（windows64 165 MB）构建期落到 %LOCALAPPDATA%\tauri-cef。
+      - name: Cache CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/AppData/Local/tauri-cef
+          key: cef-154.0.34-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
