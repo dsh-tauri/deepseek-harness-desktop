@@ -13,7 +13,8 @@ directory (the Tauri app-data dir for identifier `dsh-tauri`, e.g.
 - `dependencies/dsh/` — the DeepSeek Harness distribution installed from the npm
   registry (`@deepseek-ai/dsh`)
 - `dependencies/node/` — the standalone Node.js distribution (see below); offline
-  bundles resolve it from `$Resources/node` instead
+  bundles resolve it from the install directory instead (`$InstallDir/dependencies/node`
+  on Windows, `$Resources/node` on macOS/Linux)
 - `data/dsh/` — **legacy** `$DSH_HOME` location (pre-migration builds only; see below)
 - `logs/` — application and `dsh` service logs
 - `.store.dat` — desktop settings (port, auto-start, language, etc.)
@@ -120,13 +121,19 @@ by CI and by the offline-bundle install step, because the core's native modules
 (`node-pty`, `koffi`) are built there and `node-pty` is ABI-specific.
 
 The offline bundle downloads `node-v22.23.5-<platform>-<arch>.zip|tar.gz`, verifies
-it against those pins, prunes `include/` and `share/` and installs the tree as
-`resources/node`:
+it against those pins, prunes `include/` and `share/` and then:
 
-| Platform | Entry inside `resources/node` |
-| --- | --- |
-| Windows | `node.exe` |
-| macOS / Linux | `bin/node` |
+* Windows: packs the tree into the single archive `resources/node.tgz` (an entry
+  named `./node.exe`). The installer unpacks it into
+  `<install dir>\dependencies\node` and deletes the archive.
+* macOS / Linux: installs the tree as `resources/node/bin/node`.
+
+Windows needs the archive because NSIS/WiX walk every file they ship, and the npm
+core tree has paths beyond the 260-character `MAX_PATH` limit (the previously
+failing file was
+`...\dsh-experimental-inspector\lib\devtools\models\issues_manager\descriptions\*.md`).
+The macOS and Linux packages have no such limit and keep the loose tree, which
+also keeps the runtime out of the (often root-owned) app bundle / `/usr/lib`.
 
 Builds that do not inject `dsh_version` ship no copy: on first launch the app
 downloads the same archive into `$AppData/dependencies/node` after verifying it —
@@ -139,9 +146,11 @@ repository toolchain) and never download.
 
 The bundle workflows fail when a package cannot start a browser or run dsh:
 
-- Windows: `target/release/libcef.dll`, `*.pak`, `locales/*.pak` and
-  `resources/node/node.exe` must exist, and the bundled node must print its
-  version.
+- Windows: `target/release/libcef.dll`, `*.pak`, `locales/*.pak` and the
+  `resources/dsh-core.tgz`, `resources/node.tgz`, `resources/pnpm.tgz` archives
+  must exist; their tar listings must contain `./node.exe`,
+  `./bin/pnpm.cjs`, `./node_modules/@deepseek-ai/dsh/lib/bin.js` and
+  `./.dsh-core-version`.
 - Linux: `dpkg-deb -c` must list `libcef.so`, `locales/*.pak` and
   `resources/node/bin/node`. The deb installs resources under
   `/usr/lib/<product>/` while the binary lives in `/usr/bin/`; `tauri-build` only
@@ -183,6 +192,7 @@ mapping entry**.
 | ---- | ----------- |
 | `$AppData/...` | the app data directory (its `dev` sibling in debug builds) |
 | `$Resources/...` (legacy spelling: `resources/...`) | the installed app's resource root, falling back to app data when it cannot be probed |
+| `$InstallDir/...` | the install directory (the parent of the resource root); Windows installers unpack the bundled runtimes into `$InstallDir/dependencies/<name>` |
 | absolute path (`C:/anywhere/dsh`, `/opt/dsh`) | used verbatim — how a local bundle build points at a checkout |
 | any other relative path | app data directory |
 
@@ -207,16 +217,17 @@ Which root is actually used is recorded per machine in
 { "pnpm": null, "dsh": "C:/Users/you/AppData/Roaming/dsh-tauri/dependencies/dsh" }
 ```
 
-* a path → that root is used (an absolute location anywhere on disk, or a
-  `$AppData/...` / `$Resources/...` token as described above);
+* a path → that root is used (an absolute location anywhere on disk, or an
+  `$AppData/...` / `$Resources/...` / `$InstallDir/...` token as described above);
 * `null` → the system environment satisfies this dependency; a managed copy is
   still downloaded into `managedRoot` if one is ever needed (and the mapping is
   rewritten then);
 * a missing key → fall back to the manifest's `managedRoot` (under app data).
 
 This is what makes a future "bundled core" build a manifest-only change:
-point `managedRoot` (or the recorded root) at `$Resources/dsh` and no path logic
-in `src-tauri` has to move.
+point `managedRoot` (or the recorded root) at `$Resources/dsh` (macOS/Linux) or
+`$InstallDir/dependencies/dsh` (Windows installer) and no path logic in
+`src-tauri` has to move.
 
 ### Offline bundle
 
@@ -224,12 +235,25 @@ in `src-tauri` has to move.
 core under `resources/`. CEF is shipped by the Tauri bundler itself (see the CEF
 section above), so it needs no entry here.
 
-| Directory | Bundled contents |
-| --------- | ---------------- |
-| `resources/node` | Node.js distribution (`node.exe` / `bin/node`, `include/` and `share/` pruned) |
-| `resources/pnpm` | pnpm distribution (`bin/pnpm.cjs`) |
-| `resources/dsh` | `@deepseek-ai/dsh` npm tree: root `package.json` plus `node_modules/@deepseek-ai/dsh/lib/bin.js` |
-| `resources/git` | MinGit, only with the `bundle_git` opt-in |
+| Bundled runtime | Windows | macOS / Linux |
+| --------------- | ------- | ------------- |
+| Node.js (`node.exe` / `bin/node`, `include/` and `share/` pruned) | `resources/node.tgz` | `resources/node/` |
+| pnpm (`bin/pnpm.cjs`) | `resources/pnpm.tgz` | `resources/pnpm/` |
+| `@deepseek-ai/dsh` npm tree (root `package.json` + `node_modules/@deepseek-ai/dsh/lib/bin.js`) | `resources/dsh-core.tgz` | `resources/dsh/` |
+| MinGit, only with the `bundle_git` opt-in | `resources/git/` | — |
+
+The Windows archives contain the tree at the archive root (`./node_modules/...`,
+`./node.exe`) plus `.dsh-core-version` for the core. The installer is
+responsible for unpacking them — NSIS through `templates/nsis-hooks.nsh`
+(`NSIS_HOOK_POSTINSTALL`), MSI through the deferred custom actions in
+`templates/wix/bundle-actions.wxs` — into `<install dir>\dependencies\<name>`,
+after which the archive is deleted so an installed copy holds the unpacked tree
+only. Installer-less shapes (the portable zip, a dev image, or an MSI where the
+custom action did not run) are covered by
+`src-tauri/src/service/environment/bundle.rs`: it unpacks a leftover
+`resources/*.tgz` on first launch into the manifest's managed root, deletes the
+archive, and falls back to the user dependency root when the install directory
+is a read-only per-machine location.
 
 The core is installed on each target runner in a staging directory with the
 repository pnpm and a hoisted linker:
@@ -251,9 +275,9 @@ The bundled core version is the resolved `dist-tags.latest` of `@deepseek-ai/dsh
 on `registry.npmjs.org` (falling back to `registry.npmmirror.com`), validated
 against the 0.2 series starting at `0.2.2-rc.1` (a unit test keeps that floor in
 sync with `engines.dsh.minimum`); only `rc.N` prereleases are accepted, so an
-alpha never ships as the bundled core. It is written to
-`resources/dsh/.dsh-core-version` for traceability and printed in the workflow
-step summary. Every platform in a release bundles the same version. The offline
+alpha never ships as the bundled core. It is written as `.dsh-core-version` at the
+archive root (`resources/dsh/.dsh-core-version` on macOS/Linux) for traceability
+and printed in the workflow step summary. Every platform in a release bundles the same version. The offline
 bundle no longer contains a `deepseek-harness-pkg` release archive or any
 `.asar` file.
 
@@ -266,12 +290,18 @@ in the build workspace:
 ```jsonc
 {
   "dependencies": {
-    "pnpm": { "entry": "bin/pnpm.cjs", "managedRoot": "$Resources/pnpm", "overridable": false },
-    "node": { "entry": { "windows": "node.exe", "default": "bin/node" }, "managedRoot": "$Resources/node", "overridable": false },
-    "dsh": { "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js", "managedRoot": "$Resources/dsh", "overridable": true }
+    // Windows: the installer unpacks these archives into <install dir>/dependencies/
+    "pnpm": { "entry": "bin/pnpm.cjs", "managedRoot": "$InstallDir/dependencies/pnpm", "overridable": false },
+    "node": { "entry": { "windows": "node.exe", "default": "bin/node" }, "managedRoot": "$InstallDir/dependencies/node", "overridable": false },
+    "dsh": { "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js", "managedRoot": "$InstallDir/dependencies/dsh", "overridable": true },
+    // macOS/Linux keep the loose trees under the resource root
+    "pnpm": { "entry": "bin/pnpm.cjs", "managedRoot": "$Resources/pnpm", "overridable": false }
   }
 }
 ```
+
+(One `"dependencies"` object per build; the two spellings are shown together only
+to make the platform split visible.)
 
 The committed manifest keeps its `$AppData/...` defaults. Bundled Node.js, pnpm and
 optional MinGit are pinned to resources so stale dependency mappings cannot

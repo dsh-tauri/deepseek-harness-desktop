@@ -81,15 +81,16 @@ jobs:
       - name: Build offline application
         run: pnpm tauri build --no-bundle
 
-      # 最容易漏的回归：CEF 运行时与随包 Node 没进产物。这两份由 cef-dll-sys/CLI
-      # 与 prepare-bundle-resources 分别落盘，缺了安装包能装却起不来。
+      # 最容易漏的回归：CEF 运行时与随包运行时没进产物。这两份由 cef-dll-sys/CLI
+      # 与 prepare-bundle-resources 分别落盘，缺了安装包能装却起不来。随包运行时是
+      # 三个单文件归档（安装期解压到 dependencies/），这里核对归档与关键条目。
       - name: Verify packaged runtimes
         shell: bash
         run: |
           set -euo pipefail
           release="apps/desktop/src-tauri/target/release"
           missing=0
-          for file in "$release/libcef.dll" "$release/resources/node/node.exe"; do
+          for file in "$release/libcef.dll"; do
             if [ ! -f "$file" ]; then
               echo "::error::missing bundled runtime: $file"
               missing=1
@@ -103,9 +104,18 @@ jobs:
             echo "::error::missing CEF pak files: $release"
             missing=1
           fi
+          for archive in dsh-core node pnpm; do
+            if [ ! -f "$release/resources/$archive.tgz" ]; then
+              echo "::error::missing bundled archive: $release/resources/$archive.tgz"
+              missing=1
+            fi
+          done
+          if [ -f "$release/resources/node.tgz" ] && ! tar -tzf "$release/resources/node.tgz" | grep -qxF -- "./node.exe"; then
+            echo "::error::bundled Node.js runtime has no node.exe inside $release/resources/node.tgz"
+            missing=1
+          fi
           [ "$missing" -eq 0 ] || exit 1
-          "$release/resources/node/node.exe" --version
-          du -sh "$release/libcef.dll" "$release/locales" "$release/resources/node" 2>/dev/null || true
+          du -sh "$release/libcef.dll" "$release/locales" "$release/resources"/*.tgz 2>/dev/null || true
 
       - name: Build offline installer
         env:
@@ -118,8 +128,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Failed to map the build workspace" }
           try {
             Set-Location S:\apps\desktop
-            # NSIS cannot open long resource paths; pnpm --filter resolves the short drive back to the long path.
-            node ../../node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis
+            # 随包运行时是单个 .tgz，NSIS 与 WiX 都只处理这三个文件，不再受
+            # MAX_PATH 限制；安装期由各自钩子解压到 dependencies/。
+            node ../../node_modules/@tauri-apps/cli/tauri.js bundle --bundles msi,nsis
             if ($LASTEXITCODE -ne 0) { throw "Offline installer build failed" }
           } finally {
             Set-Location "$env:GITHUB_WORKSPACE"
@@ -130,6 +141,8 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: release-bundle-windows
-          path: apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: error
           retention-days: 7

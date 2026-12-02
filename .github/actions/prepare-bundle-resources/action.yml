@@ -118,6 +118,17 @@ runs:
           cp -a "$from/." "$to/"
         }
 
+        # Windows 安装包把运行时打成一个 .tgz：NSIS/WiX 只处理三个文件，不再遍历
+        # 数万条深路径（Windows MAX_PATH 260 会让 makensis / light 直接失败）。
+        # 安装器在安装期解压到安装目录的 dependencies/ 后删除归档。
+        resources="apps/desktop/src-tauri/resources"
+        pack() {
+          local from="$1" out="$2"
+          rm -f "$out"
+          tar -czf "$out" -C "$from" .
+          echo "packed $out ($(du -h "$out" | awk '{print $1}'))"
+        }
+
         assets="$(node scripts/bundle-metadata.mjs --assets --platform "$PLATFORM" --arch "$ARCH" $git_flag)"
         while IFS='|' read -r key name url sha; do
           [ -n "${key:-}" ] || continue
@@ -132,7 +143,11 @@ runs:
         verify "${workdir}/${pnpm_name}" "$pnpm_sha" "pnpm ${pnpm_name}"
         extract "${workdir}/${pnpm_name}" "${workdir}/pnpm"
         flatten "${workdir}/pnpm"
-        install_tree "${workdir}/pnpm" "apps/desktop/src-tauri/resources/pnpm"
+        if [ "$PLATFORM" = "windows" ]; then
+          pack "${workdir}/pnpm" "${resources}/pnpm.tgz"
+        else
+          install_tree "${workdir}/pnpm" "${resources}/pnpm"
+        fi
 
         # CEF 运行时不带 Node：dsh 与 pnpm 一律跑这份独立发行版。
         # 只裁掉 C++ 头文件与文档目录，执行文件与 lib/node_modules 原样保留。
@@ -142,14 +157,20 @@ runs:
         extract "${workdir}/${node_name}" "${workdir}/node"
         flatten "${workdir}/node"
         rm -rf "${workdir}/node/include" "${workdir}/node/share"
-        install_tree "${workdir}/node" "apps/desktop/src-tauri/resources/node"
+        if [ "$PLATFORM" = "windows" ]; then
+          pack "${workdir}/node" "${resources}/node.tgz"
+        else
+          install_tree "${workdir}/node" "${resources}/node"
+        fi
 
         if [ -n "${git_name:-}" ]; then
           fetch "$git_url" "${workdir}/${git_name}"
           verify "${workdir}/${git_name}" "$git_sha" "MinGit ${git_name}"
           extract "${workdir}/${git_name}" "${workdir}/git"
           flatten "${workdir}/git"
-          install_tree "${workdir}/git" "apps/desktop/src-tauri/resources/git"
+          # MinGit 路径短，且 Git 环境在离线包里被视为「可用」，运行期不会再解压，
+          # 因此继续摊在 resources/ 下（见 src/config/dependencies.rs）。
+          install_tree "${workdir}/git" "${resources}/git"
         fi
 
         core="${workdir}/core"
@@ -177,8 +198,13 @@ runs:
           echo "::error::bundled core tree contains a symlink: $symlink"
           exit 1
         fi
-        install_tree "$core" "apps/desktop/src-tauri/resources/dsh"
-        printf '%s\n' "$DSH_VERSION" > apps/desktop/src-tauri/resources/dsh/.dsh-core-version
+        if [ "$PLATFORM" = "windows" ]; then
+          printf '%s\n' "$DSH_VERSION" > "$core/.dsh-core-version"
+          pack "$core" "${resources}/dsh-core.tgz"
+        else
+          install_tree "$core" "${resources}/dsh"
+          printf '%s\n' "$DSH_VERSION" > "${resources}/dsh/.dsh-core-version"
+        fi
 
         node scripts/bundle-metadata.mjs --manifest --platform "$PLATFORM" --arch "$ARCH" $git_flag
 
@@ -189,45 +215,105 @@ runs:
       run: |
         set -euo pipefail
         resources="apps/desktop/src-tauri/resources"
-        entries="pnpm/bin/pnpm.cjs dsh/package.json dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"
-        case "${{ inputs.platform }}" in
-          windows) entries="$entries node/node.exe" ;;
-          *) entries="$entries node/bin/node" ;;
-        esac
-        if grep -q '"managedRoot": "$Resources/git"' "$resources/manifest.jsonc"; then
-          entries="$entries git/cmd/git.exe"
-        fi
-        missing=0
-        for entry in $entries; do
-          if [ ! -e "$resources/${entry}" ]; then
-            echo "::error::bundled entry is missing: $resources/${entry}"
-            missing=1
+
+        # tar 列表里的一行是否等于给定条目
+        has_entry() {
+          printf '%s\n' "$1" | grep -qxF -- "$2"
+        }
+
+        core_version=""
+        if [ "${{ inputs.platform }}" = "windows" ]; then
+          # Windows 只分发三个单文件归档：按列表核对关键路径（NSIS/WiX 在安装期解压，
+          # 归档里保留 ./ 前缀），再在临时目录里解一份内核做 asar / symlink / 版本检查。
+          for archive in dsh-core node pnpm; do
+            file="$resources/$archive.tgz"
+            if [ ! -f "$file" ]; then
+              echo "::error::bundled archive is missing: $file"
+              exit 1
+            fi
+            listing="$(tar -tzf "$file")"
+            case "$archive" in
+              dsh-core) required="./package.json ./.dsh-core-version ./node_modules/@deepseek-ai/dsh/lib/bin.js ./node_modules/@deepseek-ai/dsh/package.json" ;;
+              node) required="./node.exe" ;;
+              pnpm) required="./bin/pnpm.cjs" ;;
+            esac
+            for entry in $required; do
+              if ! has_entry "$listing" "$entry"; then
+                echo "::error::$file is missing $entry"
+                exit 1
+              fi
+            done
+          done
+          if grep -q '"managedRoot": "$Resources/git"' "$resources/manifest.jsonc"; then
+            if [ ! -f "$resources/git/cmd/git.exe" ]; then
+              echo "::error::bundled MinGit is missing: $resources/git/cmd/git.exe"
+              exit 1
+            fi
           fi
-        done
-        [ "$missing" -eq 0 ] || exit 1
 
-        asar="$(find "$resources/dsh" -name '*.asar' -print | sed -n '1p')"
-        if [ -n "$asar" ]; then
-          echo "::error::bundled core still contains an asar archive: $asar"
-          exit 1
-        fi
-        symlink="$(find "$resources/dsh" -type l -print | sed -n '1p')"
-        if [ -n "$symlink" ]; then
-          echo "::error::bundled core contains a symlink: $symlink"
-          exit 1
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          tar -xzf "$resources/dsh-core.tgz" -C "$tmp"
+
+          asar="$(find "$tmp" -name '*.asar' -print | sed -n '1p')"
+          if [ -n "$asar" ]; then
+            echo "::error::bundled core still contains an asar archive: $asar"
+            exit 1
+          fi
+          symlink="$(find "$tmp" -type l -print | sed -n '1p')"
+          if [ -n "$symlink" ]; then
+            echo "::error::bundled core contains a symlink: $symlink"
+            exit 1
+          fi
+
+          core_version="$(tr -d '\r\n' < "$tmp/.dsh-core-version")"
+          installed_version="$(tar -xzOf "$resources/dsh-core.tgz" ./node_modules/@deepseek-ai/dsh/package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).version))')"
+          declared_version="$(tar -xzOf "$resources/dsh-core.tgz" ./package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).dependencies["@deepseek-ai/dsh"]))')"
+
+          grep -q '"$InstallDir/dependencies/' "$resources/manifest.jsonc"
+          echo "--- bundled archives ---"
+          du -sh "$resources"/*.tgz
+          [ -d "$resources/git" ] && du -sh "$resources/git" || true
+        else
+          # macOS/Linux 的安装包没有 MAX_PATH 限制，运行时仍摊在 resources/ 下。
+          entries="pnpm/bin/pnpm.cjs dsh/package.json dsh/node_modules/@deepseek-ai/dsh/lib/bin.js node/bin/node"
+          if grep -q '"managedRoot": "$Resources/git"' "$resources/manifest.jsonc"; then
+            entries="$entries git/cmd/git.exe"
+          fi
+          missing=0
+          for entry in $entries; do
+            if [ ! -e "$resources/${entry}" ]; then
+              echo "::error::bundled entry is missing: $resources/${entry}"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+          asar="$(find "$resources/dsh" -name '*.asar' -print | sed -n '1p')"
+          if [ -n "$asar" ]; then
+            echo "::error::bundled core still contains an asar archive: $asar"
+            exit 1
+          fi
+          symlink="$(find "$resources/dsh" -type l -print | sed -n '1p')"
+          if [ -n "$symlink" ]; then
+            echo "::error::bundled core contains a symlink: $symlink"
+            exit 1
+          fi
+
+          core_version="$(cat "$resources/dsh/.dsh-core-version")"
+          installed_version="$(node -p "require('./$resources/dsh/node_modules/@deepseek-ai/dsh/package.json').version")"
+          declared_version="$(node -p "require('./$resources/dsh/package.json').dependencies['@deepseek-ai/dsh']")"
+
+          grep -q '"$Resources/' "$resources/manifest.jsonc"
+          echo "--- bundled resources ---"
+          du -sh "$resources/dsh" "$resources/pnpm" "$resources/node" 2>/dev/null || true
+          [ -d "$resources/git" ] && du -sh "$resources/git" || true
         fi
 
-        core_version="$(cat "$resources/dsh/.dsh-core-version")"
-        installed_version="$(node -p "require('./$resources/dsh/node_modules/@deepseek-ai/dsh/package.json').version")"
-        declared_version="$(node -p "require('./$resources/dsh/package.json').dependencies['@deepseek-ai/dsh']")"
         if [ "$core_version" != "$DSH_VERSION" ] || [ "$installed_version" != "$DSH_VERSION" ] || [ "$declared_version" != "$DSH_VERSION" ]; then
           echo "::error::bundled core version mismatch: marker=$core_version installed=$installed_version declared=$declared_version expected=$DSH_VERSION"
           exit 1
         fi
 
-        grep -q '"$Resources/' "$resources/manifest.jsonc"
-        echo "--- bundled resources ---"
-        du -sh "$resources/dsh" "$resources/pnpm" "$resources/node" 2>/dev/null || true
-        [ -d "$resources/git" ] && du -sh "$resources/git" || true
         sed -n '/"dependencies"/,/^  }/p' "$resources/manifest.jsonc"
         echo "Bundled core: `$core_version` (npm tree)" >> "$GITHUB_STEP_SUMMARY"

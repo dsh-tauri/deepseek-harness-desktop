@@ -62,6 +62,12 @@ impl Environment for Git {
             self.record_mapping(app);
             return Ok(false);
         }
+        if super::bundle::pending(app, config::dependencies::DEP_GIT) {
+            super::bundle::install(app, config::dependencies::DEP_GIT, tracker).await?;
+            tracker.skip_phases(self.phases().saturating_sub(1));
+            self.record_mapping(app);
+            return Ok(true);
+        }
         tracker.start_phase("download", "下载 Git 环境");
         let url = config::get_mingit_download_url()?;
         let name = url.rsplit('/').next().unwrap_or("mingit.zip").to_string();

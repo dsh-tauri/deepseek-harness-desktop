@@ -45,6 +45,16 @@ pub const MINGIT_BASE_URL: &str =
 /// pnpm 镜像下载地址前缀（npmmirror registry，302 重定向至 cdn.npmmirror.com）
 pub const PNPM_MIRROR_BASE_URL: &str = "https://registry.npmmirror.com/pnpm/-/";
 
+/// 随包运行时归档（`resources/<name>.tgz`，见 `.github/actions/prepare-bundle-resources`）。
+///
+/// Windows 安装包只分发这三个单文件：NSIS/WiX 在安装期解压到 `dependencies/` 后即删。
+/// 安装器之外的形态（便携 zip、开发镜像）由 `service::environment::bundle` 在首次启动
+/// 时解一次，正常安装路径上这些文件已不存在。
+pub const DSH_CORE_ARCHIVE: &str = "dsh-core.tgz";
+pub const NODE_ARCHIVE: &str = "node.tgz";
+pub const PNPM_ARCHIVE: &str = "pnpm.tgz";
+pub const GIT_ARCHIVE: &str = "git.tgz";
+
 /// Harness 服务地址与默认端口
 pub const DSH_HOST: &str = "http://127.0.0.1";
 

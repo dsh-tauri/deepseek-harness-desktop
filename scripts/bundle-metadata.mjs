@@ -8,6 +8,9 @@ const NPM_REGISTRY_URL = 'https://registry.npmjs.org/'
 const NPM_MIRROR_URL = 'https://registry.npmmirror.com/'
 const MINIMUM_DSH_VERSION = '0.2.2-rc.1'
 const RESOURCES_TOKEN = '$Resources'
+// Windows 安装包把随包运行时解压到安装目录下的 dependencies/（NSIS/WiX 安装期解压），
+// 其余平台仍然直接解压到 resources/。
+const INSTALL_DEPS_TOKEN = '$InstallDir/dependencies'
 const SUPPORTED_DSH_VERSION = /^0\.2\.(\d+)(?:-rc\.([1-9]\d*))?(?:\+[0-9A-Za-z.-]+)?$/
 
 const BUNDLED_DIRS = { node: 'node', pnpm: 'pnpm', dsh: 'dsh', git: 'git' }
@@ -198,6 +201,24 @@ export function bundleAssets({ platform, arch, constants, withGit = false }) {
   return assets
 }
 
+/**
+ * 随包依赖的托管根。
+ *
+ * Windows 安装包只把 node/pnpm/内核打成单个 .tgz 文件，由 NSIS/WiX 在安装期解压到
+ * 安装目录的 `dependencies/<name>`（遍历几万条深路径会撞 MAX_PATH）；归档在安装
+ * 完成后即删。macOS/Linux 的安装包没有这条限制，仍在 `resources/` 下直接摊开，
+ * 运行期不必往（普通用户只读的）安装目录里写。MinGit 例外：它只在 Windows 且显式
+ * 开启时随包，路径短，继续保持 `resources/git`。
+ */
+export function bundledManagedRoot(platform, key) {
+  const dir = BUNDLED_DIRS[key]
+  if (!dir)
+    throw bundleError(`unknown bundled dependency ${JSON.stringify(key)}`)
+  if (platform === 'windows' && key !== 'git')
+    return `${INSTALL_DEPS_TOKEN}/${dir}`
+  return `${RESOURCES_TOKEN}/${dir}`
+}
+
 export function toAssetTable(assets) {
   return Object.entries(assets)
     .map(([key, asset]) => [key, asset.name, asset.url, asset.sha256 ?? ''].join('|'))
@@ -217,7 +238,7 @@ export function applyBundleManifest({ repo = process.cwd(), platform, withGit = 
     const spec = dependencies[key]
     if (!spec || typeof spec !== 'object')
       throw bundleError(`manifest.jsonc is missing dependencies.${key}`)
-    const managedRoot = `${RESOURCES_TOKEN}/${BUNDLED_DIRS[key]}`
+    const managedRoot = bundledManagedRoot(platform, key)
     spec.managedRoot = managedRoot
     spec.overridable = key === 'dsh'
     applied.push(`${key} -> ${managedRoot} (overridable: ${spec.overridable})`)

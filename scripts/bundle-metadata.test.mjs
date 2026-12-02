@@ -154,10 +154,15 @@ it.each([
       dependencies: { pnpm: {}, node: {}, dsh: {}, git: { managedRoot: 'unchanged' } },
     }))
     expect(applyBundleManifest({ repo, platform, withGit }).file).toBe(file)
+    // Windows 离线包把 node/pnpm/内核解压到安装目录的 dependencies/（安装期解压，
+    // 绕开 MAX_PATH），MinGit 仍摊在 resources/ 下；其余平台整棵树都留在 resources/。
+    const root = dependency => platform === 'windows' && dependency !== 'git'
+      ? `$InstallDir/dependencies/${dependency}`
+      : `$Resources/${dependency}`
     expect(JSON.parse(readFileSync(file, 'utf8')).dependencies).toEqual({
-      pnpm: { managedRoot: '$Resources/pnpm', overridable: false },
-      node: { managedRoot: '$Resources/node', overridable: false },
-      dsh: { managedRoot: '$Resources/dsh', overridable: true },
+      pnpm: { managedRoot: root('pnpm'), overridable: false },
+      node: { managedRoot: root('node'), overridable: false },
+      dsh: { managedRoot: root('dsh'), overridable: true },
       git: platform === 'windows' && withGit ? { managedRoot: '$Resources/git', overridable: false } : { managedRoot: 'unchanged' },
     })
   }

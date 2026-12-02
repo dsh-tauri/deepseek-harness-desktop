@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Deepseek Harness Desktop: MSI 侧的随包运行时解压。
+
+  Windows 安装包只分发 resources\dsh-core.tgz / node.tgz / pnpm.tgz 三个单文件
+  （见 .github/actions/prepare-bundle-resources），安装期解压到
+  [INSTALLDIR]dependencies\<name>（清单托管根 $InstallDir/dependencies/<name>），
+  成功即删归档。与 NSIS 钩子 templates/nsis-hooks.nsh 一一对应。
+
+  CustomAction 用 deferred + Impersonate="no"：安装目录通常在 Program Files，解压需要
+  管理员权限；[INSTALLDIR] 在调度期展开成实际路径。cmd /c 负责 mkdir → tar → del 的
+  串联，tar.exe 由 Windows 10 1803+ 自带（%SystemRoot%\System32，cmd 的 PATH 里有）。
+  每条命令都先 if exist 归档：普通安装包（不带随包运行时）不执行解压，也不会因此失败。
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <CustomAction Id="DshExtractDshCore"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check"
+                  ExeCommand="cmd /c if exist &quot;[INSTALLDIR]resources\dsh-core.tgz&quot; (mkdir &quot;[INSTALLDIR]dependencies\dsh&quot; &amp; tar -xzf &quot;[INSTALLDIR]resources\dsh-core.tgz&quot; -C &quot;[INSTALLDIR]dependencies\dsh&quot; &amp;&amp; del /q &quot;[INSTALLDIR]resources\dsh-core.tgz&quot;)" />
+    <CustomAction Id="DshExtractNode"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check"
+                  ExeCommand="cmd /c if exist &quot;[INSTALLDIR]resources\node.tgz&quot; (mkdir &quot;[INSTALLDIR]dependencies\node&quot; &amp; tar -xzf &quot;[INSTALLDIR]resources\node.tgz&quot; -C &quot;[INSTALLDIR]dependencies\node&quot; &amp;&amp; del /q &quot;[INSTALLDIR]resources\node.tgz&quot;)" />
+    <CustomAction Id="DshExtractPnpm"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check"
+                  ExeCommand="cmd /c if exist &quot;[INSTALLDIR]resources\pnpm.tgz&quot; (mkdir &quot;[INSTALLDIR]dependencies\pnpm&quot; &amp; tar -xzf &quot;[INSTALLDIR]resources\pnpm.tgz&quot; -C &quot;[INSTALLDIR]dependencies\pnpm&quot; &amp;&amp; del /q &quot;[INSTALLDIR]resources\pnpm.tgz&quot;)" />
+    <CustomAction Id="DshRemoveBundledRuntimes"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore"
+                  ExeCommand="cmd /c if exist &quot;[INSTALLDIR]dependencies&quot; rmdir /s /q &quot;[INSTALLDIR]dependencies&quot;" />
+    <InstallExecuteSequence>
+      <Custom Action="DshExtractDshCore" After="InstallFiles">NOT REMOVE~="ALL"</Custom>
+      <Custom Action="DshExtractNode" After="DshExtractDshCore">NOT REMOVE~="ALL"</Custom>
+      <Custom Action="DshExtractPnpm" After="DshExtractNode">NOT REMOVE~="ALL"</Custom>
+      <Custom Action="DshRemoveBundledRuntimes" Before="RemoveFiles">REMOVE~="ALL"</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

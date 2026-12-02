@@ -192,6 +192,13 @@ impl Environment for Dsh {
             tracker.skip_phases(self.phases());
             return Ok(false);
         }
+        // 随包归档（便携包、安装器未执行解压的降级形态）：解出来就是托管根，
+        // 不必再联网解析要装哪个版本——离线机器上那一步必然失败。
+        if !self.installed(app) && super::bundle::pending(app, config::dependencies::DEP_DSH) {
+            super::bundle::install(app, config::dependencies::DEP_DSH, tracker).await?;
+            self.record_mapping(app);
+            return Ok(true);
+        }
         let wanted = resolve_target(app, target).await?;
         if self.installed(app) && self.version(app).as_deref() == Some(wanted.as_str()) {
             self.record_mapping(app);

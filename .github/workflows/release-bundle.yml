@@ -1,10 +1,13 @@
 name: Build & Release (Offline Bundle)
 
 # 离线安装包：在普通发布流程（release.yml）成功后追加一次带资源构建。
-# 产物把 dsh 内核（npm 安装出的目录树）与 pnpm 随安装包分发，并在构建期把
-# `resources/manifest.jsonc` 的托管根改写成 `$Resources/...`，首次启动直接使用
-# 随包资源，全程不联网。只随包启动 dsh 必需的资源：MinGit 默认不携带（git 托管的
-# 能力在真正使用时才需要，`bundle_git` 可显式开启）。
+# 产物把 dsh 内核（npm 安装出的目录树）与 Node/pnpm 随安装包分发，Windows 侧只打
+# 成 dsh-core.tgz / node.tgz / pnpm.tgz 三个单文件，由 NSIS/WiX 在安装期解压到
+# `dependencies/` 并删除归档（遍历几万条深路径会撞 Windows MAX_PATH），首启直接使用
+# 随包资源，全程不联网。构建期把 `resources/manifest.jsonc` 的托管根改写成
+# `$InstallDir/dependencies/...`（Windows）或 `$Resources/...`（macOS/Linux）。只随包
+# 启动 dsh 必需的资源：MinGit 默认不携带（git 托管的能力在真正使用时才需要，
+# `bundle_git` 可显式开启）。
 #
 # 手动触发有两条路：
 # - 留空 `tag`：试跑。构建当前 ref，发一个 `test-<ref>-<run>` 测试预发布，不碰任何
@@ -354,7 +357,7 @@ jobs:
           {
             echo "### Offline bundle assets"
             echo
-            echo "Bundled core: \`$DSH_VERSION\` · resources: \`\$Resources/pnpm\` and \`\$Resources/dsh\`"
+            echo "Bundled core: \`$DSH_VERSION\` · runtimes: \`resources/dsh-core.tgz\`, \`resources/node.tgz\` and \`resources/pnpm.tgz\`, unpacked into \`dependencies/\` by the installer"
             echo
             for asset in "${assets[@]}"; do
               echo "- \`$(basename "$asset")\`"

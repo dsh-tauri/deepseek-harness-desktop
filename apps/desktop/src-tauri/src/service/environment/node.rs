@@ -83,6 +83,13 @@ impl Environment for Node {
             self.record_mapping(app);
             return Ok(false);
         }
+        // 随包归档（便携包、安装器未执行解压的形态）优先于下载：离线机器补不上运行时。
+        if super::bundle::pending(app, config::DEP_NODE) {
+            super::bundle::install(app, config::DEP_NODE, tracker).await?;
+            tracker.skip_phases(self.phases().saturating_sub(1));
+            self.record_mapping(app);
+            return Ok(true);
+        }
         ensure_node(app, tracker).await?;
         self.record_mapping(app);
         Ok(true)

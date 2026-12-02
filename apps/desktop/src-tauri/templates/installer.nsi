@@ -627,12 +627,16 @@ LangString DshDataDirDesc ${LANG_SIMPCHINESE} "选择 Harness 会话、档案与
 LangString DshDataDirHint ${LANG_SIMPCHINESE} "默认位置是当前用户主目录下的 .dsh；安装完成后仍可随时修改。"
 LangString DshDataDirPick ${LANG_SIMPCHINESE} "浏览..."
 LangString DshDataDirInvalid ${LANG_SIMPCHINESE} "请填写绝对路径，例如 D:\DSHHome。"
+LangString DshBundleTarMissing ${LANG_SIMPCHINESE} "系统里找不到 tar.exe（Windows 10 1803 起自带）。请先更新 Windows 再安装。"
+LangString DshBundleExtractFailed ${LANG_SIMPCHINESE} "解压随包运行时失败，安装已中止。请确认目标磁盘空间充足后重试。"
 !endif
 LangString DshDataDirTitle ${LANG_ENGLISH} "Data directory"
 LangString DshDataDirDesc ${LANG_ENGLISH} "Choose where Harness keeps its sessions, profiles and plugins. You can move it later in Settings - Data directory."
 LangString DshDataDirHint ${LANG_ENGLISH} "The default location is .dsh in your user profile; you can change this at any time after installation."
 LangString DshDataDirPick ${LANG_ENGLISH} "Browse..."
 LangString DshDataDirInvalid ${LANG_ENGLISH} "Enter an absolute path, for example D:\DSHHome."
+LangString DshBundleTarMissing ${LANG_ENGLISH} "tar.exe was not found. It ships with Windows 10 1803 and later; update Windows and run the installer again."
+LangString DshBundleExtractFailed ${LANG_ENGLISH} "Extracting the bundled runtimes failed and the installation was aborted. Check the free space on the target drive and retry."
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode

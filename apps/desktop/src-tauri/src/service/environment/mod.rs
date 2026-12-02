@@ -3,6 +3,7 @@
 //! 每个环境只暴露两个入口：`version()` 读当前可用版本，`ensure()` 在启动期补齐。
 //! 安装细节（下载、pnpm、校验、映射回写）各自收在实现里，调用方不再按安装类型分支。
 
+mod bundle;
 mod dsh;
 #[cfg(windows)]
 mod git;

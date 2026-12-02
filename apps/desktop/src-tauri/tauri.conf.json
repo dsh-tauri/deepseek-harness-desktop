@@ -56,6 +56,7 @@
     "windows": {
       "nsis": {
         "template": "templates/installer.nsi",
+        "installerHooks": "templates/nsis-hooks.nsh",
         "languages": [
           "English",
           "SimpChinese"
@@ -67,6 +68,11 @@
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico"
+      },
+      "wix": {
+        "fragmentPaths": [
+          "templates/wix/bundle-actions.wxs"
+        ]
       }
     },
     "linux": {

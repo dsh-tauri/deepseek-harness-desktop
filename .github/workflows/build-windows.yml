@@ -152,14 +152,21 @@ jobs:
           _CL_: /Z7
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} ${{ inputs.portable && '--no-bundle' || '--bundles nsis' }}
+        # MSI 与 NSIS 都出：随包运行时是单个 .tgz，两个打包器都不再遍历深路径，
+        # 安装期由各自的钩子解压（见 templates/nsis-hooks.nsh、templates/wix/bundle-actions.wxs）。
+        # MSI 的 ProductVersion 只接受纯数字，夜间版的预发布后缀由上面生成的
+        # release-msi-version.tmp.json 覆盖（NSIS 继续用完整 SemVer）。
+        run: pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --config release-msi-version.tmp.json --target ${{ matrix.target }} ${{ inputs.portable && '--no-bundle' || '--bundles msi,nsis' }}
 
       - name: Package portable directory
         if: ${{ inputs.portable }}
         shell: pwsh
         run: |
           $src = 'D:/t/${{ matrix.target }}/release'
-          Copy-Item 'apps/desktop/src-tauri/resources/*' $src -Recurse -Force
+          # 与安装包同一套布局：resources 子目录（资源根 = <exe 目录>/resources），
+          # 首次启动把 resources/*.tgz 解到 <exe 目录>/dependencies（见
+          # src-tauri/src/service/environment/bundle.rs）。
+          Copy-Item 'apps/desktop/src-tauri/resources' $src -Recurse -Force
           Compress-Archive -Path (Join-Path $src '*') -DestinationPath 'dsh-cef-portable-${{ matrix.id }}.zip' -Force
 
       - name: Upload portable artifact
@@ -188,12 +195,21 @@ jobs:
             echo "::error::missing CEF locale pak: $release/locales/en-US.pak"
             missing=1
           fi
-          if [ -n "${{ inputs.dsh_version }}" ] && [ ! -f "$release/resources/node/node.exe" ]; then
-            echo "::error::bundled Node.js runtime is missing: $release/resources/node/node.exe"
-            missing=1
+          # 随包运行时是三个单文件归档（安装期解压），这里核对归档本身与关键条目。
+          if [ -n "${{ inputs.dsh_version }}" ]; then
+            for archive in dsh-core node pnpm; do
+              if [ ! -f "$release/resources/$archive.tgz" ]; then
+                echo "::error::bundled archive is missing: $release/resources/$archive.tgz"
+                missing=1
+              fi
+            done
+            if [ -f "$release/resources/node.tgz" ] && ! tar -tzf "$release/resources/node.tgz" | grep -qxF -- "./node.exe"; then
+              echo "::error::bundled Node.js runtime has no node.exe inside $release/resources/node.tgz"
+              missing=1
+            fi
           fi
           [ "$missing" -eq 0 ] || exit 1
-          du -sh "$release/libcef.dll" "$release/locales" 2>/dev/null || true
+          du -sh "$release/libcef.dll" "$release/locales" "$release/resources"/*.tgz 2>/dev/null || true
 
       # 构建目录里有 libcef.dll 不代表 NSIS 把它打了进去：NSIS 只收集二进制与 resources，
       # CEF 文件是否随包由 tauri CLI 决定（3.x 才识别 CEF 运行时）。

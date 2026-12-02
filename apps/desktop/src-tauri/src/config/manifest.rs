@@ -388,6 +388,8 @@ pub fn minimum_dsh_version<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
 /// - 绝对路径（`C:/...`、`/opt/...`）原样返回；
 /// - `$AppData/...`（大小写不敏感）= AppData 基础目录，debug 构建即 `<base>/dev` 的同级；
 /// - `$Resources/...` = 安装包资源根（`resources/` 为等价旧写法），探测不到时回落 AppData；
+/// - `$InstallDir/...` = 安装目录（资源根的上一级）：Windows 安装包在安装期把随包
+///   运行时解压到 `dependencies/`，运行期按这个令牌解析托管根；
 /// - 其余相对路径 = 相对 AppData 基础目录。
 pub fn resolve_location_from(base: &Path, resource_root: Option<&Path>, raw: &str) -> PathBuf {
     let value = raw.trim();
@@ -409,7 +411,18 @@ pub fn resolve_location_from(base: &Path, resource_root: Option<&Path>, raw: &st
     {
         return join_token(root, rest);
     }
+    if let Some(rest) = strip_prefix_ci(&normalized, "$installdir") {
+        return join_token(install_root(resource_root, base), rest);
+    }
     base.join(value)
+}
+
+/// 安装目录：资源根（`<安装目录>/resources`）的上一级，探测不到时回落 AppData。
+fn install_root<'a>(resource_root: Option<&'a Path>, base: &'a Path) -> &'a Path {
+    resource_root
+        .and_then(Path::parent)
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(base)
 }
 
 /// 大小写不敏感前缀剥离：前缀后必须是结束或 `/`（避免 `$resourcesfoo` 被当成令牌）
@@ -763,6 +776,29 @@ mod tests {
         assert_eq!(
             resolve_location_from(&base, Some(&resources), "$resourcesfoo/dsh"),
             base.join("$resourcesfoo/dsh")
+        );
+    }
+
+    #[test]
+    fn install_dir_token_resolves_next_to_the_resource_root() {
+        let base = PathBuf::from("C:/app/data");
+        let resources = PathBuf::from("C:/Program Files/DSH Tauri/resources");
+
+        for raw in [
+            "$InstallDir/dependencies/dsh",
+            "$installdir/dependencies/dsh",
+            "$INSTALLDIR\\dependencies\\dsh",
+        ] {
+            assert_eq!(
+                resolve_location_from(&base, Some(&resources), raw),
+                PathBuf::from("C:/Program Files/DSH Tauri/dependencies/dsh"),
+                "{raw}"
+            );
+        }
+        // 资源根探测不到时回落 AppData，而不是相对当前工作目录
+        assert_eq!(
+            resolve_location_from(&base, None, "$InstallDir/dependencies/dsh"),
+            base.join("dependencies/dsh")
         );
     }
 }

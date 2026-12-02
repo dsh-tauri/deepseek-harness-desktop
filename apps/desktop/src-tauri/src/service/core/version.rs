@@ -411,8 +411,9 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
     )?;
 
-    // 随包资源构建：随包内核必须留在安装目录（`$Resources/dsh`），不能互换——改为把
-    // `dsh` 依赖根指向槽位本身（切回随包内核见 `set_active` 的 bundled 分支）。
+    // 随包资源构建：随包内核必须留在安装目录（`$Resources/dsh`，Windows 是安装器解压
+    // 出来的 `<安装目录>/dependencies/dsh`），不能互换——改为把 `dsh` 依赖根指向槽位
+    // 本身（切回随包内核见 `set_active` 的 bundled 分支）。
     if config::dependencies::bundled_core_dir(app_handle).is_some() {
         stop_harness_for_core_switch(app_handle).await?;
         config::update_store_dat_setting(app_handle, |setting| {

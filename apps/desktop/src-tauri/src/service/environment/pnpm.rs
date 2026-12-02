@@ -24,6 +24,10 @@ pub async fn ensure_bundled(
     if config::get_pnpm_binary_path(app).exists() {
         return Ok(dest);
     }
+    // 随包归档优先：它在安装期被解压并删除，剩下的下载路径才需要联网。
+    if super::bundle::pending(app, config::dependencies::DEP_PNPM) {
+        return super::bundle::install(app, config::dependencies::DEP_PNPM, tracker).await;
+    }
     tracker.start_phase("download", "下载 pnpm 包管理器");
     let url = config::get_pnpm_download_url();
     let name = url.rsplit('/').next().unwrap_or("pnpm.tgz").to_string();
@@ -87,7 +91,12 @@ impl Environment for Pnpm {
             self.record_mapping(app);
             return Ok(false);
         }
+        let archived = super::bundle::pending(app, config::dependencies::DEP_PNPM);
         ensure_bundled(app, tracker).await?;
+        if archived {
+            // 归档只有「解压」一个阶段，下载路径的两个阶段在此跳过第二个。
+            tracker.skip_phases(self.phases().saturating_sub(1));
+        }
         self.record_mapping(app);
         Ok(true)
     }
