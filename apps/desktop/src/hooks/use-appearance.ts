@@ -1,8 +1,9 @@
 import { useWatch } from '@reause/core'
+import { invoke } from '@tauri-apps/api/core'
 import { emitTo } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { type } from '@tauri-apps/plugin-os'
 import { useRef } from 'react'
-import { Effect, EffectState, getCurrentWindow } from 'tauri-runtime-electron/api/window'
 import { useStore } from 'valtio-define'
 import { store } from '@/store'
 import { appearanceColors, appearanceSidebarFill, appearanceStartupFill, appearanceTranslucent, normalizeAppearance } from '../../../../packages/builtin-plugin-tauri/src/shared/appearance'
@@ -13,7 +14,7 @@ export function useAppearance() {
   const { appearance, hydrated } = useStore(store.setting)
   const [dshStyle] = useDshStyle()
   const readyRef = useRef(false)
-  const nativeEffectQueueRef = useRef(Promise.resolve())
+  const nativeEffectQueueRef = useRef<Promise<unknown>>(Promise.resolve())
   const transparent = (window as Window & { __DSH_TRANSPARENT__?: boolean }).__DSH_TRANSPARENT__ === true
   const value = normalizeAppearance(appearance)
   const payload = { ...value, transparency: transparent && value.transparency, opacity: transparent && value.transparency ? value.opacity : 100 }
@@ -45,14 +46,13 @@ export function useAppearance() {
     if (!transparent || (platform !== 'windows' && platform !== 'macos'))
       return
 
-    const appWindow = getCurrentWindow()
     nativeEffectQueueRef.current = nativeEffectQueueRef.current
       .then(() => value.transparency && value.blur
-        ? appWindow.setEffects({
-            effects: [Effect.Acrylic, Effect.Mica, Effect.UnderWindowBackground],
-            state: EffectState.FollowsWindowActiveState,
+        ? invoke('set_window_effects', {
+            effects: ['acrylic', 'mica', 'underWindowBackground'],
+            state: 'followsWindowActiveState',
           })
-        : appWindow.clearEffects())
+        : invoke('clear_window_effects'))
       .catch(error => console.warn('[useAppearance] native backdrop effect failed:', error))
   }, { immediate: true })
 

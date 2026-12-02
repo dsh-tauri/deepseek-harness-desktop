@@ -15,12 +15,17 @@ use windows_sys::Win32::UI::{
 
 use tauri::menu::{Menu, MenuEvent, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri_runtime_cef::AsCefWebviewAttributes;
+
+#[cfg(windows)]
+use tauri_runtime_cef::WebviewWindowBuilderCefExt;
 
 #[cfg(target_os = "macos")]
 use tauri::menu::{PredefinedMenuItem, Submenu};
 
 #[cfg(target_os = "macos")]
-static MACOS_FULLSCREEN_MENU_ITEM: OnceLock<Mutex<Option<MenuItem>>> = OnceLock::new();
+static MACOS_FULLSCREEN_MENU_ITEM: OnceLock<Mutex<Option<MenuItem<tauri::DynRuntime>>>> =
+    OnceLock::new();
 
 #[cfg(target_os = "macos")]
 const MACOS_VIEW_COMMANDS: [(&str, &str); 4] = [
@@ -810,7 +815,24 @@ fn with_shell_chrome<'a>(
         .min_inner_size(860.0, 620.0)
         .resizable(true);
 
-    #[cfg(any(windows, target_os = "macos"))]
+    // Windows 走 runtime 的 DWM 实现，和运行期 set/clear 命令是同一条路径；macOS 保留 tauri 的 .effects()。
+    #[cfg(windows)]
+    let builder = if appearance.native_blur_enabled() {
+        builder.window_effects(
+            tauri::window::EffectsBuilder::new()
+                .effects([
+                    tauri::window::Effect::Acrylic,
+                    tauri::window::Effect::Mica,
+                    tauri::window::Effect::UnderWindowBackground,
+                ])
+                .state(tauri::window::EffectState::FollowsWindowActiveState)
+                .build(),
+        )
+    } else {
+        builder
+    };
+
+    #[cfg(target_os = "macos")]
     let builder = if appearance.native_blur_enabled() {
         builder.effects(
             tauri::window::EffectsBuilder::new()
@@ -859,6 +881,21 @@ fn with_shell_chrome<'a>(
     Ok(builder)
 }
 
+/// 窗口自己的持久会话名：主文档与它承载的 guest 必须同名，cookie jar 才共用。
+fn apply_session_partition(
+    app: &crate::AppHandle,
+    label: &str,
+    builder: &mut WebviewWindowBuilder<'_, tauri::DynRuntime, crate::AppHandle>,
+) {
+    let partition = crate::service::workflow::auth::session_partition(app, label);
+    if let Some(attributes) = builder
+        .runtime_specific_attributes_mut()
+        .as_cef_webview_attributes_mut()
+    {
+        attributes.session_partition = Some(partition);
+    }
+}
+
 /// 主窗口壳层注入的初始主题：显式偏好直接取；跟随系统时按窗口拿到的系统外观折算。
 fn main_shell_theme(
     app: &crate::AppHandle,
@@ -876,8 +913,8 @@ fn main_shell_theme(
 pub fn build_main_window(app: &crate::AppHandle) -> tauri::Result<crate::WebviewWindow> {
     let app_handle = app.clone();
 
-    // TODO(T-081/M3): Electron 的 WebviewSetup（preload / authenticated host / browser host）
-    // 在 CEF 下没有对应实现，壳层初始化脚本改由 builder 直接承载。
+    // TODO(T-081/M3): CEF 没有 WebviewSetup（preload / authenticated host / browser host）
+    // 的对应实现，壳层初始化脚本改由 builder 直接承载。
     let setting = crate::config::get_store_dat_setting(app);
     let mut webview_builder =
         WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
@@ -897,7 +934,8 @@ pub fn build_main_window(app: &crate::AppHandle) -> tauri::Result<crate::Webview
     #[cfg(windows)]
     let webview_builder = webview_builder.visible(false);
 
-    let webview_builder = with_shell_chrome(app, webview_builder)?;
+    let mut webview_builder = with_shell_chrome(app, webview_builder)?;
+    apply_session_partition(app, MAIN_WINDOW_LABEL, &mut webview_builder);
 
     let webview_window = webview_builder
         .on_download(crate::desktop::window::on_download)
@@ -956,6 +994,7 @@ pub fn build_shell_window(
 
     // TODO(T-081/M3): 同主窗口，CEF 没有 WebviewSetup / preload / authenticated host。
     let setting = crate::config::get_store_dat_setting(app);
+    let session_label = label.clone();
     let mut webview_builder = with_shell_chrome(
         app,
         WebviewWindowBuilder::new(app, label, WebviewUrl::App(path))
@@ -963,6 +1002,7 @@ pub fn build_shell_window(
             .initialization_script(include_str!("browser.js.inc"))
             .initialization_script(page_locale_script(&setting)),
     )?;
+    apply_session_partition(app, &session_label, &mut webview_builder);
     if let Some(injection) = (!cfg!(debug_assertions)
         || cfg!(feature = "dsh-shell-dev")
         || app.config().build.dev_url.is_none())
@@ -1241,6 +1281,22 @@ mod security_tests {
                 .unwrap();
         assert!(appearance.get("remote").is_none());
 
+        let permissions = appearance["permissions"]
+            .as_array()
+            .expect("appearance-effects 必须声明命令能力");
+        assert!(
+            permissions
+                .iter()
+                .any(|permission| permission.as_str() == Some("allow-appearance-effects")),
+            "窗口材质命令必须由 appearance-effects 能力授予"
+        );
+        assert!(
+            !permissions.iter().any(|permission| permission
+                .as_str()
+                .is_some_and(|permission| permission.contains("electron-window"))),
+            "appearance-effects 不应声明已删除的 electron-window 权限"
+        );
+
         let default_permissions = capability()["permissions"]
             .as_array()
             .expect("permissions must be an array")
@@ -1312,7 +1368,7 @@ mod macos_bundle_tests {
         assert!(info_plist.contains("<key>NSCameraUsageDescription</key>"));
         assert!(
             info_plist.contains("<key>LSUIElement</key>") && info_plist.contains("<true/>"),
-            "supervisor bundle 只做宿主，Dock 身份必须留给嵌套的 Electron runtime"
+            "LSUIElement 让应用以 Accessory 起步，Dock 身份由运行时切到 Regular 后生效"
         );
 
         let entitlements = include_str!("../../Entitlements.plist");
@@ -1454,6 +1510,8 @@ pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         crate::desktop::window::quit_app,
         crate::desktop::window::toggle_devtools,
         crate::bridge::log_frontend,
+        crate::bridge::set_window_effects,
+        crate::bridge::clear_window_effects,
         crate::bridge::get_force_xwayland,
         crate::bridge::set_force_xwayland,
         crate::bridge::remote::remote,
@@ -1544,6 +1602,14 @@ pub fn builder() -> tauri::Builder {
             tauri_runtime_cef::RemoteDebugging::Port { port, allowed_origins: Vec::new() },
         ),
         None => tauri_runtime_cef::Cef::default(),
+    };
+    // CI / 容器里 Chromium 起不了沙箱会直接 FATAL（argv 的 --no-sandbox 会被
+    // command_line_args_disabled 清掉），只有 Cef::sandbox 能真正关闭。
+    let cef = if std::env::var("DSH_CEF_DISABLE_SANDBOX").is_ok_and(|value| value != "0") {
+        log::warn!("CEF sandbox disabled by DSH_CEF_DISABLE_SANDBOX");
+        cef.sandbox(tauri_runtime_cef::SandboxPolicy::Disabled)
+    } else {
+        cef
     };
     let builder = tauri::Builder::default()
         .runtime(cef)

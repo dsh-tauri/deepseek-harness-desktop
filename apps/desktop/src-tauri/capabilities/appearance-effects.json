@@ -8,7 +8,9 @@
     "remote-*",
     "window-*"
   ],
-  "permissions": [],
+  "permissions": [
+    "allow-appearance-effects"
+  ],
   "platforms": [
     "windows",
     "macOS"

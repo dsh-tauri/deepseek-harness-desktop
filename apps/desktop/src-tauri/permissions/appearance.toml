@@ -1,0 +1,7 @@
+[[permission]]
+identifier = "allow-appearance-effects"
+description = "Applies and clears native window backdrop effects."
+commands.allow = [
+  "set_window_effects",
+  "clear_window_effects",
+]

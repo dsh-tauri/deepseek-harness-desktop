@@ -9,19 +9,15 @@ const mocks = vi.hoisted(() => ({
   setting: {} as any,
   platform: 'linux',
   scheme: 'dark',
-  setEffects: vi.fn(() => Promise.resolve()),
-  clearEffects: vi.fn(() => Promise.resolve()),
+  invoke: vi.fn(() => Promise.resolve()),
   emit: vi.fn(),
   listeners: new Map<string, (event: { event: string, id: number, payload: unknown }) => void>(),
 }))
 vi.mock('@/store', () => ({ store: { get setting() {
   return mocks.setting
 } } }))
-vi.mock('tauri-runtime-electron/api/window', () => ({
-  Effect: { Acrylic: 'acrylic', Mica: 'mica', UnderWindowBackground: 'underWindowBackground' },
-  EffectState: { FollowsWindowActiveState: 'followsWindowActiveState' },
-  getCurrentWindow: () => ({ label: 'appearance-window', setEffects: mocks.setEffects, clearEffects: mocks.clearEffects }),
-}))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'appearance-window' }) }))
 vi.mock('@tauri-apps/api/event', () => ({
   emitTo: (target: unknown, event: string, payload?: unknown) => {
     expect(target).toEqual({ kind: 'Window', label: 'appearance-window' })
@@ -144,23 +140,25 @@ describe('desktop appearance projection', () => {
     await act(async () => {
       mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: true, opacity: 70, blur: true }
     })
-    await vi.waitFor(() => expect(mocks.setEffects).toHaveBeenLastCalledWith({
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith('set_window_effects', {
       effects: ['acrylic', 'mica', 'underWindowBackground'],
       state: 'followsWindowActiveState',
     }))
 
-    mocks.clearEffects.mockClear()
+    mocks.invoke.mockClear()
     await act(async () => {
       mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: true, opacity: 100, blur: true }
     })
-    await vi.waitFor(() => expect(mocks.setEffects).toHaveBeenCalledTimes(2))
-    expect(mocks.clearEffects).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('set_window_effects', {
+      effects: ['acrylic', 'mica', 'underWindowBackground'],
+      state: 'followsWindowActiveState',
+    }))
+    expect(mocks.invoke).not.toHaveBeenCalledWith('clear_window_effects')
 
     await act(async () => {
       mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: true, opacity: 70, blur: false }
     })
-    await vi.waitFor(() => expect(mocks.clearEffects).toHaveBeenCalled())
-    expect(mocks.setEffects.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.clearEffects.mock.invocationCallOrder.at(-1)!)
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenLastCalledWith('clear_window_effects'))
     hook.unmount()
   })
 
@@ -170,8 +168,7 @@ describe('desktop appearance projection', () => {
     await act(async () => {
       mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: true, opacity: 70, blur: true }
     })
-    expect(mocks.setEffects).not.toHaveBeenCalled()
-    expect(mocks.clearEffects).not.toHaveBeenCalled()
+    expect(mocks.invoke).not.toHaveBeenCalled()
   })
 
   it('immediately restores an opaque canvas when native transparency is disabled', async () => {
@@ -206,13 +203,12 @@ describe('desktop appearance projection', () => {
   it('does not clear the startup effect before native settings hydrate', async () => {
     mocks.platform = 'windows'
     setup(true, false)
-    expect(mocks.setEffects).not.toHaveBeenCalled()
-    expect(mocks.clearEffects).not.toHaveBeenCalled()
+    expect(mocks.invoke).not.toHaveBeenCalled()
     await act(async () => {
       mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: true, opacity: 70, blur: true }
       mocks.setting.hydrated = true
     })
-    await vi.waitFor(() => expect(mocks.setEffects).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledOnce())
   })
 
   it('applies high-contrast borders to the shell and removes them when switching palettes', async () => {

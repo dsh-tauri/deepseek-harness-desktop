@@ -4,6 +4,7 @@
 //! 系统集成 / 更新），此处统一声明并重导出为「干净 API」，供 `generate_handler!`
 //! 以 `crate::bridge::<cmd>` 形式注册。
 
+pub mod appearance;
 pub mod backup;
 pub mod clipboard;
 pub mod config;
@@ -19,6 +20,7 @@ pub mod system_os;
 pub mod task_manager;
 pub mod updater;
 
+pub use appearance::*;
 pub use backup::*;
 pub use clipboard::*;
 pub use config::*;
