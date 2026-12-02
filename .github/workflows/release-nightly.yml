@@ -60,6 +60,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       source_ref: ${{ steps.plan.outputs.source_ref }}
+      dsh_version: ${{ steps.bundle.outputs.dsh_version }}
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v7
@@ -103,6 +104,12 @@ jobs:
           else
             echo "::notice::夜间版 $version（tag $tag，提交 $source_ref）"
           fi
+
+      # 夜间版同样随包 Node.js / pnpm / dsh：CEF 不借宿主的 Node，首次启动零下载（issue #1656）。
+      - name: Resolve bundled core version
+        id: bundle
+        if: steps.plan.outputs.should_build == 'true'
+        run: node scripts/bundle-metadata.mjs
 
       - name: Clean up leftover drafts
         if: steps.plan.outputs.should_build == 'true'
@@ -168,6 +175,7 @@ jobs:
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
       version: ${{ needs.prepare.outputs.version }}
+      dsh_version: ${{ needs.prepare.outputs.dsh_version }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -185,6 +193,7 @@ jobs:
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
       version: ${{ needs.prepare.outputs.version }}
+      dsh_version: ${{ needs.prepare.outputs.dsh_version }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -197,6 +206,7 @@ jobs:
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
       version: ${{ needs.prepare.outputs.version }}
+      dsh_version: ${{ needs.prepare.outputs.dsh_version }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -333,9 +343,8 @@ jobs:
             echo '- **Linux (x64)**: 下载 `.AppImage` 或 `.deb`（基于 Ubuntu 22.04 构建）'
             echo '- **Linux (ARM64)**: 下载 `aarch64.AppImage` 或 `arm64.deb`（基于 Ubuntu 22.04 构建，GLIBC 符号上限 2.35）'
             echo
-            echo '> 文件名带 `_Bundle` 后缀的是**离线捆绑包**：安装包里已内置 Node.js 运行时、pnpm'
-            echo '> 与打包好的 dsh 内核，首次启动无需联网即可直接运行。不带该后缀的是常规安装包，'
-            echo '> 首次启动时按需下载运行时依赖。'
+            echo '> 安装包已内置 Node.js 运行时、pnpm 与打包好的 dsh 内核，首次启动无需联网即可直接运行。'
+            echo '> 带 `_Bundle` 后缀的是离线包流水线另出的同内容产物。'
             echo
             echo "提交 \`$NIGHTLY_SHA\` · 构建时间 $(date -u '+%Y-%m-%d %H:%M UTC')"
             echo

@@ -128,10 +128,12 @@ it against those pins, prunes `include/` and `share/` and installs the tree as
 | Windows | `node.exe` |
 | macOS / Linux | `bin/node` |
 
-Non-offline installers ship no copy: on first launch the app downloads the same
-archive into `$AppData/dependencies/node` after verifying it — the same
-download/verify/extract path pnpm already uses. Debug builds fall back to the
-`node` on `PATH` (dev and E2E reuse the repository toolchain) and never download.
+Builds that do not inject `dsh_version` ship no copy: on first launch the app
+downloads the same archive into `$AppData/dependencies/node` after verifying it —
+the same download/verify/extract path pnpm already uses. The release and nightly
+pipelines resolve a core version and inject it, so their installers carry the
+runtime. Debug builds fall back to the `node` on `PATH` (dev and E2E reuse the
+repository toolchain) and never download.
 
 ### Verifying a bundle
 

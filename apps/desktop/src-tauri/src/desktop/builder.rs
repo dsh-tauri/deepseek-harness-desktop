@@ -1376,6 +1376,21 @@ mod macos_bundle_tests {
         assert!(entitlements.contains("<key>com.apple.security.device.camera</key>"));
     }
 
+    #[test]
+    fn macos_cef_entitlements_are_declared() {
+        let entitlements = include_str!("../../Entitlements.plist");
+        for key in [
+            "com.apple.security.cs.allow-jit",
+            "com.apple.security.cs.disable-library-validation",
+            "com.apple.security.cs.allow-unsigned-executable-memory",
+        ] {
+            assert!(
+                entitlements.contains(&format!("<key>{key}</key>")),
+                "Entitlements.plist 缺少 {key}：CEF 的 renderer/helper 在 hardened runtime 下起不来"
+            );
+        }
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_bundle_plists_are_valid() {

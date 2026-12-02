@@ -6,5 +6,14 @@
   <true/>
   <key>com.apple.security.device.camera</key>
   <true/>
+  <!-- V8 走 JIT：hardened runtime 下缺这条，CEF 的 renderer/GPU 进程一启动就被内核杀掉。 -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <!-- CEF framework、helper app 与随包原生模块不是同一张证书签出来的，库校验会拒绝加载。 -->
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+  <!-- Chromium 的代码生成与 V8 快照需要可写可执行内存，JIT 单独开不够。 -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
 </dict>
 </plist>

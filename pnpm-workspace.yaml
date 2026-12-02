@@ -276,8 +276,8 @@ catalogs:
     tailwind-variants: ^3.3.1
     valtio-define: ^1.4.1
   tauri:
-    '@tauri-apps/api': ^2.12.3
-    '@tauri-apps/cli': ^2.12.2
+    '@tauri-apps/api': 3.0.0-alpha.3
+    '@tauri-apps/cli': 3.0.0-alpha.6
     '@tauri-apps/plugin-http': 2.6.0
   testing:
     '@shikijs/langs': 4.3.1

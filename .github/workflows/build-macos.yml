@@ -17,8 +17,8 @@ on:
         default: ''
       dsh_version:
         description: >-
-          @deepseek-ai/dsh 的 npm 版本。非空时把 Node.js、pnpm 与 dsh 内核一起装进 .app
-          （离线包）；普通发布不传，安装包首次启动再按需下载运行时。
+          @deepseek-ai/dsh 的 npm 版本。非空时把 Node.js、pnpm 与 dsh 内核一起装进 .app，
+          首次启动零下载；发布与夜间版都传，只有需要瘦安装包时才留空。
         required: false
         type: string
         default: ''

@@ -225,7 +225,7 @@ fn window_effects_accent(hwnd: HWND, state: i32, color: Option<Color>) -> bool {
     data: (&raw mut policy).cast(),
     size_of_data: std::mem::size_of::<WindowEffectsAccentPolicy>(),
   };
-  unsafe { SetWindowCompositionAttribute(hwnd, &raw mut data) != 0 }
+  unsafe { set_window_composition_attribute(hwnd, &raw mut data) }
 }
 
 #[cfg(windows)]
@@ -245,10 +245,30 @@ struct WindowEffectsCompositionData {
   size_of_data: usize,
 }
 
+/// user32.lib 不导出这个未公开 API，只能按名字取地址。
 #[cfg(windows)]
-#[link(name = "user32")]
+fn set_window_composition_attribute(hwnd: HWND, data: *mut WindowEffectsCompositionData) -> bool {
+  type SetWindowCompositionAttribute =
+    unsafe extern "system" fn(HWND, *mut WindowEffectsCompositionData) -> i32;
+  unsafe {
+    let module = GetModuleHandleA(c"user32.dll".as_ptr().cast());
+    if module.is_null() {
+      return false;
+    }
+    let proc = GetProcAddress(module, c"SetWindowCompositionAttribute".as_ptr().cast());
+    if proc.is_null() {
+      return false;
+    }
+    let function: SetWindowCompositionAttribute = std::mem::transmute(proc);
+    function(hwnd, data) != 0
+  }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
 unsafe extern "system" {
-  fn SetWindowCompositionAttribute(hwnd: HWND, data: *mut WindowEffectsCompositionData) -> i32;
+  fn GetModuleHandleA(name: *const u8) -> *mut std::ffi::c_void;
+  fn GetProcAddress(module: *mut std::ffi::c_void, name: *const u8) -> *mut std::ffi::c_void;
 }
 
 #[cfg(windows)]

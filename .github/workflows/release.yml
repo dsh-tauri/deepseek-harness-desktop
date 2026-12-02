@@ -52,6 +52,7 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
       should_release: ${{ steps.meta.outputs.should_release }}
       source_ref: ${{ steps.meta.outputs.source_ref }}
+      dsh_version: ${{ steps.bundle.outputs.dsh_version }}
     steps:
       - name: Checkout release commit
         uses: actions/checkout@v7
@@ -68,6 +69,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PUSH_TAG: ${{ github.ref_name }}
         run: node scripts/release-identity.mjs
+
+      # 常规安装包同样随包 Node.js / pnpm / dsh：CEF 不借宿主的 Node，首次启动零下载（issue #1656）。
+      # 版本走离线包工作流同一条解析路径，取发布提交上最新的可分发内核。
+      - name: Resolve bundled core version
+        id: bundle
+        run: node scripts/bundle-metadata.mjs
 
       # PR 合并建 tag：bumpp --pr 不在本地打 tag，由这里在 merge commit 上建。
       - name: Create release tag
@@ -122,9 +129,8 @@ jobs:
           - **iOS（Testflight）**: 打开 [TestFlight 邀请链接](https://testflight.apple.com/join/kYXkpnp1)，通过 beta 测试安装
           - **iOS（IPA）**: 桌面端发布后追加 `_unsigned.ipa`；需自行签名，不能直接安装
 
-          > 文件名带 `_Bundle` 后缀的是**离线捆绑包**：安装包里已内置 Node.js 运行时、pnpm
-          > 与打包好的 dsh 内核，首次启动无需联网即可直接运行。不带该后缀的是常规安装包，
-          > 首次启动时按需下载运行时依赖。
+          > 安装包已内置 Node.js 运行时、pnpm 与打包好的 dsh 内核，首次启动无需联网即可
+          > 直接运行。带 `_Bundle` 后缀的是离线包流水线另出的同内容产物。
           EOF
           gh release edit "$RELEASE_TAG" --notes-file release_notes.md
 
@@ -141,6 +147,7 @@ jobs:
     with:
       platform_filter: ${{ github.event_name == 'workflow_dispatch' && inputs.platform_filter || 'all' }}
       source_ref: ${{ needs.prepare.outputs.source_ref }}
+      dsh_version: ${{ needs.prepare.outputs.dsh_version }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -161,6 +168,7 @@ jobs:
     uses: ./.github/workflows/build-windows.yml
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
+      dsh_version: ${{ needs.prepare.outputs.dsh_version }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -176,6 +184,7 @@ jobs:
     uses: ./.github/workflows/build-linux.yml
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
+      dsh_version: ${{ needs.prepare.outputs.dsh_version }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
