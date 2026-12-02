@@ -119,6 +119,7 @@ jobs:
 
       - name: Build packages
         env:
+          CARGO_TARGET_DIR: D:\t
           # CEF 的 libcef_dll_wrapper 源文件路径很长，MSVC 默认 /Zi 会把 PDB 路径塞进
           # 命令行并触发 "Cannot open compiler generated file: ''"（C1083）失败；
           # /Z7 把调试信息内嵌进 .obj，路径长度不再受限于 PDB 文件名。
@@ -133,7 +134,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          release="apps/desktop/src-tauri/target/${{ matrix.target }}/release"
+          release="D:/t/${{ matrix.target }}/release"
           missing=0
           for file in libcef.dll chrome_elf.dll icudtl.dat v8_context_snapshot.bin resources.pak chrome_100_percent.pak chrome_200_percent.pak; do
             if [ ! -f "$release/$file" ]; then
@@ -158,7 +159,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          installer="$(find "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis" -name "*.exe" -print -quit)"
+          installer="$(find "D:/t/${{ matrix.target }}/release/bundle/nsis" -name "*.exe" -print -quit)"
           if [ -z "$installer" ]; then
             echo "::error::the NSIS installer was not produced"
             exit 1
@@ -183,14 +184,14 @@ jobs:
           [ "$missing" -eq 0 ] || exit 1
 
       - name: Normalize release asset names
-        run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/msi
+        run: node scripts/rename-release-assets.mjs D:/t/${{ matrix.target }}/release/bundle/nsis D:/t/${{ matrix.target }}/release/bundle/msi
 
       - name: Upload build outputs
         uses: actions/upload-artifact@v6
         with:
           name: release-windows-${{ matrix.arch }}
           path: |
-            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
-            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+            D:/t/${{ matrix.target }}/release/bundle/nsis/*.exe
+            D:/t/${{ matrix.target }}/release/bundle/msi/*.msi
           if-no-files-found: error
           retention-days: 7
