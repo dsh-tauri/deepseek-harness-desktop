@@ -749,12 +749,12 @@ fn shell_window_transparent(appearance: &crate::config::Appearance) -> bool {
     {
         appearance.transparency
     }
-    // Windows 保留系统边框：DWM 自己给圆角与投影，Acrylic/Mica 走窗框背景；
-    // 自绘无边框窗在 CEF 下拿不到稳定合成，只会露出直角。
+    // 壳层自绘 navbar 与圆角，窗口必须是无边框透明窗；透明与否只影响页面画不画底，
+    // 由 __DSH_TRANSPARENT__ 告诉前端，和窗口本身是否透明是两件事。
     #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
     {
         let _ = appearance;
-        false
+        true
     }
 }
 
@@ -879,11 +879,8 @@ fn with_shell_chrome<'a>(
             crate::config::DshTheme::Dark => Some(tauri::Theme::Dark),
         });
 
-    #[cfg(target_os = "linux")]
+    #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false);
-
-    #[cfg(windows)]
-    let builder = builder.decorations(true);
 
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = app;

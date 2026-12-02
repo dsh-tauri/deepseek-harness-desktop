@@ -86,7 +86,7 @@ export function useFrameChrome(): void {
 
 /** 触摸/触控笔点拖拽区时主动发起窗口拖动（鼠标交给系统拖拽）。 */
 export function onDragRegionPointerDown(event: PointerEvent<HTMLDivElement>): void {
-  if (event.pointerType === 'mouse')
+  if (event.pointerType === 'mouse' && event.button !== 0)
     return
   event.preventDefault()
   void getCurrentWindow().startDragging()
