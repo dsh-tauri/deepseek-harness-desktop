@@ -1787,8 +1787,10 @@ pub fn builder() -> tauri::Builder {
                     .into_iter()
                     .find(|webview| webview.label() == window.label())
                 {
-                    let size = tauri::PhysicalSize::new(size.width, size.height);
-                    let _ = webview.set_size(size);
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    let logical = size.to_logical::<f64>(scale);
+                    let _ = webview.set_position(tauri::LogicalPosition::new(0.0, 0.0));
+                    let _ = webview.set_size(tauri::LogicalSize::new(logical.width, logical.height));
                 }
 
                 #[cfg(target_os = "macos")]
