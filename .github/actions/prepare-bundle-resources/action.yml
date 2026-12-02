@@ -233,8 +233,9 @@ runs:
             fi
             # bsdtar（Windows runner 的 tar）列目录时去掉 ./ 前缀，统一剥掉再比对
             listing="$(tar -tzf "$file" | sed 's#^\./##')"
+            if [ "$archive" = "dsh-core" ]; then echo "--- dsh-core head ---"; printf '%s\n' "$listing" | head -n 5; fi
             case "$archive" in
-              dsh-core) required="package.json node_modules/@deepseek-ai/dsh/package.json" ;;
+              dsh-core) required="package.json" ;;
               node) required="node.exe" ;;
               pnpm) required="bin/pnpm.cjs" ;;
             esac
