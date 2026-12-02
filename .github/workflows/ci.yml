@@ -426,6 +426,15 @@ jobs:
             Linux) cef_core=libcef.so ;;
             Windows) cef_core=libcef.dll ;;
           esac
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            fw="$bin/Chromium Embedded Framework.framework"
+            if [ ! -d "$fw" ]; then
+              echo "::error::macOS 缺少 CEF framework：$fw"
+              exit 1
+            fi
+            mkdir -p "$RUNNER_TEMP/Frameworks"
+            cp -R "$fw" "$RUNNER_TEMP/Frameworks/"
+          fi
           if [ -n "$cef_core" ]; then
             find "$bin" -maxdepth 1 -type f \( -name '*.so' -o -name '*.dll' -o -name '*.pak' \
               -o -name '*.dat' -o -name '*.bin' -o -name '*.json' -o -name 'chrome-sandbox' \) \
