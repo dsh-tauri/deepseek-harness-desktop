@@ -39,6 +39,11 @@ on:
         required: false
         default: ''
         type: string
+      publish:
+        description: 只构建不发布（不发 GitHub Release）
+        required: false
+        default: true
+        type: boolean
       bundle_git:
         description: Windows 随包 MinGit（默认关闭：启动 dsh 不需要 Git）
         required: false
@@ -270,6 +275,7 @@ jobs:
     if: >-
       always() && needs.prepare.result == 'success' &&
       needs.prepare.outputs.should_build == 'true' &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish) &&
       ((github.event_name != 'workflow_dispatch' &&
         needs.build-macos.result == 'success' &&
         needs.build-windows.result == 'success' &&
