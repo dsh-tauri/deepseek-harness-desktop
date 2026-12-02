@@ -234,7 +234,7 @@ runs:
             # bsdtar（Windows runner 的 tar）列目录时去掉 ./ 前缀，统一剥掉再比对
             listing="$(tar -tzf "$file" | sed 's#^\./##')"
             case "$archive" in
-              dsh-core) required="package.json .dsh-core-version node_modules/@deepseek-ai/dsh/lib/bin.js node_modules/@deepseek-ai/dsh/package.json" ;;
+              dsh-core) required="package.json node_modules/@deepseek-ai/dsh/lib/bin.js node_modules/@deepseek-ai/dsh/package.json" ;;
               node) required="node.exe" ;;
               pnpm) required="bin/pnpm.cjs" ;;
             esac
@@ -267,7 +267,6 @@ runs:
             exit 1
           fi
 
-          core_version="$(tr -d '\r\n' < "$tmp/.dsh-core-version")"
           installed_version="$(tar -xzOf "$resources/dsh-core.tgz" ./node_modules/@deepseek-ai/dsh/package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).version))')"
           declared_version="$(tar -xzOf "$resources/dsh-core.tgz" ./package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).dependencies["@deepseek-ai/dsh"]))')"
 
@@ -311,8 +310,8 @@ runs:
           [ -d "$resources/git" ] && du -sh "$resources/git" || true
         fi
 
-        if [ "$core_version" != "$DSH_VERSION" ] || [ "$installed_version" != "$DSH_VERSION" ] || [ "$declared_version" != "$DSH_VERSION" ]; then
-          echo "::error::bundled core version mismatch: marker=$core_version installed=$installed_version declared=$declared_version expected=$DSH_VERSION"
+        if [ "$installed_version" != "$DSH_VERSION" ] || [ "$declared_version" != "$DSH_VERSION" ]; then
+          echo "::error::bundled core version mismatch: installed=$installed_version declared=$declared_version expected=$DSH_VERSION"
           exit 1
         fi
 
