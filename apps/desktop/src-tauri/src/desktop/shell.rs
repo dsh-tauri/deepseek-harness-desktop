@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn theme_hydration_releases_after_the_first_durable_presenter_snapshot() {
         let runtime = crate::service::workflow::test_runtime_executable()
-            .expect("bundled Electron runtime required for bootstrap test");
+            .expect("Node runtime required for the bootstrap test");
         let script = initial_theme_script(Theme::Light);
         let probe = format!(
             r#"const assert = require('node:assert/strict');
@@ -181,7 +181,6 @@ async function run(boot, first, hydrated, concurrentBackground) {{
         );
         let output = std::process::Command::new(runtime)
             .args(["-e", &probe])
-            .env("ELECTRON_RUN_AS_NODE", "1")
             .env_remove("NODE_OPTIONS")
             .env_remove("NODE_PATH")
             .output()
@@ -192,7 +191,7 @@ async function run(boot, first, hydrated, concurrentBackground) {{
     #[test]
     fn initial_theme_waits_for_document_root_when_injected_at_document_start() {
         let runtime = crate::service::workflow::test_runtime_executable()
-            .expect("bundled Electron runtime required for bootstrap test");
+            .expect("Node runtime required for the bootstrap test");
         for theme in [Theme::Light, Theme::Dark] {
             let script = initial_theme_script(theme);
             let probe = format!(
@@ -223,7 +222,6 @@ for (const hasRoot of [false, true]) {{
             );
             let output = std::process::Command::new(&runtime)
                 .args(["-e", &probe])
-                .env("ELECTRON_RUN_AS_NODE", "1")
                 .env_remove("NODE_OPTIONS")
                 .env_remove("NODE_PATH")
                 .output()

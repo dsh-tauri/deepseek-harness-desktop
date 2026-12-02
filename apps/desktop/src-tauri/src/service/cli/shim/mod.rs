@@ -20,10 +20,10 @@ pub use write::{is_generated_shim, remove_shims, user_dsh_preserved, write_shims
 pub const SHIM_CMD_NAME: &str = "dsh.cmd";
 #[cfg(windows)]
 pub const SHIM_PS1_NAME: &str = "dsh.ps1";
-/// Windows `node` 启动器：把参数转发给随包 Electron 的 Node 模式。
+/// Windows `node` 启动器：把参数转发给烘焙的随包 Node.js 发行版。
 ///
-/// 没有独立 Node 运行时，而 dsh/pnpm 及其子进程仍会按名字解析 `node`（包脚本、
-/// 第三方代码直接 spawn `node`）。这与上游 desktop 的做法一致：Windows 上是
+/// 随包发行版不在用户 PATH 上，而 dsh/pnpm 及其子进程仍会按名字解析 `node`（包
+/// 脚本、第三方代码直接 spawn `node`）。这与上游 desktop 的做法一致：Windows 上是
 /// `node.cmd`（不是 node.exe），Unix 上是 `node` 外壳脚本。
 #[cfg(windows)]
 pub const NODE_SHIM_CMD_NAME: &str = "node.cmd";

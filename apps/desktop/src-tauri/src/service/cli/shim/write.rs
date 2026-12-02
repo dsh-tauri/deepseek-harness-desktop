@@ -156,7 +156,7 @@ pub fn user_dsh_preserved(bin_dir: &Path) -> bool {
 /// 位置（如安装目录的 `resources/*` 捆绑副本）。
 pub fn shim_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Result<ShimPaths, String> {
     Ok(ShimPaths {
-        // 运行时只有一个：随包 Electron（Node 模式）。若取不到就整体失败——
+        // 运行时只有一个：随包的 Node.js 发行版。若取不到就整体失败——
         // 烘焙一个不存在的路径只会让 shim 在用户终端里静默失效。
         node_bin: config::node_executable(app_handle)?,
         dsh_bin: config::get_dsh_binary_path(app_handle),
@@ -191,8 +191,8 @@ pub fn write_shims<R: Runtime>(app_handle: &AppHandle<R>, bin_dir: &Path) -> Res
 
 /// [`write_shims`] 的可注入版本：路径由调用方给定。
 ///
-/// 生产入口从 `ElectronClient` 解析运行时，而单元测试没有该状态；测试需要验证
-/// 「落盘编排是否接线」，因此把路径解析与落盘拆开。
+/// 生产入口从 `config::node_executable` 解析运行时，而单元测试没有 `AppHandle`；
+/// 测试需要验证「落盘编排是否接线」，因此把路径解析与落盘拆开。
 pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Result<(), String> {
     fs::create_dir_all(bin_dir)
         .map_err(|e| format!("SHIM_MKDIR_FAILED: create bin dir failed: {e}"))?;
@@ -231,9 +231,9 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
     // 逻辑），内容与生产完全一致，开发构建也可写入——dsh plugin 子进程经 PATH
     // 解析这些命令依赖它，写它不污染任何共享数据。
     //
-    // `node` 是关键一项：没有独立 Node 运行时后，包脚本与第三方代码仍会按名字
-    // spawn `node`。应用自己的子进程带 DSH_NODE，落到随包 Electron；用户终端里
-    // 没有 DSH_NODE，启动器转发系统 node，不再被 Electron 顶替（issue #1486）。
+    // `node` 是关键一项：随包发行版的目录不在用户 PATH 上，包脚本与第三方代码
+    // 仍会按名字 spawn `node`。应用自己的子进程带 DSH_NODE，落到随包发行版；用户
+    // 终端里没有 DSH_NODE，启动器转发系统 node，不再被随包发行版顶替（issue #1486）。
     #[cfg(windows)]
     {
         write_if_ours!(NODE_SHIM_CMD_NAME, build_node_cmd_shim(paths));
@@ -269,7 +269,7 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
 /// [`write_shims_at`] 的逆操作：删除本应用写入 bin 目录的全部 shim。
 ///
 /// 关闭命令行集成后必须连 `node` 启动器一起删（issue #1486）：残留的 `node.cmd`
-/// 仍会让用户终端与其它应用解析到随包 Electron。文件清单两边共用同一组常量，
+/// 仍会让用户终端与其它应用解析到随包发行版。文件清单两边共用同一组常量，
 /// 写入/删除始终成对。
 ///
 /// 只删除本应用生成的文件：`~/.local/bin/node` 也可能是用户自装的运行时，
@@ -639,9 +639,8 @@ mod tests {
 
     /// issue #1486：关闭命令行集成必须连 `node` 启动器一起删除。
     ///
-    /// 残留的 `node.cmd` / `node` 会让用户终端与其它应用继续解析到随包
-    /// Electron（macOS 上还会多出 Dock 的 exec 图标），因此删除清单必须与
-    /// [`write_shims_at`] 的写入清单一一对应。
+    /// 残留的 `node.cmd` / `node` 会让用户终端与其它应用继续解析到随包发行版，
+    /// 因此删除清单必须与 [`write_shims_at`] 的写入清单一一对应。
     #[test]
     fn remove_shims_deletes_the_node_launcher_alongside_every_other_shim() {
         let dir = temp_dir("remove-shims");

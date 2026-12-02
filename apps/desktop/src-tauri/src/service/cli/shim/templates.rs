@@ -12,25 +12,22 @@
 // ---------------------------------------------------------------------------
 // shim 共享片段：node 解析逻辑（dsh / pnpm / npm / npx shim 共用）
 //
-// 运行时只有一个：随包分发的 Electron，以 Node 模式运行（ELECTRON_RUN_AS_NODE=1）。
-// 没有独立 Node 运行时，也不再去 PATH 里挑本地 node —— 那会让 shim 与桌面端
-// 实际拉起的运行时分叉，且本地 node 的 ABI 未必能加载核心的原生模块。
+// 运行时只有一个：随包分发的 Node.js 发行版。也不再去 PATH 里挑本地 node —— 那会
+// 让 shim 与桌面端实际拉起的运行时分叉，且本地 node 的 ABI 未必能加载核心的原生
+// 模块。
 //
 // 顺序：桌面端注入的 DSH_NODE（与宿主同一二进制）> 已烘焙的 NODE_BIN。
-// 两者都要显式置上 ELECTRON_RUN_AS_NODE，否则 Electron 会当 GUI 启动。
 // DSH_NODE 只在桌面端自身派生的子进程里存在，终端用户环境不受影响。
 //
 // 唯一的例外是 node 启动器（`node` / `node.cmd`）：它在 DSH_NODE 缺失时先转发
-// 用户自己的 node，避免把系统 node 抢成随包 Electron，见本文件的
+// 用户自己的 node，避免把系统 node 抢成随包发行版，见本文件的
 // `CMD_USER_NODE_PRECEDENCE` / `SH_USER_NODE_PRECEDENCE`（issue #1486）。
 // ---------------------------------------------------------------------------
 
 pub(super) const CMD_NODE_RESOLVE: &str = r#"
-rem The only runtime is the bundled Electron in Node mode. DSH_NODE (injected by
+rem The only runtime is the bundled Node.js distribution. DSH_NODE (injected by
 rem the app into its own child processes) wins so the shim and the app agree;
-rem otherwise fall back to the baked path. ELECTRON_RUN_AS_NODE is mandatory:
-rem without it Electron starts its GUI instead of running the script.
-set "ELECTRON_RUN_AS_NODE=1"
+rem otherwise fall back to the baked path.
 if not defined DSH_NODE goto :skip_dsh_node
 set "NODE=%DSH_NODE%"
 rem Windows canonical paths may carry a \\\\?\\ verbatim prefix that cmd.exe
@@ -48,8 +45,8 @@ set "NODE_OPTIONS=%NODE_OPTIONS% --use-system-ca"
 "#;
 
 pub(super) const PS1_NODE_RESOLVE: &str = r#"
-# The only runtime is the bundled Electron in Node mode — see the CMD shim for
-# why DSH_NODE wins and why ELECTRON_RUN_AS_NODE is mandatory.
+# The only runtime is the bundled Node.js distribution — see the CMD shim for
+# why DSH_NODE wins over the baked path.
 $node = $null
 if ($env:DSH_NODE) {
     $node = $env:DSH_NODE
@@ -68,7 +65,6 @@ if (-not $node) {
     Write-Error 'Runtime not found. Please run DeepSeekRuntime Desktop to install it first.'
     exit 1
 }
-$env:ELECTRON_RUN_AS_NODE = '1'
 # Trust the OS CA store, like the desktop's Rust side does: Node trusts only
 # its bundled CA list by default, so a TLS-intercepting proxy breaks the core
 # while the desktop works (issue #1530). Appended to the user's own value.
@@ -95,8 +91,8 @@ if ($dshNodeOptionsChanged) {
 
 pub(super) const SH_NODE_RESOLVE: &str = r#"
 NODE=""
-# The only runtime is the bundled Electron in Node mode — see the CMD shim for
-# why DSH_NODE wins and why ELECTRON_RUN_AS_NODE is mandatory.
+# The only runtime is the bundled Node.js distribution — see the CMD shim for
+# why DSH_NODE wins over the baked path.
 if [ -n "$DSH_NODE" ] && [ -x "$DSH_NODE" ]; then
   NODE="$DSH_NODE"
 fi
@@ -110,7 +106,6 @@ if [ -z "$NODE" ]; then
   echo "Runtime not found. Please run DeepSeekRuntime Desktop to install it first." >&2
   exit 1
 fi
-export ELECTRON_RUN_AS_NODE=1
 # Trust the OS CA store, like the desktop's Rust side does: Node trusts only
 # its bundled CA list by default, so a TLS-interlecting proxy breaks the core
 # while the desktop works (issue #1530). Appended to the user's own value.
@@ -121,21 +116,21 @@ export NODE_OPTIONS="${NODE_OPTIONS:-} --use-system-ca"
 // node 启动器专用片段：用户自己的 node 优先（issue #1486）
 //
 // `node` 这个名字在用户 PATH 上一旦落到本应用，其它应用/终端拉起的 node 就被
-// 换成了随包 Electron（macOS 上还会多出 Dock 的 exec 图标）。因此 node 启动器
-// 在 DSH_NODE 不可用时先转发 PATH 上用户自己的 node（跳过本 shim 目录），只有
-// 用户机器确实没有 node 时才回退到烘焙的 Electron——「隔离」即由此实现：应用
-// 自己的子进程永远带 DSH_NODE，行为不变；终端里没有 DSH_NODE，于是仍是系统 node。
+// 换成了随包发行版。因此 node 启动器在 DSH_NODE 不可用时先转发 PATH 上用户自己的
+// node（跳过本 shim 目录），只有用户机器确实没有 node 时才回退到烘焙的随包 node
+// ——「隔离」即由此实现：应用自己的子进程永远带 DSH_NODE，行为不变；终端里没有
+// DSH_NODE，于是仍是系统 node。
 //
-// 转发用户 node 时不追加 `--expose-internals`、也不置 `ELECTRON_RUN_AS_NODE`：
-// 两者都是随包 Electron 的启动参数，不该泄漏给用户自己的运行时。dsh/pnpm/npm/npx
-// shim 不引入这段：它们运行核心与包管理器，必须与随包运行时保持一致。
+// 转发用户 node 时不追加 `--expose-internals`：那是随包运行时的启动参数，不该泄漏
+// 给用户自己的 node。dsh/pnpm/npm/npx shim 不引入这段：它们运行核心与包管理器，
+// 必须与随包运行时保持一致。
 // ---------------------------------------------------------------------------
 
 pub(super) const CMD_USER_NODE_PRECEDENCE: &str = r#"
 rem DSH_NODE (injected by the app into its own child processes) wins, so the
 rem launcher and the app keep using the same runtime. Without it, hand the call
 rem to the user-installed node on PATH instead of taking over the `node` command
-rem of a terminal or another app; the baked Electron is the last resort.
+rem of a terminal or another app; the baked Node.js binary is the last resort.
 set "NODE="
 if defined DSH_NODE set "NODE=%DSH_NODE%"
 if not defined NODE goto :search_user_node
@@ -162,8 +157,8 @@ for /f "delims=" %%n in ('where node 2^>nul') do (
   )
 )
 if not defined USER_NODE goto :after_user_node
-rem Forward as-is: --expose-internals and ELECTRON_RUN_AS_NODE belong to the
-rem bundled Electron, not to the user runtime.
+rem Forward as-is: --expose-internals belongs to the bundled runtime, not to
+rem the user node.
 "%USER_NODE%" %*
 exit /b %ERRORLEVEL%
 :after_user_node

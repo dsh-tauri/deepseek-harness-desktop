@@ -1,24 +1,11 @@
+/// Linux：窗口必须走 X11，Wayland 下透明置顶窗口不可用（设置项 `force_xwayland`）。
+///
+/// Electron 时代靠运行时读取 `TAURI_RUNTIME_ELECTRON_ARGS` 注入 `--ozone-platform=x11`；
+/// CEF 运行时在自己的初始化里对所有进程类型强制 `--ozone-platform=x11` 与
+/// `GDK_BACKEND=x11`（见 vendor/tauri-runtime-cef 的运行时初始化），这里因此不再
+/// 需要注入任何参数：X11 是运行时的固定行为，而不是启动参数。
 #[cfg(target_os = "linux")]
-pub(crate) fn prepare_force_xwayland() {
-    let setting = crate::logger::identifier_dir()
-        .and_then(|directory| {
-            std::fs::read(directory.join(crate::config::store_dat_file_name())).ok()
-        })
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .map(|store| crate::config::setting_from_value(store.get(crate::config::STORE_SETTING_KEY)))
-        .unwrap_or_default();
-    if setting.force_xwayland {
-        let args = std::env::var("TAURI_RUNTIME_ELECTRON_ARGS").unwrap_or_default();
-        unsafe {
-            std::env::set_var("TAURI_RUNTIME_ELECTRON_ARGS", force_xwayland_args(&args));
-        }
-    }
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn force_xwayland_args(args: &str) -> String {
-    format!("{args} --ozone-platform=x11")
-}
+pub(crate) fn prepare_force_xwayland() {}
 
 pub(crate) fn verify() -> Result<(), String> {
     crate::config::e2e_app_data_dir()?;
@@ -180,16 +167,6 @@ mod tests {
         let message = failure_message(error);
         assert!(message.starts_with(error));
         assert_eq!(message.matches("LINUX_SANDBOX_HINT").count(), 1);
-    }
-
-    #[test]
-    fn forced_x11_overrides_wayland_without_losing_other_electron_switches() {
-        let existing = "--remote-debugging-port=9123 --ozone-platform=wayland";
-        let forced = force_xwayland_args(existing);
-        assert_eq!(
-            forced,
-            "--remote-debugging-port=9123 --ozone-platform=wayland --ozone-platform=x11"
-        );
     }
 
     fn initialize_http(

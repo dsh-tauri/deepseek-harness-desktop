@@ -18,7 +18,7 @@ use super::heap::RuntimeHeapCap;
 static HEAP_CAP: OnceLock<Option<RuntimeHeapCap>> = OnceLock::new();
 static HEAP_CAP_PROBE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// 以 Node 模式运行的 `Command`。
+/// 拉起随包 Node 的 `Command`。
 ///
 /// 调用方只补参数、工作目录与环境。所有拉起 JS 入口的地方都必须走这里。
 pub(crate) fn node_command<R: tauri::Runtime>(
@@ -29,8 +29,8 @@ pub(crate) fn node_command<R: tauri::Runtime>(
 
 /// 随包 Node 可执行文件的路径（CLI shim 烘焙与诊断展示用）。
 ///
-/// 名字沿用 Electron 时代的调用面：改名会牵动 12 处调用点，可以后续统一成
-/// `node_executable`。
+/// 只是 [`crate::config::node_executable`] 的转发：调用点与诊断展示共用同一份
+/// 路径解析，不再各自推导。
 pub(crate) fn node_executable<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
 ) -> Result<PathBuf, String> {
@@ -39,10 +39,8 @@ pub(crate) fn node_executable<R: tauri::Runtime>(
 
 /// 随包运行时真实能兑现的堆上限（MB）。
 ///
-/// Electron 的 `heap_size_limit` 探测随 tauri-runtime-electron 一起移除；CEF 也不
-/// 提供等价的指针压缩信息。TODO(T-081/M3): 改用随包 node 执行
-/// `require('v8').getHeapStatistics().heap_size_limit` 探测；在此之前返回 None，
-/// 调用方回退到原有范围而不是凭空猜测。
+/// TODO(T-081/M3): 用随包 node 执行 `require('v8').getHeapStatistics().heap_size_limit`
+/// 探测；在此之前返回 None，调用方回退到原有范围而不是凭空猜测。
 pub(crate) async fn runtime_heap_cap(binary: &Path) -> Option<RuntimeHeapCap> {
     if let Some(cap) = HEAP_CAP.get() {
         return *cap;
@@ -64,8 +62,8 @@ async fn probe_runtime_heap_cap(_binary: &Path) -> Option<RuntimeHeapCap> {
 /// 测试用：能跑脚本的 Node 可执行文件。
 ///
 /// 单元测试拿不到 `AppHandle`，但版本探测、脚本注入等用例需要一个真能跑的运行时。
-/// TODO(T-081/M3): 随包 Node 落地后优先返回它；在此之前回退到 PATH 上的 node，
-/// 让脚本类测试仍可在开发机/CI 上运行。
+/// 这里回退到 PATH 上的 node，与 debug 构建 [`crate::config::node_executable`] 的
+/// 回落同源，脚本类测试因而能在开发机/CI 上运行。
 #[cfg(test)]
 pub(crate) fn test_runtime_executable() -> Option<PathBuf> {
     let name = if cfg!(windows) { "node.exe" } else { "node" };
