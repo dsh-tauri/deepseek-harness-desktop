@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { buildRemoteCoreRows } from './remote-core.rows'
 
 const versions: RemoteCoreVersion[] = [
-  { version: '0.2.6', tag: 'dsh-0.2.6-1', preview: false },
-  { version: '0.2.5-beta.1', tag: 'dsh-0.2.5-beta.1-2', preview: true },
-  { version: '0.2.4', tag: 'dsh-0.2.4-1', preview: false },
+  { version: '0.2.6', preview: false },
+  { version: '0.2.5-beta.1', preview: true },
+  { version: '0.2.4', preview: false },
 ]
 
 function installed(slot: Partial<Extract<RemoteCoreSlot, { kind: 'installed' }>> & { slotKey: string, version: string }): RemoteCoreSlot {
@@ -22,7 +22,7 @@ describe('远端核心清单合成', () => {
   it('marks the copy in use and the copies already downloaded', () => {
     const rows = buildRemoteCoreRows([
       installed({ slotKey: 'dsh', version: '0.2.4', active: true, removable: false }),
-      installed({ slotKey: 'dsh-0.2.5-beta.1-2', tag: 'dsh-0.2.5-beta.1-2', version: '0.2.5-beta.1' }),
+      installed({ slotKey: 'dsh-0.2.5-beta.1-2', version: '0.2.5-beta.1' }),
     ], versions)
 
     expect(rows.map(row => [row.version, row.present, row.active])).toEqual([
@@ -31,12 +31,20 @@ describe('远端核心清单合成', () => {
       ['0.2.4', true, true],
     ])
     expect(rows.find(row => row.version === '0.2.5-beta.1')?.preview).toBe(true)
-    expect(rows.find(row => row.version === '0.2.6')?.tag).toBe('dsh-0.2.6-1')
+  })
+
+  it('keeps rows on the clean version instead of the pkg slot tag', () => {
+    const rows = buildRemoteCoreRows([
+      installed({ slotKey: 'dsh-0.2.5-beta.1-2', tag: 'dsh-0.2.5-beta.1-2', version: '0.2.5-beta.1' }),
+    ], versions)
+
+    expect(rows.every(row => !('tag' in row))).toBe(true)
+    expect(rows.find(row => row.id === 'slot:dsh-0.2.5-beta.1-2')?.version).toBe('0.2.5-beta.1')
   })
 
   it('keeps a copy that is no longer published as an orphaned row', () => {
     const rows = buildRemoteCoreRows([
-      installed({ slotKey: 'dsh-0.2.0-1', tag: 'dsh-0.2.0-1', version: '0.2.0' }),
+      installed({ slotKey: 'dsh-0.2.0-1', version: '0.2.0' }),
     ], versions)
 
     const orphan = rows.find(row => row.version === '0.2.0')
@@ -48,7 +56,7 @@ describe('远端核心清单合成', () => {
   it('does not orphan a downloaded copy when another copy already claimed the published version', () => {
     const rows = buildRemoteCoreRows([
       installed({ slotKey: 'dsh', version: '0.2.4', active: true, removable: false }),
-      installed({ slotKey: 'dsh-0.2.4-1', tag: 'dsh-0.2.4-1', version: '0.2.4' }),
+      installed({ slotKey: 'dsh-0.2.4-1', version: '0.2.4' }),
     ], versions)
 
     expect(rows.filter(row => row.version === '0.2.4')).toHaveLength(2)
@@ -69,7 +77,7 @@ describe('远端核心清单合成', () => {
 
   it('reports an unsupported copy without hiding it', () => {
     const rows = buildRemoteCoreRows([
-      { kind: 'unsupported', slotKey: 'dsh-0.2.1-1', version: '0.2.1', tag: 'dsh-0.2.1-1', error: 'REMOTE_DSH_VERSION_UNSUPPORTED' },
+      { kind: 'unsupported', slotKey: 'dsh-0.2.1-1', version: '0.2.1', error: 'REMOTE_DSH_VERSION_UNSUPPORTED' },
     ], versions)
 
     const unsupported = rows.find(row => row.version === '0.2.1')

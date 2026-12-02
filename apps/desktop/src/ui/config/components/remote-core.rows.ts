@@ -8,7 +8,6 @@ export type RemoteCoreVersion = NonNullable<GetApiTauriRemoteCoreVersionsRespons
 export interface RemoteCoreRow {
   id: string
   version: string
-  tag?: string
   dir?: string
   present: boolean
   active: boolean
@@ -29,7 +28,6 @@ export function buildRemoteCoreRows(slots: RemoteCoreSlot[], versions: RemoteCor
       rows.push({
         id: `version:${version.version}`,
         version: version.version,
-        tag: version.tag,
         present: false,
         active: false,
         removable: false,
@@ -43,7 +41,6 @@ export function buildRemoteCoreRows(slots: RemoteCoreSlot[], versions: RemoteCor
     rows.push({
       id: `slot:${slot.slotKey}`,
       version: version.version,
-      tag: slot.tag ?? version.tag,
       ...slot.dir === undefined ? {} : { dir: slot.dir },
       present: true,
       active: slot.kind === 'installed' && slot.active,
@@ -75,7 +72,6 @@ export function buildRemoteCoreRows(slots: RemoteCoreSlot[], versions: RemoteCor
     rows.push({
       id: `slot:${slot.slotKey}`,
       version: slot.version,
-      ...slot.tag === undefined ? {} : { tag: slot.tag },
       ...slot.dir === undefined ? {} : { dir: slot.dir },
       present: true,
       active,

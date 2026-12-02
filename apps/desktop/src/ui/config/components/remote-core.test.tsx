@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { GetApiTauriRemoteCoreCurrentResponse } from '@/apis/remote.types'
+import { OverlaysProvider } from '@overlastic/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createInstance } from 'i18next'
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   getCoreVersions: vi.fn(),
   loadRemoteMachines: vi.fn(),
   postCoreInstall: vi.fn(),
+  postCoreSwitch: vi.fn(),
   writeClipboardText: vi.fn(),
   toast: vi.fn(),
 }))
@@ -25,6 +27,7 @@ vi.mock('@/apis/remote', () => ({
   getCoreTasksEvents: mocks.getCoreTasksEvents,
   getCoreVersions: mocks.getCoreVersions,
   postCoreInstall: mocks.postCoreInstall,
+  postCoreSwitch: mocks.postCoreSwitch,
 }))
 vi.mock('@/hooks/use-remote', () => ({
   dotClassOf: () => 'bg-success',
@@ -47,31 +50,36 @@ type TargetState
 
 const clients = new Set<QueryClient>()
 let translations = createInstance()
+let dialogsOpened = 0
 
 function remoteCoreUi(machineId: string, client: QueryClient) {
   return (
     <I18nextProvider i18n={translations}>
       <QueryClientProvider client={client}>
-        <RemoteCoreList machineId={machineId} />
+        <OverlaysProvider>
+          <RemoteCoreList machineId={machineId} />
+        </OverlaysProvider>
       </QueryClientProvider>
     </I18nextProvider>
   )
 }
 
 function renderRemoteCore(machineId = 'build') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   clients.add(client)
   const view = render(remoteCoreUi(machineId, client))
   return { client, ...view }
 }
 
 function renderRemoteCoreSection(machineId = 'build') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   clients.add(client)
   const view = render(
     <I18nextProvider i18n={translations}>
       <QueryClientProvider client={client}>
-        <RemoteCoreSection machineId={machineId} />
+        <OverlaysProvider>
+          <RemoteCoreSection machineId={machineId} />
+        </OverlaysProvider>
       </QueryClientProvider>
     </I18nextProvider>,
   )
@@ -84,14 +92,42 @@ function targetOf(machineId: string, target: TargetState): CoreTarget {
     scope: 'remote',
     machineId,
     remoteProfile: 'remote',
-    capabilities: ['listVersions', 'installVersion'],
+    capabilities: ['listVersions', 'installVersion', 'activate'],
     platforms: ['linux-x64'],
     ...target,
   } as CoreTarget
 }
 
+function findDialog() {
+  dialogsOpened += 1
+  return screen.findByRole('alertdialog')
+}
+
+function rowOf(id: string) {
+  return screen.getByTestId(`dsh-core-remote-row-${id}`)
+}
+
+function taskEvents(taskId: string, terminal: 'success' | 'failed', reason?: string) {
+  return {
+    items: [
+      { taskId, seq: 1, ts: '', state: 'running', stage: 'probe', line: 'working' },
+      {
+        taskId,
+        seq: 2,
+        ts: '',
+        state: terminal === 'success' ? 'succeeded' : 'failed',
+        stage: 'install',
+        line: 'done',
+        terminal,
+        ...reason === undefined ? {} : { reason },
+      },
+    ],
+  }
+}
+
 beforeEach(async () => {
   vi.clearAllMocks()
+  dialogsOpened = 0
   translations = createInstance()
   await translations.init({
     lng: 'en-US',
@@ -108,9 +144,9 @@ beforeEach(async () => {
   })
   mocks.getCoreVersions.mockResolvedValue({
     items: [
-      { version: '0.2.6', tag: 'dsh-0.2.6-1', preview: false },
-      { version: '0.2.5-beta.1', tag: 'dsh-0.2.5-beta.1-2', preview: true },
-      { version: '0.2.4', tag: 'dsh-0.2.4-1', preview: false },
+      { version: '0.2.6', preview: false },
+      { version: '0.2.5-beta.1', preview: true },
+      { version: '0.2.4', preview: false },
     ],
   })
   mocks.getCoreProfiles.mockImplementation(async ({ machineId }: { machineId: string }) => ({
@@ -120,9 +156,14 @@ beforeEach(async () => {
     ],
   }))
   mocks.getCoreTasksEvents.mockResolvedValue({ items: [] })
+  mocks.postCoreInstall.mockResolvedValue({ taskId: 'task-install' })
+  mocks.postCoreSwitch.mockResolvedValue({ taskId: 'task-switch' })
 })
 
-afterEach(() => {
+afterEach(async () => {
+  if (dialogsOpened > 0)
+    await new Promise<void>(resolve => setTimeout(resolve, 400))
+  dialogsOpened = 0
   cleanup()
   for (const client of clients)
     client.clear()
@@ -139,7 +180,8 @@ describe('远端核心清单', () => {
 
     const list = await screen.findByTestId('dsh-core-remote-list')
     expect(await within(list).findByText('Remote core is not installed')).toBeTruthy()
-    expect(within(list).getAllByRole('button', { name: 'Download' })).toHaveLength(3)
+    expect(within(list).getAllByRole('button', { name: 'Switch' })).toHaveLength(3)
+    expect(within(list).queryAllByRole('checkbox')).toHaveLength(0)
   })
 
   it('lists the copy in use, the downloaded copies and the versions still to download', async () => {
@@ -159,7 +201,6 @@ describe('远端核心清单', () => {
           {
             kind: 'installed',
             slotKey: 'dsh-0.2.5-beta.1-2',
-            tag: 'dsh-0.2.5-beta.1-2',
             version: '0.2.5-beta.1',
             dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.2.5-beta.1-2',
             active: false,
@@ -180,9 +221,11 @@ describe('远端核心清单', () => {
     expect(within(list).getByText('Preview')).toBeTruthy()
     expect(screen.getAllByText('Profile: remote').length).toBeGreaterThan(0)
     expect(within(list).queryByRole('button', { name: 'Uninstall' })).toBeNull()
+    expect(within(list).getAllByRole('button', { name: 'Switch' })).toHaveLength(2)
+    expect(within(list).queryAllByRole('checkbox')).toHaveLength(0)
   })
 
-  it('offers a download button only for versions that are not on the machine yet', async () => {
+  it('offers a switch button only for versions that are not in use', async () => {
     mocks.getCoreCurrent.mockResolvedValue({
       item: targetOf('build', {
         availability: 'present',
@@ -190,7 +233,6 @@ describe('远端核心清单', () => {
           kind: 'installed',
           slotKey: 'dsh',
           version: '0.2.4',
-          tag: 'dsh-0.2.4-1',
           dir: '/home/remote/.dsh-desktop/dependencies/dsh',
           active: true,
           removable: false,
@@ -201,8 +243,8 @@ describe('远端核心清单', () => {
     renderRemoteCore()
 
     const list = await screen.findByTestId('dsh-core-remote-list')
-    const downloads = await within(list).findAllByRole('button', { name: 'Download' })
-    expect(downloads.length).toBe(2)
+    const switches = await within(list).findAllByRole('button', { name: 'Switch' })
+    expect(switches.length).toBe(2)
   })
 
   it('groups unsupported copies apart and keeps retired copies in their own group', async () => {
@@ -223,13 +265,11 @@ describe('远端核心清单', () => {
             kind: 'unsupported',
             slotKey: 'dsh-0.2.1-1',
             version: '0.2.1',
-            tag: 'dsh-0.2.1-1',
             error: 'REMOTE_DSH_VERSION_UNSUPPORTED',
           },
           {
             kind: 'installed',
             slotKey: 'dsh-0.2.0-1',
-            tag: 'dsh-0.2.0-1',
             version: '0.2.0',
             dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.2.0-1',
             active: false,
@@ -271,7 +311,7 @@ describe('远端核心清单', () => {
     expect(mocks.writeClipboardText).toHaveBeenCalledWith('/home/remote/.dsh-desktop/dependencies/dsh')
   })
 
-  it('downloads a version and follows the task until it finishes', async () => {
+  it('installs a missing version and then activates it', async () => {
     mocks.getCoreCurrent.mockResolvedValue({
       item: targetOf('build', {
         availability: 'present',
@@ -286,25 +326,114 @@ describe('远端核心清单', () => {
         }],
       }),
     })
-    mocks.postCoreInstall.mockResolvedValue({ taskId: 'task-1' })
-    mocks.getCoreTasksEvents.mockResolvedValue({
-      items: [
-        { taskId: 'task-1', seq: 1, ts: '', state: 'running', stage: 'probe', line: '准备下载核心版本 dsh-0.2.6-1' },
-        { taskId: 'task-1', seq: 2, ts: '', state: 'succeeded', stage: 'install', line: '已下载核心版本 dsh-0.2.6-1', terminal: 'success' },
-      ],
-    })
+    mocks.postCoreInstall.mockResolvedValue({ taskId: 'install-1' })
+    mocks.postCoreSwitch.mockResolvedValue({ taskId: 'switch-1' })
+    mocks.getCoreTasksEvents.mockImplementation(async ({ taskId }: { taskId: string }) =>
+      taskEvents(taskId, 'success'))
     renderRemoteCore()
 
     const list = await screen.findByTestId('dsh-core-remote-list')
-    const downloads = await within(list).findAllByRole('button', { name: 'Download' })
-    fireEvent.click(downloads[0])
+    await within(list).findByText('0.2.6')
+    fireEvent.click(within(rowOf('version:0.2.6')).getByRole('button', { name: 'Switch' }))
 
-    await waitFor(() => expect(mocks.postCoreInstall).toHaveBeenCalledWith({ machineId: 'build', tag: 'dsh-0.2.6-1' }))
-    await waitFor(() => expect(mocks.getCoreTasksEvents).toHaveBeenCalledWith({ taskId: 'task-1' }))
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Downloaded version 0.2.6'))
+    const dialog = await findDialog()
+    expect(within(dialog).getByRole('heading').textContent).toBe('Switch version')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.postCoreInstall).toHaveBeenCalledWith({ machineId: 'build', version: '0.2.6' }))
+    await waitFor(() => expect(mocks.postCoreSwitch).toHaveBeenCalledWith({ machineId: 'build', version: '0.2.6' }))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Switched to 0.2.6', expect.objectContaining({
+      variant: 'accent',
+      description: 'Core switched — restarting the service…',
+    })))
   })
 
-  it('reports a failed download with the reason from the task', async () => {
+  it('activates a downloaded version without installing it again', async () => {
+    mocks.getCoreCurrent.mockResolvedValue({
+      item: targetOf('build', {
+        availability: 'present',
+        slots: [
+          {
+            kind: 'installed',
+            slotKey: 'dsh',
+            version: '0.2.4',
+            dir: '/home/remote/.dsh-desktop/dependencies/dsh',
+            active: true,
+            removable: false,
+            preview: false,
+          },
+          {
+            kind: 'installed',
+            slotKey: 'dsh-0.2.5-beta.1-2',
+            version: '0.2.5-beta.1',
+            dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.2.5-beta.1-2',
+            active: false,
+            removable: true,
+            preview: true,
+          },
+        ],
+      }),
+    })
+    mocks.postCoreSwitch.mockResolvedValue({ taskId: 'switch-2' })
+    mocks.getCoreTasksEvents.mockResolvedValue(taskEvents('switch-2', 'success'))
+    renderRemoteCore()
+
+    const list = await screen.findByTestId('dsh-core-remote-list')
+    await within(list).findByText('0.2.5-beta.1')
+    fireEvent.click(within(rowOf('slot:dsh-0.2.5-beta.1-2')).getByRole('button', { name: 'Switch' }))
+
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.postCoreSwitch).toHaveBeenCalledWith({ machineId: 'build', version: '0.2.5-beta.1' }))
+    expect(mocks.postCoreInstall).not.toHaveBeenCalled()
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Switched to 0.2.5-beta.1', expect.objectContaining({ variant: 'accent' })))
+  })
+
+  it('switches a downloaded version from the row itself but never installs from a row click', async () => {
+    mocks.getCoreCurrent.mockResolvedValue({
+      item: targetOf('build', {
+        availability: 'present',
+        slots: [
+          {
+            kind: 'installed',
+            slotKey: 'dsh',
+            version: '0.2.4',
+            dir: '/home/remote/.dsh-desktop/dependencies/dsh',
+            active: true,
+            removable: false,
+            preview: false,
+          },
+          {
+            kind: 'installed',
+            slotKey: 'dsh-0.2.5-beta.1-2',
+            version: '0.2.5-beta.1',
+            dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.2.5-beta.1-2',
+            active: false,
+            removable: true,
+            preview: true,
+          },
+        ],
+      }),
+    })
+    mocks.getCoreTasksEvents.mockResolvedValue(taskEvents('task-switch', 'success'))
+    renderRemoteCore()
+
+    const list = await screen.findByTestId('dsh-core-remote-list')
+    await within(list).findByText('0.2.6')
+    fireEvent.click(within(rowOf('version:0.2.6')).getByText('0.2.6'))
+    await Promise.resolve()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(mocks.postCoreInstall).not.toHaveBeenCalled()
+
+    fireEvent.click(within(rowOf('slot:dsh-0.2.5-beta.1-2')).getByText('0.2.5-beta.1'))
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(mocks.postCoreSwitch).toHaveBeenCalledWith({ machineId: 'build', version: '0.2.5-beta.1' }))
+    expect(list).toBeTruthy()
+  })
+
+  it('reports a failed install with the reason from the task', async () => {
     mocks.getCoreCurrent.mockResolvedValue({
       item: targetOf('build', {
         availability: 'present',
@@ -319,22 +448,64 @@ describe('远端核心清单', () => {
         }],
       }),
     })
-    mocks.postCoreInstall.mockResolvedValue({ taskId: 'task-2' })
-    mocks.getCoreTasksEvents.mockResolvedValue({
-      items: [
-        { taskId: 'task-2', seq: 1, ts: '', state: 'failed', stage: 'failed', line: '安装失败', terminal: 'failed', reason: 'REMOTE_CORE_INSTALL_FAILED' },
-      ],
-    })
+    mocks.postCoreInstall.mockResolvedValue({ taskId: 'install-fail' })
+    mocks.getCoreTasksEvents.mockResolvedValue(taskEvents('install-fail', 'failed', 'REMOTE_CORE_INSTALL_FAILED'))
     renderRemoteCore()
 
     const list = await screen.findByTestId('dsh-core-remote-list')
-    const downloads = await within(list).findAllByRole('button', { name: 'Download' })
-    fireEvent.click(downloads[0])
+    await within(list).findByText('0.2.6')
+    fireEvent.click(within(rowOf('version:0.2.6')).getByRole('button', { name: 'Switch' }))
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
 
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to download the core version', expect.objectContaining({ variant: 'danger' })))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to switch the core', expect.objectContaining({
+      variant: 'danger',
+      description: 'REMOTE_CORE_INSTALL_FAILED',
+    })))
+    expect(mocks.postCoreSwitch).not.toHaveBeenCalled()
   })
 
-  it('does not allow another download while one machine is already downloading', async () => {
+  it('reports a failed switch with the reason from the task', async () => {
+    mocks.getCoreCurrent.mockResolvedValue({
+      item: targetOf('build', {
+        availability: 'present',
+        slots: [
+          {
+            kind: 'installed',
+            slotKey: 'dsh',
+            version: '0.2.4',
+            dir: '/home/remote/.dsh-desktop/dependencies/dsh',
+            active: true,
+            removable: false,
+            preview: false,
+          },
+          {
+            kind: 'installed',
+            slotKey: 'dsh-0.2.5-beta.1-2',
+            version: '0.2.5-beta.1',
+            dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.2.5-beta.1-2',
+            active: false,
+            removable: true,
+            preview: true,
+          },
+        ],
+      }),
+    })
+    mocks.postCoreSwitch.mockResolvedValue({ taskId: 'switch-fail' })
+    mocks.getCoreTasksEvents.mockResolvedValue(taskEvents('switch-fail', 'failed', 'REMOTE_CORE_SWITCH_FAILED'))
+    renderRemoteCore()
+
+    const list = await screen.findByTestId('dsh-core-remote-list')
+    await within(list).findByText('0.2.5-beta.1')
+    fireEvent.click(within(rowOf('slot:dsh-0.2.5-beta.1-2')).getByRole('button', { name: 'Switch' }))
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to switch the core', expect.objectContaining({
+      variant: 'danger',
+      description: 'REMOTE_CORE_SWITCH_FAILED',
+    })))
+  })
+
+  it('does not allow another switch while one machine is already switching', async () => {
     mocks.getCoreCurrent.mockImplementation(async ({ machineId }: { machineId: string }) => ({
       item: targetOf(machineId, {
         availability: 'present',
@@ -354,20 +525,37 @@ describe('远端核心清单', () => {
     const view = renderRemoteCore('build')
 
     const firstList = await screen.findByTestId('dsh-core-remote-list')
-    fireEvent.click((await within(firstList).findAllByRole('button', { name: 'Download' }))[0])
-    await waitFor(() => expect(mocks.postCoreInstall).toHaveBeenCalledWith({ machineId: 'build', tag: 'dsh-0.2.6-1' }))
+    await within(firstList).findByText('0.2.6')
+    fireEvent.click(within(rowOf('version:0.2.6')).getByRole('button', { name: 'Switch' }))
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(mocks.postCoreInstall).toHaveBeenCalledWith({ machineId: 'build', version: '0.2.6' }))
     await waitFor(() => expect(mocks.getCoreTasksEvents).toHaveBeenCalledWith({ taskId: 'task-pending' }))
 
     view.rerender(remoteCoreUi('ops', view.client))
     await waitFor(() => expect(mocks.getCoreCurrent).toHaveBeenCalledWith({ machineId: 'ops' }))
     const secondList = await screen.findByTestId('dsh-core-remote-list')
-    const downloads = await within(secondList).findAllByRole('button', { name: 'Download' })
-    expect(downloads.every(button =>
+    const switches = within(secondList).getAllByRole('button', { name: 'Switch' })
+    expect(switches.every(button =>
       (button as HTMLButtonElement).disabled
       || button.getAttribute('aria-disabled') === 'true'
       || button.getAttribute('data-disabled') === 'true')).toBe(true)
-    fireEvent.click(downloads[0])
+    fireEvent.click(switches[0])
     expect(mocks.postCoreInstall).toHaveBeenCalledTimes(1)
+    expect(firstList).toBeTruthy()
+  })
+
+  it('hides switch actions when the remote cannot activate a version', async () => {
+    mocks.getCoreCurrent.mockResolvedValue({
+      item: {
+        ...targetOf('build', { availability: 'absent', slots: [] }),
+        capabilities: ['listVersions', 'installVersion'],
+      },
+    })
+    renderRemoteCore()
+
+    const list = await screen.findByTestId('dsh-core-remote-list')
+    await within(list).findByText('Remote core is not installed')
+    expect(within(list).queryAllByRole('button', { name: 'Switch' })).toHaveLength(0)
   })
 
   it('reports an unreadable target instead of an empty list', async () => {
@@ -394,7 +582,7 @@ describe('远端核心面板', () => {
 
     const section = await screen.findByTestId('dsh-core-remote-section')
     expect(within(section).getByText('Harness Core')).toBeTruthy()
-    expect(within(section).getByText('Manage the core copies on the selected remote machine: view installed versions and download a specific version.')).toBeTruthy()
+    expect(within(section).getByText('Manage the core copies on the selected remote machine: install a version that is not downloaded yet, or switch the running version.')).toBeTruthy()
     expect(await within(section).findByText('Build box')).toBeTruthy()
     expect(await within(section).findByTestId('dsh-core-remote-list')).toBeTruthy()
     expect(mocks.getCoreCurrent).toHaveBeenCalledWith({ machineId: 'build' })
