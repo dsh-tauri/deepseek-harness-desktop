@@ -42,7 +42,7 @@
     "opener:default",
     "opener:allow-open-url",
     "opener:allow-default-urls",
-    "opener:allow-reveal-item-in-dir",
+    "opener:allow-reveal-items-in-dir",
     "store:default",
     {
       "identifier": "http:default",
