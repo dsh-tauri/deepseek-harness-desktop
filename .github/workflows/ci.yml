@@ -383,7 +383,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cef/wip' }}
 
       # dist 与 debug 产物必须就绪：Run 阶段的两条车道都要用到它们。
       # 先编译一次二进制，Rust 测试与 E2E 随后并发跑，不再各自编译一遍。
