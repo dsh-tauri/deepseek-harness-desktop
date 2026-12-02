@@ -106,7 +106,7 @@ function nativeEvent(event: string, payload?: unknown, label?: string) {
 }
 
 function webview() {
-  return screen.getByTestId<HTMLElement>('dsh-harness-webview')
+  return screen.getByTestId<HTMLElement>('dsh-harness-content')
 }
 
 function reportShortcuts() {
