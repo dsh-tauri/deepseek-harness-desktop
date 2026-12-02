@@ -44,7 +44,7 @@ permissions:
 
 # 同一 tag/PR 的重复运行整体排队，平台内部再通过 needs 链串行写 Release。
 concurrency:
-  group: release-workflow-${{ github.ref }}
+  group: release-workflow-${{ github.ref }}-${{ inputs.portable }}
   cancel-in-progress: false
 
 jobs:
