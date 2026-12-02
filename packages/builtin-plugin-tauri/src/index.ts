@@ -2,7 +2,7 @@ import { PLUGIN_ID } from './shared/constants'
 
 export const name = PLUGIN_ID
 
-export const inject = ['connection', 'webServer', 'workspaceRegistry']
+export const inject = ['connection', 'connection.authentication', 'webServer', 'workspaceRegistry']
 
 export { apply } from './host/apply'
 export * from './host/config/constants'

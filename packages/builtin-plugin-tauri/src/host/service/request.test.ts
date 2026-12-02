@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { H3 } from 'h3'
 import { toNodeHandler } from 'h3/node'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { inject } from '../../index'
 import { guard } from './request'
 
 let listener: Server | undefined
@@ -49,6 +50,10 @@ afterEach(async () => {
 })
 
 describe('desktop carrier request authorization', () => {
+  it('injects the nested authentication service read by connection.admit', () => {
+    expect(inject).toContain('connection.authentication')
+  })
+
   it.each(['0', '1'])('preserves kernel 401 rejection with embedded=%s', async (embedded) => {
     vi.stubEnv('DSH_TAURI_EMBEDDED', embedded)
     const response = await fetch(`${origin}/api/known`)
