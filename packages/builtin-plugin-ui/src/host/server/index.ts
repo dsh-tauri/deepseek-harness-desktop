@@ -1,8 +1,11 @@
+import type { HostContext } from '../types'
 import { defineWebServer } from 'dsh-h3'
-import { guard } from 'dsh-tauri'
+import { createGuard } from 'dsh-tauri'
 import openPath from './routes/path.open.post'
 
-export const server = defineWebServer((app) => {
-  app.use(guard)
-  app.post('/api/tauri/ui/path/open', openPath)
-})
+export function server(ctx: HostContext) {
+  return defineWebServer((app) => {
+    app.use(createGuard(ctx))
+    app.post('/api/tauri/ui/path/open', openPath)
+  })(ctx)
+}

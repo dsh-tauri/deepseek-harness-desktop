@@ -1,11 +1,12 @@
 import type { IncomingMessage, Server } from 'node:http'
+import type { HostContext } from '../types'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { H3 } from 'h3'
 import { toNodeHandler } from 'h3/node'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inject } from '../../index'
-import { guard } from './request'
+import { createGuard } from './request'
 
 let listener: Server | undefined
 let origin = ''
@@ -22,10 +23,7 @@ beforeEach(async () => {
   }
   const context = { connection }
   const app = new H3()
-  app.use((event) => {
-    Object.assign(event.context, { __host_instance: { context } })
-  })
-  app.use(guard)
+  app.use(createGuard(context as unknown as HostContext))
   app.get('/api/known', () => 'authorized route')
   app.post('/api/mutation', () => 'mutation route')
   listener = createServer(toNodeHandler(app))

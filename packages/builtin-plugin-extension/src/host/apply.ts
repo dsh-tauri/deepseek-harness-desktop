@@ -19,7 +19,7 @@ interface HmrHandle {
 
 export const name = PLUGIN_ID
 
-export const inject = ['webServer', 'skills', 'connection', 'credentials']
+export const inject = ['webServer', 'skills', 'connection', 'connection.authentication', 'credentials']
 
 export { loadFilesystemSkillPlugin } from './service/provider.utils'
 
