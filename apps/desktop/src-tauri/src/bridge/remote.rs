@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tauri::{ Manager};
+use tauri_runtime_cef::WebviewCefExt;
 
 const REMOTE_CORE_READ_TIMEOUT_SECS: u64 = 60;
 
@@ -197,8 +198,11 @@ pub async fn navigate_remote_harness(app: AppHandle, webview: crate::Webview, ma
         capability["webviews"] = serde_json::json!([webview.label()]);
         capability["remote"] = serde_json::json!({"urls": [format!("{origin}/*")]});
         app.add_capability(capability.to_string()).map_err(|error| error.to_string())?;
-        crate::desktop::window::set_remote_shell(&app, &label, Some(crate::desktop::window::RemoteShellState { machine_id, trusted_origin: origin }));
-        webview.navigate(url).map_err(|error| error.to_string())
+        crate::desktop::window::set_remote_shell(&app, &label, Some(crate::desktop::window::RemoteShellState { machine_id, trusted_origin: origin.clone() }));
+        // 远端文档没有本机会话：先把本机 origin 的注入头撤掉，再把 origin 闸门切到
+        // 隧道 origin 并导航，远端页面对本机服务的请求就不会捎上本机 Cookie。
+        webview.set_request_headers(Vec::new()).map_err(|error| error.to_string())?;
+        webview.navigate_with_trusted_origins(url, vec![origin]).map_err(|error| error.to_string())
     } else {
         let profile = crate::service::workflow::instances::window_profile(&app, &label);
         let port = crate::service::workflow::instances::scope_sync(profile, || crate::service::workflow::instances::port(&app));

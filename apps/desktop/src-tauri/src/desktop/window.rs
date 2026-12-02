@@ -4,6 +4,7 @@ use std::{
 };
 use tauri::webview::{DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, EventLoopMessage, Manager, Runtime, Url, Webview, Window};
+use tauri_runtime_cef::{AsCefWebviewAttributes, WebviewCefExt};
 
 use crate::config;
 use crate::desktop::payload::DownloadFinishedPayload;
@@ -14,7 +15,7 @@ pub fn on_new_window(
     _features: NewWindowFeatures<EventLoopMessage, tauri::DynRuntime>,
 ) -> NewWindowResponse<tauri::DynRuntime> {
     if matches!(url.scheme(), "http" | "https") {
-        // Electron 由主进程 shell 打开外部浏览器；CEF 没有主进程 shell，改用 opener 插件。
+        // CEF 没有主进程 shell，外部浏览器改由 opener 插件打开。
         let target = url.to_string();
         tauri::async_runtime::spawn(async move {
             if let Err(e) = tauri_plugin_opener::open_url(&target, None::<&str>) {
@@ -401,9 +402,16 @@ pub async fn prepare_harness_restart(app: AppHandle, webview: Webview, id: Strin
     if url == bootstrap {
         return Ok(true);
     }
-    // Electron 版先做 trusted-origin 导航绑定；CEF 没有这个闸门，导航本身不受限，
-    // guest 的 IPC 授权仍由 capability 的 remote.urls 决定。
-    harness_bootstrap_origin(&bootstrap)?;
+    // 承载文档退回壳层：trusted origin 要跟着换回壳层自己的。打包壳层走自定义
+    // scheme，origin 闸门只管 http(s)，直接解绑；重新承载 DSH 时由
+    // host_harness_document 绑到新核心的 origin。
+    let trusted = match bootstrap.scheme() {
+        "http" | "https" => vec![harness_bootstrap_origin(&bootstrap)?],
+        _ => Vec::new(),
+    };
+    webview
+        .set_trusted_origins(trusted)
+        .map_err(|error| format!("HARNESS_RESTART_NAVIGATE_FAILED: {error}"))?;
     webview
         .navigate(bootstrap)
         .map_err(|error| format!("HARNESS_RESTART_NAVIGATE_FAILED: {error}"))?;
@@ -534,18 +542,23 @@ pub async fn host_harness_document(
         forget_harness_restart(&app, webview.window().label());
         return Err("HARNESS_DOCUMENT_PROFILE_CHANGED".into());
     }
-    // Electron 版把 webview 绑到已认证 host（per-window session + 每请求 Cookie 注入）；
-    // CEF 只有进程级共享 cookie jar，没有绑定这一步，导航时服务端的 Set-Cookie 直接落盘。
-    log::debug!("[harness] hosting {} against {}", url, host.backend_origin());
+    // 把窗口 webview 绑到这个已认证 host：会话 Cookie 按 origin 注进请求，主 frame
+    // 导航只允许落在这个 origin。判定与 remote.rs 的 HostedOrigins 同一口径，
+    // 用的都是 host.backend_origin()。
+    let origin = host.backend_origin().to_owned();
+    log::debug!("[harness] hosting {url} against {origin}");
+    webview
+        .set_request_headers(host.request_headers(&webview)?)
+        .map_err(|error| error.to_string())?;
+    webview
+        .set_trusted_origins(vec![origin.clone()])
+        .map_err(|error| error.to_string())?;
     app.manage(HostedOrigins::default());
     app.state::<HostedOrigins>()
         .0
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .insert(
-            webview.label().to_owned(),
-            url.origin().ascii_serialization(),
-        );
+        .insert(webview.label().to_owned(), origin.clone());
     if let Some(operation) = restart
         && let Some(state) = app.try_state::<HarnessRestartState>()
     {
@@ -555,7 +568,9 @@ pub async fn host_harness_document(
             .unwrap_or_else(|error| error.into_inner())
             .bind_target(webview.window().label(), &profile, &operation.id, &url);
     }
-    webview.navigate(url).map_err(|error| error.to_string())
+    webview
+        .navigate_with_trusted_origins(url, vec![origin])
+        .map_err(|error| error.to_string())
 }
 
 async fn authenticate_harness_host(
@@ -570,9 +585,17 @@ async fn authenticate_harness_host(
     if url.port() != Some(port) {
         return Err("HARNESS_DOCUMENT_ORIGIN_MISMATCH".into());
     }
-    crate::service::workflow::instances::scope(profile,
+    let host = crate::service::workflow::instances::scope(
+        profile,
         crate::service::workflow::auth::authenticated_host(app, port),
-    ).await
+    )
+    .await?;
+    // 注入头与 trusted origin 都取 backend_origin，和 HostedOrigins 的判定串同一条；
+    // origin 对不上时直接拒绝，别让闸门把这次导航静默取消成空白页。
+    if host.backend_origin() != url.origin().ascii_serialization() {
+        return Err("HARNESS_DOCUMENT_ORIGIN_MISMATCH".into());
+    }
+    Ok(host)
 }
 
 fn harness_document(app: &AppHandle, label: &str, owner: &str) -> Arc<Mutex<HarnessDocument>> {
@@ -666,14 +689,18 @@ pub async fn prepare_harness_webview(
     let remote = webview.label().starts_with("remote-");
     static NEXT_GUEST: AtomicU64 = AtomicU64::new(1);
     let label = format!("harness-{}", NEXT_GUEST.fetch_add(1, Ordering::Relaxed));
-    if !remote {
-        // CEF 没有按窗口隔离的宿主机（Electron 的 authenticated_web_host），这里只保留
-        // 端口校验；登录态落在进程级共享 cookie jar，随导航时的 Set-Cookie 建立。
+    // 本机 guest 与承载它的窗口绑到同一个已认证 host：同一份会话、同一个 origin 闸门。
+    // 远程 guest 的登录态归远端 Harness，这里不注入本机会话。
+    let host = if remote {
+        None
+    } else {
         let host = authenticate_harness_host(&app, &webview, &url).await?;
         log::debug!("[harness] guest {label} authenticated against {}", host.backend_origin());
-    }
+        Some(host)
+    };
     let origin = url.origin();
-    let mut builder = tauri::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url.clone()))
+    let mut builder: tauri::WebviewBuilder<tauri::DynRuntime> =
+        tauri::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url.clone()))
         .transparent(true)
         // CEF 不读 background_throttling（webview.rs 明确忽略），后台节流关不掉；
         // 需要时在 Cef 初始化里加 command_line_arg("disable-background-timer-throttling")。
@@ -684,7 +711,7 @@ pub async fn prepare_harness_webview(
         .initialization_script(super::builder::page_locale_script(
             &crate::config::get_store_dat_setting(&app),
         ))
-        // 「打开方式」必须由 Electron 主进程的 shell 交给系统，页内 detached spawn
+        // 「打开方式」必须由壳进程交给系统，页内 detached spawn
         // 在 Windows 上无法激活目标窗口（issue #1346）。只注入本地 guest：远程
         // Harness 的操作不该让本机窗口让位。
         .initialization_script(if remote {
@@ -718,11 +745,25 @@ pub async fn prepare_harness_webview(
             ))
             .initialization_script(include_str!("plugin_boot.js.inc"));
     }
+    // guest 与窗口共用同一个 session partition，本机 guest
+    // 再带上注入的会话 Cookie 与 origin 闸门：创建时那次导航就已经按这个绑定走。
+    let partition =
+        crate::service::workflow::auth::session_partition(&app, webview.window().label());
+    if let Some(attributes) = builder
+        .runtime_specific_attributes_mut()
+        .as_cef_webview_attributes_mut()
+    {
+        attributes.session_partition = Some(partition);
+        if let Some(host) = host.as_ref() {
+            attributes.trusted_origins = vec![host.backend_origin().to_owned()];
+            attributes.request_headers = host.request_headers(&webview)?;
+        }
+    }
     let capability = harness_capability(&label, &url)?;
     app.add_capability(capability.to_string())
         .map_err(|error| error.to_string())?;
-    // preload 隔离世界与 authenticated host 都没有 CEF 对应物：keep:effect 的宿主路径桥
-    // （issue #1325）随之消失，拖入本机文件会回落成上传。
+    // preload 的 Node API（keep:effect 的宿主路径桥，issue #1325）在 CEF 的隔离世界里
+    // 拿不到，拖入本机文件仍回落成上传。
     let app_handle = app.clone();
     let builder = builder.on_new_window(move |url, features| {
         on_new_window(app_handle.clone(), url, features)

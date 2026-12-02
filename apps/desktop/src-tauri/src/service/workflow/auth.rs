@@ -1,3 +1,5 @@
+use tauri_runtime_cef::RequestHeader;
+
 pub(super) fn launch_url_in(text: &str, port: u16) -> Option<String> {
     text.lines()
         .filter_map(|line| line.trim().strip_prefix("dsh web: "))
@@ -38,12 +40,12 @@ pub fn launch_url(port: u16) -> Result<String, String> {
         .ok_or_else(|| "HARNESS_NOT_READY: waiting for this Harness process launch URL".into())
 }
 
-/// 已认证 Harness 文档的身份。
+/// 受信 Harness 文档的身份：文档地址与它的 origin。
 ///
-/// Electron 版由主进程 `authenticate_web_host` 建立按窗口隔离的宿主机（session
-/// partition + 每请求注入 Cookie 头）；CEF 只有进程级共享 cookie jar，没有 per-host
-/// 绑定，也不是按窗口隔离。这里只保留 origin 与文档地址：登录态由首次导航到带
-/// `token` 的 launch URL 时服务端的 Set-Cookie 落进共享 jar。
+/// 绑定材料由 CEF 提供：origin 是这个文档唯一可信的宿主机，登录态落在窗口自己的
+/// 持久会话里（见 [`session_partition`]），承载文档的 webview 用
+/// [`HarnessHost::request_headers`] 把会话 Cookie 按 origin 注进请求，用
+/// `set_trusted_origins` 把主 frame 导航钉在这个 origin 上。
 #[derive(Clone, Debug)]
 pub(crate) struct HarnessHost {
     document_url: String,
@@ -59,7 +61,7 @@ impl HarnessHost {
         &self.backend_origin
     }
 
-    /// 从共享 cookie jar 里取出该文档 origin 的 Cookie 请求头。
+    /// 从 cookie jar 里取出该文档 origin 的 Cookie 请求头。
     pub fn cookie_header(&self, webview: &tauri::Webview) -> Result<String, String> {
         let url = tauri::Url::parse(&self.document_url).map_err(|error| error.to_string())?;
         let cookies = webview
@@ -71,6 +73,33 @@ impl HarnessHost {
             .collect::<Vec<_>>()
             .join("; "))
     }
+
+    /// 注入到这个文档 origin 请求上的会话头。
+    ///
+    /// jar 里还没有会话（首次带 token 导航）时返回空：那一次由服务端的 Set-Cookie
+    /// 建立登录态，用空 Cookie 覆盖反倒会把导航判成未登录。
+    pub fn request_headers(&self, webview: &tauri::Webview) -> Result<Vec<RequestHeader>, String> {
+        let cookie = self.cookie_header(webview)?;
+        Ok(if cookie.is_empty() {
+            Vec::new()
+        } else {
+            vec![RequestHeader::new(self.backend_origin(), "Cookie", cookie)]
+        })
+    }
+}
+
+/// 窗口的持久会话名。
+///
+/// 同一窗口里的主文档与它承载的 guest 共用一个名字，才能共用一份落盘 cookie jar；
+/// profile 取自窗口绑定的档案，换档案即换会话。
+pub(crate) fn session_partition<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    label: &str,
+) -> String {
+    format!(
+        "persist:dsh-{}",
+        super::instances::window_profile(app, label)
+    )
 }
 
 pub(crate) async fn authenticated_host(
@@ -126,5 +155,18 @@ mod tests {
             launch_url_in("[info] dsh web: http://127.0.0.1:3080/?token=old", 3080),
             None
         );
+    }
+
+    #[test]
+    fn session_partition_names_the_profile_of_the_window() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        crate::service::workflow::instances::bind_window("partition-window", "desktop");
+        assert_eq!(
+            session_partition(app.handle(), "partition-window"),
+            "persist:dsh-desktop"
+        );
+        crate::service::workflow::instances::release_window("partition-window");
     }
 }
