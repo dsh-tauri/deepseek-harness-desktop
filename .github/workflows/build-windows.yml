@@ -204,7 +204,7 @@ jobs:
           fi
           # 随包运行时是三个单文件归档（安装期解压），这里核对归档本身与关键条目。
           if [ -n "${{ inputs.dsh_version }}" ]; then
-            for archive in dsh-core node pnpm; do
+            for archive in dsh node pnpm; do
               if [ ! -f "$release/resources/$archive.tgz" ]; then
                 echo "::error::bundled archive is missing: $release/resources/$archive.tgz"
                 missing=1

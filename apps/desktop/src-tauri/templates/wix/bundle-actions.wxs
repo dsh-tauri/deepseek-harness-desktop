@@ -2,7 +2,7 @@
 <!--
   Deepseek Harness Desktop: MSI 侧的随包运行时解压。
 
-  Windows 安装包只分发 resources\dsh-core.tgz / node.tgz / pnpm.tgz 三个单文件
+  Windows 安装包只分发 resources\dsh.tgz / node.tgz / pnpm.tgz 三个单文件
   （见 .github/actions/prepare-bundle-resources），安装期解压到
   [INSTALLDIR]dependencies\<name>（清单托管根 $InstallDir/dependencies/<name>），
   成功即删归档。与 NSIS 钩子 templates/nsis-hooks.nsh 一一对应。
@@ -18,7 +18,7 @@
                   Execute="deferred"
                   Impersonate="no"
                   Return="check"
-                  ExeCommand="cmd /c if exist &quot;[INSTALLDIR]resources\dsh-core.tgz&quot; (mkdir &quot;[INSTALLDIR]dependencies\dsh&quot; &amp; tar -xzf &quot;[INSTALLDIR]resources\dsh-core.tgz&quot; -C &quot;[INSTALLDIR]dependencies\dsh&quot; &amp;&amp; del /q &quot;[INSTALLDIR]resources\dsh-core.tgz&quot;)" />
+                  ExeCommand="cmd /c if exist &quot;[INSTALLDIR]resources\dsh.tgz&quot; (mkdir &quot;[INSTALLDIR]dependencies\dsh&quot; &amp; tar -xzf &quot;[INSTALLDIR]resources\dsh.tgz&quot; -C &quot;[INSTALLDIR]dependencies\dsh&quot; &amp;&amp; del /q &quot;[INSTALLDIR]resources\dsh.tgz&quot;)" />
     <CustomAction Id="DshExtractNode"
                   Execute="deferred"
                   Impersonate="no"

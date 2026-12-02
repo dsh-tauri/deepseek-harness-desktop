@@ -104,7 +104,7 @@ jobs:
             echo "::error::missing CEF pak files: $release"
             missing=1
           fi
-          for archive in dsh-core node pnpm; do
+          for archive in dsh node pnpm; do
             if [ ! -f "$release/resources/$archive.tgz" ]; then
               echo "::error::missing bundled archive: $release/resources/$archive.tgz"
               missing=1

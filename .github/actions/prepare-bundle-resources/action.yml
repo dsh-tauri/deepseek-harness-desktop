@@ -200,7 +200,7 @@ runs:
         fi
         if [ "$PLATFORM" = "windows" ]; then
           printf '%s\n' "$DSH_VERSION" > "$core/.dsh-core-version"
-          pack "$core" "${resources}/dsh-core.tgz"
+          pack "$core" "${resources}/dsh.tgz"
         else
           install_tree "$core" "${resources}/dsh"
           printf '%s\n' "$DSH_VERSION" > "${resources}/dsh/.dsh-core-version"
@@ -225,7 +225,7 @@ runs:
         if [ "${{ inputs.platform }}" = "windows" ]; then
           # Windows 只分发三个单文件归档：按列表核对关键路径（NSIS/WiX 在安装期解压，
           # 归档里保留 ./ 前缀），再在临时目录里解一份内核做 asar / symlink / 版本检查。
-          for archive in dsh-core node pnpm; do
+          for archive in dsh node pnpm; do
             file="$resources/$archive.tgz"
             if [ ! -f "$file" ]; then
               echo "::error::bundled archive is missing: $file"
@@ -233,9 +233,9 @@ runs:
             fi
             # bsdtar（Windows runner 的 tar）列目录时去掉 ./ 前缀，统一剥掉再比对
             listing="$(tar -tzf "$file" | sed 's#^\./##')"
-            if [ "$archive" = "dsh-core" ]; then echo "--- dsh-core head ---"; printf '%s\n' "$listing" | head -n 5; fi
+            if [ "$archive" = "dsh" ]; then echo "--- dsh-core head ---"; printf '%s\n' "$listing" | head -n 5; fi
             case "$archive" in
-              dsh-core) required="package.json" ;;
+              dsh) required="package.json" ;;
               node) required="node.exe" ;;
               pnpm) required="bin/pnpm.cjs" ;;
             esac
@@ -255,7 +255,7 @@ runs:
 
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
-          tar -xzf "$resources/dsh-core.tgz" -C "$tmp"
+          tar -xzf "$resources/dsh.tgz" -C "$tmp"
 
           asar="$(find "$tmp" -name '*.asar' -print | sed -n '1p')"
           if [ -n "$asar" ]; then
@@ -268,8 +268,8 @@ runs:
             exit 1
           fi
 
-          installed_version="$(tar -xzOf "$resources/dsh-core.tgz" ./node_modules/@deepseek-ai/dsh/package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).version))')"
-          declared_version="$(tar -xzOf "$resources/dsh-core.tgz" ./package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).dependencies["@deepseek-ai/dsh"]))')"
+          installed_version="$(tar -xzOf "$resources/dsh.tgz" ./node_modules/@deepseek-ai/dsh/package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).version))')"
+          declared_version="$(tar -xzOf "$resources/dsh.tgz" ./package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).dependencies["@deepseek-ai/dsh"]))')"
 
           grep -q '"$InstallDir/dependencies/' "$resources/manifest.jsonc"
           echo "--- bundled archives ---"

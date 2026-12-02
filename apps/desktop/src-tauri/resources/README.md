@@ -147,7 +147,7 @@ repository toolchain) and never download.
 The bundle workflows fail when a package cannot start a browser or run dsh:
 
 - Windows: `target/release/libcef.dll`, `*.pak`, `locales/*.pak` and the
-  `resources/dsh-core.tgz`, `resources/node.tgz`, `resources/pnpm.tgz` archives
+  `resources/dsh.tgz`, `resources/node.tgz`, `resources/pnpm.tgz` archives
   must exist; their tar listings must contain `./node.exe`,
   `./bin/pnpm.cjs`, `./node_modules/@deepseek-ai/dsh/lib/bin.js` and
   `./.dsh-core-version`.
@@ -239,7 +239,7 @@ section above), so it needs no entry here.
 | --------------- | ------- | ------------- |
 | Node.js (`node.exe` / `bin/node`, `include/` and `share/` pruned) | `resources/node.tgz` | `resources/node/` |
 | pnpm (`bin/pnpm.cjs`) | `resources/pnpm.tgz` | `resources/pnpm/` |
-| `@deepseek-ai/dsh` npm tree (root `package.json` + `node_modules/@deepseek-ai/dsh/lib/bin.js`) | `resources/dsh-core.tgz` | `resources/dsh/` |
+| `@deepseek-ai/dsh` npm tree (root `package.json` + `node_modules/@deepseek-ai/dsh/lib/bin.js`) | `resources/dsh.tgz` | `resources/dsh/` |
 | MinGit, only with the `bundle_git` opt-in | `resources/git/` | — |
 
 The Windows archives contain the tree at the archive root (`./node_modules/...`,

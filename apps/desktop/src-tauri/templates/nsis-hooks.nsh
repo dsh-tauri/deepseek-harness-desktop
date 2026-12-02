@@ -32,7 +32,7 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  !insertmacro DshExtractBundledRuntime "dsh-core.tgz" "dsh" "Harness core"
+  !insertmacro DshExtractBundledRuntime "dsh.tgz" "dsh" "Harness core"
   !insertmacro DshExtractBundledRuntime "node.tgz" "node" "Node.js runtime"
   !insertmacro DshExtractBundledRuntime "pnpm.tgz" "pnpm" "pnpm"
 !macroend

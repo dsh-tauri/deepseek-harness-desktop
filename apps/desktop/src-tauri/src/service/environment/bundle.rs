@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn every_bundled_dependency_has_one_archive_name() {
         for (key, name) in [
-            (dependencies::DEP_DSH, "dsh-core.tgz"),
+            (dependencies::DEP_DSH, "dsh.tgz"),
             (config::DEP_NODE, "node.tgz"),
             (dependencies::DEP_PNPM, "pnpm.tgz"),
             (dependencies::DEP_GIT, "git.tgz"),
