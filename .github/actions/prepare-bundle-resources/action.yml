@@ -218,7 +218,7 @@ runs:
 
         # tar 列表里的一行是否等于给定条目
         has_entry() {
-          printf '%s\n' "$1" | grep -qxF -- "$2"
+          printf '%s\n' "$1" | grep -qE -- "(^|/)$(printf '%s' "$2" | sed 's/[.[\*^$]/\\&/g')$"
         }
 
         core_version=""
