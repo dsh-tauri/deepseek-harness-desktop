@@ -519,6 +519,8 @@ jobs:
 
           e2e_lane() {
             export DSH_E2E_CORE_ROOT="$RUNNER_TEMP/dsh-e2e-core"
+            # 固定 E2E 视口，避免高 DPI runner 与 xvfb 把窗口截图放大到 4K 级。
+            export DSH_E2E_WINDOW_SIZE=1024x720
             export LD_LIBRARY_PATH="$RUNNER_TEMP/dsh-e2e${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             export DSH_E2E_BINARY="$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
             if [[ "$RUNNER_OS" == "Windows" ]]; then DSH_E2E_BINARY="$DSH_E2E_BINARY.exe"; export DSH_E2E_BINARY; fi

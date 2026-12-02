@@ -8,7 +8,9 @@ use cef::*;
 use tauri_runtime::{UserEvent, webview::DetachedWebview};
 
 use crate::{
-  cef_impl::client::TauriCefBrowserClient, runtime::CefRuntime, webview::CefWebviewDispatcher,
+  cef_impl::client::TauriCefBrowserClient,
+  runtime::{CefRuntime, Message},
+  webview::CefWebviewDispatcher,
 };
 
 const IPC_MESSAGE_NAME: &str = "tauri:ipc";
@@ -16,6 +18,23 @@ const IPC_POST_MESSAGE_FUNCTION: &str = "postMessage";
 
 pub(crate) type IpcHandler<T> =
   dyn Fn(DetachedWebview<T, CefRuntime<T>>, http::Request<String>) + Send;
+
+/// Carries the IPC handler to the event loop.
+///
+/// The handler is `Send` but not `Sync`, which is why it cannot travel inside the plain
+/// `Arc` the client keeps. The runtime only ever calls it on the event-loop thread, and
+/// this wrapper only moves the owned handle there.
+struct SendHandler<T: UserEvent>(Arc<IpcHandler<T>>);
+
+// SAFETY: see above; the handler is never called from two threads, nor shared by
+// reference across threads.
+unsafe impl<T: UserEvent> Send for SendHandler<T> {}
+
+impl<T: UserEvent> SendHandler<T> {
+  fn call(self, webview: DetachedWebview<T, CefRuntime<T>>, request: http::Request<String>) {
+    (self.0)(webview, request);
+  }
+}
 
 wrap_v8_handler! {
   struct IpcPostMessageV8Handler;
@@ -152,17 +171,26 @@ pub(crate) fn on_process_message_received<T: UserEvent>(
   let body = CefString::from(&args.string(1)).to_string();
 
   if let Ok(request) = http::Request::builder().uri(url).body(body) {
-    handler(
-      DetachedWebview {
-        label: client.label.clone(),
-        dispatcher: CefWebviewDispatcher {
-          window_id: Arc::new(Mutex::new(client.window_id)),
-          webview_id: client.webview_id,
-          context: client.context.clone(),
-        },
+    let handler = SendHandler(Arc::clone(handler));
+    let webview = DetachedWebview {
+      label: client.label.clone(),
+      dispatcher: CefWebviewDispatcher {
+        window_id: Arc::new(Mutex::new(client.window_id)),
+        webview_id: client.webview_id,
+        context: client.context.clone(),
       },
-      request,
-    );
+    };
+    // CEF delivers renderer messages from the external message pump, which can run
+    // outside winit's dispatch callbacks (a WM_TIMER on the pump window). A command run
+    // from here that makes a blocking runtime call waits on the event loop that is
+    // currently pumping this very callback. Handing the request to the loop keeps the
+    // command inside a dispatch, where the runtime handles such calls inline.
+    let queued = client
+      .context
+      .send_message(Message::Task(Box::new(move || handler.call(webview, request))));
+    if let Err(error) = queued {
+      log::warn!("failed to queue IPC request: {error}");
+    }
   }
   1
 }

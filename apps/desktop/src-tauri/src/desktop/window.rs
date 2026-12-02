@@ -490,8 +490,12 @@ pub async fn host_harness_document(
     // 用的都是 host.backend_origin()。
     let origin = host.backend_origin().to_owned();
     log::debug!("[harness] hosting {url} against {origin}");
+    let headers = host.request_headers(&webview)?;
+    // 会话 jar 里还没有这个 origin 的 Cookie 时是首次进入核心：必须先走 `dsh web`
+    // 打印的 token 地址，由服务端 Set-Cookie 建立登录态，之后再按调用方给的地址导航。
+    let first_entry = headers.is_empty();
     webview
-        .set_request_headers(host.request_headers(&webview)?)
+        .set_request_headers(headers)
         .map_err(|error| error.to_string())?;
     webview
         .set_trusted_origins(vec![origin.clone()])
@@ -511,8 +515,13 @@ pub async fn host_harness_document(
             .unwrap_or_else(|error| error.into_inner())
             .bind_target(webview.window().label(), &profile, &operation.id, &url);
     }
+    let target = if first_entry {
+        harness_guest_url(host.document_url())?
+    } else {
+        url
+    };
     webview
-        .navigate_with_trusted_origins(url, vec![origin])
+        .navigate_with_trusted_origins(target, vec![origin])
         .map_err(|error| error.to_string())
 }
 

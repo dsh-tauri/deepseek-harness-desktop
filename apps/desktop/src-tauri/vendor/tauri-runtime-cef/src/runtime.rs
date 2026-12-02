@@ -9,7 +9,7 @@ use std::{
   collections::HashMap,
   fmt,
   fs::create_dir_all,
-  path::PathBuf,
+  path::{Path, PathBuf},
   sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
@@ -3003,6 +3003,94 @@ impl TerminationSignals {
   }
 }
 
+/// Chromium's `Local State`, the per-user-data-directory file global preferences live in.
+const LOCAL_STATE_FILE: &str = "Local State";
+
+/// Writes the `devtools.remote_debugging.allowed` preference into Chromium's local state
+/// before CEF starts.
+///
+/// Chromium starts the remote debugging server from `PreMainMessageLoopRun`, inside
+/// `cef::initialize`, and reads this local-state preference there. The global preference
+/// manager only answers after that call returns, so a value written through
+/// `preference_manager_get_global` arrives too late: the server is refused and Chromium
+/// logs `DevTools remote debugging is disallowed by the system admin.` even though the
+/// application configured `RemoteDebugging::Port` or `RemoteDebugging::Pipe`.
+///
+/// Chromium persists the value as well, so a run that pinned it off leaves a later run
+/// refused until something writes it back. This writes the value the current run wants,
+/// before the only consumer reads it.
+fn persist_remote_debugging_preference(cache_path: &Path, allowed: bool) {
+  let path = cache_path.join(LOCAL_STATE_FILE);
+  let existing = match std::fs::read_to_string(&path) {
+    Ok(text) => text,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+    Err(error) => {
+      log::warn!("could not read {}: {error}", path.display());
+      return;
+    }
+  };
+  let mut state = if existing.trim().is_empty() {
+    serde_json::Value::Object(serde_json::Map::new())
+  } else {
+    match serde_json::from_str(&existing) {
+      Ok(state @ serde_json::Value::Object(_)) => state,
+      Ok(_) => {
+        log::warn!(
+          "{} is not a JSON object; leaving its remote debugging preference alone",
+          path.display()
+        );
+        return;
+      }
+      Err(error) => {
+        log::warn!(
+          "{} is not valid JSON ({error}); leaving its remote debugging preference alone",
+          path.display()
+        );
+        return;
+      }
+    }
+  };
+
+  if !set_remote_debugging_allowed(&mut state, allowed) {
+    return;
+  }
+
+  match serde_json::to_string(&state) {
+    Ok(serialized) => {
+      if let Err(error) = std::fs::write(&path, serialized) {
+        log::warn!("could not write {}: {error}", path.display());
+      }
+    }
+    Err(error) => log::warn!("could not serialize {}: {error}", path.display()),
+  }
+}
+
+/// Sets `devtools.remote_debugging.allowed` in a parsed local state and answers whether
+/// the value changed, so an unchanged file is not rewritten on every launch.
+fn set_remote_debugging_allowed(state: &mut serde_json::Value, allowed: bool) -> bool {
+  let Some(root) = state.as_object_mut() else {
+    return false;
+  };
+  let devtools = root
+    .entry("devtools")
+    .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+  let Some(devtools) = devtools.as_object_mut() else {
+    return false;
+  };
+  let remote_debugging = devtools
+    .entry("remote_debugging")
+    .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+  let Some(remote_debugging) = remote_debugging.as_object_mut() else {
+    return false;
+  };
+  if matches!(remote_debugging.get("allowed"), Some(serde_json::Value::Bool(current)) if *current == allowed)
+  {
+    return false;
+  }
+  remote_debugging.insert("allowed".to_string(), serde_json::Value::Bool(allowed));
+  true
+}
+
 impl<T: UserEvent> CefRuntime<T> {
   fn init(
     mut event_loop_builder: EventLoopBuilder,
@@ -3286,24 +3374,25 @@ impl<T: UserEvent> CefRuntime<T> {
       browser_command_line_args.push(("--ssl-key-log-file".to_string(), Some(String::new())));
     }
 
-    // Pinned off whenever no transport was actually configured, including the rejected
-    // port above: `RemoteDebuggingServer` consults this before it starts a server for
-    // either transport, so it also refuses a switch that reaches Chromium another way.
-    if !remote_debugging_enabled {
-      global_preferences.insert(
-        0,
-        (
-          crate::cef_impl::preferences::REMOTE_DEBUGGING_ALLOWED.to_string(),
-          serde_json::Value::Bool(false),
-        ),
-      );
-    }
+    // The same preference is also written into Chromium's local state on disk below,
+    // before `cef::initialize`: the remote debugging server reads it from there while it
+    // starts, and refuses to listen when it is off — including on a later run whose
+    // application did configure `RemoteDebugging::Port` or `RemoteDebugging::Pipe`.
+    // Keeping it as a global preference makes the in-memory pref store agree for this run.
+    global_preferences.insert(
+      0,
+      (
+        crate::cef_impl::preferences::REMOTE_DEBUGGING_ALLOWED.to_string(),
+        serde_json::Value::Bool(remote_debugging_enabled),
+      ),
+    );
 
     let cache_path = cache_path_override.unwrap_or_else(|| {
       let cache_base = dirs::cache_dir().unwrap_or_else(std::env::temp_dir);
       cache_base.join(&runtime_args.identifier).join("cef")
     });
     let _ = create_dir_all(&cache_path);
+    persist_remote_debugging_preference(&cache_path, remote_debugging_enabled);
     // Chromium migrates its profile forward only, so a release rolled back to an older CEF
     // milestone finds a profile a newer Chromium wrote. Recording which one ran, and what
     // becomes of such a profile, is the `downgrade` module; it must run before the first
@@ -4037,3 +4126,44 @@ mod deep_link_argument_tests {
     assert!(filter(&["myapp2://open", "myap://open"]).is_empty());
   }
 }
+
+#[cfg(test)]
+mod remote_debugging_preference_tests {
+  use super::set_remote_debugging_allowed;
+
+  #[test]
+  fn the_value_lands_where_chromium_reads_it() {
+    let mut state = serde_json::json!({
+      "os_crypt": { "audit_enabled": true },
+      "devtools": { "availability": 0 },
+    });
+    assert!(set_remote_debugging_allowed(&mut state, true));
+    assert_eq!(
+      state,
+      serde_json::json!({
+        "os_crypt": { "audit_enabled": true },
+        "devtools": { "availability": 0, "remote_debugging": { "allowed": true } },
+      }),
+      "the rest of the local state is kept, and the pref is nested as Chromium spells it"
+    );
+    assert!(
+      !set_remote_debugging_allowed(&mut state, true),
+      "an unchanged value must not make every launch rewrite the file"
+    );
+    assert!(set_remote_debugging_allowed(&mut state, false));
+    assert_eq!(
+      state.pointer("/devtools/remote_debugging/allowed"),
+      Some(&serde_json::json!(false))
+    );
+  }
+
+  #[test]
+  fn a_state_that_is_not_a_json_object_is_left_alone() {
+    for mut state in [serde_json::json!([]), serde_json::json!("text")] {
+      let before = state.clone();
+      assert!(!set_remote_debugging_allowed(&mut state, true));
+      assert_eq!(state, before);
+    }
+  }
+}
+
