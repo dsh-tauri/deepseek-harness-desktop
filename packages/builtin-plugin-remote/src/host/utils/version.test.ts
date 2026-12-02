@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
-import { FALLBACK_DSH_TAG, FALLBACK_DSH_TAGS, MINIMUM_DSH_VERSION, parseVersionFromTag, pickReleaseTag } from './version'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FALLBACK_DSH_TAG, FALLBACK_DSH_TAGS, listNpmDshVersions, MINIMUM_DSH_VERSION, parseVersionFromTag, pickReleaseTag } from './version'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('pickReleaseTag', () => {
   it('release 列表不可用时回退到候选列表，而不是单个可能已被删除的 tag', () => {
@@ -31,6 +35,38 @@ describe('pickReleaseTag', () => {
     expect(resolved.source).toBe('pin')
     expect(resolved.tag).toBe('dsh-0.2.2-rc.1-999')
     expect(resolved.candidates).toEqual(['dsh-0.2.2-rc.1-999'])
+  })
+})
+
+describe('listNpmDshVersions', () => {
+  it('returns every published version from the npm package document', async () => {
+    const requested: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      requested.push(String(url))
+      return new Response(JSON.stringify({ versions: { '0.2.2': {}, '0.2.3-beta.1': {} } }), { status: 200 })
+    })
+
+    await expect(listNpmDshVersions()).resolves.toEqual(['0.2.2', '0.2.3-beta.1'])
+    expect(requested[0]).toBe('https://registry.npmjs.org/@deepseek-ai/dsh')
+  })
+
+  it('falls back to the mirror when the official registry is unreachable', async () => {
+    const requested: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      requested.push(String(url))
+      if (requested.length === 1)
+        throw new Error('network unreachable')
+      return new Response(JSON.stringify({ versions: { '0.2.3': {} } }), { status: 200 })
+    })
+
+    await expect(listNpmDshVersions()).resolves.toEqual(['0.2.3'])
+    expect(requested[1]).toBe('https://registry.npmmirror.com/@deepseek-ai/dsh')
+  })
+
+  it('rejects a package document without a version list', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ name: 'x' }), { status: 200 }))
+
+    await expect(listNpmDshVersions()).rejects.toThrow('no version list')
   })
 })
 

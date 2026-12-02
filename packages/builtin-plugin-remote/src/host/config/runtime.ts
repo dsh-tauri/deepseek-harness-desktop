@@ -287,22 +287,32 @@ export function machineRuntimeDeps(): MachineDeps {
   return deps
 }
 
-export function coreInstallTask(machineId: MachineId, tag: string): string | undefined {
-  return coreInstallTasks.get(`${machineId}\0${tag}`)
+export function coreInstallTask(machineId: MachineId, slot: string): string | undefined {
+  return coreInstallTasks.get(`${machineId}\0${slot}`)
+}
+
+/** 这台机器上是否有核心版本安装任务在跑：切换要等它结束，免得两边同时动槽位。 */
+export function hasCoreInstallTask(machineId: MachineId): boolean {
+  const prefix = `${machineId}\0`
+  for (const key of coreInstallTasks.keys()) {
+    if (key.startsWith(prefix))
+      return true
+  }
+  return false
 }
 
 export function hostRuntimeGeneration(): number {
   return runtimeGeneration
 }
 
-export function registerCoreInstallTask(machineId: MachineId, tag: string, taskId: string, abort: AbortController): void {
-  const key = `${machineId}\0${tag}`
+export function registerCoreInstallTask(machineId: MachineId, slot: string, taskId: string, abort: AbortController): void {
+  const key = `${machineId}\0${slot}`
   coreInstallTasks.set(key, taskId)
   coreInstallAborts.set(key, abort)
 }
 
-export function clearCoreInstallTask(machineId: MachineId, tag: string, taskId: string): void {
-  const key = `${machineId}\0${tag}`
+export function clearCoreInstallTask(machineId: MachineId, slot: string, taskId: string): void {
+  const key = `${machineId}\0${slot}`
   if (coreInstallTasks.get(key) === taskId) {
     coreInstallTasks.delete(key)
     coreInstallAborts.delete(key)

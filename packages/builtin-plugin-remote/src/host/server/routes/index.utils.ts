@@ -49,10 +49,10 @@ export function enabledOf(value: { enabled?: unknown }): boolean {
   return value.enabled
 }
 
-export function coreTagOf(value: { tag?: unknown }): string {
-  if (typeof value.tag !== 'string' || !/^[\w.-]+$/u.test(value.tag))
-    throw new Error('invalid tag')
-  return value.tag
+export function coreVersionOf(value: { version?: unknown }): string {
+  if (typeof value.version !== 'string' || !/^[\w.+-]+$/u.test(value.version))
+    throw new Error('invalid version')
+  return value.version
 }
 
 export function taskIdOf(value: { taskId?: unknown }): string {

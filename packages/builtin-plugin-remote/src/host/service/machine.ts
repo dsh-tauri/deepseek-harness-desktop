@@ -12,7 +12,7 @@ import { join } from 'pathe'
 import { DEFAULT_REMOTE_PORT, DEFAULT_SSH_PORT } from '../../shared/constants'
 import { messageOf } from '../../shared/error'
 import { DEFAULT_MACHINE_TRANSPORT, REMOTE_ROOT } from '../config/constants'
-import { harnessHome, homeDirPath, hostConfig, machineProfiles, machineRuntimeDeps, machineStates, machineTable, sshDirPath } from '../config/runtime'
+import { harnessHome, hasCoreInstallTask, homeDirPath, hostConfig, machineProfiles, machineRuntimeDeps, machineStates, machineTable, sshDirPath } from '../config/runtime'
 import { MachineId, RemoteError } from '../types/index'
 import { carryWorkspaceAllowlist } from '../utils/allowlist'
 import { readListenerState } from '../utils/instance'
@@ -170,6 +170,7 @@ export const machine = defineService({
     const target = ensureState(machineId)
     if (target.link !== undefined)
       return target.link
+    refuseWhileSwitching(machineId, target)
     refuseWhileReconnecting(machineId, target)
     if (target.connecting === undefined) {
       target.phase = 'connecting'
@@ -241,6 +242,7 @@ export const machine = defineService({
     const profile = requireProfile(machineId)
     requireCapabilities(machineId, profile, ['exec'])
     const target = ensureState(machineId)
+    refuseWhileSwitching(machineId, target)
     refuseWhileReconnecting(machineId, target)
     // 重装与重启都会停掉端口上的实例：让它们互相排队，别把对方刚拉起的实例停掉。
     if (target.restarting !== undefined)
@@ -273,6 +275,7 @@ export const machine = defineService({
     const profile = requireProfile(machineId)
     requireCapabilities(machineId, profile, ['exec'])
     const target = ensureState(machineId)
+    refuseWhileSwitching(machineId, target)
     refuseWhileReconnecting(machineId, target)
     if (target.installing !== undefined)
       throw new RemoteError('machine-restart-failed', machineId, 'machine is installing; wait for it to finish before restarting the instance')
@@ -283,6 +286,37 @@ export const machine = defineService({
       })
     }
     return target.restarting
+  },
+
+  /**
+   * 切换核心期间独占这台机器：停实例、换目录、拉起新实例都在切换任务里，
+   * 普通连接、安装与重启必须让开，否则它们会在这段窗口里把旧实例拉回来。
+   */
+  beginSwitch(machineId: MachineId): void {
+    const target = ensureState(machineId)
+    if (target.switching === true)
+      throw new RemoteError('machine-busy', machineId, 'machine is already switching the core')
+    if (target.connecting !== undefined || target.installing !== undefined || target.restarting !== undefined)
+      throw new RemoteError('machine-busy', machineId, 'machine is already connecting, installing or restarting')
+    // 自动重连可能随时把旧实例拉起来，等它结束（或用户断开）再切。
+    if (target.reconnect !== undefined)
+      throw new RemoteError('machine-busy', machineId, 'machine is reconnecting; wait for the automatic retry or disconnect first')
+    if (hasCoreInstallTask(machineId))
+      throw new RemoteError('machine-busy', machineId, 'machine is downloading a core version; wait for it to finish')
+    target.switching = true
+    emit(machineId)
+  },
+
+  endSwitch(machineId: MachineId): void {
+    const target = machineStates.get(machineId)
+    if (target === undefined || target.switching !== true)
+      return
+    delete target.switching
+    emit(machineId)
+  },
+
+  isSwitching(machineId: MachineId): boolean {
+    return machineStates.get(machineId)?.switching === true
   },
 
   async save(machineId: MachineId, row: MachineSaveRow, secrets?: MachineSecretWrite): Promise<void> {
@@ -811,6 +845,13 @@ function stopReconnect(target: MachineState): void {
   if (target.reconnect?.timer !== undefined)
     clearTimeout(target.reconnect.timer)
   delete target.reconnect
+}
+
+/** 切换独占期间拒绝普通连接与安装：它们会跟切换任务抢这台机器。 */
+function refuseWhileSwitching(machineId: MachineId, target: MachineState): void {
+  if (target.switching !== true)
+    return
+  throw new RemoteError('machine-busy', machineId, 'machine is switching the core; wait for the switch to finish')
 }
 
 function refuseWhileReconnecting(machineId: MachineId, target: MachineState): void {

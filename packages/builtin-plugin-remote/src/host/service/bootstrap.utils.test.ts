@@ -1,5 +1,5 @@
 import type { RemoteExecResult, RemoteSession } from '../types/index'
-import type { DshVersionInstallPlan, DshZipPlan, RemoteInstallPlan } from './bootstrap.types'
+import type { DshZipPlan, RemoteInstallPlan } from './bootstrap.types'
 import { spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { remoteSlotClaimShell } from '../utils/instance'
 import { GithubHttpError } from '../utils/version'
-import { assertRemoteDshVersion, buildCoreVersionInstallScript, buildInstallScript, planRemoteInstall, planRemoteVersionInstall, readRemoteDshVersion, remoteWebTokenCommand, startCommandFor } from './bootstrap.utils'
+import { assertRemoteDshVersion, buildCoreVersionInstallScript, buildInstallScript, planRemoteInstall, readRemoteDshVersion, remoteWebTokenCommand, startCommandFor } from './bootstrap.utils'
 
 const SHELL_AVAILABLE = spawnSync('sh', ['-c', 'command -v ln >/dev/null 2>&1 && command -v kill >/dev/null 2>&1']).status === 0
 
@@ -140,139 +140,105 @@ describe('远端 DSH 包版本读取', () => {
   })
 })
 
-describe('指定版本下载计划', () => {
-  it('缺少可信摘要时只保留官方下载源', async () => {
-    const plan = await planRemoteVersionInstall('Linux x86_64', {}, 'dsh-0.2.3-43000000000', {
-      listAssets: async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/official.zip' }],
-      probe: async () => 'available',
-    })
+describe('指定版本安装脚本', () => {
+  it('用远端 pnpm 把确切版本装进槽位，不再按 tag 下载发行包', () => {
+    const script = buildCoreVersionInstallScript('0.2.3', { slot: 'dsh-0.2.3' })
 
-    expect(plan.dsh.kind).toBe('pkg-zip')
-    if (plan.dsh.kind !== 'pkg-zip')
-      throw new Error('expected a pkg-zip plan')
-    expect(plan.dsh.urls).toEqual(['https://example.invalid/official.zip'])
-    expect(plan.dsh.digest).toBeUndefined()
+    expect(script).toContain('SLOT="$ROOT/dependencies/dsh-0.2.3"')
+    expect(script).toContain(`add '@deepseek-ai/dsh@0.2.3'`)
+    expect(script).toContain('--config.confirmModulesPurge=false')
+    expect(script).toContain('--registry="$_reg"')
+    expect(script).not.toContain('fetch_verified')
+    expect(script).not.toContain('extract_zip')
+    expect(script).not.toContain('github.com')
   })
 
-  it('资产元数据失败时同样不把镜像加入无摘要计划', async () => {
-    const plan = await planRemoteVersionInstall('Linux x86_64', {}, 'dsh-0.2.3-43000000000', {
-      listAssets: async () => { throw new Error('rate limited') },
-      probe: async () => 'unknown',
-    })
-
-    expect(plan.dsh.urls).toHaveLength(1)
-  })
-
-  it('npm 包缺少可信摘要时只保留官方下载源', async () => {
-    const plan = await planRemoteVersionInstall('Linux aarch64', {}, 'dsh-0.2.3-43000000000', {
-      npmDist: async () => ({
-        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-      }),
-    })
-
-    expect(plan.dsh.kind).toBe('npm-tgz')
-    if (plan.dsh.kind !== 'npm-tgz')
-      throw new Error('expected an npm-tgz plan')
-    // 没有摘要时跳过校验：镜像文件不能绕过校验直接被安装。
-    expect(plan.dsh.urls).toEqual(['https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz'])
-    expect(plan.dsh.integrity).toBeUndefined()
-  })
-
-  it('npm 取得可信摘要时官方源与镜像源都保留', async () => {
-    const plan = await planRemoteVersionInstall('Linux aarch64', {}, 'dsh-0.2.3-43000000000', {
-      npmDist: async () => ({
-        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-        integrity: 'sha512-abc',
-      }),
-    })
-
-    expect(plan.dsh.kind).toBe('npm-tgz')
-    if (plan.dsh.kind !== 'npm-tgz')
-      throw new Error('expected an npm-tgz plan')
-    expect(plan.dsh.urls).toEqual([
-      'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-      'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-    ])
-    expect(plan.dsh.integrity).toBeDefined()
-  })
-})
-
-describe('指定版本下载脚本', () => {
-  const plan: DshVersionInstallPlan = {
-    os: 'linux',
-    arch: 'x64',
-    repo: 'dsh-tauri/deepseek-harness-pkg',
-    tag: 'dsh-0.2.3-43000000000',
-    version: '0.2.3',
-    dshEntry: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
-    dsh: {
-      kind: 'pkg-zip',
-      urls: ['https://example.invalid/dsh.zip'],
-      digest: 'sha256:bb',
-      zipName: 'deepseek-harness-pkg-linux.zip',
-      tag: 'dsh-0.2.3-43000000000',
-    },
-    notes: [],
-  }
-
-  it('使用独立临时目录，并以入口文件判定副本是否就绪', () => {
-    const script = buildCoreVersionInstallScript(plan, { slot: plan.tag })
-    expect(script).toContain('TMP="$ROOT/tmp/ver.$$"')
+  it('以槽位入口判定副本是否就绪，只有强制安装才绕过短路', () => {
+    const script = buildCoreVersionInstallScript('0.2.3', { slot: 'dsh-0.2.3' })
+    expect(script.split('\n')[1]).toBe('REINSTALL=')
     expect(script).toContain('if [ -f "$SLOT/node_modules/@deepseek-ai/dsh/lib/bin.js" ] && [ -z "$REINSTALL" ]; then')
-    expect(script).toContain('flatten_move "$STAGE" "$READY"')
-    expect(script).toContain('mv "$READY" "$SLOT"')
+    expect(script).toContain('install_core || { rm -rf "$STAGE"; exit 13; }')
+    expect(script).toContain('REMOTE_CORE_INSTALL_INCOMPLETE: 0.2.3 安装后缺少可执行入口')
+
+    const forced = buildCoreVersionInstallScript('0.2.3', { slot: 'dsh-0.2.3', force: true })
+    expect(forced.split('\n')[1]).toBe('REINSTALL=1')
+    expect(forced).toContain('if [ -f "$SLOT/node_modules/@deepseek-ai/dsh/lib/bin.js" ] && [ -z "$REINSTALL" ]; then')
   })
 
-  it('暂存与就绪目录按运行隔离，旧脚本的清理不会删掉新安装的文件', () => {
-    const script = buildCoreVersionInstallScript(plan, { slot: plan.tag })
+  it('为 pnpm 准备根清单与 build 脚本白名单', () => {
+    const script = buildCoreVersionInstallScript('0.2.3', { slot: 'dsh-0.2.3' })
+
+    expect(script).toContain('> "$STAGE/package.json"')
+    expect(script).toContain('> "$STAGE/pnpm-workspace.yaml"')
+    expect(script).toContain('allowBuilds:')
+    expect(script).toContain('@deepseek-ai/dsh-subprocess-local')
+    expect(script).toContain('koffi: true')
+    expect(script).toContain('node-pty: true')
+  })
+
+  it('暂存与就绪目录按运行隔离，发布时先换走旧槽位再 rename', () => {
+    const script = buildCoreVersionInstallScript('0.2.3', { slot: 'dsh-0.2.3' })
+
     expect(script).toContain('STAGE="$SLOT.new.$$"')
     expect(script).toContain('READY="$SLOT.ready.$$"')
-  })
-
-  it('同一槽位只允许一个安装脚本在跑，后到的明确失败', () => {
-    const script = buildCoreVersionInstallScript(plan, { slot: plan.tag })
-    expect(script).toContain('LOCKDIR="$ROOT/tmp/slot-dsh-0.2.3-43000000000.lock"')
-    expect(script).toContain('CLAIM="$LOCKDIR/claim-$$"')
-    expect(script).toContain('REMOTE_CORE_SLOT_BUSY')
-    // 占用声明与持有者 pid 一起原子发布：先写好 pid，再用一次 ln 把声明挂出去。
-    expect(script.indexOf('printf \'%s\\n\' "$$" > "$TMP/claim.$$"')).toBeLessThan(script.indexOf('ln "$TMP/claim.$$" "$CLAIM"'))
-    expect(script.indexOf('ln "$TMP/claim.$$" "$CLAIM"')).toBeLessThan(script.indexOf('trap cleanup EXIT'))
-    // 锁目录本身绝不能被整体搬走或删除：那正是「按先前读到的 pid 移走当前锁」的竞态。
-    expect(script).not.toContain('mv "$LOCKDIR"')
-    expect(script).not.toContain('rm -rf "$LOCKDIR"')
-    // 回收陈旧声明时只删单条声明，不动别人的。
-    expect(script).toContain('rm -f "$_f"')
-    // 退出清理只删自己的声明。
-    expect(script).toContain('cleanup() { rm -rf "$TMP" "$STAGE" "$READY"; rm -f "$CLAIM"; }')
-  })
-
-  it('发布时先换走旧槽位再 rename 就绪目录', () => {
-    const script = buildCoreVersionInstallScript(plan, { slot: plan.tag })
+    expect(script).toContain('mv "$STAGE" "$READY"')
     expect(script).toContain('if [ -e "$SLOT" ]; then')
     expect(script).toContain('mv "$SLOT" "$TMP/replaced"')
     expect(script).toContain('mv "$READY" "$SLOT"')
-    // 不能是「先删槽位再移动」：新旧脚本交错时会把就绪目录移进已有槽位。
+    // 不能先删槽位再移动：新旧脚本交错时会把就绪目录移进已有槽位。
     expect(script).not.toContain('rm -rf "$SLOT"')
   })
 
-  it('npm 依赖在暂存目录安装成功后才发布槽位', () => {
-    const script = buildCoreVersionInstallScript({
-      ...plan,
-      arch: 'arm64',
-      dshEntry: 'lib/bin.js',
-      dsh: {
-        kind: 'npm-tgz',
-        urls: ['https://example.invalid/dsh.tgz'],
-        integrity: 'sha256:cc',
-        packageName: '@deepseek-ai/dsh',
-        version: plan.version,
-      },
-    }, { slot: plan.tag })
+  it('同一槽位只允许一个安装脚本在跑，后到的明确失败', () => {
+    const script = buildCoreVersionInstallScript('0.2.3', { slot: 'dsh-0.2.3' })
 
-    expect(script).toContain('install_dsh_deps "$STAGE" || { rm -rf "$STAGE"; exit 13; }')
-    expect(script.indexOf('install_dsh_deps "$STAGE"')).toBeLessThan(script.indexOf('mv "$READY" "$SLOT"'))
+    expect(script).toContain('LOCKDIR="$ROOT/tmp/slot-dsh-0.2.3.lock"')
+    expect(script).toContain('CLAIM="$LOCKDIR/claim-$$"')
+    expect(script).toContain('REMOTE_CORE_SLOT_BUSY')
+  })
+
+  it('拒绝不受支持的版本与可能逃出依赖根的槽位名', () => {
+    expect(() => buildCoreVersionInstallScript('0.2.1', { slot: 'dsh-0.2.1' })).toThrow('REMOTE_DSH_VERSION_UNSUPPORTED')
+    expect(() => buildCoreVersionInstallScript('0.2.3', { slot: '../escape' })).toThrow('REMOTE_CORE_SLOT_INVALID')
+    expect(() => buildCoreVersionInstallScript('0.2.3', { slot: 'a/b' })).toThrow('REMOTE_CORE_SLOT_INVALID')
+  })
+
+  it.skipIf(!SHELL_AVAILABLE)('安装完成后才发布槽位，已存在的槽位走「已就绪」短路', () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-core-version-install-'))
+    const runtime = join(home, '.dsh-desktop', 'runtime', 'bin')
+    const pnpm = join(home, '.dsh-desktop', 'dependencies', 'pnpm', 'bin')
+    mkdirSync(runtime, { recursive: true })
+    mkdirSync(pnpm, { recursive: true })
+    // 假的 node：把核心落进当前目录（脚本在 $STAGE 里调用 pnpm）。
+    writeFileSync(join(runtime, 'node'), [
+      '#!/bin/sh',
+      'mkdir -p node_modules/@deepseek-ai/dsh/lib',
+      'printf \'{"version":"0.2.3"}\\n\' > node_modules/@deepseek-ai/dsh/package.json',
+      'touch node_modules/@deepseek-ai/dsh/lib/bin.js',
+      'exit 0',
+    ].join('\n'))
+    chmodSync(join(runtime, 'node'), 0o755)
+    writeFileSync(join(pnpm, 'pnpm.cjs'), '')
+
+    try {
+      const result = spawnSync('sh', ['-c', buildCoreVersionInstallScript('0.2.3', { slot: 'dsh-0.2.3' })], {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: home },
+      })
+      expect(result.status, result.stderr).toBe(0)
+      expect(result.stdout).toContain('dsh 安装完成')
+      expect(existsSync(join(home, '.dsh-desktop', 'dependencies', 'dsh-0.2.3', 'node_modules/@deepseek-ai/dsh/lib/bin.js'))).toBe(true)
+
+      const again = spawnSync('sh', ['-c', buildCoreVersionInstallScript('0.2.3', { slot: 'dsh-0.2.3' })], {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: home },
+      })
+      expect(again.status, again.stderr).toBe(0)
+      expect(again.stdout).toContain('dsh 已就绪')
+    }
+    finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 })
 

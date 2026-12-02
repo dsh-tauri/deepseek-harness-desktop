@@ -29,8 +29,9 @@ export interface GetApiTauriRemoteCoreInstanceResponse { item?: { verdict: 'matc
 export type GetApiTauriRemoteCoreInstanceQueryMachineId = string
 export interface GetApiTauriRemoteCoreProfilesResponse { items?: { name: string, configured: false | true }[], error?: string }
 export type GetApiTauriRemoteCoreProfilesQueryMachineId = string
-export interface GetApiTauriRemoteCoreVersionsResponse { items?: { version: string, tag: string, preview: false | true }[], error?: string }
+export interface GetApiTauriRemoteCoreVersionsResponse { items?: { version: string, preview: false | true }[], error?: string }
 export interface PostApiTauriRemoteCoreInstallResponse { taskId?: string, error?: string }
+export interface PostApiTauriRemoteCoreSwitchResponse { taskId?: string, error?: string }
 export interface GetApiTauriRemoteCoreTasksEventsResponse { items?: { taskId: string, seq: number, ts: string, state: 'failed' | 'running' | 'queued' | 'succeeded' | 'cancelled', stage: string, line: string, terminal?: 'failed' | 'success', reason?: string }[], nextSeq?: number, error?: string }
 export type GetApiTauriRemoteCoreTasksEventsQueryTaskId = string
 export type GetApiTauriRemoteCoreTasksEventsQuerySinceSeq = string | number
@@ -158,8 +159,12 @@ export interface PostApiTauriRemoteMachinesRestartBody {
 }
 export interface PostApiTauriRemoteCoreInstallBody {
   machineId?: string
-  tag?: string
+  version?: string
   force?: false | true
+}
+export interface PostApiTauriRemoteCoreSwitchBody {
+  machineId?: string
+  version?: string
 }
 export interface PostApiTauriRemoteSyncApplyBody {
   machineId?: string

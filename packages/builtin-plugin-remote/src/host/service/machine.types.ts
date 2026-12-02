@@ -23,6 +23,8 @@ export interface MachineState {
   connecting?: Promise<RemoteLink>
   installing?: Promise<RemoteInstallResult>
   restarting?: Promise<void>
+  /** 正在切换核心：连接、安装、重启都要让开，切换任务独占这台机器。 */
+  switching?: boolean
   session?: RemoteSession
   tunnel?: RemoteStreamHandle
   gateway?: MachineGatewayHandle

@@ -144,6 +144,7 @@ export type RemoteErrorCode
     | 'machine-install-failed'
     | 'machine-restart-failed'
     | 'machine-reconnecting'
+    | 'machine-busy'
     | 'machine-sync-failed'
     | 'machine-transport-unsupported'
 

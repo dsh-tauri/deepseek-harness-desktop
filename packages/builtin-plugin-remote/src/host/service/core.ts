@@ -1,5 +1,5 @@
 import type { CoreProfileItem, CoreSlotState, CoreTarget, CoreTaskAccepted, CoreVersionItem, RemoteInstanceStatus } from '../../shared/core'
-import type { MachineId, RemoteSession } from '../types/index'
+import type { MachineId, MachineProfile, RemoteSession } from '../types/index'
 import type { RemoteCoreCopy } from './core.utils'
 import { defineService } from 'dsh-tauri'
 import semver from 'semver'
@@ -7,9 +7,10 @@ import { REMOTE_CORE_CAPABILITIES, REMOTE_CORE_PLATFORMS, remoteCoreTargetId } f
 import { messageOf } from '../../shared/error'
 import { clearCoreInstallTask, coreInstallTask, hostConfig, hostRuntimeGeneration, registerCoreInstallTask } from '../config/runtime'
 import { readListenerState } from '../utils/instance'
-import { assertSupportedDshVersion, isPreviewTag, listGithubReleases, MINIMUM_DSH_VERSION, parseVersionFromTag, pkgRepoOf } from '../utils/version'
-import { buildCoreVersionInstallScript, createBootstrapLineDispatcher, describeExecFailure, parseBootstrapLine, planRemoteVersionInstall, safeProfileName } from './bootstrap.utils'
-import { parseRemoteCopies, remoteCopiesProbeCommand } from './core.utils'
+import { assertSupportedDshVersion, listNpmDshVersions, MINIMUM_DSH_VERSION } from '../utils/version'
+import { bootstrap } from './bootstrap'
+import { buildCoreVersionInstallScript, createBootstrapLineDispatcher, describeExecFailure, parseBootstrapLine, safeProfileName, startCommandFor } from './bootstrap.utils'
+import { buildCoreSwitchScript, parseRemoteCopies, remoteCopiesProbeCommand, switchFailureOf, switchStoppedOf } from './core.utils'
 import { machine } from './machine'
 import { tasks } from './tasks'
 
@@ -75,20 +76,14 @@ export const core = defineService({
     }
   },
 
+  /** 可安装的核心版本：以 npm registry 为唯一真值，按版本号供 UI 选择。 */
   async listVersions(): Promise<CoreVersionItem[]> {
-    const releases = await listGithubReleases(pkgRepoOf(hostConfig().installRepo))
-    const byVersion = new Map<string, CoreVersionItem>()
-    for (const release of releases) {
-      const version = parseVersionFromTag(release.tag)
-      if (version === undefined || !semver.satisfies(version, `>=${MINIMUM_DSH_VERSION}`, { includePrerelease: true }))
-        continue
-      byVersion.set(version, {
-        version,
-        tag: release.tag,
-        preview: release.prerelease || isPreviewTag(release.tag),
-      })
-    }
-    return [...byVersion.values()].sort((left, right) => compareVersionsDesc(left.version, right.version))
+    const versions = await listNpmDshVersions()
+    return versions
+      .filter(version => semver.valid(version) !== null
+        && semver.satisfies(version, `>=${MINIMUM_DSH_VERSION}`, { includePrerelease: true }))
+      .sort(compareVersionsDesc)
+      .map(version => ({ version, preview: semver.prerelease(version) !== null }))
   },
 
   async resolve(machineId: MachineId): Promise<CoreTarget> {
@@ -135,21 +130,41 @@ export const core = defineService({
     }
   },
 
-  async installVersion(machineId: MachineId, tag: string, options: { force?: boolean } = {}): Promise<CoreTaskAccepted> {
-    if (!/^[\w.-]+$/u.test(tag))
-      throw new Error(`REMOTE_CORE_SLOT_INVALID: 非法版本目录名 ${tag}`)
-    const existing = coreInstallTask(machineId, tag)
+  /** 用远端的 pnpm 把指定版本装进自己的槽位（不切换）。 */
+  async installVersion(machineId: MachineId, version: string, options: { force?: boolean } = {}): Promise<CoreTaskAccepted> {
+    assertSupportedDshVersion(version)
+    if (machine.isSwitching(machineId))
+      throw new Error('REMOTE_CORE_INSTALL_BUSY: 该机器正在切换核心，请等切换结束后再安装')
+    const slot = versionSlotOf(version)
+    const existing = coreInstallTask(machineId, slot)
     if (existing !== undefined)
       return { taskId: existing }
     const remoteProfile = machine.profileName(machineId)
     const accepted = tasks.create('installVersion', remoteCoreTargetId(machineId, remoteProfile))
     const generation = hostRuntimeGeneration()
     const abort = new AbortController()
-    registerCoreInstallTask(machineId, tag, accepted.taskId, abort)
-    void installVersionTask(machineId, tag, options.force === true, accepted.taskId, generation, abort)
+    registerCoreInstallTask(machineId, slot, accepted.taskId, abort)
+    void installVersionTask(machineId, version, slot, options.force === true, accepted.taskId, generation, abort)
+    return accepted
+  },
+
+  /** 把某个已安装的版本换成远端当前使用的核心：停实例 → 换槽位 → 拉起。 */
+  async switchVersion(machineId: MachineId, version: string): Promise<CoreTaskAccepted> {
+    assertSupportedDshVersion(version)
+    machine.beginSwitch(machineId)
+    const remoteProfile = machine.profileName(machineId)
+    const accepted = tasks.create('activate', remoteCoreTargetId(machineId, remoteProfile))
+    void switchVersionTask(machineId, version, accepted.taskId)
+      .catch((error) => {
+        const reason = messageOf(error)
+        tasks.append(accepted.taskId, 'failed', reason, { terminal: 'failed', reason })
+      })
+      .finally(() => machine.endSwitch(machineId))
     return accepted
   },
 })
+
+// --- internal ---
 
 async function readRemoteCopies(session: RemoteSession): Promise<RemoteCoreCopy[]> {
   const result = await session.exec(remoteCopiesProbeCommand())
@@ -206,7 +221,12 @@ function compareVersionsDesc(left: string, right: string): number {
   return right.localeCompare(left)
 }
 
-async function installVersionTask(machineId: MachineId, tag: string, force: boolean, taskId: string, generation: number, abort: AbortController): Promise<void> {
+/** 版本槽位目录名：入口探测只认 dsh / dsh-* / src-* 目录，因此槽位以版本号为后缀。 */
+function versionSlotOf(version: string): string {
+  return `dsh-${version.replace(/[^\w.-]/gu, '-')}`
+}
+
+async function installVersionTask(machineId: MachineId, version: string, slot: string, force: boolean, taskId: string, generation: number, abort: AbortController): Promise<void> {
   let session: RemoteSession | undefined
   const closeOnAbort = (): void => {
     void session?.close().catch(() => undefined)
@@ -219,24 +239,12 @@ async function installVersionTask(machineId: MachineId, tag: string, force: bool
     if (generation !== hostRuntimeGeneration())
       throw new Error('REMOTE_CORE_INSTALL_CANCELLED: 运行时已重置')
     try {
-      const uname = await session.exec('uname -srm')
-      if (uname.code !== 0)
-        throw new Error(`REMOTE_CORE_TARGET_UNREACHABLE: 无法探测远端平台（exit ${uname.code}）`)
-      // 先核对代次再读配置：重置与重新装配若发生在等待 uname 期间，
-      // 旧任务不能拿着新配置去查询发布资产。
-      if (generation !== hostRuntimeGeneration())
-        throw new Error('REMOTE_CORE_INSTALL_CANCELLED: 运行时已重置')
-      const plan = await planRemoteVersionInstall(uname.stdout, hostConfig(), tag)
-      if (generation !== hostRuntimeGeneration())
-        throw new Error('REMOTE_CORE_INSTALL_CANCELLED: 运行时已重置')
-      tasks.append(taskId, 'probe', `准备下载核心版本 ${plan.tag}`)
-      for (const note of plan.notes)
-        tasks.append(taskId, 'probe', note)
+      tasks.append(taskId, 'probe', `准备安装核心版本 ${version}`)
       const dispatch = createBootstrapLineDispatcher((line) => {
         const parsed = parseBootstrapLine(line)
         tasks.append(taskId, parsed.stage, parsed.line)
       })
-      const result = await session.exec(buildCoreVersionInstallScript(plan, { slot: tag, force }), {
+      const result = await session.exec(buildCoreVersionInstallScript(version, { slot, force }), {
         timeoutMs: hostConfig().installTimeoutMs ?? 1_800_000,
         onData: chunk => dispatch.push(chunk),
       })
@@ -244,9 +252,9 @@ async function installVersionTask(machineId: MachineId, tag: string, force: bool
       if (result.code !== 0) {
         const stream = result.stderr.trim() === '' ? result.stdout.trim() : result.stderr.trim()
         const tail = stream === '' ? '(无输出)' : stream.split('\n').slice(-5).join(' | ')
-        throw new Error(`REMOTE_CORE_INSTALL_FAILED: 远端安装 ${plan.tag} 失败（exit ${result.code}）：${tail}`)
+        throw new Error(`REMOTE_CORE_INSTALL_FAILED: 远端安装 ${version} 失败（exit ${result.code}）：${tail}`)
       }
-      tasks.append(taskId, 'install', `已下载核心版本 ${plan.tag}`, { terminal: 'success' })
+      tasks.append(taskId, 'install', `已安装核心版本 ${version}`, { terminal: 'success' })
     }
     finally {
       await session.close().catch(() => undefined)
@@ -259,6 +267,117 @@ async function installVersionTask(machineId: MachineId, tag: string, force: bool
   finally {
     abort.signal.removeEventListener('abort', closeOnAbort)
     await session?.close().catch(() => undefined)
-    clearCoreInstallTask(machineId, tag, taskId)
+    clearCoreInstallTask(machineId, slot, taskId)
   }
+}
+
+async function switchVersionTask(machineId: MachineId, version: string, taskId: string): Promise<void> {
+  let session: RemoteSession | undefined
+  try {
+    session = await machine.openSession(machineId)
+    const profile = machine.profile(machineId)
+    tasks.append(taskId, 'probe', `检查核心版本 ${version}`)
+    const copies = await readRemoteCopies(session)
+    const active = copies.find(copy => copy.name === 'dsh')
+    if (active === undefined)
+      throw new Error('REMOTE_CORE_SWITCH_FAILED: 当前使用的核心副本不存在')
+    if (active.unreadable !== undefined || active.version === undefined || active.entry === undefined)
+      throw new Error('REMOTE_CORE_SWITCH_FAILED: 当前使用的核心副本不可读，无法切换')
+    // 自定义启动命令可能拉起另一份核心：目录换了它也不跟着换，这种机器不能切。
+    if (profile.startCommand !== undefined)
+      throw new Error('REMOTE_CORE_SWITCH_FAILED: 该机器配置了自定义启动命令，无法保证切换到目标副本')
+    const target = targetCopyOf(copies, version)
+    if (target === undefined || target.version === undefined || target.entry === undefined)
+      throw new Error(`REMOTE_CORE_SWITCH_FAILED: 核心版本 ${version} 尚未安装到远端`)
+    assertSupportedDshVersion(target.version)
+    const config = hostConfig()
+    tasks.append(taskId, 'switch', `停止远端实例，切换至 ${version}`)
+    const result = await session.exec(buildCoreSwitchScript({
+      targetSlot: target.name,
+      backupSlot: backupSlotOf(copies, active, target.name),
+      runId: taskId,
+      // 停实例用的档案名要与拉起时用的完全一致：拉起走的是 safeProfileName 规范化过的名字。
+      profileName: safeProfileName(profile.profileName),
+      remotePort: profile.remotePort,
+      startCommand: startCommandFor(profile, undefined, activeEntryAfterSwitch(target)),
+      healthPollAttempts: config.healthPollAttempts,
+      healthPollIntervalMs: config.healthPollIntervalMs,
+      activeVersion: active.version,
+      targetVersion: target.version,
+    }), { timeoutMs: Math.max(60_000, config.healthPollAttempts * config.healthPollIntervalMs + 60_000) })
+    if (result.code === 0) {
+      tasks.append(taskId, 'switch', `核心已切换至 ${version}`, { terminal: 'success' })
+      return
+    }
+    const failure = switchFailureOf(result.stdout, result.stderr, result.code)
+    let reason = failure.message
+    // 目录已换回去、实例还停着：把旧核心重新拉起来，别把机器留在停服状态。
+    if (failure.recovered && switchStoppedOf(result.stdout)) {
+      tasks.append(taskId, 'rollback', '目录已换回切换前状态，重新拉起旧核心')
+      const recovery = await restartInstance(session, profile, taskId)
+      reason = recovery === ''
+        ? `${failure.message}；旧版本已重新拉起`
+        : `${failure.message}；旧版本拉起失败：${recovery}`
+    }
+    tasks.append(taskId, 'failed', reason, { terminal: 'failed', reason })
+  }
+  catch (error) {
+    const message = messageOf(error)
+    const reason = message.startsWith('REMOTE_CORE_SWITCH') || message.startsWith('REMOTE_DSH_VERSION_UNSUPPORTED')
+      ? message
+      : `REMOTE_CORE_SWITCH_FAILED: ${message}`
+    tasks.append(taskId, 'failed', reason, { terminal: 'failed', reason })
+  }
+  finally {
+    await session?.close().catch(() => undefined)
+  }
+}
+
+/** 失败恢复：目录已经换了回去，按现有的重启原语把旧核心重新拉起并等就绪。 */
+async function restartInstance(session: RemoteSession, profile: MachineProfile, taskId: string): Promise<string> {
+  try {
+    await bootstrap.restart(session, profile, {
+      onEvent: (stage, line, options) => {
+        // 恢复是切换任务的子步骤：只留进度，终态由切换任务自己写。
+        if (options?.terminal === undefined)
+          tasks.append(taskId, stage, line)
+      },
+    })
+    return ''
+  }
+  catch (error) {
+    return messageOf(error)
+  }
+}
+
+/** 目标副本：优先精确命中的 dsh-<version>，否则取任意同版本副本。 */
+function targetCopyOf(copies: RemoteCoreCopy[], version: string): RemoteCoreCopy | undefined {
+  const candidates = copies.filter(copy => copy.name !== 'dsh'
+    && copy.version === version
+    && copy.unreadable === undefined
+    && copy.entry !== undefined)
+  return candidates.find(copy => copy.name === versionSlotOf(version)) ?? candidates[0]
+}
+
+/** 旧核心的落位槽位：优先按版本命名，被占用时顺延，避免把当前核心挪进别人的目录。 */
+function backupSlotOf(copies: RemoteCoreCopy[], active: RemoteCoreCopy, targetSlot: string): string {
+  const occupied = new Set(copies.map(copy => copy.name))
+  const preferred = versionSlotOf(active.version ?? 'unknown')
+  for (const candidate of [preferred, `${preferred}-previous`, `${preferred}-previous-2`]) {
+    if (candidate === 'dsh' || candidate === targetSlot || occupied.has(candidate))
+      continue
+    return candidate
+  }
+  throw new Error('REMOTE_CORE_SWITCH_FAILED: 没有可用的备份槽位')
+}
+
+/** 目标副本换到活动目录后，启动入口要跟着换到 dependencies/dsh 下。 */
+function activeEntryAfterSwitch(target: RemoteCoreCopy): string {
+  const entry = target.entry ?? ''
+  if (!entry.startsWith(`${target.dir}/`))
+    throw new Error(`REMOTE_CORE_SLOT_INVALID: 目标核心入口路径与槽位不符 ${entry}`)
+  const relative = entry.slice(target.dir.length + 1)
+  if (!/^[\w@./-]+$/u.test(relative) || relative.includes('..'))
+    throw new Error(`REMOTE_CORE_SLOT_INVALID: 非法核心入口路径 ${relative}`)
+  return `"$ROOT/dependencies/dsh/${relative}"`
 }

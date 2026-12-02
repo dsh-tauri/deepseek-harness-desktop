@@ -23,6 +23,7 @@ const REMOTE_ENDPOINTS: &[&str] = &[
     "GET /api/tauri/remote/core/tasks/events",
     "GET /api/tauri/remote/core/versions",
     "POST /api/tauri/remote/core/install",
+    "POST /api/tauri/remote/core/switch",
     "GET /api/tauri/remote/session/role",
     "GET /api/tauri/remote/settings",
     "POST /api/tauri/remote/settings",

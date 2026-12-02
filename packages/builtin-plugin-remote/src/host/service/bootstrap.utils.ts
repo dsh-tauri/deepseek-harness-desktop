@@ -1,11 +1,11 @@
 import type { Config } from '../config/schema'
 import type { MachineProfile, RemoteMachineStage, RemoteSession } from '../types/index'
-import type { BootstrapHooks, BootstrapLogLine, DshVersionInstallPlan, EnvCredentials, ReleaseAvailability, RemoteInstallPlan } from './bootstrap.types'
+import type { BootstrapHooks, BootstrapLogLine, EnvCredentials, ReleaseAvailability, RemoteInstallPlan } from './bootstrap.types'
 import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
 import { messageOf } from '../../shared/error'
-import { BOOTSTRAP_LOG_PREFIX, DEFAULT_REMOTE_PROFILE, REMOTE_ROOT, remotePidfile } from '../config/constants'
-import { assetMatrixFor, dshNpmTarballUrls, dshZipDownloadUrls, NODE_SHASUMS256_SHA256, NODE_VERSION, nodeDownloadUrls, nodeShasumUrls, parsePlatform, PNPM_SHA256, PNPM_VERSION, pnpmDownloadUrls } from '../utils/assets'
+import { BOOTSTRAP_LOG_PREFIX, DEFAULT_REMOTE_PROFILE, DSH_NPM_NAME, REMOTE_ROOT, remotePidfile } from '../config/constants'
+import { assetMatrixFor, dshNpmTarballUrls, dshZipDownloadUrls, NODE_SHASUMS256_SHA256, NODE_VERSION, nodeDownloadUrls, nodeShasumUrls, NPM_REGISTRY_BASES, parsePlatform, PNPM_SHA256, PNPM_VERSION, pnpmDownloadUrls } from '../utils/assets'
 import { clientUrlsFromBootHtml, looksLikePluginBundle, releaseVersionFromBootHtml } from '../utils/boot-html'
 import { assertListenerProfile, listenerSnapshotCommand, parseListenerSnapshot, remoteInstanceStopCommand, remoteSlotClaimShell } from '../utils/instance'
 import { shQuote } from '../utils/shell'
@@ -17,6 +17,20 @@ import { assertSupportedDshVersion, listGithubAssets, listGithubReleases, npmDis
  * issue #1573。
  */
 const LEGACY_REMOTE_WEB_LOG = '.dsh/dsh-remote-web.log'
+
+/** 版本槽位的包清单：pnpm 需要一个根包才能把核心装成依赖。 */
+const CORE_SLOT_MANIFEST = '{"name":"dsh-core","private":true}'
+
+/** 与桌面端 install_core 同一份 build 脚本白名单：pnpm 11 缺它会中止核心安装。 */
+const CORE_SLOT_ALLOW_BUILDS = [
+  'packages:',
+  '  - \'.\'',
+  'allowBuilds:',
+  '  \'@deepseek-ai/dsh-subprocess-local\': true',
+  '  koffi: true',
+  '  node-pty: true',
+  '  protobufjs: false',
+].join('\n')
 
 /** 远端实例的日志：按端口区分，一个端口上的实例写自己那份。 */
 function remoteWebLog(port: number): string {
@@ -244,7 +258,7 @@ export async function planRemoteInstall(
       notes,
     }
   }
-  const packageName = matrix.dshNpmPackage ?? '@deepseek-ai/dsh'
+  const packageName = matrix.dshNpmPackage ?? DSH_NPM_NAME
   if (resolved.version === '')
     throw new Error(`cannot resolve a DSH npm version from tag "${resolved.tag}"`)
   // 摘要缺失时脚本会跳过校验：此时只留官方 registry 的 tarball，
@@ -486,124 +500,25 @@ export function buildInstallScript(plan: RemoteInstallPlan, options: { force?: b
   ].join('\n')
 }
 
-export async function planRemoteVersionInstall(
-  unameOut: string,
-  config: Pick<Config, 'installRepo'>,
-  tag: string,
-  fetchers: {
-    listAssets?: (repo: string, tag: string) => Promise<Array<{ name: string, url: string, digest?: string }>>
-    npmDist?: (packageName: string, version: string) => Promise<{ url: string, mirrorUrl: string, integrity?: string }>
-    probe?: (url: string) => Promise<ReleaseAvailability>
-  } = {},
-): Promise<DshVersionInstallPlan> {
-  const { os, arch } = parsePlatform(unameOut)
-  const matrix = assetMatrixFor(os, arch)
-  const repo = pkgRepoOf(config.installRepo)
-  const listAssets = fetchers.listAssets ?? listGithubAssets
-  const npmDist = fetchers.npmDist ?? npmDistMetadata
-  const probe = fetchers.probe ?? probeReleaseDownload
-  const notes: string[] = []
-  const version = parseVersionFromTag(tag) ?? ''
-  if (version === '')
-    throw new Error(`REMOTE_CORE_TAG_INVALID: 无法从版本标识 ${tag} 解析版本号`)
+/**
+ * 版本安装脚本：用远端的 node + pnpm 把 `@deepseek-ai/dsh@version` 装进槽位，
+ * 与桌面端 `install_core(version)` 同一套布局（槽位根目录 + node_modules）。
+ *
+ * 装的是 npm 上的确切版本，不再下载 pkg tag 的发行包：版本号是唯一真值，
+ * 平台差异由 pnpm 按远端的 os/cpu 自行选包。
+ */
+export function buildCoreVersionInstallScript(version: string, options: { slot: string, force?: boolean }): string {
   assertSupportedDshVersion(version)
-  if (matrix.dshKind === 'pkg-zip') {
-    const zipName = matrix.dshZipName ?? ''
-    let urls: string[] | undefined
-    let digest: string | undefined
-    try {
-      const assets = await listAssets(repo, tag)
-      const asset = assets.find(item => item.name === zipName)
-      if (asset !== undefined) {
-        urls = [asset.url, ...dshZipDownloadUrls(repo, tag, zipName).slice(1)]
-        digest = asset.digest
-      }
-      else {
-        notes.push(`release ${tag} 没有 ${zipName}`)
-      }
-    }
-    catch (error) {
-      notes.push(`release 资产元数据获取失败（${tag}: ${messageOf(error)}）`)
-    }
-    if (urls === undefined) {
-      const candidateUrls = dshZipDownloadUrls(repo, tag, zipName)
-      const state = await probe(candidateUrls[0] ?? '')
-      if (state === 'missing')
-        throw new Error(`REMOTE_DSH_RELEASE_UNAVAILABLE: release ${tag} 没有 ${zipName}，无法安装该版本`)
-      urls = candidateUrls
-      notes.push(`release ${tag} 可用性未知（${state}），继续尝试下载`)
-    }
-    if (digest === undefined)
-      notes.push(`未取得 ${zipName} 的可信摘要，仅使用官方下载源并跳过 SHA-256 校验`)
-    const downloadUrls = digest === undefined ? urls.slice(0, 1) : urls
-    return {
-      os,
-      arch,
-      repo,
-      tag,
-      version,
-      dshEntry: DSH_ZIP_ENTRY,
-      dsh: { kind: 'pkg-zip', urls: downloadUrls, ...digest === undefined ? {} : { digest }, zipName, tag },
-      notes,
-    }
-  }
-  const packageName = matrix.dshNpmPackage ?? '@deepseek-ai/dsh'
-  // 摘要缺失时脚本会跳过校验：此时只留官方 registry 的 tarball，
-  // 否则镜像文件会绕过校验直接被解包安装（与 pkg-zip 分支同规则）。
-  const officialUrls = dshNpmTarballUrls(packageName, version).slice(0, 1)
-  let urls: string[] | undefined
-  let integrity: string | undefined
-  try {
-    const dist = await npmDist(packageName, version)
-    integrity = normalizeNpmIntegrity(dist.integrity)
-    urls = integrity === undefined ? officialUrls : [...new Set([dist.url, dist.mirrorUrl])]
-  }
-  catch (error) {
-    notes.push(`npm 元数据获取失败（${packageName}@${version}: ${messageOf(error)}）`)
-  }
-  if (urls === undefined)
-    urls = officialUrls
-  if (integrity === undefined)
-    notes.push(`未取得 ${packageName}@${version} 的可校验完整性摘要，仅使用官方下载源并跳过校验`)
-  return {
-    os,
-    arch,
-    repo,
-    tag,
-    version,
-    dshEntry: DSH_NPM_ENTRY,
-    dsh: { kind: 'npm-tgz', urls, ...integrity === undefined ? {} : { integrity }, packageName, version },
-    notes,
-  }
-}
-
-export function buildCoreVersionInstallScript(plan: DshVersionInstallPlan, options: { slot: string, force?: boolean }): string {
-  assertSupportedDshVersion(plan.version)
   if (!/^[\w.-]+$/u.test(options.slot))
     throw new Error(`REMOTE_CORE_SLOT_INVALID: 非法版本目录名 ${options.slot}`)
   const reinstallMarker = options.force === true ? ['REINSTALL=1'] : ['REINSTALL=']
-  const slot = `$ROOT/dependencies/${options.slot}`
-  const dshSection = plan.dsh.kind === 'pkg-zip'
-    ? [
-        `  log download "dsh ${plan.dsh.tag}"`,
-        `  fetch_verified "$TMP/dsh-pkg.zip" "${plan.dsh.digest ?? ''}" "${plan.dsh.zipName}" ${quoteUrls(plan.dsh.urls)}`,
-        '  rm -rf "$STAGE"',
-        '  mkdir -p "$STAGE"',
-        '  extract_zip "$TMP/dsh-pkg.zip" "$STAGE"',
-      ].join('\n')
-    : [
-        `  log download "dsh ${plan.dsh.packageName}@${plan.dsh.version} (npm)"`,
-        `  fetch_verified "$TMP/dsh.tgz" "${plan.dsh.integrity ?? ''}" "${plan.dsh.packageName}-${plan.dsh.version}.tgz" ${quoteUrls(plan.dsh.urls)}`,
-        '  rm -rf "$STAGE"',
-        '  mkdir -p "$STAGE"',
-        '  tar -xzf "$TMP/dsh.tgz" -C "$STAGE" --strip-components=1',
-      ].join('\n')
+  const packageSpec = `${DSH_NPM_NAME}@${version}`
   return [
     'set -eu',
     ...reinstallMarker,
     'ROOT="$HOME/.dsh-desktop"',
     'TMP="$ROOT/tmp/ver.$$"',
-    `SLOT="${slot}"`,
+    `SLOT="$ROOT/dependencies/${options.slot}"`,
     // 暂存与就绪目录按运行隔离：同一槽位的旧脚本仍在远端运行时，
     // 它的退出清理不能删掉新一次安装写入的文件。
     'STAGE="$SLOT.new.$$"',
@@ -616,49 +531,47 @@ export function buildCoreVersionInstallScript(plan: DshVersionInstallPlan, optio
     'cleanup() { rm -rf "$TMP" "$STAGE" "$READY"; rm -f "$CLAIM"; }',
     // 锁到手后才挂退出清理：拿锁失败时不能把别人的锁删掉。
     'trap cleanup EXIT',
-    ...INSTALL_SHELL_HELPERS,
     'if [ ! -x "$ROOT/runtime/bin/node" ]; then',
     '  log failed "REMOTE_CORE_TARGET_NOT_READY: 远端缺少 node 运行时，请先完成远端初始化"',
     '  exit 15',
     'fi',
-    ...(plan.dsh.kind === 'pkg-zip'
-      ? []
-      : [
-          `if [ ! -f "$ROOT/dependencies/pnpm/${PNPM_ENTRY}" ]; then`,
-          '  log failed "REMOTE_CORE_TARGET_NOT_READY: 远端缺少 pnpm，请先完成远端初始化"',
-          '  exit 15',
-          'fi',
-        ]),
-    // 发行包自带依赖，装完即可用；只有 npm 包才需要再装依赖。
-    ...(plan.dsh.kind === 'pkg-zip'
-      ? []
-      : [
-          'install_dsh_deps() {',
-          '  _dir="$1"',
-          `  for _reg in ${quoteUrls(['https://registry.npmjs.org', 'https://registry.npmmirror.com'])}; do`,
-          `    if ( cd "$_dir" && "$ROOT/runtime/bin/node" "$ROOT/dependencies/pnpm/${PNPM_ENTRY}" install --prod --silent --registry="$_reg" >"$TMP/pnpm.log" 2>&1 ); then`,
-          '      log install "dsh 依赖安装完成 (registry $_reg)"',
-          '      return 0',
-          '    fi',
-          '  done',
-          `  log failed "pnpm install 失败: $(tail -n 5 "$TMP/pnpm.log" 2>/dev/null | tr '\n' ' ')"`,
-          '  return 1',
-          '}',
-        ]),
-    `if [ -f "$SLOT/${plan.dshEntry}" ] && [ -z "$REINSTALL" ]; then`,
-    `  log install "dsh 已就绪 (${plan.tag})"`,
+    `if [ ! -f "$ROOT/dependencies/pnpm/${PNPM_ENTRY}" ]; then`,
+    '  log failed "REMOTE_CORE_TARGET_NOT_READY: 远端缺少 pnpm，请先完成远端初始化"',
+    '  exit 15',
+    'fi',
+    `if [ -f "$SLOT/${DSH_ZIP_ENTRY}" ] && [ -z "$REINSTALL" ]; then`,
+    `  log install "dsh 已就绪 (${version})"`,
     'else',
-    dshSection,
-    ...(plan.dsh.kind === 'pkg-zip' ? [] : ['  install_dsh_deps "$STAGE" || { rm -rf "$STAGE"; exit 13; }']),
+    '  rm -rf "$STAGE"',
+    '  mkdir -p "$STAGE"',
+    `  printf '%s\\n' ${shQuote(CORE_SLOT_MANIFEST)} > "$STAGE/package.json"`,
+    `  printf '%s\\n' ${shQuote(CORE_SLOT_ALLOW_BUILDS)} > "$STAGE/pnpm-workspace.yaml"`,
+    // 原生模块（koffi / node-pty / subprocess-local）必须有构建结果，装完还要核对入口。
+    '  install_core() {',
+    `    for _reg in ${quoteUrls([...NPM_REGISTRY_BASES])}; do`,
+    `      if ( cd "$STAGE" && "$ROOT/runtime/bin/node" "$ROOT/dependencies/pnpm/${PNPM_ENTRY}" add ${shQuote(packageSpec)} --config.confirmModulesPurge=false --reporter=append-only --registry="$_reg" >"$TMP/pnpm.log" 2>&1 ); then`,
+    '        log install "dsh 安装完成 (registry $_reg)"',
+    '        return 0',
+    '      fi',
+    '    done',
+    `    log failed "REMOTE_CORE_INSTALL_FAILED: pnpm add ${packageSpec} 失败: $(tail -n 5 "$TMP/pnpm.log" 2>/dev/null | tr '\\n' ' ')"`,
+    '    return 1',
+    '  }',
+    '  install_core || { rm -rf "$STAGE"; exit 13; }',
+    `  if [ ! -f "$STAGE/${DSH_ZIP_ENTRY}" ]; then`,
+    `    log failed "REMOTE_CORE_INSTALL_INCOMPLETE: ${version} 安装后缺少可执行入口"`,
+    '    rm -rf "$STAGE"',
+    '    exit 13',
+    '  fi',
     '  rm -rf "$READY"',
-    '  flatten_move "$STAGE" "$READY"',
+    '  mv "$STAGE" "$READY"',
     // 发布：把旧槽位换走，再把就绪目录 rename 上去。
     // 直接 rm 再 mv 时，新旧脚本交错会把就绪目录移进已有槽位，而不是替换它。
     '  if [ -e "$SLOT" ]; then',
     '    mv "$SLOT" "$TMP/replaced"',
     '  fi',
     '  mv "$READY" "$SLOT"',
-    `  log install "dsh 安装完成 (${plan.tag})"`,
+    `  log install "dsh 安装完成 (${version})"`,
     'fi',
   ].join('\n')
 }

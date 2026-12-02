@@ -18,7 +18,6 @@ export type CorePlatform
 
 export interface CoreVersionItem {
   version: string
-  tag: string
   preview: boolean
 }
 
@@ -92,10 +91,12 @@ export type CoreTaskState = 'queued' | 'running' | 'succeeded' | 'failed' | 'can
 
 export interface CoreInstallVersionRequest {
   targetId: string
-  tag: string
+  version: string
 }
 
-export interface CoreActivateRequest extends CoreRowRef {
+export interface CoreActivateRequest {
+  targetId: string
+  version: string
   confirmRestart: boolean
 }
 
@@ -143,7 +144,7 @@ export const LOCAL_CORE_CAPABILITIES: CoreCapability[] = [
   'bundledCore',
 ]
 
-export const REMOTE_CORE_CAPABILITIES: CoreCapability[] = ['listVersions', 'installVersion']
+export const REMOTE_CORE_CAPABILITIES: CoreCapability[] = ['listVersions', 'installVersion', 'activate']
 
 export const LOCAL_CORE_PLATFORMS: CorePlatform[] = [
   'windows-x64',

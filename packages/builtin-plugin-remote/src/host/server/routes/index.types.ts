@@ -219,8 +219,13 @@ export interface SyncApplyResponse {
 
 export interface RemoteCoreInstallBody {
   machineId?: string
-  tag?: string
+  version?: string
   force?: boolean
+}
+
+export interface RemoteCoreSwitchBody {
+  machineId?: string
+  version?: string
 }
 
 export interface RemoteCoreTaskAcceptedResponse {

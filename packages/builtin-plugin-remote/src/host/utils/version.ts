@@ -1,4 +1,5 @@
 import semver from 'semver'
+import { DSH_NPM_NAME } from '../config/constants'
 
 declare const __REMOTE_DSH_MINIMUM__: string
 
@@ -191,6 +192,17 @@ export async function listGithubAssets(repo: string, tag: string, timeoutMs = 15
       url: asset.browser_download_url,
       ...typeof asset.digest === 'string' ? { digest: asset.digest } : {},
     }))
+}
+
+/** npm 上的全部发行版本（含预览版）：版本清单的唯一来源，安装按版本号取包。 */
+export async function listNpmDshVersions(packageName = DSH_NPM_NAME, timeoutMs = 15_000): Promise<string[]> {
+  const headers = { accept: 'application/json' }
+  const packument = await fetchJson(`https://registry.npmjs.org/${packageName}`, headers, timeoutMs)
+    .catch(() => fetchJson(`https://registry.npmmirror.com/${packageName}`, headers, timeoutMs))
+  const versions = (packument as { versions?: unknown }).versions
+  if (typeof versions !== 'object' || versions === null)
+    throw new Error(`npm registry carries no version list for ${packageName}`)
+  return Object.keys(versions)
 }
 
 export async function npmDistMetadata(

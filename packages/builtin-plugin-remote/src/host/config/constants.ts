@@ -6,6 +6,9 @@ export const DEFAULT_MACHINE_TRANSPORT = 'ssh'
 
 export const REMOTE_ROOT = '.dsh-desktop'
 
+/** 远端核心的 npm 包名：版本清单与槽位安装都以它为准。 */
+export const DSH_NPM_NAME = '@deepseek-ai/dsh'
+
 /** 远端脚本的日志行前缀：桌面端按它把远端脚本的输出认成事件。 */
 export const BOOTSTRAP_LOG_PREFIX = '::dsh '
 
