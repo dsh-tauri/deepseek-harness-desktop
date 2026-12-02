@@ -159,6 +159,7 @@ jobs:
         shell: pwsh
         run: |
           $src = 'D:/t/${{ matrix.target }}/release'
+          Copy-Item 'apps/desktop/src-tauri/resources/*' $src -Recurse -Force
           Compress-Archive -Path (Join-Path $src '*') -DestinationPath 'dsh-cef-portable-${{ matrix.id }}.zip' -Force
 
       - name: Upload portable artifact
