@@ -11,6 +11,11 @@ on:
         required: false
         type: string
         default: ''
+      portable:
+        description: 只产出可运行的便携目录（CEF 154 分发不含 libEGL.dll，安装包打包会失败）
+        required: false
+        type: boolean
+        default: false
       dsh_version:
         description: >-
           @deepseek-ai/dsh 的 npm 版本。非空时把 Node.js、pnpm 与 dsh 内核一起装进安装包，
@@ -117,6 +122,7 @@ jobs:
             console.log('MSI version override ->', cleanVer);
           "
 
+
       - name: Build packages
         env:
           CARGO_TARGET_DIR: D:\t
@@ -126,11 +132,26 @@ jobs:
           _CL_: /Z7
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config release-msi-version.tmp.json
+        run: pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} ${{ inputs.portable && '--no-bundle' || '--config release-msi-version.tmp.json' }}
+
+      - name: Package portable directory
+        if: ${{ inputs.portable }}
+        shell: pwsh
+        run: |
+          $src = 'D:/t/${{ matrix.target }}/release'
+          Compress-Archive -Path (Join-Path $src '*') -DestinationPath 'dsh-cef-portable-${{ matrix.id }}.zip' -Force
+
+      - name: Upload portable artifact
+        if: ${{ inputs.portable }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-cef-portable-${{ matrix.id }}
+          path: dsh-cef-portable-${{ matrix.id }}.zip
 
       # cef-dll-sys 编译期把 CEF 发行版拷到 target/<triple>/release（只拷顶层文件与
       # locales/）。缺一个文件安装包都装得上，但一启动就加载不到 Chromium 直接崩。
       - name: Verify CEF runtime
+        if: ${{ !inputs.portable }}
         shell: bash
         run: |
           set -euo pipefail
@@ -156,6 +177,7 @@ jobs:
       # 构建目录里有 libcef.dll 不代表 NSIS 把它打了进去：NSIS 只收集二进制与 resources，
       # CEF 文件是否随包由 tauri CLI 决定（3.x 才识别 CEF 运行时）。
       - name: Verify the installer ships the CEF runtime
+        if: ${{ !inputs.portable }}
         shell: bash
         run: |
           set -euo pipefail
@@ -184,9 +206,11 @@ jobs:
           [ "$missing" -eq 0 ] || exit 1
 
       - name: Normalize release asset names
+        if: ${{ !inputs.portable }}
         run: node scripts/rename-release-assets.mjs D:/t/${{ matrix.target }}/release/bundle/nsis D:/t/${{ matrix.target }}/release/bundle/msi
 
       - name: Upload build outputs
+        if: ${{ !inputs.portable }}
         uses: actions/upload-artifact@v6
         with:
           name: release-windows-${{ matrix.arch }}

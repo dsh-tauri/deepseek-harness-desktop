@@ -17,6 +17,11 @@ on:
   # 手动触发：创建预发布测试构建。
   workflow_dispatch:
     inputs:
+      portable:
+        description: 只产出便携目录（CEF 154 不含 libEGL.dll，安装包打包会失败）
+        required: false
+        default: false
+        type: boolean
       platform_filter:
         description: 选择需要打包的平台
         required: true
@@ -168,6 +173,7 @@ jobs:
     uses: ./.github/workflows/build-windows.yml
     with:
       source_ref: ${{ needs.prepare.outputs.source_ref }}
+      portable: ${{ inputs.portable }}
       dsh_version: ${{ needs.prepare.outputs.dsh_version }}
     secrets:
       TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
