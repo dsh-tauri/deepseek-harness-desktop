@@ -437,6 +437,8 @@ jobs:
             fi
             mkdir -p "$RUNNER_TEMP/Frameworks"
             cp -R "$fw" "$RUNNER_TEMP/Frameworks/"
+            # CEF 首帧前需要 icudtl.dat / *.pak / locales，macOS 上它们在 framework 的 Resources 里
+            if [ -d "$fw/Resources" ]; then cp -R "$fw/Resources/." "$stage"/; fi
           fi
           if [ -n "$cef_core" ]; then
             find "$bin" -maxdepth 1 -type f \( -name '*.so' -o -name '*.dll' -o -name '*.pak' \
