@@ -800,6 +800,41 @@ pub(super) fn page_locale_script(setting: &crate::config::Setting) -> String {
     )
 }
 
+const E2E_WINDOW_SIZE_ENV: &str = "DSH_E2E_WINDOW_SIZE";
+const DEFAULT_WINDOW_WIDTH: f64 = 1280.0;
+const DEFAULT_WINDOW_HEIGHT: f64 = 840.0;
+const MIN_WINDOW_WIDTH: f64 = 860.0;
+const MIN_WINDOW_HEIGHT: f64 = 620.0;
+
+/// 给 E2E 一个可控的窗口尺寸：`DSH_E2E_WINDOW_SIZE=1024x720`。
+///
+/// 不设置时沿用正式包的 1280x840。CI 的 xvfb 与高 DPI 的本地屏幕会把默认窗口
+/// 放大成 4K 级截图；E2E 与截图脚本用这个变量把视口钉在固定尺寸。
+fn configured_window_size() -> Option<(f64, f64)> {
+    let value = std::env::var_os(E2E_WINDOW_SIZE_ENV)?;
+    match parse_window_size(&value.to_string_lossy()) {
+        Some(size) => Some(size),
+        None => {
+            log::warn!(
+                "{E2E_WINDOW_SIZE_ENV} must look like 1024x720, got {:?}; using the default size",
+                value
+            );
+            None
+        }
+    }
+}
+
+fn parse_window_size(value: &str) -> Option<(f64, f64)> {
+    let (width, height) = value.trim().split_once(['x', 'X'])?;
+    let width: u32 = width.trim().parse().ok()?;
+    let height: u32 = height.trim().parse().ok()?;
+    (width > 0 && height > 0).then_some((f64::from(width), f64::from(height)))
+}
+
+fn main_window_size() -> (f64, f64) {
+    configured_window_size().unwrap_or((DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT))
+}
+
 fn with_shell_chrome<'a>(
     app: &'a crate::AppHandle,
     builder: WebviewWindowBuilder<'a, tauri::DynRuntime, crate::AppHandle>,
@@ -810,6 +845,7 @@ fn with_shell_chrome<'a>(
     // Linux 的窗口恒为透明窗，透明度只是前端渲染参数，改设置无需重开；
     // Windows / macOS 的透明窗在创建时定型，改动必须重启才生效。
     let live_transparency = cfg!(target_os = "linux");
+    let (inner_width, inner_height) = main_window_size();
     let builder = builder
         .transparent(transparent)
         .initialization_script(native_notifications_script(app))
@@ -818,8 +854,8 @@ fn with_shell_chrome<'a>(
              window.__DSH_LIVE_TRANSPARENCY__ = {live_transparency}; window.__DSH_STORE_FILE__ = {};",
             serde_json::json!(crate::config::store_dat_file_name())
         ))
-        .inner_size(1280.0, 840.0)
-        .min_inner_size(860.0, 620.0)
+        .inner_size(inner_width, inner_height)
+        .min_inner_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
         .resizable(true);
 
     // Windows 走 runtime 的 DWM 实现，和运行期 set/clear 命令是同一条路径；macOS 保留 tauri 的 .effects()。
@@ -966,7 +1002,9 @@ pub fn build_main_window(app: &crate::AppHandle) -> tauri::Result<crate::Webview
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
 
-    if let Err(error) = webview_window.restore_state(WINDOW_STATE_FLAGS) {
+    if std::env::var_os(E2E_WINDOW_SIZE_ENV).is_none()
+        && let Err(error) = webview_window.restore_state(WINDOW_STATE_FLAGS)
+    {
         log::warn!("[window-state] geometry restore failed: {error}");
     }
     #[cfg(windows)]
@@ -1141,6 +1179,24 @@ mod page_locale_tests {
         assert!(page_locale_script(&setting("zh-CN", true)).contains("\"preference\":\"zh\""));
         assert!(page_locale_script(&setting("en-US", true)).contains("\"preference\":\"en\""));
         assert!(page_locale_script(&setting("ko-KR", true)).contains("\"preference\":null"));
+    }
+}
+
+#[cfg(test)]
+mod window_size_tests {
+    use super::parse_window_size;
+
+    #[test]
+    fn e2e_window_size_accepts_width_by_height() {
+        assert_eq!(parse_window_size("1024x720"), Some((1024.0, 720.0)));
+        assert_eq!(parse_window_size(" 1024X720 "), Some((1024.0, 720.0)));
+    }
+
+    #[test]
+    fn e2e_window_size_rejects_values_it_cannot_apply() {
+        for value in ["", "1024", "1024x", "x720", "0x720", "1024x0", "-1x720", "wide"] {
+            assert_eq!(parse_window_size(value), None, "{value} should be rejected");
+        }
     }
 }
 
@@ -1427,9 +1483,6 @@ pub fn handler() -> impl Fn(Invoke) -> bool + Send + Sync + 'static {
         crate::desktop::window::prepare_harness_restart,
         crate::desktop::window::resume_harness_restart,
         crate::desktop::window::finish_harness_restart,
-        crate::desktop::window::prepare_harness_webview,
-        crate::desktop::window::release_harness_webview,
-        crate::desktop::window::update_harness_webview,
         crate::desktop::window::acquire_browser_guest,
         crate::desktop::window::release_browser_guest,
         crate::bridge::install_dependencies,
@@ -1779,18 +1832,6 @@ pub fn builder() -> tauri::Builder {
                 }
             }
             tauri::WindowEvent::Resized(size) => {
-                // CEF 的浏览器不会自动跟随宿主窗口：窗口放大后画面停在旧尺寸，
-                // 右侧留白。这里把窗口自己的 webview 重新铺满即可。
-                #[cfg(not(target_os = "macos"))]
-                if let Some(webview) = window
-                    .webviews()
-                    .into_iter()
-                    .find(|webview| webview.label() == window.label())
-                {
-                    let _ = webview.set_position(tauri::PhysicalPosition::new(0, 0));
-                    let _ = webview.set_size(tauri::PhysicalSize::new(size.width, size.height));
-                }
-
                 #[cfg(target_os = "macos")]
                 {
                     sync_macos_fullscreen_menu(window);
