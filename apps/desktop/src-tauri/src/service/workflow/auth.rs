@@ -78,7 +78,8 @@ pub(crate) async fn authenticated_host(
     port: u16,
 ) -> Result<HarnessHost, String> {
     let launch = launch_url(port)?;
-    let mut cached = super::instances::instance().authenticated_host.lock().await;
+    let instances = super::instances::instance();
+    let mut cached = instances.authenticated_host.lock().await;
     if let Some((generation, host)) = cached.as_ref()
         && generation == &launch
     {

@@ -97,14 +97,14 @@ pub fn is_enabled<R: Runtime>(app_handle: &AppHandle<R>) -> Result<bool, String>
     }
 
     app_handle
-        .autolaunch()
+        .autostart()
         .is_enabled()
         .map_err(|error| format!("AUTOSTART_STATUS_FAILED: {error}"))
 }
 
 /// 写入登录启动状态并复查结果，禁用操作保持幂等。
 pub fn set_enabled<R: Runtime>(app_handle: &AppHandle<R>, enabled: bool) -> Result<bool, String> {
-    let manager = app_handle.autolaunch();
+    let manager = app_handle.autostart();
     if enabled {
         #[cfg(windows)]
         ensure_windows_run_key()?;
