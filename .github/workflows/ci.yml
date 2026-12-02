@@ -397,6 +397,10 @@ jobs:
 
       - name: Build debug binary
         if: env.DSH_DESKTOP_SCOPE == 'true'
+        env:
+          # CEF wrapper 源文件路径过长时 MSVC 的 /Zi 会报 C1083（无法创建编译器中间文件）；
+          # /Z7 把调试信息内嵌，绕开 PDB 路径限制。
+          _CL_: /Z7
         run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
 
       # E2E 用的二进制先复制到 RUNNER_TEMP：并发跑的 rust_lane 里 cargo test 会重建
@@ -506,6 +510,8 @@ jobs:
       # 仍随 PR 跑的是 Rust 侧既有用例，准入前需本地连跑 5 次无 Flake（issue #1059）。
       - name: Run Rust tests and Desktop CDP E2E in parallel
         shell: bash
+        env:
+          _CL_: /Z7
         run: |
           set -uo pipefail
           pids=()
