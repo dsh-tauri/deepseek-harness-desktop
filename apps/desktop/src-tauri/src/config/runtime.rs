@@ -623,6 +623,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn node_binary_prefers_installed_node_over_download() {
+        let dir = std::env::temp_dir().join(format!("dsh-node-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = if cfg!(windows) { "node.exe" } else { "node" };
+        let fake = dir.join(name);
+        std::fs::write(&fake, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let previous = std::env::var_os("PATH");
+        // SAFETY: 测试内独占修改 PATH，其他用例不依赖它的精确值。
+        unsafe { std::env::set_var("PATH", &dir) };
+        let found = system_node_binary();
+        match previous {
+            Some(value) => unsafe { std::env::set_var("PATH", value) },
+            None => unsafe { std::env::remove_var("PATH") },
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found.as_deref(), Some(fake.as_path()));
+    }
+
+    #[test]
     fn base_directory_preserves_build_split_and_cache_short_circuit() {
         let override_dir = env::var_os(DOWNLOAD_CACHE_ENV_VAR).filter(|dir| !dir.is_empty());
         let base = base_dir_from(|| {
