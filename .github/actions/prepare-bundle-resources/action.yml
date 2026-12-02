@@ -120,7 +120,7 @@ runs:
 
         # Windows 安装包把运行时打成一个 .tgz：NSIS/WiX 只处理三个文件，不再遍历
         # 数万条深路径（Windows MAX_PATH 260 会让 makensis / light 直接失败）。
-        # 安装器在安装期解压到安装目录的 dependencies/ 后删除归档。
+        # 安装器在安装期解压到 resources/ 下（与 macOS/Linux 同一布局）后删除归档。
         resources="apps/desktop/src-tauri/resources"
         pack() {
           local from="$1" out="$2"
@@ -233,7 +233,7 @@ runs:
             fi
             # bsdtar（Windows runner 的 tar）列目录时去掉 ./ 前缀，统一剥掉再比对
             listing="$(tar -tzf "$file" | sed 's#^\./##')"
-            if [ "$archive" = "dsh" ]; then echo "--- dsh-core head ---"; printf '%s\n' "$listing" | head -n 5; fi
+            if [ "$archive" = "dsh" ]; then echo "--- dsh-core head ---"; printf '%s\n' "$listing" | sed -n '1,5p'; fi
             case "$archive" in
               dsh) required="package.json" ;;
               node) required="node.exe" ;;
@@ -271,7 +271,7 @@ runs:
           installed_version="$(tar -xzOf "$resources/dsh.tgz" ./node_modules/@deepseek-ai/dsh/package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).version))')"
           declared_version="$(tar -xzOf "$resources/dsh.tgz" ./package.json | node -e 'let raw="";process.stdin.on("data",chunk=>raw+=chunk).on("end",()=>console.log(JSON.parse(raw).dependencies["@deepseek-ai/dsh"]))')"
 
-          grep -q '"$InstallDir/dependencies/' "$resources/manifest.jsonc"
+          grep -q '"$Resources/' "$resources/manifest.jsonc"
           echo "--- bundled archives ---"
           du -sh "$resources"/*.tgz
           [ -d "$resources/git" ] && du -sh "$resources/git" || true
