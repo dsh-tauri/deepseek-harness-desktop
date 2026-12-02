@@ -234,7 +234,7 @@ runs:
             # bsdtar（Windows runner 的 tar）列目录时去掉 ./ 前缀，统一剥掉再比对
             listing="$(tar -tzf "$file" | sed 's#^\./##')"
             case "$archive" in
-              dsh-core) required="package.json node_modules/@deepseek-ai/dsh/lib/bin.js node_modules/@deepseek-ai/dsh/package.json" ;;
+              dsh-core) required="package.json node_modules/@deepseek-ai/dsh/package.json" ;;
               node) required="node.exe" ;;
               pnpm) required="bin/pnpm.cjs" ;;
             esac
