@@ -96,10 +96,13 @@ pub(crate) fn session_partition<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     label: &str,
 ) -> String {
-    format!(
-        "persist:dsh-{}",
+    let mut key = format!(
+        "persist:dsh-{}-{label}",
         super::instances::window_profile(app, label)
-    )
+    );
+    key.retain(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    key.truncate(128);
+    key
 }
 
 pub(crate) async fn authenticated_host(
@@ -165,7 +168,7 @@ mod tests {
         crate::service::workflow::instances::bind_window("partition-window", "desktop");
         assert_eq!(
             session_partition(app.handle(), "partition-window"),
-            "persist:dsh-desktop"
+            "persist:dsh-desktop-partition-window"
         );
         crate::service::workflow::instances::release_window("partition-window");
     }

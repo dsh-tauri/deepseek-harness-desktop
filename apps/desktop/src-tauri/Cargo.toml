@@ -31,7 +31,7 @@ tauri = { version = "=3.0.0-alpha.6", default-features = false, features = [
   "unstable",
   "dynamic-acl"
 ] }
-tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = [ "devtools" ] }
+tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = [ "devtools", "unstable" ] }
 tauri-plugin-cef-webview = { path = "../../../crates/tauri-cef-webview/crates/tauri-plugin-cef-webview" }
 tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = [ "deep-link" ] }
 tauri-plugin-deep-link = "=3.0.0-alpha.3"
