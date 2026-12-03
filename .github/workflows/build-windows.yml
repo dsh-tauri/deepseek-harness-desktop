@@ -190,7 +190,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          release="D:/t/${{ matrix.target }}/release"
+          release="apps/desktop/src-tauri/resources"
           missing=0
           for file in libcef.dll chrome_elf.dll icudtl.dat v8_context_snapshot.bin resources.pak chrome_100_percent.pak chrome_200_percent.pak; do
             if [ ! -f "$release/$file" ]; then
