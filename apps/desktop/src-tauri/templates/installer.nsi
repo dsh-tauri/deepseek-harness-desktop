@@ -103,6 +103,10 @@ ${StrLoc}
       MessageBox MB_OKCANCEL "$(appRunningOkKill)" IDOK +2
       Abort
     ${EndIf}
+    ; 静默安装不得强杀正在运行的应用：直接失败退出，由使用者自行关闭。
+    ${If} ${Silent}
+      Abort "$(failedToKillApp)"
+    ${EndIf}
     System::Call 'kernel32::SetEnvironmentVariableW(w "DSH_INSTALL_STOP", w "1")'
     nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "${DSH_PROCESS_COMMAND}"`
     Pop $R0
