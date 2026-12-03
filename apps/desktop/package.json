@@ -1,7 +1,7 @@
 {
   "name": "dsh-desktop",
   "type": "module",
-  "version": "0.34.1",
+  "version": "0.34.2",
   "private": true,
   "scripts": {
     "dev": "vite",
