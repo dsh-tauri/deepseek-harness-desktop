@@ -78,7 +78,19 @@ jobs:
           dsh-version: ${{ inputs.dsh_version }}
           bundle-git: ${{ inputs.bundle_git }}
 
+      # CEF wrapper 的源文件路径极长，Windows 上必须用短 target + /Z7，否则 C1083。
+      - name: Link short target dir for bundler
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path 'D:\t' | Out-Null
+          $link = 'apps/desktop/src-tauri/target'
+          if (Test-Path $link) { Remove-Item $link -Recurse -Force }
+          New-Item -ItemType Junction -Path $link -Target 'D:\t' | Out-Null
+
       - name: Build offline application
+        env:
+          _CL_: /Z7
+          CARGO_TARGET_DIR: D:\t
         run: pnpm tauri build --no-bundle
 
       # 最容易漏的回归：CEF 运行时与随包运行时没进产物。这两份由 cef-dll-sys/CLI
