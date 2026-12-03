@@ -208,6 +208,17 @@ jobs:
           # CEF 的 macOS 运行时分成两半：tauri CLI 3.x 从发行版把 framework 拷进
           # Contents/Frameworks，tauri-bundler 为每个主二进制派生 5 个 helper app
           # （Renderer/GPU/Plugin/Alerts/基础）。缺任何一半都起不了窗口。
+          # CLI 3 alpha 不保证把 CEF framework 拷进 .app：先看发行版产物在哪，缺了就补。
+          release_dir="apps/desktop/src-tauri/target/${{ matrix.target }}/release"
+          if [ ! -d "$frameworks/Chromium Embedded Framework.framework" ]; then
+            src_fw="$(find "$release_dir" -maxdepth 2 -name 'Chromium Embedded Framework.framework' -print -quit 2>/dev/null || true)"
+            echo "CEF framework source: ${src_fw:-<none>}"
+            ls -1 "$release_dir" | sed -n '1,40p'
+            if [ -n "$src_fw" ]; then
+              mkdir -p "$frameworks"
+              cp -R "$src_fw" "$frameworks/"
+            fi
+          fi
           frameworks="$app_path/Contents/Frameworks"
           framework="$frameworks/Chromium Embedded Framework.framework"
           missing=0
