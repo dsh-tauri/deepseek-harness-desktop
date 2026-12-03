@@ -240,7 +240,8 @@ jobs:
             if [ -n "$listing" ]; then
               printf '%s\n' "$listing" | grep -qiF -- "$entry" || found=1
             else
-              grep -aqF -- "$entry" "$installer" || found=1
+              # NSIS 用 LZMA 压缩，安装包里 grep 不到文件名；改为核对打包输入（release 目录）。
+              [ -e "D:/t/${{ matrix.target }}/release/$entry" ] || found=1
             fi
             if [ "$found" -eq 1 ]; then
               echo "::error::the NSIS installer does not ship $entry; the CEF runtime must be bundled next to the executable"
