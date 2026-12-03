@@ -7,6 +7,7 @@
                   Execute="deferred"
                   Impersonate="no"
                   Return="check"
+                  Directory="INSTALLDIR"
                   ExeCommand="&quot;cmd.exe&quot; /c &quot;[INSTALLDIR]resources\extract-bundles.cmd&quot; &quot;[INSTALLDIR]&quot;" />
     <InstallExecuteSequence>
       <Custom Action="DshExtractBundles" After="InstallFiles">NOT REMOVE~="ALL" AND NOT Installed</Custom>
