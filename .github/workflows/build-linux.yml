@@ -76,7 +76,7 @@ jobs:
           [ "$apt_ok" = "1" ] || { echo "apt-get update 连续 3 次失败，中止"; exit 1; }
           # squashfs-tools 提供 mksquashfs，供 AppImage 宿主库剔除后重打包使用；
           # cmake/ninja 编译 CEF 的 libcef_dll_wrapper（cef-dll-sys 硬编码 Ninja 生成器）。
-          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf gstreamer1.0-plugins-good gstreamer1.0-plugins-bad squashfs-tools cmake ninja-build
+          sudo apt-get install -y libgtk-4-dev libappindicator3-dev librsvg2-dev patchelf gstreamer1.0-plugins-good gstreamer1.0-plugins-bad squashfs-tools cmake ninja-build
 
       # CEF 发行版（linux64 311 MB）构建期落到 ~/.cache/tauri-cef；
       # key 用 CEF 版本（cef-dll-sys 154.5.0+154.0.34），升级 Cargo.lock 时必须同步。
