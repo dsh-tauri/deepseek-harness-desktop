@@ -903,15 +903,10 @@ pub fn build_main_window(
             .title(crate::desktop::product_name(app))
             .initialization_script(include_str!("browser.js.inc"))
             .initialization_script(page_locale_script(&setting));
-    if let Some(injection) = (!cfg!(debug_assertions)
-        || cfg!(feature = "dsh-shell-dev")
-        || app.config().build.dev_url.is_none())
-        .then(|| crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)))
-        .flatten()
+    if let Some(injection) = crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None))
     {
         webview_builder = webview_builder.initialization_script(injection.source().to_owned());
     }
-
 
     #[cfg(windows)]
     let webview_builder = webview_builder.visible(false);
@@ -986,11 +981,7 @@ pub fn build_shell_window(
             .initialization_script(include_str!("browser.js.inc"))
             .initialization_script(page_locale_script(&setting)),
     )?;
-    if let Some(injection) = (!cfg!(debug_assertions)
-        || cfg!(feature = "dsh-shell-dev")
-        || app.config().build.dev_url.is_none())
-        .then(|| crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)))
-        .flatten()
+    if let Some(injection) = crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None))
     {
         webview_builder = webview_builder.initialization_script(injection.source().to_owned());
     }
