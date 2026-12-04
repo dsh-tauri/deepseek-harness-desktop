@@ -152,9 +152,14 @@ fn retry_tray_on_watcher<R: Runtime>(app: crate::AppHandle<R>) {
             else {
                 return;
             };
-            match zbus::blocking::fdo::DBusProxy::new(&connection)
-                .and_then(|dbus| dbus.name_has_owner(watcher))
-            {
+            let dbus = match zbus::blocking::fdo::DBusProxy::new(&connection) {
+                Ok(dbus) => dbus,
+                Err(error) => {
+                    log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}");
+                    return;
+                }
+            };
+            match dbus.name_has_owner(watcher) {
                 Ok(true) => {
                     if build_tray(&app).is_ok() {
                         return;
