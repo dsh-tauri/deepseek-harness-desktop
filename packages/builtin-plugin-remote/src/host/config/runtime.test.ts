@@ -71,6 +71,16 @@ describe('migrateLegacyState', () => {
     expect(readJson(join(home, 'remote.ssh', 'machines.json'))).toEqual({ machines: ['m1'] })
   })
 
+  it('自定义状态文档指向 access.json 时保留该文件', () => {
+    const custom = join(home, 'remote.ssh', 'access.json')
+    setHostConfig(configOf({ statePath: custom }))
+    writeJson(custom, { machines: ['m1'] })
+
+    expect(migrateLegacyState()).toBeUndefined()
+
+    expect(readJson(custom)).toEqual({ machines: ['m1'] })
+  })
+
   it('remote 里的他人条目原地不动，目录保留给 ds-harness-remote', () => {
     writeJson(join(home, 'remote', 'machines.json'), { machines: ['m1'] })
     writeJson(join(home, 'remote', 'servers', 'web.json'), { id: 'web' })

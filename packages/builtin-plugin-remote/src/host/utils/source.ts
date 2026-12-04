@@ -38,10 +38,6 @@ export function classifySource(headers: IncomingHttpHeaders, peerAddress: string
   return isSourceClass(declared) ? declared : 'public'
 }
 
-export function isLoopbackSource(headers: IncomingHttpHeaders, peerAddress: string | undefined, session: string): boolean {
-  return classifySource(headers, peerAddress, session) === 'loopback'
-}
-
 // --- internal ---
 function mappedHost(address: string | undefined): string {
   if (address === undefined)

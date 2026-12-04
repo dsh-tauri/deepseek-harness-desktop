@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import process from 'node:process'
-import { dirname, join } from 'pathe'
+import { dirname, join, normalize } from 'pathe'
 import { messageOf } from '../../shared/error'
 import { migrateDocument } from '../utils/migrate'
 import { EVENT_RING_CAPACITY } from './constants'
@@ -198,8 +198,11 @@ function adoptPreviousStateDir(reasons: string[]): Set<string> {
 }
 
 function discardObsoleteAccessDocument(dir: string): void {
+  const target = normalize(join(dir, OBSOLETE_ACCESS_DOCUMENT))
+  if (target === normalize(stateDocumentPath()) || target === normalize(knownHostsFilePath()))
+    return
   try {
-    rmSync(join(dir, OBSOLETE_ACCESS_DOCUMENT), { force: true })
+    rmSync(target, { force: true })
   }
   catch {
     // keep: 文件被占用或已删除都不影响启动，旧目录是否腾空交给后续 prune 判定
