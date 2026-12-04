@@ -87,6 +87,13 @@ jobs:
           if (Test-Path $link) { Remove-Item $link -Recurse -Force }
           New-Item -ItemType Junction -Path $link -Target 'D:\t' | Out-Null
 
+      - name: Ensure resource manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/bundle-metadata.mjs --manifest --platform windows --arch x64
+          test -f apps/desktop/src-tauri/resources/manifest.jsonc
+
       - name: Build offline application
         env:
           _CL_: /Z7
