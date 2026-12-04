@@ -438,7 +438,7 @@ describe('核心格式（ASAR）开关', () => {
     expect(screen.getByText(hint).textContent).toBe(hint)
   })
 
-  it('ASAR 开启时未下载版本显示「未下载」，关闭后不显示', async () => {
+  it('asar 开启时未下载版本显示「未下载」，关闭后不显示', async () => {
     cores = [{ ...managedFixture, active: false, present: false }]
     const toggle = await openAdvanced()
     expect(screen.getByText('not downloaded')).toBeTruthy()
@@ -474,7 +474,7 @@ describe('核心格式（ASAR）开关', () => {
     await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true))
   })
 
-  it('ASAR 关闭在点「切换」并确认后才落库', async () => {
+  it('asar 关闭在点「切换」并确认后才落库', async () => {
     cores = [{ ...managedFixture, active: false }]
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
