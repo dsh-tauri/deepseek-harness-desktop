@@ -1,15 +1,14 @@
 import type { ClientRequest, IncomingMessage, OutgoingHttpHeaders, Server, ServerResponse } from 'node:http'
 import type { Duplex, Readable, Transform, Writable } from 'node:stream'
-import type { RemoteAuthFailureRecord, RemoteAuthPolicy, RemoteGatewayEntryKind, RemoteGatewayEntryStatus, RemoteGatewayEvent, RemoteGatewayEventKind, RemoteGatewayStartOptions, RemoteGatewayTokenProvider, RemoteSessionTicket, RemoteSourceClass } from '../types/index'
+import type { RemoteGatewayEntryKind, RemoteGatewayEntryStatus, RemoteGatewayEvent, RemoteGatewayEventKind, RemoteGatewayStartOptions, RemoteGatewayTokenProvider, RemoteSourceClass } from '../types/index'
 import { Buffer } from 'node:buffer'
 import { createServer, request as httpRequest } from 'node:http'
 import { pipeline } from 'node:stream'
 import { defineService } from 'dsh-tauri'
 import { messageOf } from '../../shared/error'
 import { ensureSourceSession } from '../config/runtime'
-import { rateLimitAfterFailure, rateLimitBlockedMs, signDeviceSession, signSession, tokenMatches, verifyDeviceSession, verifySession } from '../utils/auth'
-import { classifySource, decideSourceAccess, isAuthConfigured, rateLimitKeyOf } from '../utils/source'
-import { authorityFor, cookiePairsOf, createCompressor, createDecompressor, deniedHtml, entryUrlOf, forwardHeadersOf, isCrossSiteRequest, isNavigationRequest, isReplayable, isUpgradeOf, loginPageHtml, mergeCookieHeader, parseCookieHeader, parseFormField, responseHeadersOf, responsePlanOf, supportsZstd, tunnelClientIpOf, upstreamPortOf } from './gateway.utils'
+import { classifySource } from '../utils/source'
+import { authorityFor, cookiePairsOf, createCompressor, createDecompressor, entryUrlOf, forwardHeadersOf, isCrossSiteRequest, isReplayable, isUpgradeOf, mergeCookieHeader, responseHeadersOf, responsePlanOf, supportsZstd, upstreamPortOf } from './gateway.utils'
 
 const LOOPBACK = '127.0.0.1'
 
@@ -19,14 +18,6 @@ const PORTS_EXHAUSTED_CODE = 'ERR_GATEWAY_PORTS_EXHAUSTED'
 
 const COMPRESS_MIN_BYTES = 1024
 
-const SESSION_COOKIE = 'dsh_remote_session'
-
-const AUTH_QUERY = 'auth'
-
-const LOGIN_FIELD = 'code'
-
-const FORM_BODY_LIMIT = 4096
-
 const SHORT_TIMEOUT_MS = 30_000
 
 const LONG_TIMEOUT_MS = 300_000
@@ -35,11 +26,9 @@ const MINT_TIMEOUT_MS = 10_000
 
 const TOKEN_TIMEOUT_MS = 10_000
 
-const DENIED_REASON = '尚未启用配对认证，公网与隧道来源一律拒绝。请在本机回环来源的「远程 → 访问入口」中启用认证并获取配对码。'
+const DENIED_REASON = '非本机来源的请求被拒绝。'
 
-const CROSS_SITE_REASON = '跨站来源的请求被拒绝：请用访问链接里的同一域名打开页面后重试；若你是在别的站点里嵌入访问地址，改成本机回环来源或带 ?auth= 的链接。'
-
-const BANNED_REASON = '认证失败次数过多，请稍后重试。'
+const CROSS_SITE_REASON = '跨站来源的请求被拒绝：请用同一域名打开页面后重试。'
 
 const UPSTREAM_ABORT_REASON = '上游响应在传输中途中断。'
 
@@ -57,8 +46,6 @@ interface GatewayEntry {
   upstreamSockets: Set<Duplex>
   requests: Set<ClientRequest>
   tokenProvider: RemoteGatewayTokenProvider | undefined
-  auth: (() => RemoteAuthPolicy) | undefined
-  publicHost: (() => string | undefined) | undefined
 }
 
 interface ForwardAttempt {
@@ -75,8 +62,6 @@ const mintedCookies = new Map<string, string>()
 
 const mintedInFlight = new Map<string, Promise<string | undefined>>()
 
-const authFailures = new Map<string, RemoteAuthFailureRecord>()
-
 const subscribers = new Set<(event: RemoteGatewayEvent) => void>()
 
 let eventSeq = 0
@@ -88,28 +73,6 @@ export const gateway = defineService({
 
   async stop(id: string): Promise<void> {
     await stopEntry(id)
-  },
-
-  revoke(): void {
-    for (const entry of entries.values()) {
-      if (entry.kind === 'outbound')
-        continue
-      for (const socket of entry.sockets)
-        socket.destroy()
-      for (const request of entry.requests)
-        request.destroy()
-      for (const socket of entry.upstreamSockets)
-        socket.destroy()
-    }
-  },
-
-  status(id: string): RemoteGatewayEntryStatus | undefined {
-    const entry = entries.get(id)
-    return entry === undefined ? undefined : entryStatus(entry)
-  },
-
-  list(): RemoteGatewayEntryStatus[] {
-    return [...entries.values()].map(entryStatus)
   },
 
   subscribe(listener: (event: RemoteGatewayEvent) => void): () => void {
@@ -126,7 +89,6 @@ export const gateway = defineService({
     usedPorts.clear()
     mintedCookies.clear()
     mintedInFlight.clear()
-    authFailures.clear()
     subscribers.clear()
   },
 })
@@ -152,8 +114,6 @@ async function startEntry(options: RemoteGatewayStartOptions): Promise<RemoteGat
     upstreamSockets: new Set(),
     requests: new Set(),
     tokenProvider: options.tokenProvider,
-    auth: options.auth,
-    publicHost: options.publicHost,
   }
   entries.set(entry.id, entry)
   try {
@@ -289,8 +249,8 @@ function handleRequest(entry: GatewayEntry, request: IncomingMessage, response: 
 async function dispatchRequest(entry: GatewayEntry, request: IncomingMessage, response: ServerResponse): Promise<void> {
   const url = new URL(request.url ?? '/', 'http://gateway.invalid')
   const manifest = url.pathname === '/manifest.webmanifest' && (request.method === 'GET' || request.method === 'HEAD')
-  if (isCrossSiteRequest(entry.kind, request.headers, entry.publicHost?.(), manifest)) {
-    writeDenied(request, response, CROSS_SITE_REASON)
+  if (isCrossSiteRequest(entry.kind, request.headers, manifest)) {
+    writeDenied(response, CROSS_SITE_REASON)
     emit(entry, 'source', `已拦下跨站来源请求：${request.method ?? 'GET'} ${request.url ?? '/'}`)
     return
   }
@@ -300,43 +260,9 @@ async function dispatchRequest(entry: GatewayEntry, request: IncomingMessage, re
     await forward(entry, request, response, source, session, false)
     return
   }
-  const policy = entry.auth?.()
-  if (entry.kind !== 'outbound' && url.pathname === '/api/tauri/remote/access/session') {
-    if (request.method === 'DELETE') {
-      response.writeHead(204, { 'set-cookie': `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax`, 'cache-control': 'no-store' })
-      response.end()
-      return
-    }
-    if (request.method !== 'GET') {
-      response.setHeader('allow', 'GET, DELETE')
-      writeJson(response, 405, '该端点仅支持 GET 与 DELETE。', 0)
-      return
-    }
-    const now = Date.now()
-    if (!isAuthConfigured(policy) || !verifySession(parseCookieHeader(cookieHeaderOf(request.headers.cookie)).get(SESSION_COOKIE), policy.sessionSecret, now)) {
-      writeAuthChallenge(request, response, undefined, 401, 0)
-      return
-    }
-    const body = JSON.stringify({ token: signDeviceSession(policy.sessionSecret, now).value })
-    response.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(body)), 'cache-control': 'no-store' })
-    response.end(body)
+  if (source !== 'loopback' && source !== 'private') {
+    writeDenied(response, DENIED_REASON)
     return
-  }
-  const decision = decideSourceAccess(source, policy)
-  if (decision === 'deny') {
-    writeDenied(request, response, DENIED_REASON)
-    return
-  }
-  const pairing = url.pathname === '/' && url.searchParams.get('pair') === '1'
-  if (entry.kind !== 'outbound' && isAuthConfigured(policy) && pairing && request.method === 'GET' && !url.searchParams.has(AUTH_QUERY)) {
-    response.setHeader('set-cookie', `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax`)
-    writeAuthChallenge(request, response, undefined, 401, 0)
-    return
-  }
-  const exchange = entry.kind !== 'outbound' && isAuthConfigured(policy) && (source !== 'loopback' || url.searchParams.get(AUTH_QUERY)?.startsWith('v1.') || pairing) && url.pathname === '/' && ((request.method === 'GET' && url.searchParams.has(AUTH_QUERY)) || isLoginSubmission(request))
-  if (decision === 'authenticate' || exchange) {
-    if (policy === undefined || !await admitAuthenticated(entry, request, response, source, policy))
-      return
   }
   await forward(entry, request, response, source, session)
 }
@@ -346,114 +272,8 @@ function sourceOf(entry: GatewayEntry, request: IncomingMessage, session: string
   return entry.kind === 'tunnel' ? 'tunnel' : classifySource(request.headers, request.socket.remoteAddress, session)
 }
 
-async function admitAuthenticated(entry: GatewayEntry, request: IncomingMessage, response: ServerResponse, source: RemoteSourceClass, policy: RemoteAuthPolicy): Promise<boolean> {
-  const now = Date.now()
-  const bucket = rateLimitKeyOf(source, request.socket.remoteAddress, tunnelClientIpOf(request.headers))
-  const url = new URL(request.url ?? '/', 'http://gateway.invalid')
-  const provided = request.method === 'GET' && url.pathname === '/' ? url.searchParams.get(AUTH_QUERY) ?? undefined : undefined
-  const pairing = url.pathname === '/' && url.searchParams.get('pair') === '1'
-  const authenticated = !pairing && verifySession(parseCookieHeader(cookieHeaderOf(request.headers.cookie)).get(SESSION_COOKIE), policy.sessionSecret, now)
-  if (verifyDeviceSession(provided, policy.sessionSecret, now) || (authenticated && provided?.startsWith('v1.'))) {
-    authFailures.delete(bucket)
-    writeSessionRedirect(response, policy, url.pathname, now)
-    return false
-  }
-  if (authenticated)
-    return true
-  const banned = rateLimitBlockedMs(authFailures.get(bucket), now)
-  if (banned > 0) {
-    writeAuthChallenge(request, response, BANNED_REASON, 429, banned)
-    return false
-  }
-  if (request.method === 'GET' && url.pathname === '/' && url.searchParams.has(AUTH_QUERY)) {
-    if (tokenMatches(provided, policy.linkToken) || (provided !== undefined && (policy.consumePairingCode?.(provided) ?? tokenMatches(provided, policy.pairingCode ?? null)))) {
-      authFailures.delete(bucket)
-      writeSessionRedirect(response, policy, url.pathname, now)
-      return false
-    }
-    failAuth(bucket, now, request, response, '链接已失效，请输入新的配对码。')
-    return false
-  }
-  if (isLoginSubmission(request)) {
-    const submitted = parseFormField(await readFormBody(request), LOGIN_FIELD)
-    const latest = entry.auth?.()
-    const completedAt = Date.now()
-    if (submitted !== undefined && isAuthConfigured(latest) && (tokenMatches(submitted, latest.linkToken) || (latest.consumePairingCode?.(submitted) ?? tokenMatches(submitted, latest.pairingCode ?? null)))) {
-      authFailures.delete(bucket)
-      writeSessionRedirect(response, latest, pairing ? '/' : `${url.pathname}${url.search}`, completedAt)
-      return false
-    }
-    failAuth(bucket, completedAt, request, response, '配对码不正确或已失效。')
-    return false
-  }
-  writeAuthChallenge(request, response, undefined, 401, 0)
-  return false
-}
-
-function isLoginSubmission(request: IncomingMessage): boolean {
-  if (request.method !== 'POST' || !isNavigationRequest(request.headers))
-    return false
-  return headerText(request.headers['content-type'])?.toLowerCase().startsWith('application/x-www-form-urlencoded') === true
-}
-
-function failAuth(bucket: string, now: number, request: IncomingMessage, response: ServerResponse, reason: string): void {
-  const record = rateLimitAfterFailure(authFailures.get(bucket), now)
-  authFailures.set(bucket, record)
-  const remaining = rateLimitBlockedMs(record, now)
-  writeAuthChallenge(
-    request,
-    response,
-    remaining > 0 ? `${BANNED_REASON}（剩余 ${Math.ceil(remaining / 1000)} 秒）` : reason,
-    remaining > 0 ? 429 : 401,
-    remaining,
-  )
-}
-
-function writeAuthChallenge(request: IncomingMessage, response: ServerResponse, message: string | undefined, status: number, retryAfterMs: number): void {
-  const text = message ?? '需要认证后才能访问。'
-  if (!isNavigationRequest(request.headers)) {
-    writeJson(response, status, text, retryAfterMs)
-    return
-  }
-  const html = loginPageHtml(message)
-  response.writeHead(status, {
-    'content-type': 'text/html; charset=utf-8',
-    'content-length': String(Buffer.byteLength(html)),
-    'cache-control': 'no-store',
-    'referrer-policy': 'same-origin',
-    ...retryAfterMs > 0 ? { 'retry-after': String(Math.ceil(retryAfterMs / 1000)) } : {},
-  })
-  response.end(html)
-}
-
-function writeSessionRedirect(response: ServerResponse, policy: RemoteAuthPolicy, target: string, now: number): void {
-  const ticket = signSession(policy.sessionSecret, now)
-  response.writeHead(302, {
-    'location': target,
-    'set-cookie': sessionCookieOf(ticket, now),
-    'cache-control': 'no-store',
-    'referrer-policy': 'no-referrer',
-  })
-  response.end()
-}
-
-function sessionCookieOf(ticket: RemoteSessionTicket, now: number): string {
-  const maxAge = Math.max(0, Math.floor((ticket.expiresAt - now) / 1000))
-  return `${SESSION_COOKIE}=${ticket.value}; Max-Age=${maxAge}; Path=/; HttpOnly; SameSite=Lax`
-}
-
-function writeDenied(request: IncomingMessage, response: ServerResponse, reason: string): void {
-  if (!isNavigationRequest(request.headers)) {
-    writeJson(response, 403, reason, 0)
-    return
-  }
-  const html = deniedHtml(reason)
-  response.writeHead(403, {
-    'content-type': 'text/html; charset=utf-8',
-    'content-length': String(Buffer.byteLength(html)),
-    'cache-control': 'no-store',
-  })
-  response.end(html)
+function writeDenied(response: ServerResponse, reason: string): void {
+  writeJson(response, 403, reason, 0)
 }
 
 function writeJson(response: ServerResponse, status: number, message: string, retryAfterMs: number): void {
@@ -662,19 +482,15 @@ function handleUpgrade(entry: GatewayEntry, request: IncomingMessage, socket: Du
   })
 }
 async function dispatchUpgrade(entry: GatewayEntry, request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
-  if (isCrossSiteRequest(entry.kind, request.headers, entry.publicHost?.())) {
+  if (isCrossSiteRequest(entry.kind, request.headers)) {
     emit(entry, 'source', '已拦下跨站来源的 WebSocket 握手')
     rejectUpgrade(socket, 403, CROSS_SITE_REASON)
     return
   }
   const session = ensureSourceSession()
   const source = sourceOf(entry, request, session)
-  const policy = entry.auth?.()
-  const decision = decideSourceAccess(source, policy)
-  const admitted = decision === 'allow'
-    || (decision === 'authenticate' && policy !== undefined && verifySession(parseCookieHeader(cookieHeaderOf(request.headers.cookie)).get(SESSION_COOKIE), policy.sessionSecret, Date.now()))
-  if (!admitted) {
-    rejectUpgrade(socket, decision === 'deny' ? 403 : 401, decision === 'deny' ? DENIED_REASON : '需要认证后才能访问。')
+  if (source !== 'loopback' && source !== 'private') {
+    rejectUpgrade(socket, 403, DENIED_REASON)
     return
   }
   const inject = entry.kind !== 'outbound'
@@ -943,19 +759,6 @@ function withTimeout(pending: Promise<string | undefined>): Promise<string | und
   })
   void pending.catch(() => undefined).finally(() => clearTimeout(timer))
   return Promise.race([pending, expiry])
-}
-
-async function readFormBody(request: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = []
-  let total = 0
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
-    total += buffer.length
-    if (total > FORM_BODY_LIMIT)
-      return ''
-    chunks.push(buffer)
-  }
-  return Buffer.concat(chunks).toString('utf8')
 }
 
 function writeGatewayError(entry: GatewayEntry, response: ServerResponse, status: number, reason: string): void {

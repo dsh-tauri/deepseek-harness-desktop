@@ -1,5 +1,5 @@
 import type { CoreProfileItem, CoreTarget, CoreTaskEvent, CoreVersionItem, RemoteInstanceStatus } from '../../../shared/core'
-import type { RemoteAuthMethod, RemoteConnectionState, RemoteProgress, RemoteTunnelMode } from '../../types/index'
+import type { RemoteAuthMethod, RemoteConnectionState, RemoteProgress } from '../../types/index'
 
 export interface RemoteMachineListItem {
   id?: string
@@ -78,16 +78,6 @@ export interface RemoteInstallRequestBody {
   reinstall?: boolean
   /** 用户已确认端口上实例档案不符、仍要强制重装（issue #1600 C 策略）。 */
   ackProfileMismatch?: boolean
-}
-
-export interface RemoteAccessTunnelBody {
-  mode?: RemoteTunnelMode
-  token?: string
-  hostname?: string
-}
-
-export interface GetAccessQuery {
-  sincePairingUseSeq?: number
 }
 
 export interface GetMachinesEventsQuery {

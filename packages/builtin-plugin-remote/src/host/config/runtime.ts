@@ -1,10 +1,9 @@
 import type { MachineDeps, MachineState } from '../service/machine.types'
 import type { SyncDeps } from '../service/sync.types'
-import type { TunnelDeps } from '../service/tunnel.types'
-import type { MachineId, MachineProfile, RemoteHostContext, RemoteMachineEvent } from '../types/index'
+import type { MachineId, MachineProfile, RemoteMachineEvent } from '../types/index'
 import type { Config } from './schema'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import process from 'node:process'
 import { dirname, join } from 'pathe'
@@ -18,20 +17,9 @@ const PREVIOUS_STATE_DIR = 'remote'
 const LEGACY_STATE_DIR = 'ssh'
 const STATE_DOCUMENT = 'machines.json'
 const KNOWN_HOSTS_DOCUMENT = 'known-hosts.json'
-const ACCESS_DOCUMENT = 'access.json'
+/** 已下线的「远程连接」配置文档：不再读取，启动时清掉，旧状态目录才能完整让给 ds-harness-remote（#1624）。 */
+const OBSOLETE_ACCESS_DOCUMENT = 'access.json'
 export const BIN_DIR = 'bin'
-
-let hostInstance: RemoteHostContext | undefined
-
-export function setCurrentHostInstance(next: RemoteHostContext | undefined): void {
-  hostInstance = next
-}
-
-export function getCurrentHostInstance(): RemoteHostContext {
-  if (hostInstance === undefined)
-    throw new TypeError('getCurrentHostInstance: 宿主实例尚未绑定，apply.ts 需先调用 setCurrentHostInstance(ctx)')
-  return hostInstance
-}
 
 export const machineProfiles = new Map<MachineId, MachineProfile>()
 
@@ -56,7 +44,6 @@ let knownHostsPath = ''
 let eventCapacity = EVENT_RING_CAPACITY
 let deps: MachineDeps | undefined
 let syncDeps: SyncDeps | undefined
-let tunnelDeps: TunnelDeps | undefined
 let migrated = false
 let migrationWarning: string | undefined
 let sourceSession = ''
@@ -121,43 +108,6 @@ export function knownHostsFilePath(): string {
   return knownHostsPath === '' ? join(stateDir(), KNOWN_HOSTS_DOCUMENT) : knownHostsPath
 }
 
-export function accessDocumentPath(): string {
-  return join(stateDir(), ACCESS_DOCUMENT)
-}
-
-/** 本机 DSH 服务端口：宿主 webserver 的实监听端口优先，`DSH_WEB_PORT` 仅作回退（非桌面载体没有该变量）。 */
-export function hostServicePort(): number | undefined {
-  try {
-    const port = getCurrentHostInstance().webServer.port
-    if (isServicePort(port))
-      return port
-  }
-  catch {
-    // keep: 宿主实例可能尚未绑定（或已随插件卸载清空），回退进程环境变量
-  }
-  const fallback = Number(process.env.DSH_WEB_PORT)
-  return isServicePort(fallback) ? fallback : undefined
-}
-
-export function localUpstream(): string | undefined {
-  const port = hostServicePort()
-  return port === undefined ? undefined : `http://127.0.0.1:${port}`
-}
-
-/** 上游 authority 绑定凭据的铸造：宿主实例尚未绑定（或已随插件卸载清空）时放弃本次铸造，不阻断转发。 */
-export async function mintAuthenticatedUrl(authority: string): Promise<string | undefined> {
-  try {
-    return await getCurrentHostInstance().connection?.authenticatedUrl(`http://${authority}/`)
-  }
-  catch {
-    return undefined
-  }
-}
-
-function isServicePort(port: unknown): port is number {
-  return typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535
-}
-
 /**
  * 一次性幂等迁移：上一版现役目录 `$DSH_HOME/remote/` 整体搬进 `$DSH_HOME/remote.ssh/`，
  * 最早的 `$DSH_HOME/ssh/` 只搬两份文档并保留旧文件；进程内去重，失败只回可读原因、绝不阻断插件加载。
@@ -178,6 +128,7 @@ export function migrateLegacyState(): string | undefined {
     return migrationWarning
   }
   const stranded = adoptPreviousStateDir(reasons)
+  discardObsoleteAccessDocument(stateDir())
   // 两份文档各自迁移：其中一份损坏或写不进去，不影响另一份被带过来。
   // 上一版目录里没能搬走的文档不能再由更旧的 ssh 备份顶上，否则旧状态会长期生效。
   if (current.statePath === undefined && !stranded.has(STATE_DOCUMENT))
@@ -216,12 +167,12 @@ function migrateInto(source: string, target: string, reasons: string[]): void {
 function adoptPreviousStateDir(reasons: string[]): Set<string> {
   const stranded = new Set<string>()
   const source = previousStateDir()
+  discardObsoleteAccessDocument(source)
   if (!existsSync(source))
     return stranded
   const moves: [string, string][] = [
     [STATE_DOCUMENT, stateDocumentPath()],
     [KNOWN_HOSTS_DOCUMENT, knownHostsFilePath()],
-    [ACCESS_DOCUMENT, accessDocumentPath()],
     [BIN_DIR, join(stateDir(), BIN_DIR)],
   ]
   for (const [entry, target] of moves) {
@@ -244,6 +195,15 @@ function adoptPreviousStateDir(reasons: string[]): Set<string> {
   }
   pruneEmptyDir(source)
   return stranded
+}
+
+function discardObsoleteAccessDocument(dir: string): void {
+  try {
+    rmSync(join(dir, OBSOLETE_ACCESS_DOCUMENT), { force: true })
+  }
+  catch {
+    // keep: 文件被占用或已删除都不影响启动，旧目录是否腾空交给后续 prune 判定
+  }
 }
 
 function pruneEmptyDir(dir: string): void {
@@ -319,16 +279,6 @@ export function syncRuntimeDeps(): SyncDeps {
   return syncDeps
 }
 
-export function setTunnelDeps(next: TunnelDeps): void {
-  tunnelDeps = next
-}
-
-export function tunnelRuntimeDeps(): TunnelDeps {
-  if (tunnelDeps === undefined)
-    throw new TypeError('tunnelRuntimeDeps: 隧道面依赖尚未装配，apply.ts 需先调用 setTunnelDeps(deps)')
-  return tunnelDeps
-}
-
 export function clearHostRuntime(): void {
   runtimeGeneration += 1
   for (const abort of coreInstallAborts.values())
@@ -345,7 +295,6 @@ export function clearHostRuntime(): void {
   eventCapacity = EVENT_RING_CAPACITY
   deps = undefined
   syncDeps = undefined
-  tunnelDeps = undefined
   migrated = false
   migrationWarning = undefined
   sourceSession = ''
@@ -356,5 +305,4 @@ export function clearHostRuntime(): void {
   coreInstallAborts.clear()
   coreInstallTasks.clear()
   eventBuffers.clear()
-  setCurrentHostInstance(undefined)
 }

@@ -1,10 +1,6 @@
 import { defineWebServer } from 'dsh-h3'
 import { guard } from 'dsh-tauri'
 import { remoteSourceGuard } from './panel.utils'
-import accessGet from './routes/access.get'
-import accessPost from './routes/access.post'
-import accessTunnelDelete from './routes/access.tunnel.delete'
-import accessTunnelPost from './routes/access.tunnel.post'
 import coreCurrentGet from './routes/core.current.get'
 import coreInstallPost from './routes/core.install.post'
 import coreInstanceGet from './routes/core.instance.get'
@@ -49,8 +45,4 @@ export const server = defineWebServer((app) => {
   app.get('/api/tauri/remote/core/tasks/events', coreTasksEventsGet)
   app.get('/api/tauri/remote/sync/preview', syncPreview)
   app.post('/api/tauri/remote/sync/apply', syncApply)
-  app.get('/api/tauri/remote/access', accessGet)
-  app.post('/api/tauri/remote/access', accessPost)
-  app.post('/api/tauri/remote/access/tunnel', accessTunnelPost)
-  app.delete('/api/tauri/remote/access/tunnel', accessTunnelDelete)
 })

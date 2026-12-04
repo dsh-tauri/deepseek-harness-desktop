@@ -174,30 +174,6 @@ afterAll(() => {
   Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent })
 })
 
-describe('shell remote share availability', () => {
-  it.each(['starting', 'preinstall', 'error'])('hides remote sharing while the local service is %s', (status) => {
-    store.harness.status = status
-    render(<Shell />)
-    expect(screen.queryByRole('button', { name: 'remote.share' })).toBeNull()
-  })
-
-  it('hides remote sharing when local health is lost and restores it after recovery', () => {
-    const view = render(<Shell />)
-    expect(screen.getByRole('button', { name: 'remote.share' })).not.toBeNull()
-    store.harness.serviceHealthy = false
-    view.rerender(<Shell />)
-    expect(screen.queryByRole('button', { name: 'remote.share' })).toBeNull()
-    store.harness.serviceHealthy = true
-    view.rerender(<Shell />)
-    expect(screen.getByRole('button', { name: 'remote.share' })).not.toBeNull()
-  })
-
-  it('keeps remote sharing independent of SSH and LAN/tunnel settings while the service bridge is live', () => {
-    render(<Navbar onRemoteChange={vi.fn()} onToggleSidebar={vi.fn()} />)
-    expect(screen.getByRole('button', { name: 'remote.share' })).not.toBeNull()
-  })
-})
-
 describe('native View menu state', () => {
   it('leaves a ready hosted document clickable before the DSH frame mounts', () => {
     vi.stubGlobal('__DSH_HOSTED__', true)

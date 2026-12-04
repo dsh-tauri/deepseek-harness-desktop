@@ -1,16 +1,15 @@
 import type { ReactNode } from 'react'
 import type { RemoteKey } from '../locales/index'
 import { SegmentedControl } from 'dsh-tauri-ui/client'
-import { cn, useListen, useStore } from 'dsh-tauri/client'
+import { useListen, useStore } from 'dsh-tauri/client'
 import { useEffect, useState } from 'react'
-import { REMOTE_TAB_ACCESS, REMOTE_TAB_MACHINES, REMOTE_TAB_SYNC, REMOTE_TABS_ID, SETTINGS_OPEN_EVENT, SETTINGS_SECTION_ID } from '../constants/index'
+import { REMOTE_TAB_MACHINES, REMOTE_TAB_SYNC, REMOTE_TABS_ID, SETTINGS_OPEN_EVENT, SETTINGS_SECTION_ID } from '../constants/index'
 import * as service from '../service/machines'
 import { store } from '../store/index'
-import { AccessSection } from './access-section'
 import { MachinesSection } from './machines-section'
 import { SyncPanel } from './sync-panel'
 
-type RemoteTab = typeof REMOTE_TAB_MACHINES | typeof REMOTE_TAB_SYNC | typeof REMOTE_TAB_ACCESS
+type RemoteTab = typeof REMOTE_TAB_MACHINES | typeof REMOTE_TAB_SYNC
 
 interface RemoteSectionProps {
   t: (key: RemoteKey) => string
@@ -19,10 +18,9 @@ interface RemoteSectionProps {
 const TAB_KEYS: Record<RemoteTab, RemoteKey> = {
   [REMOTE_TAB_MACHINES]: 'tabs.machines',
   [REMOTE_TAB_SYNC]: 'tabs.sync',
-  [REMOTE_TAB_ACCESS]: 'tabs.access',
 }
 
-const TABS: RemoteTab[] = [REMOTE_TAB_ACCESS, REMOTE_TAB_MACHINES, REMOTE_TAB_SYNC]
+const TABS: RemoteTab[] = [REMOTE_TAB_MACHINES, REMOTE_TAB_SYNC]
 
 function MigrationWarning({ warning, t }: { warning: string, t: (key: RemoteKey) => string }): ReactNode {
   return (
@@ -35,13 +33,7 @@ function MigrationWarning({ warning, t }: { warning: string, t: (key: RemoteKey)
 
 export function RemoteSection({ t }: RemoteSectionProps): ReactNode {
   const state = useStore(store.machines)
-  const [tab, setTab] = useState<RemoteTab>(REMOTE_TAB_ACCESS)
-  const [visited, setVisited] = useState<ReadonlySet<RemoteTab>>(() => new Set<RemoteTab>([REMOTE_TAB_ACCESS]))
-
-  function openTab(next: RemoteTab): void {
-    setTab(next)
-    setVisited(previous => previous.has(next) ? previous : new Set<RemoteTab>([...previous, next]))
-  }
+  const [tab, setTab] = useState<RemoteTab>(REMOTE_TAB_MACHINES)
 
   useEffect(() => {
     if (store.machines.enabled === null)
@@ -51,8 +43,8 @@ export function RemoteSection({ t }: RemoteSectionProps): ReactNode {
   useListen<{ section?: string, tab?: string }>(SETTINGS_OPEN_EVENT, ({ payload }) => {
     if (payload.section !== SETTINGS_SECTION_ID)
       return
-    if (payload.tab === REMOTE_TAB_MACHINES || payload.tab === REMOTE_TAB_SYNC || payload.tab === REMOTE_TAB_ACCESS)
-      openTab(payload.tab)
+    if (payload.tab === REMOTE_TAB_MACHINES || payload.tab === REMOTE_TAB_SYNC)
+      setTab(payload.tab)
   })
 
   return (
@@ -64,29 +56,20 @@ export function RemoteSection({ t }: RemoteSectionProps): ReactNode {
           value={tab}
           options={TABS.map(value => ({ value, label: t(TAB_KEYS[value]) }))}
           onChange={(next) => {
-            if (next === REMOTE_TAB_MACHINES || next === REMOTE_TAB_SYNC || next === REMOTE_TAB_ACCESS)
-              openTab(next)
+            if (next === REMOTE_TAB_MACHINES || next === REMOTE_TAB_SYNC)
+              setTab(next)
           }}
         />
       </div>
       {state.migrationWarning === null ? null : <MigrationWarning warning={state.migrationWarning} t={t} />}
-      {TABS.filter(value => value === tab || visited.has(value)).map((value) => {
-        const selected = value === tab
-        return (
-          <div
-            key={value}
-            id={`${REMOTE_TABS_ID}-${value}-panel`}
-            className={cn('min-w-0 flex-col gap-[12px]', selected ? 'flex' : 'hidden')}
-            role="tabpanel"
-            aria-labelledby={`${REMOTE_TABS_ID}-${value}`}
-            hidden={!selected}
-          >
-            {value === REMOTE_TAB_MACHINES
-              ? <MachinesSection t={t} />
-              : value === REMOTE_TAB_SYNC ? <SyncPanel t={t} /> : <AccessSection t={t} />}
-          </div>
-        )
-      })}
+      <div
+        id={`${REMOTE_TABS_ID}-${tab}-panel`}
+        className="flex min-w-0 flex-col gap-[12px]"
+        role="tabpanel"
+        aria-labelledby={`${REMOTE_TABS_ID}-${tab}`}
+      >
+        {tab === REMOTE_TAB_MACHINES ? <MachinesSection t={t} /> : <SyncPanel t={t} />}
+      </div>
     </div>
   )
 }
