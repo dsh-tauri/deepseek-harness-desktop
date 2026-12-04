@@ -27,12 +27,12 @@ on:
   # 这条线自身的改动（脚本/门禁）在 PR 上直接跑一遍，避免发布时才发现坏掉。
   pull_request:
     paths:
-      - '.github/workflows/build-linux-glibc228.yml'
-      - 'scripts/linux-compat-deb.sh'
-      - 'scripts/test_linux_compat_deb.py'
-      - 'scripts/check-linux-glibc-abi.sh'
-      - 'scripts/appimage_lib_closure.py'
-      - 'scripts/linux_host_abi_ceiling.py'
+      - .github/workflows/build-linux-glibc228.yml
+      - scripts/linux-compat-deb.sh
+      - scripts/test_linux_compat_deb.py
+      - scripts/check-linux-glibc-abi.sh
+      - scripts/appimage_lib_closure.py
+      - scripts/linux_host_abi_ceiling.py
 
 permissions:
   contents: read
