@@ -42,7 +42,7 @@ function traceMuxSockets(page: Page, generation: () => number): MuxSocketTrace[]
       if (frame)
         trace.sent.push(frame)
     })
-    socket.on('framesreceived', ({ payload }) => {
+    socket.on('framereceived', ({ payload }) => {
       const frame = parseFrame(payload)
       if (frame)
         trace.received.push(frame)
@@ -63,17 +63,29 @@ function firstGenerationReady(traces: MuxSocketTrace[], generation: number): boo
   })
 }
 
-/** 主框架被壳层覆写；子框架仍读宿主真实状态，用来证明确实模拟出了离线宿主。 */
-function platformOnline(page: Page): Promise<boolean | undefined> {
-  return page.evaluate(() => {
-    const frame = document.createElement('iframe')
-    frame.src = 'about:blank'
-    frame.style.display = 'none'
-    document.body.appendChild(frame)
-    const value = frame.contentWindow?.navigator.onLine
-    frame.remove()
-    return value
-  })
+/** 模拟无网络探测能力的宿主：平台级 `navigator.onLine` 恒为 false，且不发 online 事件。 */
+function simulateOfflinePlatform(): void {
+  try {
+    Object.defineProperty(Navigator.prototype, 'onLine', {
+      configurable: true,
+      get: () => false,
+    })
+  }
+  catch {}
+}
+
+function probeNetworkState(): { own: boolean, online: boolean, prototypeOnline: boolean | undefined } {
+  const descriptor = Object.getOwnPropertyDescriptor(Navigator.prototype, 'onLine')
+  let prototypeOnline: boolean | undefined
+  try {
+    prototypeOnline = descriptor?.get?.call(navigator)
+  }
+  catch {}
+  return {
+    own: Object.hasOwn(navigator, 'onLine'),
+    online: navigator.onLine,
+    prototypeOnline,
+  }
 }
 
 describe('hosted Harness network state', () => {
@@ -82,40 +94,29 @@ describe('hosted Harness network state', () => {
     const page = shell.window.page
     await waitHealthy(page)
     await page.context().addInitScript(collectPageErrors)
-    const cdp = await page.context().newCDPSession(page)
-    try {
-      // 只改页面看到的网络状态，不阻断真实网络：Host 仍可由本机回环连通（issue #1651）。
-      await cdp.send('Network.enable')
-      await cdp.send('Network.overrideNetworkState', {
-        offline: true,
-        latency: 0,
-        downloadThroughput: -1,
-        uploadThroughput: -1,
-      })
-      let generation = 0
-      const traces = traceMuxSockets(page, () => generation)
-      generation += 1
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await page.locator('div[class$="_frame"]').waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
-      await expect.poll(() => page.evaluate(() => navigator.onLine), {
-        timeout: WINDOW_TIMEOUT_MS,
-        message: '127.0.0.1 的 Harness 文档必须由壳层覆写为在线，不能继承宿主的离线判定',
-      }).toBe(true)
-      expect(await platformOnline(page), '宿主环境必须仍处于离线，证明覆写只作用于 Harness 文档').toBe(false)
-      await expect.poll(() => firstGenerationReady(traces, generation), {
-        timeout: WINDOW_TIMEOUT_MS,
-        message: '平台离线时连接循环仍须建立首个 $events 连接代际',
-      }).toBe(true)
-      expect(await pageErrors(page), '离线覆写后的 Harness 启动不应产生页面异常').toEqual([])
-    }
-    finally {
-      await cdp.send('Network.overrideNetworkState', {
-        offline: false,
-        latency: 0,
-        downloadThroughput: -1,
-        uploadThroughput: -1,
-      }).catch(() => undefined)
-      await cdp.detach().catch(() => undefined)
-    }
+    await page.context().addInitScript(simulateOfflinePlatform)
+    let generation = 0
+    const traces = traceMuxSockets(page, () => generation)
+    generation += 1
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.locator('div[class$="_frame"]').waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+    const network = await page.evaluate(probeNetworkState)
+    expect(network.online, '127.0.0.1 的 Harness 文档必须由壳层覆写为在线').toBe(true)
+    expect(network.own, '壳层覆写必须定义在 navigator 实例上').toBe(true)
+    expect(network.prototypeOnline, '宿主平台必须仍报告离线，证明本轮确实在离线环境下启动').toBe(false)
+    const childOwn = await page.evaluate(() => {
+      const frame = document.createElement('iframe')
+      frame.src = 'about:blank'
+      document.body.appendChild(frame)
+      const own = frame.contentWindow === null ? true : Object.hasOwn(frame.contentWindow.navigator, 'onLine')
+      frame.remove()
+      return own
+    })
+    expect(childOwn, '实例覆写不能被其它 frame 继承').toBe(false)
+    await expect.poll(() => firstGenerationReady(traces, generation), {
+      timeout: WINDOW_TIMEOUT_MS,
+      message: '平台离线时连接循环仍须建立首个 $events 连接代际',
+    }).toBe(true)
+    expect(await pageErrors(page), '离线覆写后的 Harness 启动不应产生页面异常').toEqual([])
   })
 })
