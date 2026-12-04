@@ -440,7 +440,7 @@ describe('核心格式（ASAR）开关', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
 
     const toggle = await screen.findByRole('switch', { name: 'ASAR' })
-    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true))
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(true))
     const hint = enUS['core.asar_hint']
     expect(screen.getByText(hint).textContent).toBe(hint)
   })
@@ -452,7 +452,7 @@ describe('核心格式（ASAR）开关', () => {
 
     fireEvent.click(toggle)
     await confirmAsarWarning()
-    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(false))
     await waitFor(() => expect(screen.queryByText('not downloaded')).toBeNull())
   })
 
@@ -465,7 +465,7 @@ describe('核心格式（ASAR）开关', () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
     expect(mocks.restart).not.toHaveBeenCalled()
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('get_cores', { coreAsar: false }))
-    expect((toggle as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(false)
   })
 
   it('取消 Switch 确认框时 ASAR 开关回到真实值，不落库', async () => {
@@ -473,7 +473,7 @@ describe('核心格式（ASAR）开关', () => {
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
     await confirmAsarWarning()
-    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(false))
 
     fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
     const dialog = await findDialog()
@@ -489,7 +489,7 @@ describe('核心格式（ASAR）开关', () => {
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
     await confirmAsarWarning()
-    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(false))
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
 
     fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
@@ -526,7 +526,7 @@ describe('核心格式（ASAR）开关', () => {
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
     await confirmAsarWarning()
-    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(false))
 
     fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
     const dialog = await findDialog()
