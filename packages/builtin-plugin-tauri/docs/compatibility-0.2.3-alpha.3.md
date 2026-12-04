@@ -10,7 +10,7 @@
 
 ## 内核兼容与回退
 
-- 0.2.3-alpha.3 的破坏性改动已适配：archive SSE 路由不再从插件侧调用 `connection.admit`，改由宿主 webServer 的路由鉴权（`auth` 缺省即 `required`）统一判定，避免嵌套服务 inject 在请求上下文缺失时把路由打成 500；`rankByName` 本地移植并保持 `dsh-tauri-ui/client` 导出；extension 显式引入 `dsh-credentials` 类型增强；网关登录页因 `ui-primitives`/`ui-theme` 改为浏览器插件分片而固定为上一版渲染结果，构建产物内联且模板进入 tsdown watch。
+- 0.2.3-alpha.3 的破坏性改动已适配：请求守卫不再调用 `connection.admit`（它会读取嵌套服务 `connection.authentication`，插件侧请求上下文缺少该 inject 时 500）；0.2.3 起 archive/extension 路由由宿主 webServer 注册时的 `auth`（缺省 `required`）统一鉴权，守卫只转发旧内核仍暴露的 `requestRejection` 结论并保留本机/同源写操作检查。`rankByName` 本地移植并保持 `dsh-tauri-ui/client` 导出；extension 显式引入 `dsh-credentials` 类型增强；网关登录页因 `ui-primitives`/`ui-theme` 改为浏览器插件分片而固定为上一版渲染结果，构建产物内联且模板进入 tsdown watch。
 - 默认/回退/打包内核已抬到 alpha.3：远端 `FALLBACK_DSH_TAGS`、`scripts/bundle-metadata.mjs` 的发行解析都要求 `>= 0.2.3-alpha.3`；pkg 仓库把 alpha.3 作为正式发行，桌面端 `is_preview_tag` 将其加入提升列表，自动更新不再回退到低于 taiwind 引擎要求的 rc.5。
 - 最低支持基线未移动：`apps/desktop/src-tauri/resources/manifest.jsonc` 的 `engines.dsh.minimum`、各包 `package.json` 的 `"dsh": ">=0.2.2-rc.1"`、`config/vitest.unit.config.ts` 的 `__REMOTE_DSH_MINIMUM__` 仍是 `0.2.2-rc.1`。用户主动固定旧内核时，内置 taiwind 会被内核兼容检查拒绝（主题不可用），其余功能不受影响。
 
