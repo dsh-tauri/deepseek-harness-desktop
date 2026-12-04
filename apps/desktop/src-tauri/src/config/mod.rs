@@ -6,7 +6,6 @@ pub mod dependencies;
 pub mod i18n;
 pub mod manifest;
 pub mod proxy;
-pub mod registry;
 mod region;
 mod runtime;
 mod setting;

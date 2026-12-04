@@ -426,9 +426,6 @@ async fn install_with_guard(
         OsString::from("add"),
     ]);
     args.extend(specs.iter().map(OsString::from));
-    // 官方「添加插件」选中的安装源：桌面端驱动的安装同样要传给 pnpm，否则内网/
-    // 镜像机器只能靠 pnpm 自己的 `.npmrc`，与官方对话框的选择不一致（issue #1665）。
-    args.extend(super::registry::install_args(app_handle, "add"));
 
     let cwd = crate::service::core::active_core_dir(app_handle);
     // 日志打印实际传给 dsh 的 spec（此前打印 id 会误导排查：安装用的是 spec）

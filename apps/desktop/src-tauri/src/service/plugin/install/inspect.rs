@@ -12,7 +12,7 @@ use semver::Version;
 use crate::AppHandle;
 
 use crate::service::plugin::compat::{self, PluginInspect};
-use crate::service::plugin::registry;
+use crate::service::plugin::update::encode_registry_name;
 
 use super::spec;
 
@@ -37,11 +37,9 @@ pub async fn inspect_specs(
 
     // 与安装同源：本地 spec 的相对路径按 `dsh plugin add` 子进程的 cwd 解析。
     let base = crate::service::core::active_core_dir(app_handle);
-    // 与安装/升级共用同一份安装源：内网或镜像机器上写死 npmjs 会让预检全部报 network。
-    let registry = registry::effective(app_handle);
     let mut results = Vec::with_capacity(specs.len());
     for raw in specs {
-        results.push(inspect_one(&client, raw, &base, runtime.as_deref(), &registry).await);
+        results.push(inspect_one(&client, raw, &base, runtime.as_deref()).await);
     }
     Ok(results)
 }
@@ -56,7 +54,7 @@ pub(crate) async fn packument(app_handle: &AppHandle, name: &str) -> Option<serd
         .timeout(INSPECT_TIMEOUT)
         .build()
         .ok()?;
-    let url = registry::document_url(&registry::effective(app_handle), name);
+    let url = format!("https://registry.npmjs.org/{}", encode_registry_name(name));
     let response = client
         .get(&url)
         .header("accept", "application/vnd.npm.install-v1+json")
@@ -77,7 +75,6 @@ async fn inspect_one(
     spec: &str,
     base: &Path,
     runtime: Option<&str>,
-    registry_base: &str,
 ) -> PluginInspect {
     let raw = spec.trim();
     if spec::local_path_spec(raw).is_some() {
@@ -95,7 +92,11 @@ async fn inspect_one(
         .as_deref()
         .filter(|value| Version::parse(value).is_ok());
     let target = exact.unwrap_or("latest");
-    let url = registry::version_url(registry_base, &name, target);
+    let url = format!(
+        "https://registry.npmjs.org/{}/{}",
+        encode_registry_name(&name),
+        target
+    );
     let response = match client
         .get(&url)
         .header("accept", "application/json")
@@ -332,14 +333,7 @@ mod tests {
             "git+https://github.com/MengYuil/dsh-ponytail.git#main",
             "https://example.com/plugin.tgz",
         ] {
-            let result = inspect_one(
-                &client,
-                spec,
-                base,
-                Some("0.2.0"),
-                crate::config::registry::OFFICIAL_NPM_REGISTRY,
-            )
-            .await;
+            let result = inspect_one(&client, spec, base, Some("0.2.0")).await;
             assert_eq!(result.spec, spec);
             assert_eq!(result.problem, None, "{spec}");
             assert_eq!(result.compatible, None, "{spec}");

@@ -421,7 +421,7 @@
   "plugins.local_dir_failed": "打开目录选择器失败",
   "plugins.hmr_restart_hint": "热重载设置已更新 — 重启服务后生效",
   "plugins.registry": "数据源",
-  "plugins.registry_hint": "插件安装、升级、卸载、完整性修复与更新检查使用的 npm registry；留空沿用 pnpm 的 .npmrc 配置",
+  "plugins.registry_hint": "记录插件安装源的 npm registry 地址；当前仅保存，暂不影响安装流程",
   "plugins.registry_placeholder": "https://registry.npmjs.org/",
   "plugins.registry_saved": "数据源已保存",
   "plugins.registry_invalid": "请输入以 http(s) 开头的 registry 地址",
