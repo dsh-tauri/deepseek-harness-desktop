@@ -133,10 +133,6 @@ runs:
         verify "${workdir}/${dsh_name}" "$dsh_digest" "dsh core ${dsh_name}"
         extract "${workdir}/${dsh_name}" "${workdir}/dsh"
         flatten "${workdir}/dsh"
-        # 下载资产名保留平台后缀，落盘归档统一改成短名（见 issue #1683）：
-        # 依赖根/安装目录拼出的入口路径在 Windows 上已逼近 260 字符上限。
-        dsh_archive="$(node scripts/bundle-metadata.mjs --archive-name --platform "$PLATFORM" --arch "$ARCH")"
-        mv "${workdir}/dsh/${dsh_name%.zip}" "${workdir}/dsh/${dsh_archive}"
         install_tree "${workdir}/dsh" "apps/desktop/src-tauri/resources/dsh"
         fetch "$pnpm_url" "${workdir}/${pnpm_name}"
         verify "${workdir}/${pnpm_name}" "$pnpm_sha" "pnpm ${pnpm_name}"

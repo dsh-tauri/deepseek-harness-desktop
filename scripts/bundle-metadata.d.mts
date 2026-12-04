@@ -35,7 +35,7 @@ export function parseVersionFromTag(tag: unknown): string | null
 
 export function dshAssetName(platform: BundlePlatform, arch: BundleArch): string
 
-export function dshArchiveName(): string
+export function dshArchiveName(platform: BundlePlatform, arch: BundleArch): string
 
 export function mingitAssetName(arch: BundleArch, version: string): string
 

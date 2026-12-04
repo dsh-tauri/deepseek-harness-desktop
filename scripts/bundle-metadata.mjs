@@ -128,8 +128,8 @@ export function dshAssetName(platform, arch) {
   return arch === 'arm64' ? 'deepseek-harness-pkg-macos-arm64.asar.zip' : 'deepseek-harness-pkg-macos-x64.asar.zip'
 }
 
-export function dshArchiveName() {
-  return 'core.asar'
+export function dshArchiveName(platform, arch) {
+  return dshAssetName(platform, arch).replace(/\.zip$/, '')
 }
 
 export function mingitAssetName(arch, version) {
@@ -316,7 +316,7 @@ async function main() {
 
   if (args.archive) {
     requirePlatformArch(args)
-    process.stdout.write(`${dshArchiveName()}\n`)
+    process.stdout.write(`${dshArchiveName(args.platform, args.arch)}\n`)
     return
   }
 
