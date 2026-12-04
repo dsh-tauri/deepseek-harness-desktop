@@ -479,7 +479,11 @@ mod tests {
     /// 已有监听时必须读作占用。
     #[test]
     fn is_port_in_use_probes_the_configured_bind_address() {
-        let listener = TcpListener::bind("127.0.0.2:0").unwrap();
+        // macOS 的 lo0 默认只有 127.0.0.1，没有 127.0.0.2 别名；拿不到第二个
+        // 回环地址的平台上跳过这条更强的断言，其余平台仍验证「按指定地址判定」。
+        let Ok(listener) = TcpListener::bind("127.0.0.2:0") else {
+            return;
+        };
         let port = listener.local_addr().unwrap().port();
         assert!(
             is_port_in_use(Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2))), port),
