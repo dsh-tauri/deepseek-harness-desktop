@@ -74,7 +74,7 @@ jobs:
             await page.evaluate(async ({ width, height }) => {
               await (window as any).__TAURI_INTERNALS__.invoke('plugin:window|set_size', {
                 label: 'main',
-                value: { size: { type: 'Logical', width, height } },
+                value: { Logical: { width, height } },
               })
             }, { width, height })
             await expect.poll(
