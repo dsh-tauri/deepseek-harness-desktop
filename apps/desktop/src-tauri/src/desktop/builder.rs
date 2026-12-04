@@ -79,6 +79,11 @@ pub fn setup(app_handle: crate::AppHandle) {
     if let Err(e) = crate::service::core::retire_directory_core(&app_handle) {
         log::warn!("legacy directory core retirement skipped: {e}");
     }
+    // 必须在启动 Harness 之前同步迁移：入口路径可能在 setup 返回后立刻被解析，
+    // 一边启动一边改名会让刚解析出的旧路径失效。
+    if let Err(e) = crate::service::migrate::rename_legacy_core_archives(&app_handle) {
+        log::warn!("core archive migration skipped: {e}");
+    }
 
     crate::service::profile::ensure_desktop_profile(&app_handle);
 

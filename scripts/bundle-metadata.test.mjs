@@ -87,9 +87,9 @@ it.each([
   ['linux', 'arm64', 'deepseek-harness-pkg-linux-arm64'],
   ['macos', 'x64', 'deepseek-harness-pkg-macos-x64'],
   ['macos', 'arm64', 'deepseek-harness-pkg-macos-arm64'],
-])('generates matching download and archive names for %s %s', (platform, arch, stem) => {
+])('generates matching download assets and the fixed archive name for %s %s', (platform, arch, stem) => {
   expect(dshAssetName(platform, arch)).toBe(`${stem}.asar.zip`)
-  expect(dshArchiveName(platform, arch)).toBe(`${stem}.asar`)
+  expect(dshArchiveName()).toBe('core.asar')
 })
 
 it('generates offline assets from current Electron build constants without standalone Node', () => {

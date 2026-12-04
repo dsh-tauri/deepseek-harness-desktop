@@ -250,7 +250,7 @@ fn local_update_isolation_child() {
     if case != "missing-app" {
         archive_bytes.extend_from_slice(b"managed entry");
     }
-    let archive = managed.join(config::dsh_core_asar_filename().unwrap());
+    let archive = managed.join(config::dsh_core_asar_filename());
     std::fs::create_dir_all(&managed).unwrap();
     std::fs::write(&archive, &archive_bytes).unwrap();
     // 入口形状按磁盘事实解析：归档落盘后才能拿到归档内的入口路径。

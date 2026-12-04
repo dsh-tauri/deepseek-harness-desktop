@@ -74,8 +74,19 @@ pub fn dsh_pkg_asset_name(core_asar: bool) -> Result<String, String> {
     dsh_pkg_asset_filename(env::consts::OS, env::consts::ARCH, core_asar)
 }
 
-/// 解压后落在托管根里的核心归档文件名（`deepseek-harness-pkg-<平台>.asar`）。
-pub fn dsh_core_asar_filename() -> Result<String, String> {
+/// 解压后落在托管根里的核心归档文件名。
+///
+/// 与发行版资产名（`deepseek-harness-pkg-<平台>.asar.zip`）解耦：资产名继续跟随
+/// 平台，落盘固定短名，避免依赖根下的入口路径触及 Windows 260 字符上限。
+pub fn dsh_core_asar_filename() -> &'static str {
+    CORE_ASAR_FILENAME
+}
+
+/// 旧版落盘的核心归档名（`deepseek-harness-pkg-<平台>.asar`）。
+///
+/// 迁移（issue #1683）后不再新写，但解析链路必须继续认它：改名可能因残留进程
+/// 持有归档而失败，存量安装也要照常启动。
+pub fn legacy_core_asar_filename() -> Result<String, String> {
     Ok(format!(
         "{}.asar",
         dsh_pkg_asset_stem(env::consts::OS, env::consts::ARCH)?
@@ -83,9 +94,12 @@ pub fn dsh_core_asar_filename() -> Result<String, String> {
 }
 
 pub fn core_archive_in(core_root: &Path) -> Option<PathBuf> {
-    let name = dsh_core_asar_filename().ok()?;
-    let archive = core_root.join(name);
-    archive.is_file().then_some(archive)
+    let current = core_root.join(dsh_core_asar_filename());
+    if current.is_file() {
+        return Some(current);
+    }
+    let legacy = core_root.join(legacy_core_asar_filename().ok()?);
+    legacy.is_file().then_some(legacy)
 }
 
 /// 路径上的第一个 asar 归档祖先（普通磁盘路径返回 `None`）。
@@ -415,14 +429,13 @@ pub fn get_dsh_package_json_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathB
 
 /// 托管根里的发行版清单路径：asar 核心的清单在归档内部。
 ///
-/// 目录型核心读 `<根>/package.json`；asar 核心读 `<根>/<核心>.asar/package.json`。
-/// 归档不存在（尚未下载 / 旧的目录核心）时退回目录形态，让未安装与诊断路径不变。
+/// 目录型核心读 `<根>/package.json`；asar 核心读 `<根>/<核心>.asar/package.json`
+/// （含迁移期的旧平台名）。归档不存在（尚未下载 / 旧的目录核心）时退回目录形态，
+/// 让未安装与诊断路径不变。
 pub fn manifest_in(core_root: &Path) -> PathBuf {
-    match dsh_core_asar_filename() {
-        Ok(name) if core_root.join(&name).is_file() => {
-            core_root.join(name).join(DSH_MANIFEST_RELATIVE)
-        }
-        _ => core_root.join(DSH_MANIFEST_RELATIVE),
+    match core_archive_in(core_root) {
+        Some(archive) => archive.join(DSH_MANIFEST_RELATIVE),
+        None => core_root.join(DSH_MANIFEST_RELATIVE),
     }
 }
 
@@ -956,6 +969,27 @@ mod tests {
             assert!(dsh.starts_with("https://"));
             assert!(dsh.ends_with(if core_asar { ".asar.zip" } else { ".zip" }));
         }
+    }
+
+    #[test]
+    fn core_archive_lookup_prefers_core_asar_and_still_accepts_the_legacy_name() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(core_archive_in(root.path()).is_none());
+
+        // 存量安装的旧平台名归档：迁移前也能被解析到，入口/清单不会指向不存在的路径
+        let legacy = root.path().join(legacy_core_asar_filename().unwrap());
+        fs::write(&legacy, b"legacy").unwrap();
+        assert_eq!(core_archive_in(root.path()), Some(legacy.clone()));
+        assert_eq!(manifest_in(root.path()), legacy.join(DSH_MANIFEST_RELATIVE));
+
+        // 迁移完成后优先认短名，旧名即使残留也不会盖过它
+        let current = root.path().join(dsh_core_asar_filename());
+        fs::write(&current, b"current").unwrap();
+        assert_eq!(core_archive_in(root.path()), Some(current.clone()));
+        assert_eq!(
+            manifest_in(root.path()),
+            current.join(DSH_MANIFEST_RELATIVE)
+        );
     }
 
     #[test]

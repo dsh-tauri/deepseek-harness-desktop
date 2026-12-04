@@ -14,6 +14,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 /// 旧版独立 Node 运行时在依赖映射表里的键名。
 const LEGACY_NODE_MAPPING_KEY: &str = "node";
@@ -160,6 +161,77 @@ pub fn remove_plugin_snapshots(dsh_home: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 启动自愈：把依赖根下存量核心的旧平台名归档改名成 `core.asar`（issue #1683）。
+///
+/// 历史落盘名 `deepseek-harness-pkg-<平台>.asar` 拼出的入口路径在 Windows 上已逼近
+/// 260 字符上限。扫描激活槽、历史槽位与退役目录，逐个改名；`core_archive_in` 同时认
+/// 旧名，因此归档被残留进程占用而改名失败时保留旧名也能正常启动，下次启动再试。
+/// 幂等、best-effort，仅告警不阻断启动。
+pub fn rename_legacy_core_archives(app_handle: &crate::AppHandle) -> Result<(), String> {
+    rename_legacy_core_archives_in(&crate::config::dependencies::deps_root(app_handle))
+}
+
+fn rename_legacy_core_archives_in(deps: &Path) -> Result<(), String> {
+    let Ok(legacy_name) = crate::config::legacy_core_asar_filename() else {
+        return Ok(());
+    };
+    let entries = match fs::read_dir(deps) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!(
+                "CORE_ARCHIVE_MIGRATION_SCAN_FAILED: {}: {error}",
+                deps.display()
+            ));
+        }
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name != "dsh"
+            && !name.starts_with("dsh-")
+            && !name.starts_with("src-")
+            && !name.starts_with(".retired-")
+        {
+            continue;
+        }
+        let legacy = path.join(&legacy_name);
+        let current = path.join(crate::config::CORE_ASAR_FILENAME);
+        if current.is_file() || !legacy.is_file() {
+            continue;
+        }
+        match rename_core_archive_with_retry(&legacy, &current) {
+            Ok(()) => log::info!(
+                "renamed core archive: {} -> {}",
+                legacy.display(),
+                current.display()
+            ),
+            // 改名失败时旧名仍是有效入口（core_archive_in 认旧名），下次启动再试
+            Err(error) => log::warn!(
+                "core archive rename deferred, keeping {} usable: {error}",
+                legacy.display()
+            ),
+        }
+    }
+    Ok(())
+}
+
+fn rename_core_archive_with_retry(from: &Path, to: &Path) -> std::io::Result<()> {
+    const ATTEMPTS: u32 = 3;
+    const RETRY_DELAY: Duration = Duration::from_millis(200);
+    for attempt in 1..=ATTEMPTS {
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if attempt == ATTEMPTS => return Err(error),
+            Err(_) => std::thread::sleep(RETRY_DELAY),
+        }
+    }
+    unreachable!("rename retry loop always returns")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +249,77 @@ mod tests {
     fn write(path: &Path, content: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
+    }
+
+    // ------------------------------------------------------------------
+    // 启动自愈：存量核心归档改名 core.asar（issue #1683）
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn renames_legacy_core_archives_in_every_managed_slot() {
+        let root = temp_dir("core-archive-migration");
+        let legacy = crate::config::legacy_core_asar_filename().unwrap();
+        let slots = [
+            "dsh",
+            "dsh-0.2.2-rc.5-44422722515",
+            "src-0.2.2-rc.5",
+            ".retired-dsh-0.1.0-1",
+        ];
+        for slot in slots {
+            let dir = root.join(slot);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(&legacy), b"asar").unwrap();
+        }
+        // 无关目录与已经改好名的槽位都不动
+        let unrelated = root.join("pnpm");
+        fs::create_dir_all(&unrelated).unwrap();
+        fs::write(unrelated.join(&legacy), b"pnpm").unwrap();
+        let migrated = root.join("dsh-0.2.3-1");
+        fs::create_dir_all(&migrated).unwrap();
+        fs::write(migrated.join(crate::config::CORE_ASAR_FILENAME), b"current").unwrap();
+
+        rename_legacy_core_archives_in(&root).unwrap();
+        // 幂等：再跑一次不报错，也不重复处理
+        rename_legacy_core_archives_in(&root).unwrap();
+
+        for slot in slots {
+            let dir = root.join(slot);
+            assert!(dir.join(crate::config::CORE_ASAR_FILENAME).is_file(), "{slot}");
+            assert!(!dir.join(&legacy).exists(), "{slot}");
+        }
+        assert!(unrelated.join(&legacy).is_file());
+        assert!(migrated.join(crate::config::CORE_ASAR_FILENAME).is_file());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn core_archive_migration_tolerates_a_missing_dependencies_root() {
+        let root = temp_dir("core-archive-missing");
+        let absent = root.join("absent");
+        rename_legacy_core_archives_in(&absent).unwrap();
+        assert!(!absent.exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_stuck_rename_keeps_the_legacy_archive_usable() {
+        let root = temp_dir("core-archive-stuck");
+        let dir = root.join("dsh");
+        fs::create_dir_all(&dir).unwrap();
+        let legacy = crate::config::legacy_core_asar_filename().unwrap();
+        fs::write(dir.join(&legacy), b"asar").unwrap();
+        // 目标位置被一个目录占住（等价于改名被占用/拒绝）：迁移必须留在旧名，
+        // 解析链路仍认旧名，核心不会被判成未安装。
+        fs::create_dir_all(dir.join(crate::config::CORE_ASAR_FILENAME)).unwrap();
+
+        rename_legacy_core_archives_in(&root).unwrap();
+
+        assert!(dir.join(&legacy).is_file());
+        assert_eq!(
+            crate::config::core_archive_in(&dir),
+            Some(dir.join(&legacy))
+        );
+        fs::remove_dir_all(root).ok();
     }
 
     // ------------------------------------------------------------------
