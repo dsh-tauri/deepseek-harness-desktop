@@ -624,7 +624,7 @@ export function ConfigPlugin() {
               </If>
             </div>
             <div className="flex items-start justify-between gap-3 px-1 pt-3">
-              <div className="min-w-0">
+              <div className="flex min-w-0 flex-col gap-0.5">
                 <span className="text-xs font-medium text-ink">{t('plugins.registry')}</span>
                 <Description className="text-[10px] text-muted/70">{t('plugins.registry_hint')}</Description>
               </div>
