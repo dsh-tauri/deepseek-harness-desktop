@@ -362,14 +362,41 @@ def check_tree(root, host_libs=HOST_LIBS, host_owned=HOST_OWNED, allow_host_owne
     return problems, Stats(len(entries), needed_total, host_total, version_total)
 
 
+def needed_sonames(root):
+    """汇总 root 下所有 ELF 的 DT_NEEDED soname（排序去重）。
+
+    兼容构建用它决定「要不要补某个运行时依赖」：只有二进制真的在 NEEDED 里声明了
+    libssl.so.1.1 才需要 libssl1.1，包名变体或文本误匹配都不参与判断。
+    """
+    root = Path(root)
+    if not root.is_dir():
+        raise ValueError(f'not a directory: {root}')
+    names = set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            try:
+                target = resolve_link(root, path) if path.is_symlink() else path
+                if target is None:
+                    continue
+                info = parse_elf(target)
+            except (OSError, ValueError, struct.error) as error:
+                raise ValueError(f'{path.relative_to(root).as_posix()}: {error}') from error
+            if info is not None:
+                names.update(info.needed)
+    return tuple(sorted(names))
+
+
 USAGE = ('usage: appimage_lib_closure.py --root <tree> [--root <tree>] '
-         '[--allow-host-owned-libs] [--depends <control-Depends>]')
+         '[--allow-host-owned-libs] [--depends <control-Depends>] [--needed-sonames]')
 
 
 def main(argv):
     roots = []
     allow_host_owned = False
     depends = None
+    print_needed_sonames = False
     index = 0
     while index < len(argv):
         argument = argv[index]
@@ -387,6 +414,8 @@ def main(argv):
             depends = argv[index]
         elif argument == '--allow-host-owned-libs':
             allow_host_owned = True
+        elif argument == '--needed-sonames':
+            print_needed_sonames = True
         else:
             print(f'appimage_lib_closure.py: unexpected argument: {argument}', file=sys.stderr)
             return 2
@@ -394,6 +423,18 @@ def main(argv):
     if not roots:
         print(USAGE, file=sys.stderr)
         return 2
+
+    if print_needed_sonames:
+        if len(roots) != 1:
+            print('appimage_lib_closure.py: --needed-sonames takes exactly one --root', file=sys.stderr)
+            return 2
+        try:
+            for soname in needed_sonames(roots[0]):
+                print(soname)
+        except ValueError as error:
+            print(f'::error::ELF_CLOSURE_FAILED: {error}', file=sys.stderr)
+            return 1
+        return 0
 
     host_libs = HOST_LIBS if depends is None else HOST_LIBS + deb_host_libs(depends)
     if depends is not None:

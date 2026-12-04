@@ -79,7 +79,7 @@ jobs:
           done
           [ "$apt_ok" = "1" ] || { echo "apt-get update 连续 3 次失败，中止"; exit 1; }
           apt-get install -y --no-install-recommends \
-            git curl ca-certificates xz-utils unzip file binutils python3 libatomic1 \
+            git curl ca-certificates xz-utils unzip file binutils python3 libatomic1 patchelf \
             build-essential pkg-config \
             libssl-dev libgtk-3-dev libappindicator3-dev librsvg2-dev \
             libdbus-1-dev libwayland-dev libxkbcommon-dev libx11-dev libxtst-dev
@@ -128,29 +128,17 @@ jobs:
             --input "${inputs[0]}" \
             --output "compat/${name}-glibc228.deb" \
             --drop-depends libwebkit2gtk-4.1-0 \
-            --add-depends libssl1.1
+            --add-depends-if-needed libssl.so.1.1=libssl1.1 \
+            --add-depends-if-needed libcrypto.so.1.1=libssl1.1
 
       - name: Verify the package installs on Debian 10
         run: |
           set -euo pipefail
           deb="$(find compat -maxdepth 1 -type f -name '*.deb' | head -n 1)"
           [ -n "$deb" ] || { echo "::error::compat deb is missing"; exit 1; }
-          depends="$(dpkg-deb --field "$deb" Depends)"
-          echo "Depends: $depends"
-          case ",$depends," in
-            *,libwebkit2gtk-4.1-0,*)
-              echo "::error::libwebkit2gtk-4.1-0 is still declared; Debian 10 cannot install it"
-              exit 1
-              ;;
-          esac
-          case ",$depends," in
-            *,libssl1.1,*) ;;
-            *)
-              echo "::error::libssl1.1 is not declared; the shell links libssl.so.1.1 on glibc 2.28"
-              exit 1
-              ;;
-          esac
-          # 用 Debian 10 源做一次安装模拟：任何 buster 装不上的依赖都会在这里失败。
+          echo "Depends: $(dpkg-deb --field "$deb" Depends)"
+          # 依赖契约（去掉假 webkit、按 NEEDED 补 libssl1.1）由打包脚本按独立依赖项校验；
+          # 这里用 Debian 10 源做一次安装模拟：任何 buster 装不上的依赖都会在这里失败。
           apt-get -s install "$(realpath "$deb")" > apt-install.log
           tail -n 20 apt-install.log
 

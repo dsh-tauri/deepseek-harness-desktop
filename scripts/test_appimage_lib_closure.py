@@ -9,7 +9,7 @@ SCRIPT = Path(__file__).with_name('appimage_lib_closure.py')
 sys.path.insert(0, str(SCRIPT.parent))
 
 from appimage_lib_closure import (  # noqa: E402
-    DEB_PACKAGE_LIBS, HOST_LIBS, HOST_OWNED, check_tree, deb_host_libs, parse_depends, parse_elf,
+    DEB_PACKAGE_LIBS, HOST_LIBS, HOST_OWNED, check_tree, deb_host_libs, needed_sonames, parse_depends, parse_elf,
 )
 
 DEB_DEPENDS = 'zenity, libudev1, libappindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0'
@@ -399,6 +399,17 @@ class DebHostAllowlistTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(stats.host_needed, 4)
 
+    def test_needed_sonames_union_is_sorted_and_deduplicated(self):
+        self.write('usr/bin/deepseek-harness-desktop', build_elf(needed=('libssl.so.1.1', 'libz.so.1')))
+        self.write('usr/lib/dsh/runtime/libhelper.so',
+                   build_elf(soname='libhelper.so', needed=('libssl.so.1.1', 'libgtk-3.so.0')))
+        self.write('usr/share/doc/dsh/README', b'not an ELF\n')
+        self.assertEqual(needed_sonames(self.root), ('libgtk-3.so.0', 'libssl.so.1.1', 'libz.so.1'))
+
+    def test_needed_sonames_rejects_a_missing_root(self):
+        with self.assertRaises(ValueError):
+            needed_sonames(self.root / 'absent')
+
     def test_gtk_stack_is_not_assumed_without_depends(self):
         self.desktop_tree(('libgtk-3.so.0', 'libatk-1.0.so.0', 'libcairo.so.2'))
         problems, _ = check_tree(self.root, allow_host_owned=True)
@@ -451,6 +462,19 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(self.run_script().returncode, 2)
         self.assertEqual(self.run_script('--root').returncode, 2)
         self.assertEqual(self.run_script('--unknown').returncode, 2)
+
+    def test_needed_sonames_flag_prints_the_sorted_union(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'usr/bin').mkdir(parents=True)
+            (root / 'usr/bin/app').write_bytes(build_elf(needed=('libssl.so.1.1', 'libc.so.6')))
+            result = self.run_script('--root', str(root), '--needed-sonames')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ['libc.so.6', 'libssl.so.1.1'])
+
+    def test_needed_sonames_flag_requires_exactly_one_root(self):
+        self.assertEqual(self.run_script('--needed-sonames').returncode, 2)
+        self.assertEqual(self.run_script('--root', 'a', '--root', 'b', '--needed-sonames').returncode, 2)
 
     def test_closed_root_exits_zero(self):
         with tempfile.TemporaryDirectory() as work:

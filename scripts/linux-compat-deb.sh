@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 usage() {
-  echo "usage: $(basename "$0") --input <deb> --output <deb> [--drop-depends <package>]... [--add-depends <package>]..." >&2
+  echo "usage: $(basename "$0") --input <deb> --output <deb> [--drop-depends <package>]... [--add-depends <package>]... [--add-depends-if-needed <soname>=<package>]..." >&2
 }
 
 die() {
@@ -14,6 +16,7 @@ input=""
 output=""
 drop_depends=()
 add_depends=()
+add_depends_if_needed=()
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -35,6 +38,11 @@ while [ "$#" -gt 0 ]; do
     --add-depends)
       [ "$#" -ge 2 ] || { usage; exit 2; }
       add_depends+=("$2")
+      shift 2
+      ;;
+    --add-depends-if-needed)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      add_depends_if_needed+=("$2")
       shift 2
       ;;
     -h|--help)
@@ -77,6 +85,35 @@ control="$work/root/DEBIAN/control"
 # 即便本应用的壳改用 Electron、ELF NEEDED 里根本没有 webkit；Debian 10 源里也只有 4.0。
 # 这里按调用方给出的实际契约重写这一行，其余字段（含 md5sums 与维护脚本）原样保留。
 depends="$(dpkg-deb --field "$input" Depends 2>/dev/null || true)"
+
+needed_sonames_file=""
+if [ "${#add_depends_if_needed[@]}" -gt 0 ]; then
+  command -v python3 >/dev/null 2>&1 || die "required tool not found: python3 (needed by --add-depends-if-needed)"
+  [ -f "$script_dir/appimage_lib_closure.py" ] || die "missing appimage_lib_closure.py next to $0"
+  needed_sonames_file="$work/needed-sonames"
+  python3 -B "$script_dir/appimage_lib_closure.py" --needed-sonames "$work/root" > "$needed_sonames_file" \
+    || die "cannot read ELF NEEDED entries from $input"
+fi
+
+# 一个包只有在某个 ELF 的 DT_NEEDED 里真的出现对应 soname 时才补，按包名做文本匹配
+# 会因为版本约束、包名变体和分隔符误判。
+effective_adds=("${add_depends[@]}")
+for mapping in "${add_depends_if_needed[@]}"; do
+  case "$mapping" in
+    *=*) ;;
+    *) die "invalid --add-depends-if-needed value: $mapping (expected <soname>=<package>)" ;;
+  esac
+  soname="${mapping%%=*}"
+  package="${mapping#*=}"
+  [ -n "$soname" ] && [ -n "$package" ] || die "invalid --add-depends-if-needed value: $mapping (expected <soname>=<package>)"
+  if grep -Fxq -- "$soname" "$needed_sonames_file"; then
+    effective_adds+=("$package")
+    echo "linux-compat-deb: $soname is NEEDED; declaring $package"
+  else
+    echo "linux-compat-deb: $soname is not NEEDED; $package not added"
+  fi
+done
+
 packages=()
 if [ -n "$depends" ]; then
   IFS=',' read -r -a raw_packages <<< "$depends"
@@ -101,7 +138,7 @@ for package in "${packages[@]}"; do
     kept+=("$package")
   fi
 done
-for package in "${add_depends[@]}"; do
+for package in "${effective_adds[@]}"; do
   present=0
   for candidate in "${kept[@]}"; do
     if [ "$candidate" = "$package" ]; then
@@ -145,5 +182,31 @@ if ! dpkg-deb --build --root-owner-group "$work/root" "$output" >/dev/null 2>"$w
 fi
 [ -s "$output" ] || die "dpkg-deb produced an empty package: $output"
 
-echo "linux-compat-deb: Depends: ${depends:-<none>} -> ${new_depends:-<none>}"
+# 复核必须按「依赖项」口径：逗号拆分、去首尾空白、去掉版本约束，再逐项比较。
+# 直接对整串 Depends 做子串匹配会被 ", " 分隔符、版本约束和包名变体同时骗过。
+depends_items() {
+  printf '%s' "$1" | tr ',' '\n' \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/[[:space:]]*(.*)$//'
+}
+
+final_depends="$(dpkg-deb --field "$output" Depends 2>/dev/null || true)"
+for package in "${drop_depends[@]}"; do
+  if depends_items "$final_depends" | grep -Fxq -- "$package"; then
+    die "output still declares dropped dependency $package: $final_depends"
+  fi
+done
+for package in "${add_depends[@]}"; do
+  depends_items "$final_depends" | grep -Fxq -- "$package" || die "output lost dependency $package: $final_depends"
+done
+for mapping in "${add_depends_if_needed[@]}"; do
+  soname="${mapping%%=*}"
+  package="${mapping#*=}"
+  [ -n "$soname" ] && [ -n "$package" ] || die "invalid --add-depends-if-needed value: $mapping (expected <soname>=<package>)"
+  if grep -Fxq -- "$soname" "$needed_sonames_file"; then
+    depends_items "$final_depends" | grep -Fxq -- "$package" \
+      || die "output lost $package although $soname is NEEDED: $final_depends"
+  fi
+done
+
+echo "linux-compat-deb: Depends: ${depends:-<none>} -> ${final_depends:-<none>}"
 echo "linux-compat-deb: wrote $output ($(wc -c < "$output") bytes)"
