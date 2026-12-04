@@ -1,0 +1,173 @@
+name: Preinstall scroll evidence
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/preinstall-scroll-evidence.yml
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: Capture (${{ matrix.label }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: before
+            ref: refs/heads/main
+          - label: after
+            ref: refs/heads/dsh/preinstall-scroll-max-height
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          submodules: recursive
+          fetch-depth: 1
+      - name: Record evidence revision
+        run: echo "EVIDENCE_SHA=$(git rev-parse HEAD)"
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Linux dependencies
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sudo apt-get -o Acquire::Retries=3 update \
+              && sudo apt-get -y -o Acquire::Retries=3 install dbus libappindicator3-dev librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb; then
+              exit 0
+            fi
+            sleep $((attempt * 10))
+          done
+          exit 1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: electron-45.0.0-Linux-X64
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - name: Build desktop shell
+        run: |
+          pnpm run build:plugins
+          pnpm --filter dsh-desktop build
+          cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
+      - name: Stage binary
+        run: |
+          mkdir -p "$RUNNER_TEMP/dsh-e2e"
+          cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop "$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
+      - name: Install E2E core tree
+        run: |
+          set -euo pipefail
+          version=$(node -e "fetch('https://registry.npmjs.org/@deepseek-ai%2Fdsh',{headers:{accept:'application/vnd.npm.install-v1+json'}}).then(r=>r.json()).then(j=>process.stdout.write(j['dist-tags'].latest))")
+          core_root="$RUNNER_TEMP/dsh-e2e-core"
+          mkdir -p "$core_root"
+          printf '{"name":"dsh-e2e-core","private":true}\n' > "$core_root/package.json"
+          printf "packages:\n  - '.'\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: false\n" > "$core_root/pnpm-workspace.yaml"
+          ( cd "$core_root" && pnpm add "@deepseek-ai/dsh@$version" --config.node-linker=hoisted )
+          test -f "$core_root/node_modules/@deepseek-ai/dsh/lib/bin.js"
+      - name: Write screenshot test
+        run: |
+          mkdir -p "evidence/${{ matrix.label }}"
+          cat > tests/e2e/desktop/preinstall-scroll-evidence.e2e.ts <<'SHOT_EOF'
+          import path from 'node:path'
+          import { expect, it } from 'vitest'
+          import { ASSEMBLY_TIMEOUT_MS, SETUP_PREINSTALL_SKIP, SHELL_ROOT, startShellApp, WINDOW_TIMEOUT_MS } from '../setup/shell'
+
+          const OUT = process.env.DSH_E2E_SHOT_DIR ?? '.'
+          const GRID = '[data-testid="dsh-setup-preinstall-grid"]'
+          const SCROLL = '[data-testid="dsh-setup-preinstall-scroll"]'
+          const SIZES = [
+            { name: 'min-860x620', width: 860, height: 620 },
+            { name: 'wide-1440x900', width: 1440, height: 900 },
+          ]
+
+          async function viewportOf(page: { evaluate: (fn: () => { width: number, height: number }) => Promise<{ width: number, height: number }> }): Promise<{ width: number, height: number }> {
+            return await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
+          }
+
+          async function resize(page: any, width: number, height: number): Promise<string> {
+            let method = 'native'
+            try {
+              await page.evaluate(async ([w, h]: [number, number]) => {
+                const internals = (window as any).__TAURI_INTERNALS__
+                await internals.invoke('plugin:window|set_size', {
+                  label: internals.metadata.currentWindow.label,
+                  value: { Logical: { width: w, height: h } },
+                })
+              }, [width, height])
+            }
+            catch (error) {
+              method = 'fallback'
+              console.log('NATIVE_RESIZE_FAILED', String(error))
+            }
+            const deadline = Date.now() + 15_000
+            while (Date.now() < deadline) {
+              const size = await viewportOf(page)
+              if (size.width === width && size.height === height)
+                return method
+              await page.waitForTimeout(200)
+            }
+            await page.setViewportSize({ width, height })
+            await expect.poll(async () => await viewportOf(page), { timeout: WINDOW_TIMEOUT_MS }).toEqual({ width, height })
+            return 'emulated'
+          }
+
+          it('captures the preinstall page at the minimum and a wide window size', async () => {
+            const app = await startShellApp()
+            try {
+              const page = app.window.page
+              await page.locator(SHELL_ROOT).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+              const skip = page.locator(SETUP_PREINSTALL_SKIP).first()
+              await skip.waitFor({ state: 'visible', timeout: ASSEMBLY_TIMEOUT_MS })
+              await page.locator(GRID).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+              await page.getByText('DSH Better Sidebar', { exact: true }).first().waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+              await page.waitForTimeout(3000)
+
+              for (const size of SIZES) {
+                const method = await resize(page, size.width, size.height)
+                await page.waitForTimeout(1500)
+                const metrics = await page.evaluate(() => {
+                  const rectOf = (element: Element | null) => {
+                    if (!element)
+                      return null
+                    const rect = element.getBoundingClientRect()
+                    return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), height: Math.round(rect.height) }
+                  }
+                  const scroll = document.querySelector('[data-testid="dsh-setup-preinstall-scroll"]') as HTMLElement | null
+                  const grid = document.querySelector('[data-testid="dsh-setup-preinstall-grid"]')
+                  const column = scroll?.parentElement ?? null
+                  return {
+                    viewport: { width: window.innerWidth, height: window.innerHeight },
+                    column: rectOf(column),
+                    scroll: scroll ? { ...rectOf(scroll), maxHeight: getComputedStyle(scroll).maxHeight, clientHeight: scroll.clientHeight, scrollHeight: scroll.scrollHeight } : null,
+                    grid: rectOf(grid),
+                    cards: grid?.childElementCount ?? 0,
+                  }
+                })
+                console.log('EVIDENCE_METRICS', size.name, method, JSON.stringify(metrics))
+                expect(metrics.viewport).toEqual({ width: size.width, height: size.height })
+                expect(metrics.cards).toBeGreaterThan(0)
+                const file = path.join(OUT, `${size.name}.png`)
+                await page.screenshot({ path: file })
+                console.log('SCREENSHOT_SAVED', file)
+              }
+            }
+            finally {
+              await app.stop()
+            }
+          }, ASSEMBLY_TIMEOUT_MS)
+          SHOT_EOF
+      - name: Capture screenshots
+        env:
+          DSH_E2E_HEADLESS: '1'
+          DSH_E2E_BINARY: ${{ runner.temp }}/dsh-e2e/deepseek-harness-desktop
+          DSH_E2E_CORE_ROOT: ${{ runner.temp }}/dsh-e2e-core
+          DSH_E2E_SHOT_DIR: ${{ github.workspace }}/evidence/${{ matrix.label }}
+        run: xvfb-run --auto-servernum -s "-screen 0 1920x1080x24" node node_modules/vitest/vitest.mjs run --project desktop tests/e2e/desktop/preinstall-scroll-evidence.e2e.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.label }}-preinstall-scroll
+          path: evidence/${{ matrix.label }}/*.png
+          if-no-files-found: error
