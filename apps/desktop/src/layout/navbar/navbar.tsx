@@ -50,6 +50,7 @@ const CONFIG_TABS = [
   { id: 'plugins', labelKey: 'config.plugins' },
   { id: 'harness', labelKey: 'config.harness' },
   { id: 'dataDir', labelKey: 'config.dataDir' },
+  { id: 'environment', labelKey: 'config.environment' },
 ] as const
 
 export interface NavbarProps {

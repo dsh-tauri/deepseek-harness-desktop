@@ -76,7 +76,7 @@ pub fn sweep_orphan_harness(app_handle: &crate::AppHandle) {
         let _ = fs::remove_file(&pid_file);
         return;
     };
-    if !is_port_in_use(port) {
+    if !is_port_in_use(super::instances::host(app_handle), port) {
         // 端口已释放：残留实例早已自行退出，仅清理标记
         let _ = fs::remove_file(&pid_file);
         return;

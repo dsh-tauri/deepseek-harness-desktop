@@ -14,6 +14,10 @@ pub struct Setting {
     pub appearance: super::Appearance,
     pub installed: bool,
     pub port: u16,
+    /// 服务监听地址：留空 = 默认 127.0.0.1；只接受具体 IPv4/IPv6 字面量，
+    /// 通配地址在写入前被拒绝（见 [`parse_service_host`]）。
+    #[serde(default)]
+    pub host: String,
     #[serde(default)]
     pub harness_max_heap_mb: Option<u32>,
     pub auto_start: bool,
@@ -97,6 +101,13 @@ pub struct Setting {
     /// 后续接入消费侧时再读这份值。空值表示未填写。
     #[serde(default)]
     pub plugin_registry: Option<String>,
+}
+
+impl Setting {
+    /// 归一化后的监听地址；`None` = 默认回环。
+    pub fn service_host(&self) -> Option<std::net::IpAddr> {
+        parse_service_host(&self.host).ok().flatten()
+    }
 }
 
 pub const ZOOM_FACTOR_MIN: f64 = 0.5;
@@ -184,6 +195,9 @@ pub fn normalize_backup_retention(retention_count: u32) -> u32 {
 
 fn normalize_setting(setting: &mut Setting) {
     setting.proxy_url = super::proxy::normalize_proxy_url(&setting.proxy_url).unwrap_or_default();
+    setting.host = parse_service_host(&setting.host)
+        .map(service_host_value)
+        .unwrap_or_default();
     setting.appearance.normalize();
     setting.zoom_factor = normalize_zoom_factor(setting.zoom_factor);
     setting.harness_max_heap_mb = normalize_harness_max_heap_mb(setting.harness_max_heap_mb);
@@ -235,6 +249,7 @@ impl Default for Setting {
             appearance: super::Appearance::default(),
             installed: false,
             port: default_port(),
+            host: String::new(),
             harness_max_heap_mb: None,
             auto_start: true,
             auto_update: default_auto_update(),
@@ -474,6 +489,37 @@ mod tests {
         resolve_store_dat_file, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
         STORE_DAT_FILE, STORE_DAT_TEST_FILE, ZOOM_FACTOR_MAX, ZOOM_FACTOR_MIN,
     };
+
+    #[test]
+    fn host_defaults_empty_and_normalizes_persisted_values() {
+        let legacy = serde_json::json!({
+            "installed": true,
+            "port": 4099,
+            "auto_start": true,
+            "language": "zh-CN"
+        });
+        let setting = setting_from_value(Some(&legacy));
+        assert_eq!(setting.host, "");
+        assert_eq!(setting.service_host(), None);
+
+        for (raw, expected) in [
+            (" 192.168.1.20 ", "192.168.1.20"),
+            ("::1", "::1"),
+            ("::ffff:127.0.0.1", "127.0.0.1"),
+            ("0.0.0.0", ""),
+            ("::", ""),
+            ("localhost", ""),
+            ("not-an-ip", ""),
+        ] {
+            let mut value = legacy.clone();
+            value["host"] = serde_json::Value::String(raw.into());
+            assert_eq!(
+                setting_from_value(Some(&value)).host,
+                expected,
+                "stored host {raw} should normalize to {expected:?}"
+            );
+        }
+    }
 
     #[test]
     fn e2e_app_data_requires_an_absolute_scratch_home() {

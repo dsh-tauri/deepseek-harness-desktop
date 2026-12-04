@@ -16,6 +16,7 @@ export const setting = defineStore({
     appearance: normalizeAppearance(APPEARANCE_DEFAULTS),
     installed: false,
     port: 3080,
+    host: '',
     harness_max_heap_mb: null as number | null,
     auto_start: true,
     auto_update: true,
