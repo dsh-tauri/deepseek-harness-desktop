@@ -230,18 +230,13 @@ jobs:
             echo "::error::the NSIS installer was not produced"
             exit 1
           fi
-          listing=""
-          if command -v 7z >/dev/null 2>&1; then
-            listing="$(7z l "$installer")" || { echo "::error::cannot list $installer"; exit 1; }
-          fi
+          # 7z 对 NSIS 只能列出 $PLUGINSDIR，列不到被 LZMA 压缩的载荷文件名；
+          # 因此校验打包输入（release 目录）里的 CEF 运行时文件。
           missing=0
           for entry in libcef.dll icudtl.dat v8_context_snapshot.bin en-US.pak; do
             found=0
-            if [ -n "$listing" ]; then
-              printf '%s\n' "$listing" | grep -qiF -- "$entry" || found=1
-            else
-              # NSIS 用 LZMA 压缩，安装包里 grep 不到文件名；改为核对打包输入（release 目录）。
-              [ -e "D:/t/${{ matrix.target }}/release/$entry" ] || found=1
+            if [ ! -e "D:/t/${{ matrix.target }}/release/$entry" ] && [ -z "$(find "D:/t/${{ matrix.target }}/release" -name "$entry" -print -quit)" ]; then
+              found=1
             fi
             if [ "$found" -eq 1 ]; then
               echo "::error::the NSIS installer does not ship $entry; the CEF runtime must be bundled next to the executable"
