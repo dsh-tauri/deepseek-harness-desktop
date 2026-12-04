@@ -147,7 +147,7 @@ const SYSTEM_CA_FLAG: &str = "--use-system-ca";
 
 /// issue #1530：核心 Node 自带 CA bundle，不认系统/代理信任库，TLS 中间人代理下
 /// `fetch` / undici 一律 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`，远程插件查 release、
-/// 下载 cloudflared 全挂；桌面 Rust 侧读系统信任库所以看起来一切正常。
+/// 访问远端接口全挂；桌面 Rust 侧读系统信任库所以看起来一切正常。
 ///
 /// flag 走命令行而非 `NODE_OPTIONS`：后者会被堆逻辑改写并可能被用户自带的
 /// `--require` 抢先，命令行在 Node 的选项解析里更靠前。Node < 22.15 不认识这个

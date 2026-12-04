@@ -45,7 +45,7 @@ afterEach(() => {
 })
 
 describe('migrateLegacyState', () => {
-  it('把上一版 remote 目录里的状态文件与 bin 搬进 remote.ssh，并删掉腾空的 remote', () => {
+  it('把上一版 remote 目录里的状态文件与 bin 搬进 remote.ssh，删掉废弃的 access.json 并腾空 remote', () => {
     writeJson(join(home, 'remote', 'machines.json'), { machines: ['m1'] })
     writeJson(join(home, 'remote', 'known-hosts.json'), { records: ['r1'] })
     writeJson(join(home, 'remote', 'access.json'), { enabled: true })
@@ -56,9 +56,29 @@ describe('migrateLegacyState', () => {
 
     expect(readJson(join(home, 'remote.ssh', 'machines.json'))).toEqual({ machines: ['m1'] })
     expect(readJson(join(home, 'remote.ssh', 'known-hosts.json'))).toEqual({ records: ['r1'] })
-    expect(readJson(join(home, 'remote.ssh', 'access.json'))).toEqual({ enabled: true })
+    expect(existsSync(join(home, 'remote.ssh', 'access.json'))).toBe(false)
     expect(readFileSync(join(home, 'remote.ssh', 'bin', 'cloudflared'), 'utf8')).toBe('binary')
     expect(existsSync(join(home, 'remote'))).toBe(false)
+  })
+
+  it('删除当前状态目录里已下线的 access.json，机器配置保持不动', () => {
+    writeJson(join(home, 'remote.ssh', 'access.json'), { enabled: true })
+    writeJson(join(home, 'remote.ssh', 'machines.json'), { machines: ['m1'] })
+
+    expect(migrateLegacyState()).toBeUndefined()
+
+    expect(existsSync(join(home, 'remote.ssh', 'access.json'))).toBe(false)
+    expect(readJson(join(home, 'remote.ssh', 'machines.json'))).toEqual({ machines: ['m1'] })
+  })
+
+  it('自定义状态文档指向 access.json 时保留该文件', () => {
+    const custom = join(home, 'remote.ssh', 'access.json')
+    setHostConfig(configOf({ statePath: custom }))
+    writeJson(custom, { machines: ['m1'] })
+
+    expect(migrateLegacyState()).toBeUndefined()
+
+    expect(readJson(custom)).toEqual({ machines: ['m1'] })
   })
 
   it('remote 里的他人条目原地不动，目录保留给 ds-harness-remote', () => {
@@ -73,13 +93,13 @@ describe('migrateLegacyState', () => {
   })
 
   it('新目录已有同名条目时不覆盖，旧文件留在原处并给出告警', () => {
-    writeJson(join(home, 'remote', 'access.json'), { enabled: false })
-    writeJson(join(home, 'remote.ssh', 'access.json'), { enabled: true })
+    writeJson(join(home, 'remote', 'machines.json'), { machines: ['old'] })
+    writeJson(join(home, 'remote.ssh', 'machines.json'), { machines: ['new'] })
 
-    expect(migrateLegacyState()).toContain('access.json')
+    expect(migrateLegacyState()).toContain('machines.json')
 
-    expect(readJson(join(home, 'remote.ssh', 'access.json'))).toEqual({ enabled: true })
-    expect(readJson(join(home, 'remote', 'access.json'))).toEqual({ enabled: false })
+    expect(readJson(join(home, 'remote.ssh', 'machines.json'))).toEqual({ machines: ['new'] })
+    expect(readJson(join(home, 'remote', 'machines.json'))).toEqual({ machines: ['old'] })
   })
 
   it('最早的 ssh 目录只搬文档并保留旧文件', () => {
@@ -104,10 +124,10 @@ describe('migrateLegacyState', () => {
     writeJson(join(home, 'remote', 'machines.json'), { machines: ['m1'] })
     expect(migrateLegacyState()).toBeUndefined()
 
-    writeJson(join(home, 'remote', 'access.json'), { enabled: true })
+    writeJson(join(home, 'remote', 'machines.json'), { machines: ['late'] })
     expect(migrateLegacyState()).toBeUndefined()
 
-    expect(readJson(join(home, 'remote', 'access.json'))).toEqual({ enabled: true })
+    expect(readJson(join(home, 'remote', 'machines.json'))).toEqual({ machines: ['late'] })
   })
 
   it('没有旧目录时不创建新目录', () => {

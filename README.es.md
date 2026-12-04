@@ -46,7 +46,6 @@
 ## Características
 
 - 🪶 **Escritorio nativo** — Tauri 2(Electron Runtime) + React 19 + HeroUI 3, con la interfaz local de Harness integrada.
-- 📱 **Conexión remota** — Escaneá un QR desde Android / iOS para conectarte al DSH de tu computadora por LAN o un túnel público de Cloudflare.
 - 🔄 **Gestión del runtime** — Instalá dependencias, elegí versiones del núcleo y accedé a actualizaciones del escritorio y del núcleo.
 - 🧩 **Gestión de plugins** — 12 plugins integrados; instalación desde directorios locales, desactivación de integrados y gestión de plugins comunitarios.
 - 🗂️ **Configuración por perfiles** — Separá plugins y ajustes, con migración de los datos del perfil en un clic, backup y clonado.
@@ -66,7 +65,7 @@ Plugins propios distribuidos con los recursos del escritorio:
 - [DSH Tauri Archive](https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/dsh-tauri-archive) — Archivo y restauración de chats
 - [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) — Plugin de mascota de escritorio ligero; instálalo desde la página de plugins
 - [DSH Tauri Model](https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/dsh-tauri-model) — Selección de modelos, parámetros y configuración automática
-- [DSH Tauri Remote](https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/dsh-tauri-remote) — Conexiones Harness remotas y sincronización por SSH, además de compartir el Harness local por LAN o túnel público
+- [DSH Tauri Remote](https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/dsh-tauri-remote) — Conexiones Harness remotas y sincronización por SSH
 - [DSH Tauri Notification](https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/dsh-tauri-notification) — Notificaciones de conversaciones y acciones
 
 ## Preajustes opcionales
@@ -74,6 +73,7 @@ Plugins propios distribuidos con los recursos del escritorio:
 El asistente ofrece los siguientes plugins comunitarios para instalar a demanda.
 
 - [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — Barra lateral del editor por sesión
+- [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) — Acceso remoto P2P / por retransmisión con cifrado de extremo a extremo desde clientes web y móviles, sin puerto público
 - [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — Documentos de Office, PDF, presentaciones y hojas de cálculo
 - [DSH Market](https://github.com/dsh-market/dsh-market) — Mercado de plugins comunitarios
 - [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — Retroceso de conversación y backups del workspace
@@ -116,17 +116,6 @@ sudo dnf install dsh-tauri        # estable
 - Solo afecta descargas del runtime/núcleo, actualizaciones y metadatos de plugins; no cambia peticiones de modelos ni subprocesos de plugins.
 - Vacío hereda la configuración del sistema/entorno. Los cambios se aplican a nuevas peticiones; reintentá las descargas fallidas.
 - SOCKS5H resuelve los nombres por el proxy; las conexiones de loopback siguen directas.
-
-## Soporte móvil
-
-**DSH Mobile** accede al Harness de tu computadora por LAN o un túnel público; no ejecuta el núcleo en el teléfono.
-
-- **Android**: descargá un APK desde [Releases](https://github.com/dsh-tauri/deepseek-harness-desktop/releases).
-- **iOS**: instalá la beta mediante la [invitación de TestFlight](https://testflight.apple.com/join/kYXkpnp1), según la aprobación y los cupos disponibles. Los IPA sin firmar de Releases requieren tu propia firma.
-
-Activá la opción de compartir en la barra superior del escritorio y escaneá el QR para emparejar. La computadora, Harness y el túnel deben seguir en línea. El acceso no es de solo lectura; no publiques QR ni códigos de acceso. Consultá la [guía de acceso remoto móvil en inglés](https://dshtauri.mintlify.site/en/guides/mobile-remote-access).
-
-La app se mantiene solo hasta que se lance un servicio móvil oficial. Los detalles de desarrollo están en la [especificación móvil](docs/specs/native.md).
 
 ## Runtime
 

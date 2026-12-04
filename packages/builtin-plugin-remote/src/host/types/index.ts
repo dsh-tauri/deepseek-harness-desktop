@@ -1,6 +1,4 @@
-import type { HostConnectionHandle } from 'dsh-tauri'
 import type { Buffer } from 'node:buffer'
-import type { IncomingMessage, ServerResponse } from 'node:http'
 
 export type MachineId = string & { readonly __machineId: unique symbol }
 
@@ -202,77 +200,8 @@ export interface RemoteExecResult {
   stderr: string
 }
 
-/** 网关来源分类：`tunnel` 只由隧道入口声明，永远按公网待遇（S2 §7.1）。 */
+/** 网关来源分类。 */
 export type RemoteSourceClass = 'loopback' | 'private' | 'public' | 'tunnel'
-
-/** 来源门禁三值：放行 / 需认证 / 拒绝（S2 §7.2 判定矩阵）。 */
-export type RemoteAccessDecision = 'allow' | 'authenticate' | 'deny'
-
-export type RemoteAuthScope = 'public_only' | 'all'
-
-/** 认证要素快照：由持久化配置推导，每次请求重新读取，使配置变更即时生效。 */
-export interface RemoteAuthPolicy {
-  enabled: boolean
-  scope: RemoteAuthScope
-  linkToken: string | null
-  sessionSecret: string
-  /** 当前临时配对码：与永久凭据并行的额外凭据，5 分钟轮换。 */
-  pairingCode?: string
-  consumePairingCode?: (provided: string) => boolean
-}
-
-export interface RemoteAuthFailureRecord {
-  failures: number
-  bannedUntil: number
-}
-
-export interface RemoteSessionTicket {
-  value: string
-  /** 签发时间（S2 §7.4「含签发与过期时间」）；与过期时间一同被签名覆盖。 */
-  issuedAt: number
-  expiresAt: number
-}
-
-/** 公网隧道模式：`quick` 免账号随机域名；`token` 用具名隧道凭据，公开主机名由控制台指向本机口袋。 */
-export type RemoteTunnelMode = 'quick' | 'token'
-
-export type RemoteTunnelState = 'stopped' | 'starting' | 'running' | 'error'
-
-/** `access.json` 的 `tunnel` 段：只落配置，运行期状态一律内存态。 */
-export interface RemoteTunnelConfig {
-  enabled: boolean
-  mode: RemoteTunnelMode
-  token: string | null
-  hostname: string | null
-}
-
-export interface RemoteTunnelEvent {
-  seq: number
-  ts: string
-  kind: 'state' | 'process' | 'progress'
-  line: string
-}
-
-/** 隧道读面：配置（完整分支保留 `token`）+ 运行期状态；`link`/`qr` 只出现在完整分支。 */
-/** 隧道启动期进度：阶段 + 下载字节数；下载阶段带 url 便于显示正在尝试的镜像。 */
-export interface RemoteTunnelProgress {
-  stage: 'check' | 'download' | 'extract' | 'verify' | 'spawn' | 'domain' | 'ready'
-  url?: string
-  received?: number
-  total?: number
-}
-
-export interface RemoteTunnelStatus extends Omit<RemoteTunnelConfig, 'token'> {
-  state: RemoteTunnelState
-  events: RemoteTunnelEvent[]
-  token?: string
-  url?: string
-  port?: number
-  link?: string
-  qr?: string
-  progress?: RemoteTunnelProgress
-  error?: string
-}
 
 export type RemoteGatewayEntryKind = 'inbound' | 'tunnel' | 'outbound'
 
@@ -290,7 +219,7 @@ export interface RemoteGatewayEntryStatus {
   connections: number
 }
 
-export type RemoteGatewayEventKind = 'listening' | 'stopped' | 'port' | 'upstream' | 'cookie' | 'compression' | 'auth' | 'source'
+export type RemoteGatewayEventKind = 'listening' | 'stopped' | 'port' | 'upstream' | 'cookie' | 'compression' | 'source'
 
 export interface RemoteGatewayEvent {
   seq: number
@@ -316,9 +245,6 @@ export interface RemoteGatewayStartOptions {
   /** 监听地址；缺省 `127.0.0.1`，入站按选定网卡或 `0.0.0.0`。 */
   host?: string
   tokenProvider?: RemoteGatewayTokenProvider
-  auth?: () => RemoteAuthPolicy
-  /** 隧道腿的对外主机名（`host[:port]`）：同源判定在 cloudflared 改写 Host 后只能靠它对 Origin / Referer。 */
-  publicHost?: () => string | undefined
 }
 
 export interface RemoteExecOptions {
@@ -340,21 +266,7 @@ export interface RemoteSession {
   close: () => Promise<void>
 }
 
-export interface HostWebRoute {
-  kind: 'exact' | 'prefix'
-  path: string
-  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
-}
-
-export interface HostWebServer {
-  register: (route: HostWebRoute) => () => void
-  /** 上游 webserver 的实监听端口（`port 0` 时为系统分配值）；宿主未暴露时缺省。 */
-  port?: number
-}
-
 export interface RemoteHostContext {
-  webServer: HostWebServer
   effect: (execute: () => (() => void) | void, label?: string) => unknown
-  connection?: HostConnectionHandle
   logger?: { error: (message: string) => void, warn?: (message: string) => void }
 }

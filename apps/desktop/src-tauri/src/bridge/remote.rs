@@ -27,10 +27,6 @@ const REMOTE_ENDPOINTS: &[&str] = &[
     "POST /api/tauri/remote/settings",
     "POST /api/tauri/remote/sync/apply",
     "GET /api/tauri/remote/sync/preview",
-    "GET /api/tauri/remote/access",
-    "POST /api/tauri/remote/access",
-    "POST /api/tauri/remote/access/tunnel",
-    "DELETE /api/tauri/remote/access/tunnel",
 ];
 
 fn remote_method(method: &str) -> Result<(reqwest::Method, &str), String> {
@@ -498,9 +494,6 @@ mod tests {
             "GET /api/tauri/remote/machines/",
             "GET  /api/tauri/remote/machines",
             "GET /api/tauri/remote/machines\n",
-            "PUT /api/tauri/remote/access",
-            "GET /api/tauri/remote/access/tunnel",
-            "POST /api/tauri/remote/access?x=1",
             "GET http://127.0.0.1:3080/api/tauri/remote/machines",
             "GET https://example.com/api/tauri/remote/machines",
             "GET //example.com/api/tauri/remote/machines",

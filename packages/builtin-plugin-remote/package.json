@@ -79,15 +79,9 @@
   },
   "devDependencies": {
     "@types/node": "catalog:types",
-    "@types/qrcode": "catalog:types",
-    "@types/react": "catalog:types",
-    "@types/react-dom": "catalog:types",
     "@types/semver": "catalog:types",
     "@types/ssh2": "catalog:types",
     "dsh-tauri-config": "workspace:*",
-    "qrcode": "catalog:utils",
-    "react": "catalog:runtime",
-    "react-dom": "catalog:runtime",
     "tsdown": "catalog:cli",
     "typescript": "catalog:cli"
   }
