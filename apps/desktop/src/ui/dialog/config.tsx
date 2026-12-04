@@ -62,7 +62,7 @@ export function ConfigDialog(props: ConfigDialogProps) {
     <Modal isOpen={disclosure.visible} onOpenChange={disclosure.cancel}>
       <Modal.Backdrop>
         <Modal.Container size="lg">
-          <Modal.Dialog data-testid="dsh-config-dialog" className="w-[840px] max-w-[calc(100vw-48px)] h-[min(720px,calc(100vh-96px))] pr-2.5">
+          <Modal.Dialog data-testid="dsh-config-dialog" className="w-[calc(100vw-32px)] max-w-[1120px] h-[calc(100vh-32px)] max-h-[840px] pr-2.5">
             <Modal.CloseTrigger data-testid="dsh-config-dialog-close" />
             <Modal.Header className="mb-3">
               <Modal.Heading data-testid="dsh-config-dialog-title">
