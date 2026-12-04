@@ -1,5 +1,5 @@
-import type { Page } from 'playwright'
 import type { Buffer } from 'node:buffer'
+import type { Page } from 'playwright'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { waitHealthy } from '../setup/harness'
 import { ASSEMBLY_TIMEOUT_MS, collectPageErrors, completePreinstall, pageErrors, shellAppScope, WINDOW_TIMEOUT_MS } from '../setup/shell'
