@@ -125,10 +125,83 @@ pub fn tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     if let Err(error) = build_tray(app) {
         log::warn!("[tray] LINUX_TRAY_FAILED: {error}");
+        retry_tray_on_watcher(app.clone());
     }
     #[cfg(not(target_os = "linux"))]
     build_tray(app)?;
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn retry_tray_on_watcher<R: Runtime>(app: crate::AppHandle<R>) {
+    let spawned = std::thread::Builder::new()
+        .name("linux-tray-watcher".into())
+        .spawn(move || {
+            use zbus::MatchRule;
+            use zbus::blocking::{Connection, MessageIterator};
+            use zbus::message::Type;
+
+            let connection = match Connection::session() {
+                Ok(connection) => connection,
+                Err(error) => {
+                    log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}");
+                    return;
+                }
+            };
+            let Ok(watcher) = zbus::names::BusName::try_from("org.kde.StatusNotifierWatcher")
+            else {
+                return;
+            };
+            let Ok(rule) = (|| {
+                Ok::<_, zbus::Error>(
+                    MatchRule::builder()
+                        .msg_type(Type::Signal)
+                        .sender("org.freedesktop.DBus")?
+                        .interface("org.freedesktop.DBus")?
+                        .member("NameOwnerChanged")?
+                        .add_arg("org.kde.StatusNotifierWatcher")?
+                        .build(),
+                )
+            })() else {
+                return;
+            };
+            let Ok(mut signals) = MessageIterator::for_match_rule(rule, &connection, Some(4))
+            else {
+                return;
+            };
+            let dbus = match zbus::blocking::fdo::DBusProxy::new(&connection) {
+                Ok(dbus) => dbus,
+                Err(error) => {
+                    log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}");
+                    return;
+                }
+            };
+            match dbus.name_has_owner(watcher) {
+                Ok(true) => {
+                    if build_tray(&app).is_ok() {
+                        return;
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}"),
+            }
+            for signal in &mut signals {
+                let Ok(signal) = signal else {
+                    break;
+                };
+                let Ok((_, _, new_owner)) = signal.body().deserialize::<(String, String, String)>()
+                else {
+                    continue;
+                };
+                if !new_owner.is_empty() && build_tray(&app).is_ok() {
+                    return;
+                }
+            }
+            log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: watcher signal stream closed");
+        });
+    if let Err(error) = spawned {
+        log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}");
+    }
 }
 
 fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
