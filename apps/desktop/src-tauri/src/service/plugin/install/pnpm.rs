@@ -47,6 +47,8 @@ pub(super) async fn ensure_pnpm(
     let node = crate::service::workflow::electron_executable(app_handle)?;
     let bin_dir = cli::get_bin_dir(app_handle);
     let user_pnpm = cli::find_user_pnpm(app_handle);
+    // 探测必须与安装子进程同 cwd：两者都会读项目级 pnpm 配置（含 pnpmfile 钩子）。
+    let install_cwd = crate::service::core::active_core_dir(app_handle);
 
     // 1) store 记录已知 → 优先选「pnpm 自己解析出的 store」与记录一致的那份。
     //    判据必须是 store 路径：pnpm 12 的 store 版本仍是 v11，拿 CLI 主版本比
@@ -55,8 +57,15 @@ pub(super) async fn ensure_pnpm(
         let store_base = strip_store_version(recorded);
         let user_store = match &user_pnpm {
             Some(pnpm) => {
-                pnpm_store_path_at_bounded(pnpm, &store_base, Some(&node), Some(&bin_dir), owner)
-                    .await?
+                pnpm_store_path_at_bounded(
+                    pnpm,
+                    &store_base,
+                    &install_cwd,
+                    Some(&node),
+                    Some(&bin_dir),
+                    owner,
+                )
+                .await?
             }
             None => None,
         };
@@ -78,7 +87,7 @@ pub(super) async fn ensure_pnpm(
         let bundled_present = bundled.exists();
         let mut bundled_compat = StoreCompat::Unknown;
         if bundled_present {
-            bundled_compat = bundled_pnpm_store_compat(app_handle, recorded, owner).await?;
+            bundled_compat = bundled_pnpm_store_compat(app_handle, recorded, &install_cwd, owner).await?;
             if bundled_compat == StoreCompat::Matches {
                 log::info!("Using bundled pnpm matching profile store: {recorded}");
                 return Ok(true);
@@ -117,7 +126,7 @@ pub(super) async fn ensure_pnpm(
         if prefer_bundled {
             if !bundled_present {
                 ensure_bundled_pnpm(app_handle, window).await?;
-                bundled_compat = bundled_pnpm_store_compat(app_handle, recorded, owner).await?;
+                bundled_compat = bundled_pnpm_store_compat(app_handle, recorded, &install_cwd, owner).await?;
             }
             reset_modules_metadata_if_store_differs(app_handle, window, recorded, bundled_compat);
             return Ok(true);
@@ -219,11 +228,13 @@ pub(crate) async fn pnpm_major_version_at_bounded(
 async fn pnpm_store_path_at_bounded(
     pnpm: &Path,
     store_base_dir: &str,
+    cwd: &Path,
     node: Option<&Path>,
     bin_dir: Option<&Path>,
     owner: ProcessOwner,
 ) -> Result<Option<String>, String> {
     let mut command = pnpm_probe_command(pnpm, &["store", "path"], node, bin_dir);
+    command.current_dir(cwd);
     pin_store_probe_env(&mut command, store_base_dir);
     let Some(output) = pnpm_probe_at_bounded(pnpm, command, owner).await? else {
         return Ok(None);
@@ -236,6 +247,7 @@ pub(crate) async fn user_pnpm_store_compat(
     pnpm: &Path,
     recorded_store: &str,
     cli_major: Option<u32>,
+    cwd: &Path,
     node: Option<&Path>,
     bin_dir: Option<&Path>,
     owner: ProcessOwner,
@@ -243,6 +255,7 @@ pub(crate) async fn user_pnpm_store_compat(
     let resolved = pnpm_store_path_at_bounded(
         pnpm,
         &strip_store_version(recorded_store),
+        cwd,
         node,
         bin_dir,
         owner,
@@ -258,6 +271,7 @@ pub(crate) async fn user_pnpm_store_compat(
 pub(crate) async fn bundled_pnpm_store_compat(
     app_handle: &AppHandle,
     recorded_store: &str,
+    cwd: &Path,
     owner: ProcessOwner,
 ) -> Result<StoreCompat, String> {
     let bundled = config::get_pnpm_binary_path(app_handle);
@@ -265,6 +279,7 @@ pub(crate) async fn bundled_pnpm_store_compat(
         app_handle,
         &bundled,
         &strip_store_version(recorded_store),
+        cwd,
         owner,
     )
     .await?;
@@ -279,6 +294,7 @@ async fn bundled_pnpm_store_path_at_bounded(
     app_handle: &AppHandle,
     bundled: &Path,
     store_base_dir: &str,
+    cwd: &Path,
     owner: ProcessOwner,
 ) -> Result<Option<String>, String> {
     if !bundled.is_file() {
@@ -287,6 +303,7 @@ async fn bundled_pnpm_store_path_at_bounded(
     let mut command = crate::service::workflow::node_command(app_handle)?;
     command.arg(bundled);
     command.args(["store", "path"]);
+    command.current_dir(cwd);
     pin_store_probe_env(&mut command, store_base_dir);
     let Some(output) = pnpm_probe_at_bounded(bundled, command, owner).await? else {
         return Ok(None);
@@ -392,12 +409,31 @@ fn parse_pnpm_store_path_output(pnpm: &Path, output: &std::process::Output) -> O
 }
 
 fn parse_pnpm_store_path_stdout(stdout: &str) -> Option<String> {
+    // 不能只取最后一个非空行：用户的 pnpm 包装脚本可能在成功后追加
+    // `pnpm wrapper: done` 之类的诊断，把它当成 store 路径会得出「不兼容」
+    // 并误删 `.modules.yaml`。只接受形似绝对路径的行。
     stdout
         .lines()
         .rev()
         .map(str::trim)
-        .find(|line| !line.is_empty())
+        .find(|line| !line.is_empty() && looks_like_store_path(line))
         .map(str::to_string)
+}
+
+fn looks_like_store_path(line: &str) -> bool {
+    if Path::new(line).is_absolute() {
+        return true;
+    }
+    // 探测与用例要跨平台稳定：Windows 盘符/UNC 与 Unix 根路径都算绝对路径，
+    // 不依赖当前宿主平台的 `Path::is_absolute` 判定。
+    if line.starts_with('/') || line.starts_with(r"\\") {
+        return true;
+    }
+    let bytes = line.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
 }
 
 struct ProbeCleanupPending {
@@ -1694,17 +1730,22 @@ virtualStoreDir: node_modules/.pnpm
     }
 
     #[test]
-    fn store_path_probe_reads_last_non_empty_line() {
+    fn store_path_probe_finds_the_last_absolute_path_line() {
+        // 包装脚本在成功后追加诊断行：不能把它当 store 路径
         assert_eq!(
-            parse_pnpm_store_path_stdout("warn\nC:\\store\\v11\r\n\n").as_deref(),
+            parse_pnpm_store_path_stdout("C:\\store\\v11\r\npnpm wrapper: done\n").as_deref(),
             Some(r"C:\store\v11")
         );
         assert_eq!(
-            parse_pnpm_store_path_stdout("/home/test/.local/share/pnpm/store/v11\n").as_deref(),
+            parse_pnpm_store_path_stdout(
+                "/home/test/.local/share/pnpm/store/v11\npnpm wrapper: done\n"
+            )
+            .as_deref(),
             Some("/home/test/.local/share/pnpm/store/v11")
         );
         assert_eq!(parse_pnpm_store_path_stdout(""), None);
         assert_eq!(parse_pnpm_store_path_stdout("\n \r\n"), None);
+        assert_eq!(parse_pnpm_store_path_stdout("pnpm wrapper: done\n"), None);
     }
 
     #[test]

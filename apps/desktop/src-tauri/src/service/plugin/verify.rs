@@ -224,10 +224,12 @@ pub(crate) async fn pnpm_direct(
         }
         return Ok(user_pnpm.map(|user| (user, Vec::new())));
     };
+    // 修复用的 `pnpm install` 以档案目录为 cwd；探测必须同 cwd 才能看到相同的项目级配置。
+    let cwd = profile_dir(app_handle);
 
     let bundled_owner = super::process::new_process_owner();
     if bundled_ready
-        && bundled_pnpm_store_compat(app_handle, &recorded, bundled_owner).await?
+        && bundled_pnpm_store_compat(app_handle, &recorded, &cwd, bundled_owner).await?
             == StoreCompat::Matches
     {
         let node = crate::service::workflow::electron_executable(app_handle)?;
@@ -248,8 +250,16 @@ pub(crate) async fn pnpm_direct(
         // 版本门槛与 store 兼容性都要满足：pnpm 9 的 store 版本是 v3，路径一致不代表
         // 具备 pnpm 10 起才有的 autoInstallPeers / workspace-root 语义。
         if major.is_some_and(|major| major >= MIN_TRUSTED_PNPM_MAJOR)
-            && user_pnpm_store_compat(&user, &recorded, major, Some(&node), Some(&bin_dir), owner)
-                .await?
+            && user_pnpm_store_compat(
+                &user,
+                &recorded,
+                major,
+                &cwd,
+                Some(&node),
+                Some(&bin_dir),
+                owner,
+            )
+            .await?
                 == StoreCompat::Matches
         {
             return Ok(Some((user, Vec::new())));
