@@ -93,8 +93,8 @@ pub struct Setting {
     pub dependencies_root: Option<String>,
     /// 插件安装页「数据源」保存的 npm registry 地址（issue #1665）。
     ///
-    /// 目前只做持久化，壳驱动的安装/升级/卸载与探测仍沿用 pnpm 自身配置；
-    /// 后续接入消费侧时再读这份值。空值表示未填写。
+    /// 壳驱动的安装/升级/卸载、内置插件修复、兼容性预检与更新探测优先使用该源；
+    /// `None` 表示未设置，按 profile `.npmrc` → 用户 `.npmrc` → 官方源回落。
     #[serde(default)]
     pub plugin_registry: Option<String>,
 }
@@ -193,23 +193,7 @@ fn normalize_setting(setting: &mut Setting) {
     setting.plugin_registry = setting
         .plugin_registry
         .take()
-        .and_then(|value| normalize_plugin_registry(&value));
-}
-
-/// 数据源只保存 http(s) registry 根；空串与非法值都按未设置处理。
-pub fn normalize_plugin_registry(value: &str) -> Option<String> {
-    let mut url = reqwest::Url::parse(value.trim()).ok()?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return None;
-    }
-    if !url.path().ends_with('/') {
-        url.set_path(&format!("{}/", url.path().trim_end_matches('/')));
-    }
-    Some(url.to_string())
+        .and_then(|value| super::registry::normalize_registry(&value));
 }
 
 /// 依赖根归一化：空白视为未设置（注册表/store 可被手工编辑成空串）。
@@ -468,9 +452,8 @@ pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String)
 #[cfg(test)]
 mod tests {
     use super::{
-        default_close_action, default_zoom_factor, normalize_close_action,
-        normalize_plugin_registry, normalize_setting, normalize_zoom_factor,
-        preserve_persisted_fields, resolve_e2e_app_data_dir,
+        default_close_action, default_zoom_factor, normalize_close_action, normalize_setting,
+        normalize_zoom_factor, preserve_persisted_fields, resolve_e2e_app_data_dir,
         resolve_store_dat_file, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
         STORE_DAT_FILE, STORE_DAT_TEST_FILE, ZOOM_FACTOR_MAX, ZOOM_FACTOR_MIN,
     };
@@ -949,30 +932,42 @@ mod tests {
     #[test]
     fn plugin_registry_defaults_normalizes_and_survives_stale_writes() {
         assert_eq!(Setting::default().plugin_registry, None);
-        assert_eq!(
-            normalize_plugin_registry(" https://registry.npmmirror.com ").as_deref(),
-            Some("https://registry.npmmirror.com/")
-        );
-        for invalid in ["", "not-a-url", "ftp://registry.npmjs.org/", "https://host/x?token=1"] {
-            assert_eq!(normalize_plugin_registry(invalid), None, "{invalid}");
-        }
 
-        let current = Setting {
-            plugin_registry: Some("https://registry.npmmirror.com/".into()),
+        let mut restored = Setting {
+            plugin_registry: Some(" https://registry.npmmirror.com ".into()),
             ..Default::default()
         };
+        normalize_setting(&mut restored);
+        assert_eq!(
+            restored.plugin_registry.as_deref(),
+            Some("https://registry.npmmirror.com/")
+        );
+
         let merged = preserve_persisted_fields(
             Setting {
                 language: "en-US".into(),
                 ..Default::default()
             },
-            &current,
+            &restored,
         );
         assert_eq!(
-            merged.plugin_registry.as_deref(),
-            Some("https://registry.npmmirror.com/"),
+            merged.plugin_registry, restored.plugin_registry,
             "整对象写入不得丢掉刚保存的数据源"
         );
+
+        for invalid in [
+            "",
+            "not-a-url",
+            "ftp://registry.npmjs.org/",
+            "https://host/x?token=1",
+        ] {
+            let mut setting = Setting {
+                plugin_registry: Some(invalid.into()),
+                ..Default::default()
+            };
+            normalize_setting(&mut setting);
+            assert_eq!(setting.plugin_registry, None, "{invalid}");
+        }
     }
 
     #[test]

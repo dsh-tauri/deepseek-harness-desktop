@@ -152,6 +152,8 @@ async fn repair_with_pnpm_install(app_handle: &AppHandle, profile: &Path) -> Res
         .iter()
         .any(|arg| arg.as_os_str() == bundled.as_os_str());
     args.push(OsString::from("install"));
+    // 完整性修复同样要问安装源：lockfile 的供应链校验与缺失包都按它取元数据。
+    args.extend(super::registry::install_args(app_handle, "install"));
 
     let window = crate::utils::operation_window(app_handle)
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;

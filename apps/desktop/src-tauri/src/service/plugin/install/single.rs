@@ -27,6 +27,7 @@ use super::pnpm::ensure_pnpm;
 use super::profile_dir;
 use super::run_plugin_with_allow_build_retry;
 use super::uninstall_recovery;
+use crate::service::plugin::registry;
 use crate::service::plugin::update::known_latest;
 use crate::service::profile::profile_release_age_excluded;
 
@@ -614,6 +615,9 @@ async fn run_plugin_command(
     }
     args.push(dsh_bin.as_os_str().to_os_string());
     args.extend(single_plugin_args(&profile, action, sub_args));
+    // 升级/卸载与安装读同一个安装源；`remove` 用 pnpm 接受的 `--config.registry=`
+    // （见 [`registry::pnpm_args`]，issue #1665）。
+    args.extend(registry::install_args(app_handle, action));
 
     let cwd = crate::service::core::active_core_dir(app_handle);
     log::info!("Running dsh plugin {action} for {ids:?}");

@@ -421,7 +421,7 @@
   "plugins.local_dir_failed": "폴더 선택 창을 열지 못했습니다",
   "plugins.hmr_restart_hint": "핫 리로드 설정을 변경했습니다 — 적용하려면 서비스를 다시 시작하세요",
   "plugins.registry": "데이터 소스",
-  "plugins.registry_hint": "플러그인 설치에 사용할 npm registry 주소입니다. 현재는 저장만 하며 설치 흐름은 바뀌지 않습니다",
+  "plugins.registry_hint": "플러그인 설치, 업그레이드, 제거, 무결성 복구 및 업데이트 확인에 사용할 npm registry 주소입니다. 비워 두면 pnpm의 .npmrc를 사용합니다",
   "plugins.registry_placeholder": "https://registry.npmjs.org/",
   "plugins.registry_saved": "데이터 소스를 저장했습니다",
   "plugins.registry_invalid": "http(s)로 시작하는 registry 주소를 입력하세요",

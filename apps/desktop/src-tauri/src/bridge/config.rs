@@ -88,7 +88,7 @@ pub async fn update_app_config(
             if value.is_empty() {
                 Ok(None)
             } else {
-                config::normalize_plugin_registry(value)
+                config::registry::normalize_registry(value)
                     .map(Some)
                     .ok_or_else(|| {
                         "PLUGIN_REGISTRY_INVALID: expected an http(s) registry URL".to_string()

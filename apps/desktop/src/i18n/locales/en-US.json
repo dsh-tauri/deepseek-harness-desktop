@@ -421,7 +421,7 @@
   "plugins.local_dir_failed": "Failed to open the folder picker",
   "plugins.hmr_restart_hint": "Hot reload setting updated — restart the service to apply",
   "plugins.registry": "Data source",
-  "plugins.registry_hint": "npm registry address for plugin installs; saved for now without changing the install flow",
+  "plugins.registry_hint": "npm registry used for plugin install, upgrade, remove, integrity repair and update checks; leave empty to use pnpm's .npmrc",
   "plugins.registry_placeholder": "https://registry.npmjs.org/",
   "plugins.registry_saved": "Data source saved",
   "plugins.registry_invalid": "Enter a registry URL starting with http(s)",

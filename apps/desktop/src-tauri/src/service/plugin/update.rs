@@ -56,19 +56,21 @@ fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 缓存键包含请求使用的代理，防止切换代理后复用旧失败或被旧请求回填覆盖。
+/// 缓存键包含请求使用的代理与安装源，防止切换代理/镜像源后复用旧失败或被旧请求
+/// 回填覆盖。
 fn cache_key(
     id: &str,
     spec: &str,
     version: &str,
     locked: &HashMap<String, String>,
     proxy_url: &str,
+    registry: &str,
 ) -> String {
     let locked_commit = extract_github_target(spec)
         .and_then(|_| locked.get(id))
         .map(String::as_str)
         .unwrap_or_default();
-    format!("{id}\u{0}{proxy_url}\u{0}{spec}\u{0}{version}\u{0}{locked_commit}")
+    format!("{id}\u{0}{proxy_url}\u{0}{registry}\u{0}{spec}\u{0}{version}\u{0}{locked_commit}")
 }
 
 /// 探测缓存里该插件的「最新版本」；没探测过或缓存里没有它时返回 `None`。
@@ -78,11 +80,17 @@ fn cache_key(
 /// （探测由 [`refresh`] 统一负责），仅采信当前代理下的结果。
 pub(crate) fn known_latest(app_handle: &AppHandle, id: &str) -> Option<String> {
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
-    cached_latest(&cache().lock().unwrap(), id, &proxy_url)
+    let registry = super::registry::effective(app_handle);
+    cached_latest(&cache().lock().unwrap(), id, &proxy_url, &registry)
 }
 
-fn cached_latest(cache: &HashMap<String, CacheEntry>, id: &str, proxy_url: &str) -> Option<String> {
-    let prefix = format!("{id}\u{0}{proxy_url}\u{0}");
+fn cached_latest(
+    cache: &HashMap<String, CacheEntry>,
+    id: &str,
+    proxy_url: &str,
+    registry: &str,
+) -> Option<String> {
+    let prefix = format!("{id}\u{0}{proxy_url}\u{0}{registry}\u{0}");
     cache
         .iter()
         .filter(|(key, _)| key.starts_with(&prefix))
@@ -429,14 +437,6 @@ fn is_upgrade(installed: &str, latest: &str) -> bool {
     }
 }
 
-/// 把 npm 包名编码为 registry 路径（`@scope/name` → `@scope%2Fname`）。
-///
-/// `pub(crate)`：插件 spec 兼容性检查（`install::inspect`）需要读同一个 registry，
-/// 复用这里的编码与请求形状，避免两处 URL 拼装漂移。
-pub(crate) fn encode_registry_name(name: &str) -> String {
-    name.replace('@', "%40").replace('/', "%2F")
-}
-
 // ---------------------------------------------------------------------------
 // 网络判定
 // ---------------------------------------------------------------------------
@@ -492,11 +492,12 @@ async fn fetch_target_sha(client: &reqwest::Client, target: &GitHubTarget) -> Op
 }
 
 /// npm registry `latest` dist-tag 版本（404/网络错误返回 None）。
-async fn fetch_npm_latest(client: &reqwest::Client, name: &str) -> Option<String> {
-    let url = format!(
-        "https://registry.npmjs.org/{}/latest",
-        encode_registry_name(name)
-    );
+async fn fetch_npm_latest(
+    client: &reqwest::Client,
+    registry_base: &str,
+    name: &str,
+) -> Option<String> {
+    let url = super::registry::latest_url(registry_base, name);
     let v = fetch_json(client, &url).await?;
     v.get("version")?.as_str().map(String::from)
 }
@@ -504,6 +505,7 @@ async fn fetch_npm_latest(client: &reqwest::Client, name: &str) -> Option<String
 /// 计算单个插件的更新判定。任何不确定性都返回「无更新」，绝不因失败报升级。
 async fn compute_update(
     client: &reqwest::Client,
+    registry_base: &str,
     id: &str,
     spec: &str,
     installed_version: Option<&str>,
@@ -525,7 +527,7 @@ async fn compute_update(
         };
     }
 
-    let latest = fetch_npm_latest(client, id).await;
+    let latest = fetch_npm_latest(client, registry_base, id).await;
     let update_available = match (installed_version, latest.as_deref()) {
         (Some(i), Some(l)) => is_upgrade(i, l),
         _ => false,
@@ -546,11 +548,12 @@ pub fn apply_cache(app_handle: &AppHandle, plugins: &mut [DshPlugin]) {
     let specs = read_specs(app_handle);
     let locked = read_locked_commits(&profile_dir(app_handle), &specs);
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
+    let registry = super::registry::effective(app_handle);
     let cache = cache().lock().unwrap();
     let now = Instant::now();
     for p in plugins.iter_mut() {
         let spec = specs.get(&p.id).cloned().unwrap_or_default();
-        let key = cache_key(&p.id, &spec, &p.version, &locked, &proxy_url);
+        let key = cache_key(&p.id, &spec, &p.version, &locked, &proxy_url, &registry);
         if let Some(entry) = cache.get(&key)
             && now.duration_since(entry.at) < UPDATES_TTL
         {
@@ -569,6 +572,7 @@ pub async fn refresh(app_handle: &AppHandle) -> Result<Vec<DshPlugin>, String> {
     let specs = read_specs(app_handle);
     let locked = read_locked_commits(&profile_dir(app_handle), &specs);
     let proxy_url = crate::config::get_store_dat_setting(app_handle).proxy_url;
+    let registry = super::registry::effective(app_handle);
     let client = crate::config::proxy::client_builder(&proxy_url)?
         .user_agent("deepseek-harness-desktop")
         .timeout(Duration::from_secs(10))
@@ -589,7 +593,7 @@ pub async fn refresh(app_handle: &AppHandle) -> Result<Vec<DshPlugin>, String> {
         let cache = cache().lock().unwrap();
         for (idx, p) in plugins.iter_mut().enumerate() {
             let spec = specs.get(&p.id).cloned().unwrap_or_default();
-            let key = cache_key(&p.id, &spec, &p.version, &locked, &proxy_url);
+            let key = cache_key(&p.id, &spec, &p.version, &locked, &proxy_url, &registry);
             if let Some(entry) = cache.get(&key)
                 && now.duration_since(entry.at) < UPDATES_TTL
             {
@@ -607,14 +611,15 @@ pub async fn refresh(app_handle: &AppHandle) -> Result<Vec<DshPlugin>, String> {
         }
     }
 
-    // 并行发起更新判定。`client`/`locked` 只在 `join_all` 期间存活，用引用而非 move
-    // 捕获（否则 FnMut 的 map 无法多次消费非 Copy 的它们）；`t` 是闭包参数、按 move
-    // 进每个异步块（每个任务独立持有自己的键/下标）。
+    // 并行发起更新判定。`client`/`locked`/`registry` 只在 `join_all` 期间存活，用引用而
+    // 非 move 捕获（否则 FnMut 的 map 无法多次消费非 Copy 的它们）；`t` 是闭包参数、
+    // 按 move 进每个异步块（每个任务独立持有自己的键/下标）。
     let results = futures_util::future::join_all(tasks.into_iter().map(|t| {
         let c = &client;
         let lock = &locked;
+        let registry = &registry;
         async move {
-            let info = compute_update(c, &t.id, &t.spec, t.version.as_deref(), lock).await;
+            let info = compute_update(c, registry, &t.id, &t.spec, t.version.as_deref(), lock).await;
             (t.idx, t.key, info)
         }
     }))
@@ -646,6 +651,8 @@ pub async fn refresh(app_handle: &AppHandle) -> Result<Vec<DshPlugin>, String> {
 mod tests {
     use super::*;
 
+    const REGISTRY: &str = "https://registry.npmjs.org/";
+
     #[test]
     fn failed_update_cache_is_not_reused_after_proxy_changes() {
         let locked = HashMap::new();
@@ -659,7 +666,7 @@ mod tests {
             ),
         ] {
             let entries = HashMap::from([(
-                cache_key("plugin", "^1.0.0", "1.0.0", &locked, before),
+                cache_key("plugin", "^1.0.0", "1.0.0", &locked, before, REGISTRY),
                 CacheEntry {
                     info: UpdateInfo {
                         update_available: false,
@@ -668,12 +675,33 @@ mod tests {
                     at: Instant::now(),
                 },
             )]);
-            let key = cache_key("plugin", "^1.0.0", "1.0.0", &locked, after);
+            let key = cache_key("plugin", "^1.0.0", "1.0.0", &locked, after, REGISTRY);
             assert!(
                 !entries.contains_key(&key),
                 "proxy change reused a cached failure"
             );
         }
+    }
+
+    #[test]
+    fn update_cache_is_not_reused_after_the_registry_changes() {
+        let locked = HashMap::new();
+        let entries = HashMap::from([(
+            cache_key("plugin", "^1.0.0", "1.0.0", &locked, "", REGISTRY),
+            CacheEntry {
+                info: UpdateInfo {
+                    update_available: true,
+                    latest: Some("2.0.0".into()),
+                },
+                at: Instant::now(),
+            },
+        )]);
+        let mirror = "https://registry.npmmirror.com/";
+        assert!(
+            !entries.contains_key(&cache_key("plugin", "^1.0.0", "1.0.0", &locked, "", mirror)),
+            "switching the install source must not reuse another registry's answer"
+        );
+        assert!(cached_latest(&entries, "plugin", "", mirror).is_none());
     }
 
     #[test]
@@ -683,7 +711,7 @@ mod tests {
             crate::config::proxy::normalize_proxy_url(" HTTP://proxy.example:80 ").unwrap();
         let after = crate::config::proxy::normalize_proxy_url("http://proxy.example/").unwrap();
         let entries = HashMap::from([(
-            cache_key("plugin", "^1.0.0", "1.0.0", &locked, &before),
+            cache_key("plugin", "^1.0.0", "1.0.0", &locked, &before, REGISTRY),
             CacheEntry {
                 info: UpdateInfo {
                     update_available: true,
@@ -692,14 +720,14 @@ mod tests {
                 at: Instant::now(),
             },
         )]);
-        let key = cache_key("plugin", "^1.0.0", "1.0.0", &locked, &after);
+        let key = cache_key("plugin", "^1.0.0", "1.0.0", &locked, &after, REGISTRY);
         let entry = entries
             .get(&key)
             .expect("unchanged proxy lost its cached result");
         assert!(entry.info.update_available);
         assert_eq!(entry.info.latest.as_deref(), Some("2.0.0"));
         assert_eq!(
-            cached_latest(&entries, "plugin", &after).as_deref(),
+            cached_latest(&entries, "plugin", &after, REGISTRY).as_deref(),
             Some("2.0.0")
         );
     }
@@ -708,7 +736,7 @@ mod tests {
     fn late_old_proxy_result_does_not_replace_current_update_or_install_target() {
         let locked = HashMap::new();
         let proxy = "http://127.0.0.1:7897/";
-        let key = cache_key("plugin", "^1.0.0", "1.0.0", &locked, proxy);
+        let key = cache_key("plugin", "^1.0.0", "1.0.0", &locked, proxy, REGISTRY);
         let now = Instant::now();
         let mut entries = HashMap::from([(
             key.clone(),
@@ -721,7 +749,7 @@ mod tests {
             },
         )]);
         entries.insert(
-            cache_key("plugin", "^1.0.0", "1.0.0", &locked, ""),
+            cache_key("plugin", "^1.0.0", "1.0.0", &locked, "", REGISTRY),
             CacheEntry {
                 info: UpdateInfo {
                     update_available: false,
@@ -734,7 +762,7 @@ mod tests {
         assert!(entry.info.update_available);
         assert_eq!(entry.info.latest.as_deref(), Some("2.0.0"));
         assert_eq!(
-            cached_latest(&entries, "plugin", proxy).as_deref(),
+            cached_latest(&entries, "plugin", proxy, REGISTRY).as_deref(),
             Some("2.0.0")
         );
     }
@@ -742,7 +770,7 @@ mod tests {
     #[test]
     fn cached_install_target_ignores_another_proxy() {
         let entries = HashMap::from([(
-            cache_key("plugin", "^1.0.0", "1.0.0", &HashMap::new(), ""),
+            cache_key("plugin", "^1.0.0", "1.0.0", &HashMap::new(), "", REGISTRY),
             CacheEntry {
                 info: UpdateInfo {
                     update_available: true,
@@ -752,10 +780,18 @@ mod tests {
             },
         )]);
         assert_eq!(
-            cached_latest(&entries, "plugin", "http://127.0.0.1:7897/"),
+            cached_latest(
+                &entries,
+                "plugin",
+                "http://127.0.0.1:7897/",
+                REGISTRY,
+            ),
             None
         );
-        assert_eq!(cached_latest(&entries, "different-plugin", ""), None);
+        assert_eq!(
+            cached_latest(&entries, "different-plugin", "", REGISTRY),
+            None
+        );
     }
 
     #[test]
@@ -1160,11 +1196,25 @@ importers:\n  .:\n    dependencies:\n      stable-plugin:\n        specifier: gi
 
         std::fs::write(&path, format!("{prefix}1111111\n")).unwrap();
         let before = read_locked_commits(&dir, &specs);
-        let before_key = cache_key("plugin", "github:owner/repo", "1.0.0", &before, "");
+        let before_key = cache_key(
+            "plugin",
+            "github:owner/repo",
+            "1.0.0",
+            &before,
+            "",
+            REGISTRY,
+        );
 
         std::fs::write(&path, format!("{prefix}2222222\n")).unwrap();
         let after = read_locked_commits(&dir, &specs);
-        let after_key = cache_key("plugin", "github:owner/repo", "1.0.0", &after, "");
+        let after_key = cache_key(
+            "plugin",
+            "github:owner/repo",
+            "1.0.0",
+            &after,
+            "",
+            REGISTRY,
+        );
 
         assert_eq!(before.get("plugin"), Some(&"1111111".to_string()));
         assert_eq!(after.get("plugin"), Some(&"2222222".to_string()));
@@ -1237,23 +1287,23 @@ importers:\n  .:\n    dependencies:\n      plugin:\n        specifier: github:ow
     #[test]
     fn cache_key_changes_with_version() {
         let locked = HashMap::new();
-        let a = cache_key("p", "spec", "1.0.0", &locked, "");
-        let b = cache_key("p", "spec", "1.0.1", &locked, "");
+        let a = cache_key("p", "spec", "1.0.0", &locked, "", REGISTRY);
+        let b = cache_key("p", "spec", "1.0.1", &locked, "", REGISTRY);
         assert_ne!(a, b);
-        let c = cache_key("p", "spec2", "1.0.0", &locked, "");
+        let c = cache_key("p", "spec2", "1.0.0", &locked, "", REGISTRY);
         assert_ne!(a, c);
     }
 
     #[test]
     fn cache_key_changes_with_locked_git_commit() {
         let missing = HashMap::new();
-        let missing_key = cache_key("p", "github:Owner/Repo", "1.0.0", &missing, "");
+        let missing_key = cache_key("p", "github:Owner/Repo", "1.0.0", &missing, "", REGISTRY);
         let mut locked = HashMap::from([("p".into(), "aaaaaaa".into())]);
-        let a = cache_key("p", "github:Owner/Repo", "1.0.0", &locked, "");
+        let a = cache_key("p", "github:Owner/Repo", "1.0.0", &locked, "", REGISTRY);
         let cache = HashMap::from([(a.clone(), true)]);
 
         locked.insert("p".into(), "bbbbbbb".into());
-        let b = cache_key("p", "github:Owner/Repo", "1.0.0", &locked, "");
+        let b = cache_key("p", "github:Owner/Repo", "1.0.0", &locked, "", REGISTRY);
 
         assert_ne!(missing_key, a);
         assert_ne!(a, b);
@@ -1263,17 +1313,17 @@ importers:\n  .:\n    dependencies:\n      plugin:\n        specifier: github:ow
     #[test]
     fn registry_cache_key_ignores_unrelated_git_commits() {
         let mut locked = HashMap::from([("other-plugin".into(), "aaaaaaa".into())]);
-        let a = cache_key("p", "^1.0.0", "1.0.0", &locked, "");
+        let a = cache_key("p", "^1.0.0", "1.0.0", &locked, "", REGISTRY);
 
         locked.insert("other-plugin".into(), "bbbbbbb".into());
-        let b = cache_key("p", "^1.0.0", "1.0.0", &locked, "");
+        let b = cache_key("p", "^1.0.0", "1.0.0", &locked, "", REGISTRY);
 
         assert_eq!(a, b);
     }
 
     #[test]
     fn registry_name_encoded() {
-        assert_eq!(encode_registry_name("@scope/name"), "%40scope%2Fname");
-        assert_eq!(encode_registry_name("dshmarket"), "dshmarket");
+        assert_eq!(super::super::registry::encode_name("@scope/name"), "%40scope%2Fname");
+        assert_eq!(super::super::registry::encode_name("dshmarket"), "dshmarket");
     }
 }
