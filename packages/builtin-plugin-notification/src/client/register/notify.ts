@@ -1,7 +1,7 @@
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { AdapterListProjection, ClientContext } from 'dsh-tauri/client'
 import type { FocusGateInput } from '../service/decision'
-import type { NativeNotificationAction, NotificationKind, PendingInteractionFace, SessionsFace, UiSessionFace } from '../types'
+import type { NativeNotificationAction, NotificationKind, PendingInteractionFace, SessionsFace, SessionStatusSource } from '../types'
 import { defineRegister, emit, listen } from 'dsh-tauri/client'
 import { PLUGIN_ID } from '../../shared/constants'
 import { APPROVE_ACTION_ID, REJECT_ACTION_ID, REPLY_ACTION_ID } from '../constants'
@@ -21,11 +21,11 @@ const MAX_BODY_CHARS = 400
 /** 会话尚未出现在列表里时，聚焦重试次数与间隔。 */
 const FOCUS_RETRY_LIMIT = 6
 const FOCUS_RETRY_MS = 200
-/** 等待 `uiSession` 服务注册的上限（20 × 250ms = 5s）。 */
+/** 等待 `uiSession.sessionStatus` 服务注册的上限（20 × 250ms = 5s）。 */
 const UI_SESSION_WAIT_LIMIT = 20
 const UI_SESSION_WAIT_MS = 250
 
-/** 单次观察到的会话状态（`uiSession` 缺席时退化为列表里的 running）。 */
+/** 单次观察到的会话状态（`uiSession.sessionStatus` 缺席时退化为列表里的 running）。 */
 interface SessionObservation {
   readonly running: boolean | undefined
   readonly pending: PendingInteractionFace | undefined
@@ -59,7 +59,15 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   let sequence = 0
 
   const readSessions = (): SessionsFace | undefined => ctx.get('sessions') as SessionsFace | undefined
-  const readUiSession = (): UiSessionFace | undefined => ctx.get('uiSession') as UiSessionFace | undefined
+  // 0.2.3-alpha.3 起，未 inject 的服务经 ctx.get 读取可能直接抛错；探测失败时按「没有状态表」降级。
+  const readSessionStatusSource = (): SessionStatusSource | undefined => {
+    try {
+      return ctx.get('uiSession.sessionStatus') as SessionStatusSource | undefined
+    }
+    catch {
+      return undefined
+    }
+  }
 
   const sessionTitle = (sessionId: string): string => {
     const summary = readSessions()?.list.getSnapshot().byId[sessionId]
@@ -171,13 +179,13 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   }
 
   const approveFromNotification = async (sessionId: string, identity: string): Promise<void> => {
-    const result = await approveInteraction(readUiSession(), sessionId, identity)
+    const result = await approveInteraction(readSessionStatusSource(), sessionId, identity)
     if (!result.ok)
       console.warn(`[${PLUGIN_ID}] approve from notification failed: ${result.error ?? 'unknown'}`)
   }
 
   const rejectFromNotification = async (sessionId: string, identity: string): Promise<void> => {
-    const result = await rejectInteraction(readUiSession(), sessionId, identity)
+    const result = await rejectInteraction(readSessionStatusSource(), sessionId, identity)
     if (!result.ok)
       console.warn(`[${PLUGIN_ID}] reject from notification failed: ${result.error ?? 'unknown'}`)
   }
@@ -228,8 +236,8 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
    * 最后一轮才真正提交；整批提交前后都用身份挡掉过期点击。
    */
   async function replyFromNotification(sessionId: string, text: string, identity: string): Promise<void> {
-    const uiSession = readUiSession()
-    const pending = readPendingInteraction(uiSession, sessionId)
+    const status = readSessionStatusSource()
+    const pending = readPendingInteraction(status, sessionId)
     if (!pending || (pending.kind !== 'question' && pending.kind !== 'plan-review')) {
       console.warn(`[${PLUGIN_ID}] reply from notification failed: QUESTION_UNAVAILABLE`)
       return
@@ -246,7 +254,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
       console.warn(`[${PLUGIN_ID}] question batch ${identity} cannot be completed from notifications, answer it in the session view`)
       return
     }
-    const result = await answerQuestionBatch(uiSession, sessionId, answers, identity)
+    const result = await answerQuestionBatch(status, sessionId, answers, identity)
     if (!result.ok)
       console.warn(`[${PLUGIN_ID}] reply from notification failed: ${result.error ?? 'unknown'}`)
   }
@@ -265,7 +273,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     if (!changed)
       return
     settle(`${sessionId}:pending`, () => {
-      const current = readUiSession()?.sessionStatus.getSnapshot().get(sessionId)?.pendingInteraction
+      const current = readSessionStatusSource()?.getSnapshot().get(sessionId)?.pendingInteraction
       if (!current || pendingIdentity(current) !== pendingIdentity(pending))
         return
       const kind = pendingNotificationKind(current)
@@ -324,7 +332,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     settle(`${sessionId}:turn`, () => {
       if (controller.isDisposed() || isArchived(sessionId) || observationTokens.get(sessionId) !== token)
         return
-      const status = readUiSession()?.sessionStatus.getSnapshot().get(sessionId)
+      const status = readSessionStatusSource()?.getSnapshot().get(sessionId)
       const summary = readSessions()?.list.getSnapshot().byId[sessionId]
       if (status ? status.running === true : summary?.running === true)
         return
@@ -340,7 +348,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
         if (controller.isDisposed() || isArchived(sessionId) || observationTokens.get(sessionId) !== token)
           return
         // 问宿主是异步的，等待期间会话可能又跑起来了：再确认一次，别给正在干活的会话弹「已完成」。
-        const currentStatus = readUiSession()?.sessionStatus.getSnapshot().get(sessionId)
+        const currentStatus = readSessionStatusSource()?.getSnapshot().get(sessionId)
         const currentSummary = readSessions()?.list.getSnapshot().byId[sessionId]
         if (currentStatus ? currentStatus.running === true : currentSummary?.running === true)
           return
@@ -399,7 +407,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     const list = readSessions()?.list.getSnapshot()
     if (!list)
       return
-    const statuses = readUiSession()?.sessionStatus.getSnapshot()
+    const statuses = readSessionStatusSource()?.getSnapshot()
     const entries = new Map<string, SessionObservation>()
     for (const sessionId of list.ids) {
       const summary = list.byId[sessionId]
@@ -424,10 +432,10 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     observe()
   }
 
-  // `uiSession` 的注册时机不由本插件决定，最多等 5 秒；等到了就订阅，等不到则维持列表兜底。
+  // `uiSession.sessionStatus` 的注册时机不由本插件决定，最多等 5 秒；等到了就订阅，等不到则维持列表兜底。
   let statusAttempts = 0
   const attachStatus = (): void => {
-    const source = readUiSession()?.sessionStatus
+    const source = readSessionStatusSource()
     if (!source) {
       if (statusAttempts < UI_SESSION_WAIT_LIMIT && !controller.isDisposed()) {
         statusAttempts += 1

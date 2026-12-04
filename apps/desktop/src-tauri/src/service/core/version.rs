@@ -995,17 +995,21 @@ mod tests {
     }
 
     fn write_directory_core(root: &Path) {
+        write_directory_core_with_version(root, "0.2.2-rc.1");
+    }
+
+    fn write_directory_core_with_version(root: &Path, version: &str) {
         let package = root.join("node_modules/@deepseek-ai/dsh");
         std::fs::create_dir_all(package.join("lib")).unwrap();
         std::fs::write(package.join("lib/bin.js"), "legacy").unwrap();
         std::fs::write(
             package.join("package.json"),
-            r#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#,
+            format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}"}}"#),
         )
         .unwrap();
         std::fs::write(
             root.join(config::DSH_MANIFEST_RELATIVE),
-            r#"{"dependencies":{"@deepseek-ai/dsh":"0.2.2-rc.1"}}"#,
+            format!(r#"{{"dependencies":{{"@deepseek-ai/dsh":"{version}"}}}}"#),
         )
         .unwrap();
     }
@@ -1145,7 +1149,7 @@ mod tests {
         assert_eq!(config::get_store_dat_setting(app).active_core, None);
 
         let npm = root.join("bin");
-        write_directory_core(&npm);
+        write_directory_core_with_version(&npm, "0.2.3-alpha.3");
         std::fs::write(
             npm.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" }),
             "user shim",
@@ -1232,13 +1236,13 @@ mod tests {
     fn format_switch_rejects_a_staged_payload_of_the_wrong_format() {
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().join("core");
-        write_directory_core(&dir);
+        write_directory_core_with_version(&dir, "0.2.3-alpha.3");
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         context.config_mut().app.app_directories_override = Some(
             tauri::utils::config::AppDirectoriesOverride::Root(scratch.path().join("app-data")),
         );
         let app = tauri::test::mock_builder().build(context).unwrap();
-        let pinned = "dsh-0.2.2-rc.1-43048423223";
+        let pinned = "dsh-0.2.3-alpha.3-46155976809";
         assert!(validate_format_switch(&dir, app.handle(), pinned, false).is_ok());
         let error = validate_format_switch(&dir, app.handle(), pinned, true).unwrap_err();
         assert!(error.starts_with("CORE_ASAR_SWITCH_FAILED:"), "{error}");

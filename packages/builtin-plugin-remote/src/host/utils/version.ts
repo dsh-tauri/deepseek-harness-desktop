@@ -23,12 +23,14 @@ export const MINIMUM_DSH_VERSION = __REMOTE_DSH_MINIMUM__
 /**
  * 回退 tag 列表（按新到旧）。必须是真实存在的 release：上游删掉 release 后
  * git tag 仍在，但 `/releases/download/<tag>/<asset>` 会 404，远端安装以 exit 10 收场。
+ *
+ * 0.2.3-alpha.3 是 pkg 仓库当前的最新正式发行版，也是内置 taiwind 0.3.8 的
+ * engines.dsh 下限；alpha.2 只作为 alpha.3 资产不可用时的最后兜底（主题插件会被
+ * 内核兼容检查拒绝，但其余功能仍可运行）。
  */
 export const FALLBACK_DSH_TAGS = [
-  'dsh-0.2.2-rc.1-43078653398',
-  'dsh-0.2.2-rc.1-43048423223',
-  'dsh-0.2.2-rc.1-42351650673',
-  'dsh-0.2.2-rc.1-42271285252',
+  'dsh-0.2.3-alpha.3-46155976809',
+  'dsh-0.2.3-alpha.2-45029022450',
 ] as const
 
 export const FALLBACK_DSH_TAG = FALLBACK_DSH_TAGS[0]
@@ -82,9 +84,17 @@ export function parseVersionFromTag(tag: string): string | undefined {
 
 const PREVIEW_MARKERS = ['preview', 'beta', 'alpha', 'canary', 'next'] as const
 
+/**
+ * pkg 仓库已作为正式发行发布的预览版本号：release 未标 Pre-release，按稳定版处理。
+ * 与桌面端 Rust `PROMOTED_PREVIEW_VERSIONS` 保持一致。
+ */
+const PROMOTED_PREVIEW_VERSIONS = new Set(['0.2.3-alpha.3'])
+
 export function isPreviewTag(tag: string): boolean {
   const version = parseVersionFromTag(tag)
   if (version === undefined)
+    return false
+  if (PROMOTED_PREVIEW_VERSIONS.has(version))
     return false
   const pre = version.split('-').slice(1).join('-')
   if (pre === '')

@@ -515,12 +515,12 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: async (_repo, tag) => {
-        if (tag !== 'dsh-0.2.2-rc.1-43048423223')
+        if (tag !== 'dsh-0.2.3-alpha.2-45029022450')
           return []
         return [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip', digest: 'sha256:aa' }]
       },
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.2-rc.1-43048423223')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.2-45029022450')
     expect(plan.dsh.urls).toContain('https://example.invalid/linux.zip')
   })
 
@@ -528,12 +528,12 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: async (_repo, tag) => {
-        if (tag === 'dsh-0.2.2-rc.1-43078653398')
+        if (tag === 'dsh-0.2.3-alpha.3-46155976809')
           throw new GithubHttpError('https://api.github.com/repos/x/y/releases/tags/t', 404)
         return [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip', digest: 'sha256:aa' }]
       },
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.2-rc.1-43048423223')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.2-45029022450')
   })
 
   it('元数据不可达时不再逐个查询其余候选', async () => {
@@ -546,7 +546,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
       },
       probe: async () => 'unknown',
     })
-    expect(queried).toEqual(['dsh-0.2.2-rc.1-43078653398'])
+    expect(queried).toEqual(['dsh-0.2.3-alpha.3-46155976809'])
   })
 
   it('全部候选确认不存在时终止规划并报告版本不可用', async () => {
@@ -606,7 +606,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
       listAssets: failing,
       probe: async () => 'unknown',
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.2-rc.1-43078653398')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.3-46155976809')
     expect(plan.dsh.urls.length).toBeGreaterThan(0)
   })
 
@@ -614,9 +614,9 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: failing,
-      probe: async url => (url.includes('43078653398') ? 'available' : 'missing'),
+      probe: async url => (url.includes('46155976809') ? 'available' : 'missing'),
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.2-rc.1-43078653398')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.3-46155976809')
   })
 })
 

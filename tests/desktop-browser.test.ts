@@ -35,7 +35,7 @@ function setup() {
     }
     dshDesktopBoot?: unknown
   }
-  runInNewContext(script, { window, navigator: { userAgent: 'desktop-test' }, console })
+  runInNewContext(script, { window, navigator: { userAgent: 'desktop-test' }, location: { hostname: '127.0.0.1' }, console })
   return { window, ipc, dispatch: (lease: string, url: string) => callback?.({ payload: { lease, url } }) }
 }
 

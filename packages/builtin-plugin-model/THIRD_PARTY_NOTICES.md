@@ -3,11 +3,11 @@
 ## deepseek-ai/deepseek-harness
 
 - Repository: <https://github.com/deepseek-ai/deepseek-harness>
-- Reference version: `dsh-v0.2.2-rc.2`
-- Reference revision: `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`
+- Reference version: `dsh-v0.2.3-alpha.3`
+- Reference revision: `841f76d3c51966375ebed9b25512ebce4ac02079`
 - Previous documented reference: `dsh-v0.2.1-rc.1` (`1600d8a1e140dcde43a1a0941940a0480712c011`); alpha.1 (`5badb15009ae1756c3afe0ae0cef1faafc290ccc`) remains historical attribution. This release does not recopy or revalidate every derived file.
 - Source: `source/deepseek-harness`
-- Support policy: recommended core `0.2.2-rc.2`, minimum core `0.2.1-rc.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<../builtin-plugin-tauri/docs/compatibility-0.2.2-rc.2.md>). Earlier version comparisons below are historical, not a current support promise.
+- Support policy: recommended core `0.2.3-alpha.3`, minimum core `0.2.1-rc.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<../builtin-plugin-tauri/docs/compatibility-0.2.3-alpha.3.md>). Earlier version comparisons below are historical, not a current support promise.
 - License: MIT — Copyright (c) 2026 DeepSeek
 
 Derived (upstream `packages/client/ui-settings-models/` → this package `src/`):
@@ -28,7 +28,7 @@ Synced `0.2.0-rc.1` → `0.2.0-rc.2`:
 
 - `ui-settings-models/` — this package's derived source — carries no code change across the range; only its `package.json` version string moves.
 - The release's third-party model-catalog and compatibility refresh (`pi-ai` 0.87.1) needs nothing here: no `pi-ai` compat field is named in this package (`deferredToolsMode`, `supportsToolReferences`, `supportsMidConvo*`, `sessionAffinityFormat`, `mistral-conversations` are all absent), `model-compat.ts` keeps writing `thinkingFormat` / `chatTemplateKwargs` / `supportsDeveloperRole`, and the preset catalog is sourced from the live LiteLLM index instead of `pi-ai`'s bundled model ids.
-- `ModelListEditor.tsx`: the fetched-model picker takes the release's model-picker search posture. `rankByName` from `@deepseek-ai/dsh-client-ui-primitives` replaces the substring filter, and the search field gains ArrowUp / ArrowDown (wrapping), Home / End, Enter to toggle the active row, and Escape to close, with the active row scrolled into view and highlighted.
+- `ModelListEditor.tsx`: the fetched-model picker takes the release's model-picker search posture. `rankByName` (ported into `dsh-tauri-ui/client` from `@deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.2`, because `0.2.3-alpha.3` dropped the export) replaces the substring filter, and the search field gains ArrowUp / ArrowDown (wrapping), Home / End, Enter to toggle the active row, and Escape to close, with the active row scrolled into view and highlighted.
 
 Synced `0.1.7-alpha.1` → `0.1.7-rc.2`:
 
