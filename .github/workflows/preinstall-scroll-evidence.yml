@@ -128,6 +128,10 @@ jobs:
               for (const size of SIZES) {
                 const method = await resize(page, size.width, size.height)
                 await page.waitForTimeout(1500)
+                const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
+                expect(viewport).toEqual({ width: size.width, height: size.height })
+                const file = path.join(OUT, `${size.name}.png`)
+                await page.screenshot({ path: file })
                 const metrics = await page.evaluate(() => {
                   const rectOf = (element: Element | null) => {
                     if (!element)
@@ -135,11 +139,12 @@ jobs:
                     const rect = element.getBoundingClientRect()
                     return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), height: Math.round(rect.height) }
                   }
-                  const scroll = document.querySelector('[data-testid="dsh-setup-preinstall-scroll"]') as HTMLElement | null
-                  const grid = document.querySelector('[data-testid="dsh-setup-preinstall-grid"]')
+                  const root = document.querySelector('[data-dsh-shell-host]')?.shadowRoot ?? document
+                  const scroll = root.querySelector<HTMLElement>('[data-testid="dsh-setup-preinstall-scroll"]')
+                  const grid = root.querySelector('[data-testid="dsh-setup-preinstall-grid"]')
                   const column = scroll?.parentElement ?? null
                   return {
-                    viewport: { width: window.innerWidth, height: window.innerHeight },
+                    scope: root === document ? 'document' : 'shadow',
                     column: rectOf(column),
                     scroll: scroll ? { ...rectOf(scroll), maxHeight: getComputedStyle(scroll).maxHeight, clientHeight: scroll.clientHeight, scrollHeight: scroll.scrollHeight } : null,
                     grid: rectOf(grid),
@@ -147,10 +152,7 @@ jobs:
                   }
                 })
                 console.log('EVIDENCE_METRICS', size.name, method, JSON.stringify(metrics))
-                expect(metrics.viewport).toEqual({ width: size.width, height: size.height })
                 expect(metrics.cards).toBeGreaterThan(0)
-                const file = path.join(OUT, `${size.name}.png`)
-                await page.screenshot({ path: file })
                 console.log('SCREENSHOT_SAVED', file)
               }
             }
