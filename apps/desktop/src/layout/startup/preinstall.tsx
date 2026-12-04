@@ -361,7 +361,7 @@ export function PreinstallSetup() {
               else={(
                 <>
                   {/* 卡片网格限定高度滚动，上下溢出由 ScrollShadow 渐隐提示 */}
-                  <ScrollShadow className="max-h-[min(70vh,480px)]" size={36} data-testid="dsh-setup-preinstall-scroll">
+                  <ScrollShadow className="max-h-[min(50vh,420px)]" size={36} data-testid="dsh-setup-preinstall-scroll">
                     <div className="grid grid-cols-1 gap-2.5 pr-1 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-3 min-[1440px]:grid-cols-4" data-testid="dsh-setup-preinstall-grid">
                       <If
                         cond={preinstall.loadError === ''}
