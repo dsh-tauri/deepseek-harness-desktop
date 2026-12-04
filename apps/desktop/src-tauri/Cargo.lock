@@ -1027,6 +1027,7 @@ dependencies = [
  "tray-icon",
  "windows-sys 0.61.2",
  "winreg 0.55.0",
+ "zbus",
  "zip",
  "zstd 0.13.3",
 ]
