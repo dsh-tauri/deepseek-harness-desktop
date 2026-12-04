@@ -14,8 +14,11 @@ import { harness } from '../harness'
 import { coreDownloadDescription } from './progress'
 
 /**
- * 核心下载任务：进度复用首次安装的 `install-progress` 事件流（下载与解压合并计一档）。
+ * 核心安装任务：进度复用首次安装的 `install-progress` 事件流（下载/安装与解压合并计一档）。
  *
+ * ASAR 开启时按 pkg release tag 走 `download_core`，关闭时按版本号走 `install_core`
+ * （pnpm 从 npm 安装），任务身份两者都落在 `tag`：npm 行没有 tag，用空串占位，
+ * 版本号在 `version` 里。
  * 全过程走右下角 toast，与插件下载同款：下载中是一条常驻的加载气泡（描述位放状态行 +
  * 进度条），结束后换成成功/失败气泡并带切换或重试入口，不再占用界面的模态或浮层。
  */
@@ -83,7 +86,9 @@ export const coreDownload = defineStore({
           this.task = { ...current, percentage: next, detail }
           this.syncProgress()
         })
-        const core = await invoke<HarnessCore>('download_core', { tag: pending.tag })
+        const core = pending.tag
+          ? await invoke<HarnessCore>('download_core', { tag: pending.tag })
+          : await invoke<HarnessCore>('install_core', { version: pending.version })
         const current = this.task
         if (current?.tag === pending.tag) {
           this.task = { ...current, coreId: core.id, status: 'success', percentage: 100 }
