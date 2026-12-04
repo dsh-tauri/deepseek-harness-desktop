@@ -178,7 +178,9 @@ mod tests {
             "node-pty",
         ] {
             assert!(
-                ALLOW_BUILDS.contains(&format!("{allowed}: true")),
+                ALLOW_BUILDS
+                    .lines()
+                    .any(|line| line.contains(allowed) && line.trim_end().ends_with(": true")),
                 "{allowed} must be allowed"
             );
         }
