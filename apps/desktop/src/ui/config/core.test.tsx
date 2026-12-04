@@ -433,7 +433,7 @@ describe('核心格式（ASAR）开关', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
 
     const toggle = await screen.findByRole('switch', { name: 'ASAR' })
-    await waitFor(() => expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(true))
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true))
     const hint = enUS['core.asar_hint']
     expect(screen.getByText(hint).textContent).toBe(hint)
   })
