@@ -71,8 +71,9 @@ fn read_manifest_dsh_version(dir: &Path) -> Option<String> {
 /// ASAR 关闭时来自 npm registry（干净版本号即槽位名，pnpm 安装）。预览版照常列出
 /// 供手动安装，仅带「预览版」标记、不参与更新提示。远端拉取失败（离线/限流）时
 /// 降级为磁盘扫描，只列出本地、激活与已安装的历史版本。
-pub async fn list(app_handle: &AppHandle) -> Vec<HarnessCore> {
-    if config::get_store_dat_setting(app_handle).core_asar {
+pub async fn list(app_handle: &AppHandle, core_asar: Option<bool>) -> Vec<HarnessCore> {
+    let core_asar = core_asar.unwrap_or_else(|| config::get_store_dat_setting(app_handle).core_asar);
+    if core_asar {
         let (release_metas, remote_catalog_available) = fetch_release_catalog(app_handle).await;
         rows_with_release_catalog(app_handle, release_metas, remote_catalog_available)
     } else {

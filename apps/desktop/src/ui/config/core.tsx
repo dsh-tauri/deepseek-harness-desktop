@@ -33,10 +33,6 @@ export function ConfigCore() {
   // 写操作（切换/下载/卸载/更新）落盘后后端会触发 `setting_updated`，这里监听该事件
   // 一并失效重拉，保证「核心被外部 CLI 更新后重开面板即最新」。
   const queryClient = useQueryClient()
-  const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
-    queryKey: queryKeys.cores,
-    queryFn: () => invoke<HarnessCore[]>('get_cores'),
-  })
   const { data: coreAsar, isPending: asarLoading } = useQuery({
     queryKey: queryKeys.coreAsar,
     queryFn: () => invoke<boolean>('get_core_asar'),
@@ -48,6 +44,10 @@ export function ConfigCore() {
   useInvalidateOnSettingUpdated(queryKeys.cores)
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
+
+  /** ASAR 开关草稿：只切换版本列表的数据源，`core_asar` 真正落库发生在用户点「切换」并确认之后 */
+  const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
+  const activeCoreAsar = asarDraft ?? coreAsar ?? true
 
   function invalidate() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.cores })
@@ -69,6 +69,7 @@ export function ConfigCore() {
     mutationFn: (enabled: boolean) => invoke<void>('set_core_asar', { enabled }),
     onSuccess: (_data, enabled) => {
       queryClient.setQueryData(queryKeys.coreAsar, enabled)
+      setAsarDraft(null)
       invalidate()
     },
     onError: () => {
@@ -77,13 +78,19 @@ export function ConfigCore() {
     },
   })
 
-  const cores = coreList ?? []
-  const loading = isLoading
-  const error = coreError ? String(coreError) : ''
   /** 操作进行中标记（任一写操作 pending） */
   const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending
 
-  /** 行内操作进行中的核心 id（该行的下载/卸载按钮显示 Spinner 并禁用重复点击） */
+  const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
+    queryKey: [...queryKeys.cores, activeCoreAsar],
+    queryFn: () => invoke<HarnessCore[]>('get_cores', { coreAsar: activeCoreAsar }),
+  })
+
+  const cores = coreList ?? []
+  const loading = isLoading
+  const error = coreError ? String(coreError) : ''
+
+  /** 行内操作进行中的核心 id（该行的切换/卸载按钮显示 Spinner 并禁用重复点击） */
   const [busyId, setBusyId] = useState<string | null>(null)
   /** 「不兼容版本」分组是否展开：默认折叠，旧版本不参与首选 */
   const [showIncompatible, setShowIncompatible] = useState(false)
@@ -244,6 +251,7 @@ export function ConfigCore() {
     }
     // 关闭 ASAR 后的安装格式变化只在用户点「切换」时提示：打开/关闭开关本身不打扰。
     const needsInstall = !core.present
+    const storedAsar = coreAsar ?? true
     try {
       await openDialog({
         status: 'warning',
@@ -253,7 +261,7 @@ export function ConfigCore() {
             <p>
               {t('core.switch_confirm_desc', { version: displayVersion(core) })}
             </p>
-            <If cond={coreAsar === false}>
+            <If cond={activeCoreAsar === false}>
               <p className="text-xs text-muted">{t('core.switch_confirm_dir_hint')}</p>
             </If>
           </div>
@@ -262,7 +270,20 @@ export function ConfigCore() {
     }
     catch (e) {
       silence(e, 'core switch: dialog cancelled')
+      setAsarDraft(null)
       return
+    }
+    // 「ASAR 关闭」只在用户确认切换这一下才落库：取消确认框不会改配置。
+    if (activeCoreAsar !== storedAsar) {
+      try {
+        await setCoreAsar.mutateAsync(activeCoreAsar)
+      }
+      catch (err) {
+        console.error('[ConfigCore] switch core format failed:', err)
+        setAsarDraft(null)
+        toast(t('core.asar_switch_failed'), { variant: 'danger', description: String(err) })
+        return
+      }
     }
     try {
       await runBusy(core.id, async () => {
@@ -360,20 +381,11 @@ export function ConfigCore() {
     }
   }
 
-  /** 切换核心发行格式偏好：只落设置；实际换用另一形态的核心由行上的「切换」完成。 */
-  async function onCoreAsarChange(enabled: boolean) {
+  /** 切换核心发行格式偏好：只切换预览的数据源，真正落库与换用发生在用户点「切换」并确认后。 */
+  function onCoreAsarChange(enabled: boolean) {
     if (busy)
       return
-    try {
-      await setCoreAsar.mutateAsync(enabled)
-      toast(t(enabled ? 'core.asar_enabled_toast' : 'core.asar_disabled_toast'), {
-        timeout: 8_000,
-      })
-    }
-    catch (err) {
-      console.error('[ConfigCore] switch core format failed:', err)
-      toast(t('core.asar_switch_failed'), { variant: 'danger', description: String(err) })
-    }
+    setAsarDraft(enabled === (coreAsar ?? true) ? null : enabled)
   }
 
   function showLocalUpdateWarning() {
@@ -456,14 +468,14 @@ export function ConfigCore() {
       {/* 加载 / 失败 / 列表 */}
       <Panel.Loadable loading={loading} error={error}>
         <div className="flex flex-col gap-4">
-          {/* 高级选项：核心引擎的发行格式。关闭 asar 会重下目录版核心并重启 */}
+          {/* 高级选项：核心引擎的发行格式。开关只切换预览数据源，点「切换」确认后才落库 */}
           <If cond={advanced}>
             <div className="flex flex-col gap-1 px-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-ink">{t('core.asar')}</span>
                 <Switch
                   size="sm"
-                  isSelected={coreAsar ?? true}
+                  isSelected={activeCoreAsar}
                   isDisabled={asarLoading || busy}
                   onChange={enabled => void onCoreAsarChange(enabled)}
                   aria-label={t('core.asar')}
@@ -582,7 +594,7 @@ export function ConfigCore() {
                         <FolderOpen className="size-3.5" />
                       </Button>
                     </If>
-                    <If cond={!core.present}>
+                    <If cond={!core.present && activeCoreAsar}>
                       <Description className="min-w-0 text-xs text-muted">
                         {t('core.not_downloaded')}
                       </Description>

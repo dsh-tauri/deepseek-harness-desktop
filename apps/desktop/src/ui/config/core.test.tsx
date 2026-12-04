@@ -438,15 +438,57 @@ describe('核心格式（ASAR）开关', () => {
     expect(screen.getByText(hint).textContent).toBe(hint)
   })
 
-  it('关闭 ASAR 不弹确认、不重启，只落格式偏好', async () => {
+  it('ASAR 开启时未下载版本显示「未下载」，关闭后不显示', async () => {
+    cores = [{ ...managedFixture, active: false, present: false }]
+    const toggle = await openAdvanced()
+    expect(screen.getByText('not downloaded')).toBeTruthy()
+
+    fireEvent.click(toggle)
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
+    await waitFor(() => expect(screen.queryByText('not downloaded')).toBeNull())
+  })
+
+  it('关闭 ASAR 只切换列表数据源，不落库、不重启', async () => {
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
 
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_core_asar', { enabled: false }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
     expect(mocks.restart).not.toHaveBeenCalled()
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('ASAR release format disabled', { timeout: 8_000 }))
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('get_cores', { coreAsar: false }))
     expect((toggle as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('取消 Switch 确认框时 ASAR 开关回到真实值，不落库', async () => {
+    cores = [{ ...managedFixture, active: false }]
+    const toggle = await openAdvanced()
+    fireEvent.click(toggle)
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true))
+  })
+
+  it('ASAR 关闭在点「切换」并确认后才落库', async () => {
+    cores = [{ ...managedFixture, active: false }]
+    const toggle = await openAdvanced()
+    fireEvent.click(toggle)
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_core_asar', { enabled: false }))
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', expect.anything()))
+    const commands = mocks.invoke.mock.calls.map(([command]) => command)
+    expect(commands.indexOf('set_core_asar')).toBeLessThan(commands.indexOf('set_active_core'))
   })
 
   it('随包内核构建仍可调整格式偏好', async () => {
@@ -468,9 +510,15 @@ describe('核心格式（ASAR）开关', () => {
 
   it('切换失败时提示失败并保留原格式', async () => {
     coreAsarError = 'CORE_ASAR_SWITCH_FAILED: download unavailable'
+    cores = [{ ...managedFixture, active: false }]
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
+    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to switch the core format', { variant: 'danger', description: coreAsarError }))
     expect(errorLog).toHaveBeenCalledWith('[ConfigCore] switch core format failed:', coreAsarError)

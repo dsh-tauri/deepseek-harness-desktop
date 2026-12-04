@@ -7,11 +7,15 @@ use crate::AppHandle;
 use crate::service::core;
 
 /// 核心列表：本地 CLI 核心 + 预打包各版本（含 active 标记、cli path 与
-/// preview 预览版标记）。版本行数据源为 GitHub releases（含 Pre-release label），
-/// 拉取失败时降级为 git tags / 磁盘扫描（离线/限流仍可用）。
+/// preview 预览版标记）。`core_asar` 是面板当前的发行格式草稿（默认读 store）：
+/// 关闭时版本行来自 npm registry，开启时来自 deepseek-harness-pkg 的 GitHub releases；
+/// 拉取失败时降级为磁盘扫描（离线/限流仍可用）。
 #[tauri::command]
-pub async fn get_cores(app_handle: AppHandle) -> Vec<core::HarnessCore> {
-    core::list(&app_handle).await
+pub async fn get_cores(
+    app_handle: AppHandle,
+    core_asar: Option<bool>,
+) -> Vec<core::HarnessCore> {
+    core::list(&app_handle, core_asar).await
 }
 
 /// 切换活动核心（id: `local` | `app` | `app-<tag>`；持久化 + 预打包版本目录
