@@ -1,7 +1,7 @@
 (() => {
   // issue #1651：无 NetworkManager 的宿主会让 Chromium 恒定回报离线且不再派发 online 事件，
   // 核心连接循环会永久等待。本机 Harness 由壳持有，浏览器的网络状态不代表它的可达性。
-  if (location.hostname === '127.0.0.1') {
+  if (typeof location !== 'undefined' && location.hostname === '127.0.0.1') {
     try { Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true }) }
     catch {}
   }

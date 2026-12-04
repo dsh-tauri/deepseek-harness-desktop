@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfigPlugin } from './plugin'
 
-const { manager, openDialog, mocks, hmrStatus } = vi.hoisted(() => ({
+const { manager, openDialog, mocks, hmrStatus, settingState, settingUpdate } = vi.hoisted(() => ({
   manager: { installed: [] as Plugin[], processes: [] as PluginProcess[], loading: false, error: '', disable: vi.fn(), enable: vi.fn(), search: vi.fn(), install: vi.fn(), upgrade: vi.fn() },
   openDialog: vi.fn(),
   mocks: {
@@ -16,6 +16,8 @@ const { manager, openDialog, mocks, hmrStatus } = vi.hoisted(() => ({
     invalidate: vi.fn(),
   },
   hmrStatus: { data: undefined as { enabled: boolean, watching: boolean, patchPath: string | null, roots: string[] } | undefined, isFetching: false },
+  settingState: { plugin_registry: null as string | null },
+  settingUpdate: vi.fn(),
 }))
 
 vi.mock('@/hooks/use-plugins-manager', () => ({ useDshPluginsManager: () => manager }))
@@ -35,7 +37,12 @@ vi.mock('@tanstack/react-query', () => ({
     isPending: false,
   }),
 }))
-vi.mock('@/store', () => ({ store: { preinstall: { open: vi.fn(), installing: false }, harness: { restart: mocks.restart } } }))
+vi.mock('@/store', () => ({ store: {
+  preinstall: { open: vi.fn(), installing: false },
+  harness: { restart: mocks.restart },
+  setting: { $state: settingState, update: settingUpdate },
+} }))
+vi.mock('valtio-define', () => ({ useStore: (target: { $state?: unknown }) => target.$state }))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('@/components/modal', () => ({ Modal: () => null }))
@@ -121,6 +128,8 @@ beforeEach(() => {
   mocks.invalidate.mockReset()
   hmrStatus.data = undefined
   hmrStatus.isFetching = false
+  settingState.plugin_registry = null
+  settingUpdate.mockReset().mockResolvedValue(undefined)
 })
 
 afterEach(() => {
@@ -443,5 +452,24 @@ describe('local plugin hot reload switch', () => {
     await act(async () => fireEvent.click(screen.getByRole('switch', { name: 'plugins.hmr' })))
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('plugins.hmr_save_failed', { variant: 'danger' }))
     expect(mocks.toast).not.toHaveBeenCalledWith('plugins.hmr_restart_hint', expect.anything())
+  })
+})
+
+describe('plugin data source', () => {
+  it('hides with advanced options, saves the trimmed registry, and refuses non-http values', async () => {
+    render(<ConfigPlugin />)
+    expect(screen.queryByRole('textbox', { name: 'plugins.registry' })).toBeNull()
+
+    showAdvanced()
+    const input = screen.getByRole('textbox', { name: 'plugins.registry' })
+    fireEvent.change(input, { target: { value: 'ftp://npm.corp.example/' } })
+    fireEvent.click(screen.getByRole('button', { name: 'buttons.save' }))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('plugins.registry_invalid', { variant: 'danger' }))
+    expect(settingUpdate).not.toHaveBeenCalled()
+
+    fireEvent.change(input, { target: { value: ' https://npm.corp.example ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'buttons.save' }))
+    await waitFor(() => expect(settingUpdate).toHaveBeenCalledWith({ pluginRegistry: 'https://npm.corp.example' }))
+    expect(mocks.toast).toHaveBeenCalledWith('plugins.registry_saved')
   })
 })
