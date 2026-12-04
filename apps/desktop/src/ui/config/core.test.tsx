@@ -433,7 +433,7 @@ describe('核心格式（ASAR）开关', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
 
     const toggle = await screen.findByRole('switch', { name: 'ASAR' })
-    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true))
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(true))
     const hint = enUS['core.asar_hint']
     expect(screen.getByText(hint).textContent).toBe(hint)
   })
@@ -471,7 +471,7 @@ describe('核心格式（ASAR）开关', () => {
 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
-    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true))
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(true))
   })
 
   it('asar 关闭在点「切换」并确认后才落库', async () => {
@@ -523,7 +523,7 @@ describe('核心格式（ASAR）开关', () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to switch the core format', { variant: 'danger', description: coreAsarError }))
     expect(errorLog).toHaveBeenCalledWith('[ConfigCore] switch core format failed:', coreAsarError)
     expect(mocks.restart).not.toHaveBeenCalled()
-    await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true))
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'ASAR' }) as HTMLInputElement).checked).toBe(true))
   })
 
   it('关闭 ASAR 只弹警告，点「切换」仍显示版本切换提示', async () => {
