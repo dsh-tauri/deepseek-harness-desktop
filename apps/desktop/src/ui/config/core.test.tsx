@@ -465,7 +465,7 @@ describe('核心格式（ASAR）开关', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
 
@@ -481,7 +481,7 @@ describe('核心格式（ASAR）开关', () => {
     await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
 
-    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
@@ -516,7 +516,7 @@ describe('核心格式（ASAR）开关', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Switch' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
