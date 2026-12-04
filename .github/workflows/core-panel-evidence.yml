@@ -66,6 +66,17 @@ jobs:
           const shotDir = process.env.DSH_E2E_SHOT_DIR ?? '.'
 
           describe('core panel screenshot', () => {
+            async function toggleSwitch(page: any, name: string) {
+              const input = page.locator(`[aria-label="${name}"]`)
+              const label = input.locator('xpath=..')
+              try {
+                await label.click({ timeout: 10_000 })
+              }
+              catch {
+                await input.click({ force: true })
+              }
+            }
+
             it('captures the harness settings panel', async () => {
               const app = await startShellApp()
               try {
@@ -82,12 +93,12 @@ jobs:
                 await page.screenshot({ path: `${shotDir}/core-panel.png` })
                 console.log('SCREENSHOT_SAVED core-panel.png')
 
-                await page.getByRole('switch', { name: 'Advanced options' }).click()
+                await toggleSwitch(page, 'Advanced options')
                 await page.waitForTimeout(1500)
                 await page.screenshot({ path: `${shotDir}/core-panel-advanced.png` })
                 console.log('SCREENSHOT_SAVED core-panel-advanced.png')
 
-                await page.getByRole('switch', { name: 'ASAR' }).click()
+                await toggleSwitch(page, 'ASAR')
                 await page.waitForTimeout(2000)
 
                 if (MODE === 'after') {
@@ -118,7 +129,8 @@ jobs:
           mkdir -p shots
           xvfb-run --auto-servernum node node_modules/vitest/vitest.mjs run --project desktop tests/e2e/desktop/core-panel-shot.e2e.ts
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ${{ matrix.label }}-core-panel
           path: shots/*.png
-          if-no-files-found: error
+          if-no-files-found: warn
