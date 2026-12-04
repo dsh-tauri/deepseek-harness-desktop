@@ -1,0 +1,137 @@
+name: Core panel evidence
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/core-panel-evidence.yml
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: Capture (${{ matrix.label }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: before
+            ref: refs/heads/next
+          - label: after
+            ref: refs/heads/dsh/tauri-v3-cef-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          submodules: recursive
+          fetch-depth: 1
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Linux dependencies
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sudo apt-get -o Acquire::Retries=3 update \
+              && sudo apt-get -y -o Acquire::Retries=3 install dbus libappindicator3-dev librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb; then
+              exit 0
+            fi
+            sleep $((attempt * 10))
+          done
+          exit 1
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron
+          key: electron-45.0.0-Linux-X64
+      - uses: dtolnay/rust-toolchain@1.98.1
+      - name: Build desktop shell
+        run: |
+          pnpm run build:plugins
+          pnpm --filter dsh-desktop build
+          cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
+      - name: Stage binary
+        run: |
+          mkdir -p "$RUNNER_TEMP/dsh-e2e"
+          cp apps/desktop/src-tauri/target/debug/deepseek-harness-desktop "$RUNNER_TEMP/dsh-e2e/deepseek-harness-desktop"
+      - name: Write screenshot test
+        run: |
+          mkdir -p tests/e2e/desktop
+          cat > tests/e2e/desktop/core-panel-shot.e2e.ts <<'SHOT_EOF'
+          import { describe, it } from 'vitest'
+          import { CONFIG_DIALOG, NAVBAR_MENU_CONFIG, NAVBAR_MENU_POPOVER, SHELL_ROOT, WINDOW_TIMEOUT_MS, completePreinstall, startShellApp } from '../setup/shell'
+
+          const MODE = process.env.DSH_E2E_SHOT_MODE ?? 'after'
+          const shotDir = process.env.DSH_E2E_SHOT_DIR ?? '.'
+
+          describe('core panel screenshot', () => {
+            async function toggleSwitch(page: any, name: string) {
+              const input = page.locator(`[aria-label="${name}"]`)
+              const label = input.locator('xpath=..')
+              try {
+                await label.click({ timeout: 10_000 })
+              }
+              catch {
+                await input.click({ force: true })
+              }
+            }
+
+            it('captures the harness settings panel', async () => {
+              const app = await startShellApp()
+              try {
+                const page = app.window.page
+                await page.locator(SHELL_ROOT).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+                await completePreinstall(page)
+                await page.locator(NAVBAR_MENU_CONFIG).click({ timeout: WINDOW_TIMEOUT_MS })
+                await page.locator(NAVBAR_MENU_POPOVER).first().waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+                await page.locator('[data-testid="dsh-navbar-item-harness"]').click({ timeout: WINDOW_TIMEOUT_MS })
+                await page.locator(CONFIG_DIALOG).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+                await page.locator('[data-testid="dsh-config-panel-title"]').waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+                await page.waitForTimeout(5000)
+
+                await page.screenshot({ path: `${shotDir}/core-panel.png` })
+                console.log('SCREENSHOT_SAVED core-panel.png')
+
+                await toggleSwitch(page, 'Advanced options')
+                await page.waitForTimeout(1500)
+                await page.screenshot({ path: `${shotDir}/core-panel-advanced.png` })
+                console.log('SCREENSHOT_SAVED core-panel-advanced.png')
+
+                await toggleSwitch(page, 'ASAR')
+                await page.waitForTimeout(2500)
+
+                if (MODE === 'after') {
+                  await page.screenshot({ path: `${shotDir}/core-panel-asar-off-list.png` })
+                  console.log('SCREENSHOT_SAVED core-panel-asar-off-list.png')
+                  await page.locator('button:has-text("Switch"):visible').first().click()
+                  await page.waitForTimeout(1500)
+                  await page.screenshot({ path: `${shotDir}/core-panel-switch-dialog.png` })
+                  console.log('SCREENSHOT_SAVED core-panel-switch-dialog.png')
+                }
+                else {
+                  await page.screenshot({ path: `${shotDir}/core-panel-asar-confirm.png` })
+                  console.log('SCREENSHOT_SAVED core-panel-asar-confirm.png')
+                }
+              }
+              finally {
+                await app.stop()
+              }
+            })
+          })
+          SHOT_EOF
+      - name: Capture screenshots
+        env:
+          DSH_E2E_HEADLESS: '1'
+          DSH_E2E_BINARY: ${{ runner.temp }}/dsh-e2e/deepseek-harness-desktop
+          DSH_E2E_SHOT_MODE: ${{ matrix.label }}
+          DSH_E2E_SHOT_DIR: ${{ github.workspace }}/shots
+        run: |
+          mkdir -p shots
+          xvfb-run --auto-servernum node node_modules/vitest/vitest.mjs run --project desktop tests/e2e/desktop/core-panel-shot.e2e.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.label }}-core-panel
+          path: shots/*.png
+          if-no-files-found: warn
