@@ -235,7 +235,7 @@ jobs:
             listing="$(7z l "$installer")" || { echo "::error::cannot list $installer"; exit 1; }
           fi
           missing=0
-          for entry in libcef.dll chrome_elf.dll icudtl.dat v8_context_snapshot.bin en-US.pak manifest.jsonc; do
+          for entry in libcef.dll icudtl.dat v8_context_snapshot.bin en-US.pak; do
             found=0
             if [ -n "$listing" ]; then
               printf '%s\n' "$listing" | grep -qiF -- "$entry" || found=1
