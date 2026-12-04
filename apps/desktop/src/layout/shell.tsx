@@ -27,7 +27,6 @@ import { Setup } from './startup/setup'
 
 const REMOTE_SECTION = 'dsh-tauri-remote'
 const REMOTE_TAB_MACHINES = 'machines'
-const REMOTE_TAB_ACCESS = 'access'
 const REMOTE_TAB_SYNC = 'sync'
 
 const FULL_SIDEBAR_REVEAL_MS = 15_000
@@ -193,7 +192,6 @@ export function Shell() {
         onOpenShortcuts: () => { broadcast('dsh://shortcuts:open') },
         onViewCommand: (command: DshViewCommand) => { broadcast('dsh://view:command', { command }) },
         onOpenMachineManager: () => openLocalSettingsTab(REMOTE_TAB_MACHINES),
-        onOpenRemoteAccess: () => openLocalSettingsTab(REMOTE_TAB_ACCESS),
         onOpenSyncToRemote: () => openLocalSettingsTab(REMOTE_TAB_SYNC),
       }
     : {}

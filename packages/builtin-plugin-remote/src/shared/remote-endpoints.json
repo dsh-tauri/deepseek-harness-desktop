@@ -1,7 +1,5 @@
 [
-  "DELETE /api/tauri/remote/access/tunnel",
   "DELETE /api/tauri/remote/machines",
-  "GET /api/tauri/remote/access",
   "GET /api/tauri/remote/core/current",
   "GET /api/tauri/remote/core/instance",
   "GET /api/tauri/remote/core/profiles",
@@ -12,8 +10,6 @@
   "GET /api/tauri/remote/session/role",
   "GET /api/tauri/remote/settings",
   "GET /api/tauri/remote/sync/preview",
-  "POST /api/tauri/remote/access",
-  "POST /api/tauri/remote/access/tunnel",
   "POST /api/tauri/remote/core/install",
   "POST /api/tauri/remote/machines",
   "POST /api/tauri/remote/machines/connect",

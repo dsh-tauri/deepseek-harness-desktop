@@ -156,11 +156,9 @@ it('sends sidebar and settings actions through the registered Tauri event contra
   act(() => {
     navbar().onToggleSidebar?.()
     navbar().onOpenMachineManager?.()
-    navbar().onOpenRemoteAccess?.()
   })
   expect(mocks.emit).toHaveBeenCalledWith('dsh://sidebar:toggle', undefined)
   expect(mocks.emit).toHaveBeenCalledWith('dsh://settings:open', { section: 'dsh-tauri-remote', tab: 'machines' })
-  expect(mocks.emit).toHaveBeenCalledWith('dsh://settings:open', { section: 'dsh-tauri-remote', tab: 'access' })
 })
 
 it.each(['increase', 'decrease', 'reset'] as const)('applies the %s zoom action once when the document forwards a shortcut', (action) => {

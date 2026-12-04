@@ -46,7 +46,6 @@
 ## 기능
 
 - 🪶 **네이티브 데스크톱** — Tauri 2(Electron Runtime) + React 19 + HeroUI 3 기반으로 로컬 Harness UI를 내장합니다.
-- 📱 **원격 연결** — Android / iOS 앱에서 QR 코드를 스캔하여 LAN 또는 Cloudflare 공개 터널을 통해 컴퓨터의 DSH에 연결합니다.
 - 🔄 **런타임 관리** — 의존성을 설치하고 코어 버전을 선택하며, 데스크톱과 코어 업데이트 기능을 이용할 수 있습니다.
 - 🧩 **플러그인 관리** — 12개의 내장 플러그인을 제공하며, 로컬 디렉터리에서 설치, 내장 플러그인 비활성화, 커뮤니티 플러그인 설치, 업그레이드, 제거, 오류 상세 정보 확인을 지원합니다.
 - 🗂️ **프로필 구성** — 프로필별로 플러그인과 설정을 분리하고, 클릭 한 번으로 프로필 데이터를 이전, 백업, 복제할 수 있습니다.
@@ -66,7 +65,7 @@
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — 대화 보관과 복원
 - [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) — 가벼운 데스크톱 펫 프리셋 플러그인, 플러그인 페이지에서 설치
 - [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — 모델 선택, 매개변수, 자동 구성
-- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — SSH를 통한 원격 Harness 연결 및 동기화, LAN 또는 공개 터널을 통한 로컬 Harness 공유
+- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — SSH를 통한 원격 Harness 연결 및 동기화
 - [DSH Tauri Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-notification) — 대화 알림과 관련 동작
 
 ## 선택적 프리셋
@@ -74,6 +73,7 @@
 초기 설정 과정에서 다음 커뮤니티 플러그인을 필요에 따라 설치할 수 있습니다.
 
 - [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — 세션별 편집기 사이드바
+- [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) — 공개 포트 없이 웹과 모바일 클라이언트에서 쓰는 종단 간 암호화 P2P / 릴레이 원격 액세스
 - [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — Office 문서, PDF, 프레젠테이션, 스프레드시트
 - [DSH Market](https://github.com/dsh-market/dsh-market) — 커뮤니티 플러그인 마켓
 - [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — 대화 되감기와 작업 공간 백업
@@ -116,17 +116,6 @@ sudo dnf install dsh-tauri        # 정식 버전
 - 데스크톱 런타임 및 코어 다운로드, 업데이트 확인, 플러그인 메타데이터에만 적용됩니다. 모델 요청이나 플러그인 하위 프로세스의 네트워크 통신에는 적용되지 않습니다.
 - 비워 두면 시스템 및 환경 설정을 따릅니다. 저장한 변경 사항은 새 요청부터 적용되므로, 이후 실패한 다운로드를 다시 시도하세요.
 - SOCKS5H는 프록시를 통해 대상 이름을 해석하며, 루프백 연결은 계속 직접 연결됩니다.
-
-## 모바일 지원
-
-**DSH Mobile**은 LAN 또는 공개 터널을 통해 컴퓨터의 Harness에 접속하며, 휴대폰에서 코어를 실행하지 않습니다.
-
-- **Android**: [Releases](https://github.com/dsh-tauri/deepseek-harness-desktop/releases)에서 APK를 다운로드하세요.
-- **iOS**: [TestFlight 초대](https://testflight.apple.com/join/kYXkpnp1)를 통해 베타 버전을 설치하세요. 승인 여부와 잔여 인원에 따라 이용이 제한될 수 있습니다. Releases의 서명되지 않은 IPA는 직접 서명해야 합니다.
-
-데스크톱 상단 표시줄의 **공유**에서 공유를 활성화한 뒤 QR 코드를 스캔하여 페어링하세요. 컴퓨터, Harness, 사용 중인 터널을 모두 온라인 상태로 유지해야 합니다. 원격 접속은 읽기 전용이 아니므로 QR 코드와 접근 코드를 비공개로 유지하세요. [모바일 원격 접속 가이드](https://dshtauri.mintlify.site/en/guides/mobile-remote-access)를 참고하세요.
-
-이 앱은 공식 모바일 서비스가 출시될 때까지만 유지보수됩니다. 개발 관련 세부 사항은 [모바일 명세](docs/specs/native.md)를 참고하세요.
 
 ## 런타임
 

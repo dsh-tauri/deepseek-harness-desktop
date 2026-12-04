@@ -151,28 +151,6 @@ jobs:
           printf 'groups=rust:%s,unit:%s,desktop:%s fallback=%s\n' "$rust" "$unit" "$desktop" "$full"
           for key in full base rust unit desktop reason; do printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_OUTPUT"; done
 
-  native:
-    name: Native typecheck and unit tests
-    needs: [pre_job, changes]
-    if: ${{ needs.pre_job.outputs.should_skip != 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js and pnpm
-        uses: ./.github/actions/setup-node-pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Type check native subproject
-        run: pnpm run typecheck:native
-
-      - name: Native unit test
-        run: pnpm run test:native
-
   unit:
     name: Unit Tests (vitest)
     needs: [pre_job, changes]
@@ -196,14 +174,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Test workspace release versioning and immutable source guards
-        run: node .github/scripts/check-mobile-release.mjs
-
       - name: Test archived core native bridge and profile module identity
         run: node --test apps/desktop/src-tauri/src/service/core/asar-native.test.cjs apps/desktop/src-tauri/src/service/profile/carrier.test.cjs
-
-      - name: Test iOS signing and Beta review guards without credentials
-        run: python3 -m unittest discover -s .github/scripts -p 'test_ios_*.py' -v
 
       - name: Type check sources before generating declarations
         run: pnpm run typecheck
