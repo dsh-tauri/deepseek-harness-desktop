@@ -155,14 +155,19 @@ pub fn format_pending(app: &AppHandle) -> bool {
             != config::get_store_dat_setting(app).core_asar)
 }
 
-/// 启动期安装目标：优先更新当前生效的托管核心目录，未托管时落到默认激活目录。
-pub fn install_dir(app: &AppHandle) -> std::path::PathBuf {
-    let active = config::get_dsh_install_path(app);
-    let deps = config::dependencies::deps_root(app);
-    if active.starts_with(&deps) {
-        active
+/// 启动期安装目标：ASAR 开启时更新 `dependencies/dsh`，关闭时安装到
+/// `dependencies.npm/<version>`（由调用方给出目标版本）。
+pub fn install_dir(app: &AppHandle, core_asar: bool, version: &str) -> std::path::PathBuf {
+    if core_asar {
+        let active = config::get_dsh_install_path(app);
+        let deps = config::dependencies::deps_root(app);
+        if active.starts_with(&deps) {
+            active
+        } else {
+            deps.join("dsh")
+        }
     } else {
-        deps.join("dsh")
+        config::dependencies::npm_deps_root(app).join(version)
     }
 }
 

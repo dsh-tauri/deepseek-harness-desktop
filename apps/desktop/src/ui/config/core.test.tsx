@@ -526,20 +526,19 @@ describe('核心格式（ASAR）开关', () => {
     await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true))
   })
 
-  it('关闭 ASAR 后点「切换」才提示目录核心安装风险', async () => {
-    coreAsar = false
+  it('关闭 ASAR 只弹警告，点「切换」仍显示版本切换提示', async () => {
     cores = [{ ...managedFixture, active: false }]
-    renderCore()
-    fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
-    const asarToggle = await screen.findByRole('switch', { name: 'ASAR' })
-    await waitFor(() => expect((asarToggle as HTMLInputElement).checked).toBe(false))
+    const toggle = await openAdvanced()
+    fireEvent.click(toggle)
 
-    const switchButton = screen.getByRole('button', { name: 'Switch' })
-    await waitFor(() => expect((switchButton as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(switchButton)
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('ASAR disabled preview', expect.objectContaining({ variant: 'warning' })))
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
     const dialog = await findDialog()
-    expect(within(dialog).getByText(enUS['core.switch_confirm_dir_hint']).textContent).toBe(enUS['core.switch_confirm_dir_hint'])
+    expect(within(dialog).getByRole('heading').textContent).toBe(enUS['core.switch_confirm_title'])
+    const description = enUS['core.switch_confirm_desc'].replace('{{version}}', '0.2.2-rc.2')
+    expect(within(dialog).getByText(description).textContent).toBe(description)
   })
 })
 

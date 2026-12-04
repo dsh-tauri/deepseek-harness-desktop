@@ -249,23 +249,14 @@ export function ConfigCore() {
       })
       return
     }
-    // 关闭 ASAR 后的安装格式变化只在用户点「切换」时提示：打开/关闭开关本身不打扰。
+    // 切换版本永远走同一套确认框；关闭 ASAR 的警告已经发在开关那一侧。
     const needsInstall = !core.present
     const storedAsar = coreAsar ?? true
     try {
       await openDialog({
         status: 'warning',
         title: t('core.switch_confirm_title'),
-        description: (
-          <div className="space-y-1">
-            <p>
-              {t('core.switch_confirm_desc', { version: displayVersion(core) })}
-            </p>
-            <If cond={activeCoreAsar === false}>
-              <p className="text-xs text-muted">{t('core.switch_confirm_dir_hint')}</p>
-            </If>
-          </div>
-        ),
+        description: t('core.switch_confirm_desc', { version: displayVersion(core) }),
       })
     }
     catch (e) {
@@ -386,6 +377,14 @@ export function ConfigCore() {
     if (busy)
       return
     setAsarDraft(enabled === (coreAsar ?? true) ? null : enabled)
+    if (!enabled) {
+      // 仅警告：关闭 ASAR 不会立即下载/切换，真正的格式保存与安装发生在点「切换」之后。
+      toast(t('core.asar_off_warning_title'), {
+        variant: 'warning',
+        description: t('core.asar_off_warning_desc'),
+        timeout: 10_000,
+      })
+    }
   }
 
   function showLocalUpdateWarning() {

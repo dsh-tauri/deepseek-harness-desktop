@@ -146,7 +146,7 @@ pub async fn install(
                 Some(version) => version,
                 None => crate::service::core::resolve_install_target(app_handle, None).await?,
             };
-            let dest = crate::service::core::install_dir(app_handle);
+            let dest = crate::service::core::install_dir(app_handle, false, &version);
             log::info!("Installing npm core {version} into {}", dest.display());
             crate::service::core::install_into(app_handle, &dest, &version, &mut tracker).await?;
             // Dsh 任务按两阶段计入总进度，pnpm 安装只占一阶段。

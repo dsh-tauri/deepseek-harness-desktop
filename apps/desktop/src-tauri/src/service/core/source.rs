@@ -245,9 +245,20 @@ pub fn active_version(app_handle: &AppHandle) -> Option<String> {
     }
 }
 
-/// 已安装核心的版本身份记录：asar 槽位记 tag，目录核心记干净版本号。
+/// 当前生效的核心根是否落在 npm 根下（`dependencies.npm`）。
+pub(crate) fn running_npm_root(app_handle: &AppHandle) -> bool {
+    config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH)
+        .starts_with(config::dependencies::npm_deps_root(app_handle))
+}
+
+/// 已安装核心的版本身份记录：asar 槽位记 tag，npm 槽位记干净版本号。
+/// 两套核心可以共存，按当前生效的根选择对应记录，避免拿另一形态的 tag 误判版本。
 pub(crate) fn recorded_core_identity(app_handle: &AppHandle) -> Option<String> {
-    config::get_dsh_pkg_tag(app_handle).or_else(|| config::get_dsh_core_version(app_handle))
+    if running_npm_root(app_handle) {
+        config::get_dsh_core_version(app_handle)
+    } else {
+        config::get_dsh_pkg_tag(app_handle).or_else(|| config::get_dsh_core_version(app_handle))
+    }
 }
 
 pub fn app_core_meets_baseline(app_handle: &AppHandle) -> bool {
