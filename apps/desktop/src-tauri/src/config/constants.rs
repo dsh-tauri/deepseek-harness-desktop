@@ -80,6 +80,13 @@ pub const APP_DATA_DEV_DIR_NAME: &str = "dev";
 /// `resources/manifest.jsonc` 的 `dependencies.dsh` 与 AppData 依赖映射表决定。
 pub const DSH_MANIFEST_RELATIVE: &str = "package.json";
 
+/// 解压后落在依赖根里的核心归档文件名。
+///
+/// 下载与完整性校验用的发行版资产名仍带平台后缀（见 `dsh_pkg_asset_name`），
+/// 但落盘一律用这个短名：`dependencies/dsh/<核心>.asar` 下的入口路径已逼近
+/// Windows 260 字符上限（issue #1683）。
+pub const CORE_ASAR_FILENAME: &str = "core.asar";
+
 /// 开发构建的用户级 shim 根目录名，不与 release 的 CLI 集成目录冲突。
 #[cfg_attr(not(windows), allow(dead_code))] // 仅 Windows 的 bin 目录计算使用
 pub const CLI_ROOT_DEV_DIR_NAME: &str = "dev-dsh";

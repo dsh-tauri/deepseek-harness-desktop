@@ -991,7 +991,7 @@ mod tests {
         bytes.extend_from_slice(package);
         bytes.push(b'1');
         std::fs::create_dir_all(root).unwrap();
-        std::fs::write(root.join(config::dsh_core_asar_filename().unwrap()), bytes).unwrap();
+        std::fs::write(root.join(config::dsh_core_asar_filename()), bytes).unwrap();
     }
 
     fn write_directory_core(root: &Path) {
