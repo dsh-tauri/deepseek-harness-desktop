@@ -373,18 +373,25 @@ export function ConfigCore() {
   }
 
   /** 切换核心发行格式偏好：只切换预览的数据源，真正落库与换用发生在用户点「切换」并确认后。 */
-  function onCoreAsarChange(enabled: boolean) {
+  async function onCoreAsarChange(enabled: boolean) {
     if (busy)
       return
-    setAsarDraft(enabled === (coreAsar ?? true) ? null : enabled)
     if (!enabled) {
       // 仅警告：关闭 ASAR 不会立即下载/切换，真正的格式保存与安装发生在点「切换」之后。
-      toast(t('core.asar_off_warning_title'), {
-        variant: 'warning',
-        description: t('core.asar_off_warning_desc'),
-        timeout: 10_000,
-      })
+      try {
+        await openDialog({
+          status: 'warning',
+          title: t('core.asar_off_warning_title'),
+          description: t('core.asar_off_warning_desc'),
+        })
+      }
+      catch (e) {
+        silence(e, 'core asar: warning cancelled')
+        setAsarDraft(null)
+        return
+      }
     }
+    setAsarDraft(enabled === (coreAsar ?? true) ? null : enabled)
   }
 
   function showLocalUpdateWarning() {

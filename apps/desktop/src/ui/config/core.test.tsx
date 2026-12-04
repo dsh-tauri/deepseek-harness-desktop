@@ -426,6 +426,13 @@ describe('核心格式（ASAR）开关', () => {
     return toggle
   }
 
+  async function confirmAsarWarning() {
+    const dialog = await findDialog()
+    expect(within(dialog).getByRole('heading').textContent).toBe(enUS['core.asar_off_warning_title'])
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  }
+
   it('高级选项默认收起，展开后显示默认开启的 ASAR 开关', async () => {
     renderCore()
     expect(screen.queryByRole('switch', { name: 'ASAR' })).toBeNull()
@@ -444,6 +451,7 @@ describe('核心格式（ASAR）开关', () => {
     expect(screen.getByText('not downloaded')).toBeTruthy()
 
     fireEvent.click(toggle)
+    await confirmAsarWarning()
     await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
     await waitFor(() => expect(screen.queryByText('not downloaded')).toBeNull())
   })
@@ -451,6 +459,7 @@ describe('核心格式（ASAR）开关', () => {
   it('关闭 ASAR 只切换列表数据源，不落库、不重启', async () => {
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
+    await confirmAsarWarning()
 
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
@@ -463,6 +472,7 @@ describe('核心格式（ASAR）开关', () => {
     cores = [{ ...managedFixture, active: false }]
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
+    await confirmAsarWarning()
     await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
 
     fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
@@ -478,6 +488,7 @@ describe('核心格式（ASAR）开关', () => {
     cores = [{ ...managedFixture, active: false }]
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
+    await confirmAsarWarning()
     await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
 
@@ -514,6 +525,7 @@ describe('核心格式（ASAR）开关', () => {
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
+    await confirmAsarWarning()
     await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false))
 
     fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
@@ -531,7 +543,11 @@ describe('核心格式（ASAR）开关', () => {
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
 
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('ASAR disabled preview', expect.objectContaining({ variant: 'warning' })))
+    const warning = await findDialog()
+    expect(within(warning).getByRole('heading').textContent).toBe(enUS['core.asar_off_warning_title'])
+    expect(within(warning).getByText(enUS['core.asar_off_warning_desc']).textContent).toBe(enUS['core.asar_off_warning_desc'])
+    fireEvent.click(within(warning).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
 
     fireEvent.click(await screen.findByRole('button', { name: 'Switch' }))
