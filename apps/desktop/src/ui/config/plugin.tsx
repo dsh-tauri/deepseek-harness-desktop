@@ -631,7 +631,7 @@ export function ConfigPlugin() {
               <div className="flex shrink-0 items-center gap-2">
                 <Input
                   variant="secondary"
-                  className="h-8 w-64 font-mono text-xs"
+                  className="h-8 w-56 font-mono text-xs"
                   placeholder={t('plugins.registry_placeholder')}
                   aria-label={t('plugins.registry')}
                   value={registry}
