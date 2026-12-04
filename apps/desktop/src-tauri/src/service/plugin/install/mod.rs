@@ -71,8 +71,9 @@ pub(crate) use env::build_plugin_envs;
 pub use inspect::inspect_specs;
 pub(crate) use inspect::packument;
 pub(crate) use pnpm::{
-    bundled_pnpm_major, harness_prefer_bundled_pnpm, harness_prefer_bundled_pnpm_from,
-    pnpm_major_version_at_bounded, profile_store_major,
+    MIN_TRUSTED_PNPM_MAJOR, StoreCompat, bundled_pnpm_store_compat, harness_prefer_bundled_pnpm,
+    harness_prefer_bundled_pnpm_from, pnpm_major_version_at_bounded, profile_store_dir,
+    user_pnpm_store_compat,
 };
 pub use single::{remove_many, update_many};
 // 版本兼容性/发布时长两类拦截的解析结果都要跨到 `bridge`（前端逐项确认后授权），在此定义出口

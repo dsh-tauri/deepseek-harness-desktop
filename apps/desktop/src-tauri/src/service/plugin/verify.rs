@@ -191,10 +191,10 @@ const REPAIR_OUTPUT_LIMIT: usize = 4000;
 
 /// 选定修复用的 pnpm 直接执行程序：(program, 前置参数)。
 ///
-/// 与 [`super::install::ensure_pnpm`] 同一套 store 主版本感知策略（pnpm 10 与 11
-/// 的 store 布局互不兼容，主版本不一致会 `ERR_PNPM_UNEXPECTED_STORE` 失败），
+/// 与 [`super::install::ensure_pnpm`] 同一套 store 兼容判据（按 pnpm 自己解析出的
+/// store 路径比对，pnpm 12 的 CLI 主版本不再等于 store 版本，见 issue #1663），
 /// 但修复路径**不触发下载**（启动阶段零额外下载）：
-/// - 档案 store 主版本已知 → 优先选主版本一致的 pnpm（捆绑版 → 用户版）；
+/// - 档案 store 已知 → 优先选 store 一致的 pnpm（捆绑版 → 用户版）；
 /// - store 未知（全新档案/未装过依赖）→ 捆绑版优先，否则用户版；
 /// - 全不匹配时仍退回捆绑版尽力一试（失败由调用方记录错误标记）。
 ///
@@ -203,40 +203,55 @@ const REPAIR_OUTPUT_LIMIT: usize = 4000;
 pub(crate) async fn pnpm_direct(
     app_handle: &AppHandle,
 ) -> Result<Option<(PathBuf, Vec<OsString>)>, String> {
-    use super::install::{bundled_pnpm_major, pnpm_major_version_at_bounded, profile_store_major};
+    use super::install::{
+        MIN_TRUSTED_PNPM_MAJOR, StoreCompat, bundled_pnpm_store_compat,
+        pnpm_major_version_at_bounded, profile_store_dir, user_pnpm_store_compat,
+    };
 
     let bundled = config::get_pnpm_binary_path(app_handle);
     let bundled_ready = bundled.exists();
-    let store = profile_store_major(app_handle);
-    let bundled_matches =
-        bundled_ready && store.is_none_or(|s| bundled_pnpm_major(app_handle) == Some(s));
 
-    if bundled_matches {
-        let node = crate::service::workflow::electron_executable(app_handle)?;
-        return Ok(Some((node, vec![bundled.into_os_string()])));
-    }
-
-    // 用户 pnpm 主版本与 store 一致（或 store 未知）都可直接用。Windows
-    // CreateProcess 不能直接执行 `.cmd`/`.bat`，因此专门查找原生 pnpm.exe。
+    // Windows CreateProcess 不能直接执行 `.cmd`/`.bat`，因此专门查找原生 pnpm.exe。
     #[cfg(windows)]
     let user_pnpm = cli::find_user_pnpm_executable(app_handle);
     #[cfg(not(windows))]
     let user_pnpm = cli::find_user_pnpm(app_handle);
+
+    let Some(recorded) = profile_store_dir(app_handle) else {
+        if bundled_ready {
+            let node = crate::service::workflow::electron_executable(app_handle)?;
+            return Ok(Some((node, vec![bundled.into_os_string()])));
+        }
+        return Ok(user_pnpm.map(|user| (user, Vec::new())));
+    };
+
+    let bundled_owner = super::process::new_process_owner();
+    if bundled_ready
+        && bundled_pnpm_store_compat(app_handle, &recorded, bundled_owner).await?
+            == StoreCompat::Matches
+    {
+        let node = crate::service::workflow::electron_executable(app_handle)?;
+        return Ok(Some((node, vec![bundled.into_os_string()])));
+    }
+
     if let Some(user) = user_pnpm {
-        let matches = match store {
-            None => true,
-            Some(store) => {
-                pnpm_major_version_at_bounded(
-                    &user,
-                    Some(&crate::service::workflow::electron_executable(app_handle)?),
-                    None,
-                    super::process::new_process_owner(),
-                )
+        let owner = super::process::new_process_owner();
+        let node = crate::service::workflow::electron_executable(app_handle)?;
+        let bin_dir = cli::get_bin_dir(app_handle);
+        let major = pnpm_major_version_at_bounded(
+            &user,
+            Some(&node),
+            Some(&bin_dir),
+            owner,
+        )
+        .await?;
+        // 版本门槛与 store 兼容性都要满足：pnpm 9 的 store 版本是 v3，路径一致不代表
+        // 具备 pnpm 10 起才有的 autoInstallPeers / workspace-root 语义。
+        if major.is_some_and(|major| major >= MIN_TRUSTED_PNPM_MAJOR)
+            && user_pnpm_store_compat(&user, &recorded, major, Some(&node), Some(&bin_dir), owner)
                 .await?
-                    == Some(store)
-            }
-        };
-        if matches {
+                == StoreCompat::Matches
+        {
             return Ok(Some((user, Vec::new())));
         }
     }
