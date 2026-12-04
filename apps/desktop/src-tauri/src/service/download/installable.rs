@@ -65,16 +65,6 @@ pub fn record_mappings(app: &AppHandle) {
 // --- DeepSeek Harness 实现 ---
 pub struct Dsh;
 
-impl Dsh {
-    /// 托管核心的磁盘形态是否已与 `core_asar` 设置不符：切换核心格式后必须重新下载。
-    /// 随包内核随安装包分发、无法重下，不参与判定。
-    pub fn format_mismatch(&self, app: &AppHandle) -> bool {
-        config::dependencies::bundled_core_dir(app).is_none()
-            && config::core_archive_in(&config::get_dsh_install_path(app)).is_some()
-                != config::get_store_dat_setting(app).core_asar
-    }
-}
-
 #[async_trait]
 impl Installable for Dsh {
     fn kind(&self) -> InstallKind {
@@ -97,9 +87,10 @@ impl Installable for Dsh {
         // 还是升级前的旧文件。此时判为「未安装」才能让安装流程按记录 tag 重新下载，
         // 否则启动永远停在校验失败，重试也走同一条链路（issue #1374）。
         // 核心入口可能在 asar 归档内部（std::fs 看不到），必须走归档感知的判定。
+        // ASAR 偏好只决定新安装的形态：盘上已是另一种形态（用户还没点「切换」）时
+        // 仍算就绪，避免启动流程静默转换格式。
         config::core_entry_exists(&crate::service::core::active_dsh_binary(app))
             && crate::service::core::app_core_meets_baseline(app)
-            && !self.format_mismatch(app)
     }
     fn record_mapping(&self, app: &AppHandle) {
         // 记录**当前生效的根**而不是清单托管根：随包资源构建（离线包）里用户可以把内核

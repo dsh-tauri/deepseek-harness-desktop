@@ -36,6 +36,12 @@ pub struct Setting {
     /// 用于甄别“记录滞后于文件”与“同版本热修”两种不一致）
     #[serde(default)]
     pub dsh_pkg_tag: Option<String>,
+    /// 已安装托管核心的版本号（干净 SemVer）。
+    ///
+    /// ASAR 关闭后核心以 npm 版本号为身份，旧版本存的是 pkg release tag，读取时由
+    /// [`get_dsh_core_version`] 归一；asar 核心同时保留 tag 记录用于槽位命名。
+    #[serde(default)]
+    pub dsh_core_version: Option<String>,
     /// 命令行集成开关：安装后在用户 PATH 中注册 `dsh` 命令
     #[serde(default = "default_cli_link_enabled")]
     pub cli_link_enabled: bool,
@@ -216,6 +222,7 @@ impl Default for Setting {
             language_explicit: false,
             dsh_pkg_commit: None,
             dsh_pkg_tag: None,
+            dsh_core_version: None,
             cli_link_enabled: default_cli_link_enabled(),
             preinstall_done: false,
             preset_hash: None,
@@ -435,6 +442,55 @@ pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String)
         setting.dsh_pkg_commit = Some(commit);
         setting.dsh_pkg_tag = Some(tag);
     });
+}
+
+/// 已安装托管核心的版本号：旧的 pkg tag 记录（`dsh-0.2.2-rc.5-44422722515`）在读取时
+/// 归一成干净 SemVer，避免构建号泄漏到版本判定与界面。
+pub fn get_dsh_core_version(app_handle: &AppHandle) -> Option<String> {
+    get_store_dat_setting(app_handle)
+        .dsh_core_version
+        .and_then(|value| normalize_core_version(&value))
+}
+
+/// 记录托管目录核心的版本身份（ASAR 关闭 / pnpm 安装）。同时清掉 pkg tag 身份：
+/// 两者分别属于 asar 槽位与版本槽位，混用会让面板认领错误的行。
+pub fn set_dsh_core_version(app_handle: &AppHandle, version: &str) {
+    update_store_dat_setting(app_handle, |setting| {
+        setting.dsh_core_version = Some(version.to_string());
+        setting.dsh_pkg_tag = None;
+        setting.dsh_pkg_commit = None;
+    });
+}
+
+/// 归一核心版本记录：去掉 `dsh-` / `src-` 前缀与 tag 尾部的构建号，只留 SemVer。
+pub fn normalize_core_version(value: &str) -> Option<String> {
+    let raw = value.trim();
+    // pkg 时代的 release tag 形如 `dsh-0.2.2-rc.5-44422722515`（尾部是构建号）；
+    // `src-` 前缀的源码 tag 不带构建号，照原样解析。
+    let mut version = raw;
+    let mut build_suffix = false;
+    if let Some(rest) = raw.strip_prefix("dsh-") {
+        version = rest.strip_prefix("src-").unwrap_or(rest);
+        build_suffix = true;
+    } else if let Some(rest) = raw.strip_prefix("src-") {
+        version = rest;
+    }
+    let without_build = || {
+        version
+            .rsplit_once('-')
+            .filter(|(_, tail)| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))
+            .map(|(head, _)| head)
+    };
+    let candidate = if build_suffix {
+        without_build().unwrap_or(version)
+    } else if semver::Version::parse(version).is_ok() {
+        version
+    } else {
+        without_build().unwrap_or(version)
+    };
+    semver::Version::parse(candidate)
+        .ok()
+        .map(|parsed| parsed.to_string())
 }
 
 #[cfg(test)]
@@ -749,6 +805,21 @@ mod tests {
             !merged.core_asar,
             "整对象写入不得把用户显式关闭的 ASAR 开关翻回开启"
         );
+    }
+
+    #[test]
+    fn legacy_pkg_tags_normalize_to_clean_semver() {
+        use super::normalize_core_version;
+        assert_eq!(
+            normalize_core_version("dsh-0.2.2-rc.5-44422722515").as_deref(),
+            Some("0.2.2-rc.5")
+        );
+        assert_eq!(
+            normalize_core_version("src-0.1.2-alpha.1").as_deref(),
+            Some("0.1.2-alpha.1")
+        );
+        assert_eq!(normalize_core_version("0.2.3").as_deref(), Some("0.2.3"));
+        assert_eq!(normalize_core_version("not-a-version"), None);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+mod install;
 mod legacy;
 mod local;
 mod native;
@@ -5,6 +6,7 @@ mod runtime;
 mod source;
 mod version;
 
+pub use install::{format_pending, install_dir, install_into, resolve_target as resolve_install_target};
 pub(crate) use legacy::is_directory_core;
 pub use legacy::retire_directory_core;
 pub use local::{local_core_package_dir, update_local_core};
@@ -16,10 +18,9 @@ pub use source::{
 };
 pub(crate) use source::{
     app_core_meets_baseline, app_core_version, core_supports_bundled_plugins,
-    ensure_app_core_supported,
+    ensure_app_core_supported, recorded_core_identity,
 };
-pub(crate) use version::switch_format;
-pub use version::{download_version, list, remove_version, set_active};
+pub use version::{download_version, install_version, list, remove_version, set_active};
 // 目录链接实现（Windows 符号链接 → 无特权时的 junction 回退）供插件模块复用：
 // pnpm 建链后回读失败时，桌面端自行落盘内置插件入口（见 plugin::internal::materialize）。
 pub(crate) use runtime::create_directory_link;

@@ -1,8 +1,9 @@
-//! 预打包核心的多版本管理：列出、切换、下载历史版本、卸载。
+//! 预打包核心的多版本管理：列出、切换、下载/安装、卸载。
 //!
-//! 磁盘布局：激活版本固定为 `dependencies/dsh`（既有代码全部依赖该路径），
-//! 历史版本存放在 `dependencies/<tag>` 槽位，切换/卸载依赖既有版本行。本地
-//! 核心的探测见 [`super::local`]，来源判定与活动入口见 [`super::source`]。
+//! 磁盘布局：激活版本固定为 `dependencies/dsh`（既有代码全部依赖该路径）。
+//! 历史槽位有两种形态：ASAR 开启时按 pkg release tag 命名（`dependencies/<tag>`），
+//! ASAR 关闭时按 npm 版本号命名（`dependencies/<version>`，pnpm 装出的目录树）。
+//! 本地核心的探测见 [`super::local`]，来源判定与活动入口见 [`super::source`]。
 //!
 //! 随包资源构建（离线包）不适用上面的目录互换：随包内核必须留在安装目录里
 //! （`$Resources/dsh`，见 [`config::dependencies::bundled_core_dir`]），它在面板里
@@ -19,7 +20,7 @@ use super::legacy::preserve_directory_core;
 use super::local::{find_user_dsh_bin, local_core};
 use super::source::{
     CoreSource, HarnessCore, active_is_bundled, active_source, core_supports_bundled_plugins,
-    ensure_app_core_supported,
+    ensure_app_core_supported, recorded_core_identity,
 };
 
 /// 随包内核的行 id：面板据此置顶并标记「本地」，[`set_active`] 据此切回随包内核。
@@ -64,18 +65,28 @@ fn read_manifest_dsh_version(dir: &Path) -> Option<String> {
     config::dsh_version_at(&config::manifest_in(dir))
 }
 
-/// 核心列表：本地核心 + deepseek-harness-pkg 各发布版本（按版本去重）。
+/// 核心列表：本地核心 + 当前发行格式下的各发布版本（按版本去重）。
 ///
-/// 版本行数据源为 GitHub releases（`fetch_dsh_pkg_releases`，最新在前，含
-/// Pre-release label）：预览版（label 或 tag 命名，见 `download::is_preview_tag`）
-/// 照常列出供手动下载安装，仅带「预览版」标记、不参与更新提示。pkg 仓库会对
-/// 同一版本打多个 tag（含测试打包），这里按版本去重——同一版本只保留**最后一个**
-/// tag，预览标记以保留的 tag 为准。releases 拉取失败（离线/限流）时回退 git
-/// tags（无 label，预览标记按 tag 命名兜底），再失败降级为磁盘扫描，只列出
-/// 本地、激活与已下载的历史版本。
+/// ASAR 开启时版本行来自 deepseek-harness-pkg 的 GitHub releases（tag 即槽位名）；
+/// ASAR 关闭时来自 npm registry（干净版本号即槽位名，pnpm 安装）。预览版照常列出
+/// 供手动安装，仅带「预览版」标记、不参与更新提示。远端拉取失败（离线/限流）时
+/// 降级为磁盘扫描，只列出本地、激活与已安装的历史版本。
 pub async fn list(app_handle: &AppHandle) -> Vec<HarnessCore> {
-    let (release_metas, remote_catalog_available) = fetch_release_catalog(app_handle).await;
-    rows_with_release_catalog(app_handle, release_metas, remote_catalog_available)
+    if config::get_store_dat_setting(app_handle).core_asar {
+        let (release_metas, remote_catalog_available) = fetch_release_catalog(app_handle).await;
+        rows_with_release_catalog(app_handle, release_metas, remote_catalog_available)
+    } else {
+        match download::npm::fetch_versions(app_handle).await {
+            Ok(versions) => rows_with_npm_catalog(app_handle, versions, true),
+            Err(error) => {
+                log::warn!(
+                    "Failed to fetch dsh versions from npm ({}), falling back to disk scan",
+                    error
+                );
+                rows_with_npm_catalog(app_handle, Vec::new(), false)
+            }
+        }
+    }
 }
 
 /// 版本行数据源：GitHub releases → git tags → 空（离线/限流时调用方降级为磁盘扫描）。
@@ -108,10 +119,14 @@ async fn fetch_release_catalog(app_handle: &AppHandle) -> (Vec<download::DshPkgR
 
 /// 只用本地信息（激活记录 + 磁盘槽位）构造核心列表，不联网。
 ///
-/// 核心切换是纯本地操作，回包不该等一轮 GitHub 往返（`fetch_dsh_pkg_releases`
-/// 数秒级，离线更久）；切换后的「新激活行」与离线列表都走这条路。
+/// 核心切换是纯本地操作，回包不该等一轮远端往返（GitHub / npm 均为秒级，离线更久）；
+/// 切换后的「新激活行」与离线列表都走这条路。
 fn list_local(app_handle: &AppHandle) -> Vec<HarnessCore> {
-    rows_with_release_catalog(app_handle, Vec::new(), false)
+    if config::get_store_dat_setting(app_handle).core_asar {
+        rows_with_release_catalog(app_handle, Vec::new(), false)
+    } else {
+        rows_with_npm_catalog(app_handle, Vec::new(), false)
+    }
 }
 
 /// 按给定版本行数据源构造核心列表（`release_metas` 为空即离线/本地视图）。
@@ -200,8 +215,10 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
     // tag 的已装行——切换找不到槽位（CORE_VERSION_NOT_DOWNLOADED）、卸载找不到目录
     // （CORE_VERSION_NOT_FOUND），并吞掉核心更新提示（issue #790）。
     // 随包内核激活时（`app-bundled` 行已经代表它）不再让版本行认领同一份目录。
-    let active_legacy = core_asar && is_directory_core(&active_dir);
-    let installed_release = (!bundled_active && !active_legacy && active_present)
+    //
+    // 目录核心（ASAR 关闭通道 / 历史目录核心）不是 asar 行的一部分：它作为下面的
+    // 「无 release 身份」兜底行如实呈现，同版本行仍可点击 Switch 装成 asar 再切换。
+    let installed_release = (!bundled_active && active_present)
         .then(|| trusted_release_version(active_tag.as_deref(), manifest_version.as_deref()))
         .flatten();
 
@@ -288,7 +305,7 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
     // 避免"本地核心出现后预打包消失"。
     // 随包内核已独立成行时不再兜底：`active_dir` 就是随包目录，再补一行会把下载版本
     // 的旧 tag 指向随包目录，出现重复且错误的「当前使用中」。
-    if !active_rendered && (active_present || active_legacy) && !bundled_active {
+    if !active_rendered && active_present && !bundled_active {
         rows.push(HarnessCore {
             id: "app".to_string(),
             source: CoreSource::App,
@@ -297,9 +314,9 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
             path: active_dir.to_string_lossy().into_owned(),
             dir: active_dir.to_string_lossy().into_owned(),
             present: true,
-            active: source == CoreSource::App && !active_legacy,
+            active: source == CoreSource::App,
             removable: false,
-            orphaned: active_legacy,
+            orphaned: false,
             bundled: false,
             // 无远程元数据（离线/限流）：预览标记按 tag 命名兜底
             preview: active_tag.as_deref().is_some_and(download::is_preview_tag),
@@ -394,6 +411,200 @@ fn trusted_release_version(
     (Some(version.as_str()) == manifest_version).then_some(version)
 }
 
+/// 目录核心的版本身份：只认 store 里的版本记录，且必须与清单引擎版本一致。
+fn trusted_npm_release(recorded: Option<&str>, manifest_version: Option<&str>) -> Option<String> {
+    let recorded = recorded?;
+    (Some(recorded) == manifest_version).then(|| recorded.to_string())
+}
+
+/// ASAR 关闭时的核心列表：本地核心 + npm registry 各版本（按 SemVer 去重排序）。
+///
+/// 槽位是版本号命名的目录树（`dependencies/<version>`，pnpm 安装）。当前生效的 asar
+/// 核心不认领版本行，而是作为底部「无版本身份」的兜底行呈现；同版本行因此仍然可以
+/// 点击 Switch 装成目录核心并切换，不需要额外的格式转换操作。
+fn rows_with_npm_catalog(
+    app_handle: &AppHandle,
+    versions: Vec<String>,
+    remote_catalog_available: bool,
+) -> Vec<HarnessCore> {
+    let source = active_source(app_handle);
+    let local = local_core(app_handle);
+    let local_bin = local
+        .as_ref()
+        .map(|core| core.bin.to_string_lossy().into_owned())
+        .or_else(|| find_user_dsh_bin(app_handle).map(|bin| bin.to_string_lossy().into_owned()));
+
+    let mut rows: Vec<HarnessCore> = vec![HarnessCore {
+        id: "local".to_string(),
+        source: CoreSource::Local,
+        version: local
+            .as_ref()
+            .map(|core| core.version.clone())
+            .unwrap_or_default(),
+        tag: String::new(),
+        path: local_bin.clone().unwrap_or_default(),
+        dir: local
+            .as_ref()
+            .map(|core| core.package_dir.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        present: local.is_some(),
+        active: source == CoreSource::Local,
+        removable: false,
+        preview: false,
+        orphaned: false,
+        bundled: false,
+        error: None,
+    }];
+
+    let bundled_dir = config::dependencies::bundled_core_dir(app_handle);
+    let bundled_active = active_is_bundled(app_handle);
+    if let Some(dir) = &bundled_dir {
+        let version = read_manifest_dsh_version(dir).unwrap_or_default();
+        let dir_str = dir.to_string_lossy().into_owned();
+        rows.insert(
+            0,
+            HarnessCore {
+                id: BUNDLED_CORE_ID.to_string(),
+                source: CoreSource::App,
+                version,
+                tag: String::new(),
+                path: dir_str.clone(),
+                dir: dir_str,
+                present: config::core_entry_exists(&config::dsh_binary_at(dir, app_handle)),
+                active: bundled_active,
+                removable: false,
+                preview: false,
+                orphaned: false,
+                bundled: true,
+                error: None,
+            },
+        );
+    }
+
+    let active_dir = config::get_dsh_install_path(app_handle);
+    let active_present = config::core_entry_exists(&config::get_dsh_binary_path(app_handle));
+    let manifest_version = config::get_dsh_version(app_handle).or_else(|| {
+        (source == CoreSource::App && active_present)
+            .then(|| read_manifest_dsh_version(&active_dir))
+            .flatten()
+    });
+    let active_directory = active_present
+        && config::core_archive_in(&active_dir).is_none()
+        && is_directory_core(&active_dir);
+    let recorded = config::get_dsh_core_version(app_handle);
+    let installed_release = (active_directory && !bundled_active)
+        .then(|| trusted_npm_release(recorded.as_deref(), manifest_version.as_deref()))
+        .flatten();
+
+    let mut active_rendered = false;
+    for version in &versions {
+        let in_place = installed_release.as_deref() == Some(version.as_str());
+        let is_active = in_place && source == CoreSource::App;
+        if in_place {
+            active_rendered = true;
+        }
+        let slot = existing_slot_dir(app_handle, version).filter(|dir| installed_slot(dir, app_handle));
+        let removable = !in_place && slot.is_some();
+        let (present, path, dir) = if in_place {
+            let active = active_dir.to_string_lossy().into_owned();
+            (active_present, active.clone(), active)
+        } else if let Some(slot) = slot {
+            let slot = slot.to_string_lossy().into_owned();
+            (true, slot.clone(), slot)
+        } else {
+            (false, String::new(), String::new())
+        };
+        rows.push(HarnessCore {
+            id: format!("app-{version}"),
+            source: CoreSource::App,
+            version: version.clone(),
+            tag: String::new(),
+            path,
+            dir,
+            present,
+            active: is_active,
+            removable,
+            preview: download::npm::is_preview_version(version),
+            orphaned: false,
+            bundled: false,
+            error: None,
+        });
+    }
+
+    if !active_rendered && active_present && !bundled_active {
+        rows.push(HarnessCore {
+            id: "app".to_string(),
+            source: CoreSource::App,
+            version: manifest_version.clone().unwrap_or_default(),
+            tag: config::get_dsh_pkg_tag(app_handle).unwrap_or_default(),
+            path: active_dir.to_string_lossy().into_owned(),
+            dir: active_dir.to_string_lossy().into_owned(),
+            present: true,
+            active: source == CoreSource::App,
+            removable: false,
+            orphaned: false,
+            bundled: false,
+            preview: manifest_version
+                .as_deref()
+                .is_some_and(download::npm::is_preview_version),
+            error: None,
+        });
+    }
+
+    let mut seen_versions: HashSet<String> = versions.iter().cloned().collect();
+    let mut seen_slots: HashSet<String> = versions.iter().cloned().collect();
+    if !bundled_active && let Some(version) = &installed_release {
+        seen_versions.insert(version.clone());
+    }
+    if let Ok(entries) = std::fs::read_dir(dependencies_dir(app_handle)) {
+        for entry in entries.flatten() {
+            let slot = entry.file_name().to_string_lossy().into_owned();
+            // asar 槽位按 tag 命名（`dsh-*`），不参与目录核心列表；退场槽位也不列。
+            if slot == "dsh"
+                || slot.starts_with('.')
+                || slot.starts_with("dsh-")
+                || slot.starts_with("src-")
+                || !entry.path().is_dir()
+            {
+                continue;
+            }
+            if safe_slot_path(&dependencies_dir(app_handle), &slot).is_err()
+                || !seen_slots.insert(slot.clone())
+            {
+                continue;
+            }
+            let dir = entry.path();
+            let version = read_manifest_dsh_version(&dir).unwrap_or_default();
+            if version.is_empty() {
+                continue;
+            }
+            let present = installed_slot(&dir, app_handle);
+            let orphaned = remote_catalog_available && !seen_versions.contains(&version);
+            if !orphaned && !seen_versions.insert(version.clone()) {
+                continue;
+            }
+            let dir_str = dir.to_string_lossy().into_owned();
+            rows.push(HarnessCore {
+                id: format!("app-{slot}"),
+                source: CoreSource::App,
+                version: version.clone(),
+                tag: String::new(),
+                path: dir_str.clone(),
+                dir: dir_str,
+                present,
+                active: false,
+                removable: true,
+                preview: download::npm::is_preview_version(&version),
+                orphaned,
+                bundled: false,
+                error: None,
+            });
+        }
+    }
+
+    rows
+}
+
 /// 停止并清扫旧核心进程，确保核心来源变更时不会继续使用旧入口。
 async fn stop_harness_for_core_switch(app_handle: &AppHandle) -> Result<(), String> {
     workflow::instances::require_exclusive_profile()?;
@@ -458,6 +669,7 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
             setting.active_core = Some(CoreSource::App.as_str().to_string());
             setting.dsh_pkg_tag = None;
             setting.dsh_pkg_commit = None;
+            setting.dsh_core_version = None;
         });
         config::dependencies::record(app_handle, config::dependencies::DEP_DSH, Some(bundled));
     } else if id == "app" {
@@ -533,7 +745,7 @@ async fn rename_active_with_resweep(
     download::rename_with_retry(active_dir, backup_dir).await
 }
 
-async fn switch_app_version(app_handle: &AppHandle, tag: &str) -> Result<(), String> {
+async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), String> {
     // 从切换开始到目录互换完成持续持有与 launch 共用的转换锁，避免两个切换
     // 重叠，也避免 launch 在状态检查后插入并从旧的 dependencies/dsh 加载 DLL。
     let _transition_guard = workflow::acquire_core_transition().await?;
@@ -542,26 +754,31 @@ async fn switch_app_version(app_handle: &AppHandle, tag: &str) -> Result<(), Str
     // 槽位互换只在托管根内进行（映射可能把激活核心指向安装目录的捆绑副本）；
     // 随包资源构建不互换，见下方分支。
     let active_dir = dependencies_dir(app_handle).join("dsh");
-    fs_guard::validate_id(tag)?;
-    let cur_tag = config::get_dsh_pkg_tag(app_handle);
-    let current = cur_tag.as_deref() == Some(tag)
-        && config::core_entry_exists(&config::get_dsh_binary_path(app_handle));
+    fs_guard::validate_id(slot)?;
+    let active_present = config::core_entry_exists(&config::get_dsh_binary_path(app_handle));
+    // 记录的身份既可能是 asar tag，也可能是目录核心的版本号；两者都对应
+    // `dependencies/<slot>` 或当前激活目录。
+    let current = recorded_core_identity(app_handle).as_deref() == Some(slot) && active_present;
     let target_dir = if current {
         config::get_dsh_install_path(app_handle)
     } else {
-        existing_slot_dir(app_handle, tag)
-            .ok_or_else(|| format!("CORE_VERSION_NOT_DOWNLOADED: {tag}"))?
+        existing_slot_dir(app_handle, slot)
+            .ok_or_else(|| format!("CORE_VERSION_NOT_DOWNLOADED: {slot}"))?
     };
-    if !installed_slot(&target_dir, app_handle) {
-        return Err(format!("CORE_VERSION_NOT_DOWNLOADED: {tag}"));
+    // 列表已按当前发行格式过滤槽位；这里再挡一次「面板打开后切换了 ASAR 开关」的竞态，
+    // 避免把另一形态的目录搬进激活位。
+    if !current && !installed_slot(&target_dir, app_handle) {
+        return Err(format!("CORE_VERSION_NOT_DOWNLOADED: {slot}"));
     }
+    let target_version = read_manifest_dsh_version(&target_dir).unwrap_or_else(|| slot.to_string());
+    let target_is_archive = config::core_archive_in(&target_dir).is_some();
     ensure_app_core_supported(
         &target_dir,
-        Some(tag),
+        Some(target_version.as_str()),
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
     )?;
 
-    // 激活目录已是目标版本（tag 相同）→ 仅切来源标记（如 local → app 同版本）
+    // 激活目录已是目标版本（tag / 版本号相同）→ 仅切来源标记（如 local → app 同版本）
     if current {
         stop_harness_for_core_switch(app_handle).await?;
         config::update_store_dat_setting(app_handle, |setting| {
@@ -576,20 +793,8 @@ async fn switch_app_version(app_handle: &AppHandle, tag: &str) -> Result<(), Str
     // 切回随包内核只是把根指回去（见 `set_active` 的 `app-bundled` 分支）。
     if config::dependencies::bundled_core_dir(app_handle).is_some() {
         stop_harness_for_core_switch(app_handle).await?;
-        let commit = match download::fetch_dsh_pkg_tags(app_handle).await {
-            Ok(tags) => tags.into_iter().find(|(t, _)| t == tag).map(|(_, c)| c),
-            Err(e) => {
-                log::warn!("failed to resolve commit for tag {tag}: {e}");
-                None
-            }
-        };
-        config::update_store_dat_setting(app_handle, |setting| {
-            setting.active_core = Some(CoreSource::App.as_str().to_string());
-            setting.dsh_pkg_tag = Some(tag.to_string());
-            if let Some(commit) = commit {
-                setting.dsh_pkg_commit = Some(commit);
-            }
-        });
+        let commit = resolve_tag_commit(app_handle, slot, target_is_archive).await;
+        record_switch_identity(app_handle, slot, &target_version, target_is_archive, commit);
         config::dependencies::record(app_handle, config::dependencies::DEP_DSH, Some(target_dir));
         return Ok(());
     }
@@ -620,14 +825,10 @@ async fn switch_app_version(app_handle: &AppHandle, tag: &str) -> Result<(), Str
         .map_err(|e| format!("CORE_SWITCH_STOP_FAILED: {e}"))??;
     }
 
-    // 1. 当前激活目录让出激活位：改名为自己的 tag 槽位（旧备份先移到临时位置，切换成功后再清理）
-    let backup_tag = cur_tag.clone().unwrap_or_else(|| {
-        format!(
-            "dsh-{}",
-            config::get_dsh_version(app_handle).unwrap_or_else(|| "unknown".to_string())
-        )
-    });
-    let backup_dir = safe_slot_path(&deps, &backup_tag)?;
+    // 1. 当前激活目录让出激活位：改名为自己的槽位名（asar 用 tag、目录用版本号；
+    //    旧备份先移到临时位置，切换成功后再清理）
+    let backup_slot = active_backup_slot(app_handle, &active_dir);
+    let backup_dir = safe_slot_path(&deps, &backup_slot)?;
 
     let holding = deps.join(format!(".backup-holding-{}", std::process::id()));
     let stale_backup = deps.join(format!(".backup-stale-{}", std::process::id()));
@@ -693,24 +894,62 @@ async fn switch_app_version(app_handle: &AppHandle, tag: &str) -> Result<(), Str
         }
     }
 
-    // 3. 记录切换：tag + commit（commit 从 tags 列表反查，失败保留原值）
-    let commit = match download::fetch_dsh_pkg_tags(app_handle).await {
+    // 3. 记录切换后的身份：asar 槽位记 tag + commit，目录槽位记干净版本号
+    let commit = resolve_tag_commit(app_handle, slot, target_is_archive).await;
+    record_switch_identity(app_handle, slot, &target_version, target_is_archive, commit);
+    // 切换后的激活核心回到托管根；映射表随之写回，界面与解析链路保持一致。
+    record_managed_core(app_handle);
+    Ok(())
+}
+
+/// 当前激活目录让出激活位时的槽位名：asar 核心用 pkg tag，目录核心用版本号。
+fn active_backup_slot(app_handle: &AppHandle, active_dir: &Path) -> String {
+    let manifest = read_manifest_dsh_version(active_dir);
+    if config::core_archive_in(active_dir).is_some() {
+        config::get_dsh_pkg_tag(app_handle)
+            .unwrap_or_else(|| format!("dsh-{}", manifest.unwrap_or_else(|| "unknown".to_string())))
+    } else {
+        config::get_dsh_core_version(app_handle)
+            .or(manifest)
+            .unwrap_or_else(|| "unknown".to_string())
+    }
+}
+
+/// asar 槽位的构建 commit（限流/离线时拿不到就保留旧记录）。
+async fn resolve_tag_commit(app_handle: &AppHandle, tag: &str, asar: bool) -> Option<String> {
+    if !asar {
+        return None;
+    }
+    match download::fetch_dsh_pkg_tags(app_handle).await {
         Ok(tags) => tags.into_iter().find(|(t, _)| t == tag).map(|(_, c)| c),
         Err(e) => {
             log::warn!("failed to resolve commit for tag {tag}: {e}");
             None
         }
-    };
+    }
+}
+
+fn record_switch_identity(
+    app_handle: &AppHandle,
+    slot: &str,
+    version: &str,
+    asar: bool,
+    commit: Option<String>,
+) {
     config::update_store_dat_setting(app_handle, |setting| {
         setting.active_core = Some(CoreSource::App.as_str().to_string());
-        setting.dsh_pkg_tag = Some(tag.to_string());
-        if let Some(commit) = commit {
-            setting.dsh_pkg_commit = Some(commit);
+        if asar {
+            setting.dsh_pkg_tag = Some(slot.to_string());
+            if let Some(commit) = commit {
+                setting.dsh_pkg_commit = Some(commit);
+            }
+            setting.dsh_core_version = None;
+        } else {
+            setting.dsh_core_version = Some(version.to_string());
+            setting.dsh_pkg_tag = None;
+            setting.dsh_pkg_commit = None;
         }
     });
-    // 切换后的激活核心回到托管根；映射表随之写回，界面与解析链路保持一致。
-    record_managed_core(app_handle);
-    Ok(())
 }
 
 /// 把 `dsh` 映射写回托管根（预打包核心的激活目录）。
@@ -732,115 +971,33 @@ pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<Harne
         return Ok(row_for_tag(app_handle, tag, &dest));
     }
 
-    let asar = config::get_store_dat_setting(app_handle).core_asar;
-    download_core_into(app_handle, tag, asar, &dest).await?;
+    download_core_into(app_handle, tag, &dest).await?;
     Ok(row_for_tag(app_handle, tag, &dest))
 }
 
-pub(crate) async fn switch_format(app_handle: &AppHandle, asar: bool) -> Result<(), String> {
-    let transition = workflow::acquire_core_transition().await?;
-    let setting = config::get_store_dat_setting(app_handle);
-    if setting.core_asar == asar {
-        return Ok(());
+/// 用 pnpm 把指定版本安装到历史槽位 `dependencies/<version>`（不激活，切换由
+/// `set_active` 完成）。幂等：已安装时直接返回该版本行。
+pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<HarnessCore, String> {
+    // 路径安全：版本号直接进入 `dependencies/<version>` 槽位路径，需挡 `..`/分隔符
+    fs_guard::validate_id(version)?;
+    let dest = safe_slot_path(&dependencies_dir(app_handle), version)?;
+    if installed_slot(&dest, app_handle) {
+        return Ok(row_for_npm_version(app_handle, version, &dest));
     }
-    workflow::instances::require_exclusive_profile()?;
-    if config::dependencies::bundled_core_dir(app_handle).is_some()
-        || active_source(app_handle) != CoreSource::App
-    {
-        return Err("CORE_ASAR_SWITCH_UNSUPPORTED: select an installed managed release to switch its format".into());
-    }
-
-    let deps = dependencies_dir(app_handle);
-    let active = config::get_dsh_install_path(app_handle);
-    if active.parent() != Some(deps.as_path())
-        || !std::fs::symlink_metadata(&active).is_ok_and(|meta| meta.is_dir())
-    {
-        return Err("CORE_ASAR_SWITCH_UNSUPPORTED: the active core is outside the managed installation directory".into());
-    }
-    fs_guard::ensure_within(&active, &deps)?;
-    let active_entry = config::dsh_binary_at(&active, app_handle);
-    if !config::core_entry_exists(&active_entry) {
-        return Err("CORE_ASAR_SWITCH_UNSUPPORTED: the active core entry is missing".into());
-    }
-    let tag = format_switch_tag(&active, setting.dsh_pkg_tag.as_deref())?;
-    let staging = tempfile::Builder::new()
-        .prefix(".core-format-")
-        .tempdir_in(&deps)
-        .map_err(|error| format!("CORE_ASAR_SWITCH_FAILED: {error}"))?;
-    let staged_core = staging.path().join("core");
-    download_core_into(app_handle, tag, asar, &staged_core).await?;
-    validate_format_switch(&staged_core, app_handle, tag, asar)?;
-
-    let backup = active.with_file_name(format!(
-        ".{}.backup",
-        active.file_name().unwrap_or_default().to_string_lossy()
-    ));
-    let was_running = workflow::has_owned_process();
-    let result = async {
-        stop_harness_for_core_switch(app_handle).await?;
-        download::commit_staged_install(&staged_core, &active, &backup).await
-    }
-    .await;
-    if let Err(error) = result {
-        drop(transition);
-        if was_running
-            && !workflow::has_owned_process()
-            && config::core_entry_exists(&active_entry)
-            && let Err(restart) = workflow::start(app_handle.clone()).await
-        {
-            return Err(format!(
-                "CORE_ASAR_SWITCH_FAILED: {error}; restarting the previous core failed: {restart}"
-            ));
-        }
-        return Err(format!("CORE_ASAR_SWITCH_FAILED: {error}"));
-    }
-    config::update_store_dat_setting(app_handle, |setting| setting.core_asar = asar);
-    Ok(())
-}
-
-fn format_switch_tag<'a>(active: &Path, tag: Option<&'a str>) -> Result<&'a str, String> {
-    let tag = tag.ok_or(
-        "CORE_ASAR_SWITCH_UNSUPPORTED: select an installed managed release with a known tag",
-    )?;
-    fs_guard::validate_id(tag)?;
-    let version = read_manifest_dsh_version(active);
-    if trusted_release_version(Some(tag), version.as_deref()).is_none() {
-        return Err(
-            "CORE_ASAR_SWITCH_UNSUPPORTED: the recorded release does not match the active core"
-                .into(),
-        );
-    }
-    Ok(tag)
-}
-
-fn validate_format_switch<R: tauri::Runtime>(
-    core: &Path,
-    app_handle: &AppHandle<R>,
-    tag: &str,
-    asar: bool,
-) -> Result<(), String> {
-    if config::core_archive_in(core).is_some() != asar
-        || !config::core_entry_exists(&config::dsh_binary_at(core, app_handle))
-        || format_switch_tag(core, Some(tag)).is_err()
-    {
-        return Err(format!(
-            "CORE_ASAR_SWITCH_FAILED: the downloaded core does not match {tag} and the requested format"
-        ));
-    }
-    ensure_app_core_supported(
-        core,
-        Some(tag),
-        config::manifest::minimum_dsh_version(app_handle).as_deref(),
-    )
+    let window = crate::utils::operation_window(app_handle)
+        .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
+    let mut tracker = download::ProgressTracker::new(&window, 1);
+    super::install_into(app_handle, &dest, version, &mut tracker).await?;
+    log::info!("Installed dsh core {version} to {}", dest.display());
+    Ok(row_for_npm_version(app_handle, version, &dest))
 }
 
 async fn download_core_into(
     app_handle: &AppHandle,
     tag: &str,
-    asar: bool,
     dest: &Path,
 ) -> Result<(), String> {
-    let info = download::fetch_dsh_pkg_asset(app_handle, tag, Some(asar))
+    let info = download::fetch_dsh_pkg_asset(app_handle, tag, Some(true))
         .await
         .map_err(|error| format!("CORE_METADATA_FAILED: {error}"))?;
     let digest = info.digest.ok_or_else(|| {
@@ -901,9 +1058,9 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
     // 路径安全：tag 需通过字符集白名单（tag 形如 `dsh-0.1.0-rc.8-<commit>`），
     // 拒绝 `..`、分隔符等，防止 `remove_core("app-..")` 把目标推出依赖根目录。
     fs_guard::validate_id(tag)?;
-    let cur_tag = config::get_dsh_pkg_tag(app_handle);
+    let recorded = recorded_core_identity(app_handle);
     if retired.is_none()
-        && cur_tag.as_deref() == Some(tag)
+        && recorded.as_deref() == Some(tag)
         && active_source(app_handle) == CoreSource::App
     {
         return Err(format!(
@@ -960,6 +1117,29 @@ fn row_for_tag(app_handle: &AppHandle, tag: &str, dir: &Path) -> HarnessCore {
         active,
         removable: true,
         preview: download::is_preview_tag(tag),
+        orphaned: false,
+        bundled: false,
+        error: None,
+    }
+}
+
+/// 构造某个已安装目录核心版本行（pnpm 安装完成/已存在时返回）。
+fn row_for_npm_version(app_handle: &AppHandle, version: &str, dir: &Path) -> HarnessCore {
+    let active = config::get_dsh_core_version(app_handle).as_deref() == Some(version)
+        && active_source(app_handle) == CoreSource::App
+        && config::core_archive_in(&config::get_dsh_install_path(app_handle)).is_none();
+    let dir_str = dir.to_string_lossy().into_owned();
+    HarnessCore {
+        id: format!("app-{version}"),
+        source: CoreSource::App,
+        version: version.to_string(),
+        tag: String::new(),
+        path: dir_str.clone(),
+        dir: dir_str,
+        present: true,
+        active,
+        removable: true,
+        preview: download::npm::is_preview_version(version),
         orphaned: false,
         bundled: false,
         error: None,
@@ -1215,34 +1395,6 @@ mod tests {
             .find(|row| row.active)
             .expect("directory core must stay active");
         assert!(!active_row.orphaned && active_row.present);
-    }
-
-    #[test]
-    fn format_switch_keeps_the_active_build_tag() {
-        let scratch = tempfile::tempdir().unwrap();
-        let active = scratch.path().join("dsh");
-        write_core_archive(&active);
-        let pinned = "dsh-0.2.2-rc.1-43048423223";
-        assert_eq!(format_switch_tag(&active, Some(pinned)).unwrap(), pinned);
-        assert!(format_switch_tag(&active, None).is_err());
-        assert!(format_switch_tag(&active, Some("dsh-0.2.2-rc.2-43074821738")).is_err());
-    }
-
-    #[test]
-    fn format_switch_rejects_a_staged_payload_of_the_wrong_format() {
-        let scratch = tempfile::tempdir().unwrap();
-        let dir = scratch.path().join("core");
-        write_directory_core(&dir);
-        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
-        context.config_mut().app.app_directories_override = Some(
-            tauri::utils::config::AppDirectoriesOverride::Root(scratch.path().join("app-data")),
-        );
-        let app = tauri::test::mock_builder().build(context).unwrap();
-        let pinned = "dsh-0.2.2-rc.1-43048423223";
-        assert!(validate_format_switch(&dir, app.handle(), pinned, false).is_ok());
-        let error = validate_format_switch(&dir, app.handle(), pinned, true).unwrap_err();
-        assert!(error.starts_with("CORE_ASAR_SWITCH_FAILED:"), "{error}");
-        assert!(is_directory_core(&dir));
     }
 
     #[test]

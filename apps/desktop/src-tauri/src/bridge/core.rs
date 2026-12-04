@@ -38,6 +38,18 @@ pub async fn download_core(
         .await
 }
 
+/// 用 pnpm 安装指定版本的核心到历史槽位（ASAR 关闭；不激活，切换由 `set_active_core` 完成）
+#[tauri::command]
+pub async fn install_core(
+    window: crate::Window,
+    app_handle: AppHandle,
+    version: String,
+) -> Result<core::HarnessCore, String> {
+    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
+    crate::service::workflow::instances::scope(profile, core::install_version(&app_handle, &version))
+        .await
+}
+
 /// 卸载已下载的历史版本（激活中的版本不可卸载）
 #[tauri::command]
 pub async fn remove_core(app_handle: AppHandle, id: String) -> Result<(), String> {
@@ -50,15 +62,16 @@ pub async fn get_core_asar(app_handle: AppHandle) -> bool {
     crate::config::get_store_dat_setting(&app_handle).core_asar
 }
 
+/// 切换核心发行格式偏好：只改设置，不立即下载/切换核心。
+///
+/// 面板据此把版本列表切到 npm（关闭）或 pkg releases（开启）；实际换用另一形态的
+/// 核心要由用户在行上点「切换」完成，下载与重启都发生在那里。
 #[tauri::command]
-pub async fn set_core_asar(
-    window: crate::Window,
-    app_handle: AppHandle,
-    enabled: bool,
-) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, core::switch_format(&app_handle, enabled))
-        .await
+pub async fn set_core_asar(app_handle: AppHandle, enabled: bool) -> Result<(), String> {
+    crate::config::update_store_dat_setting(&app_handle, |setting| {
+        setting.core_asar = enabled;
+    });
+    Ok(())
 }
 
 #[tauri::command]
