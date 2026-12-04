@@ -32,11 +32,19 @@ pub fn normalize_proxy_url(value: &str) -> Result<String, String> {
 }
 
 pub fn http_client_builder<R: Runtime>(app: &AppHandle<R>) -> Result<ClientBuilder, String> {
-    client_builder(&super::get_store_dat_setting(app).proxy_url)
+    let setting = super::get_store_dat_setting(app);
+    client_builder_with_host(&setting.proxy_url, setting.service_host())
 }
 
 pub(crate) fn client_builder(value: &str) -> Result<ClientBuilder, String> {
-    client_builder_with_bypass(value, &rust_no_proxy())
+    client_builder_with_host(value, None)
+}
+
+fn client_builder_with_host(
+    value: &str,
+    host: Option<std::net::IpAddr>,
+) -> Result<ClientBuilder, String> {
+    client_builder_with_bypass(value, &rust_no_proxy(host))
 }
 
 /// 带指定绕过列表的客户端构造。
@@ -239,7 +247,10 @@ pub fn node_system_ca_options(node: &Path, existing: Option<&str>) -> Result<Str
 ///
 /// SOCKS 值原样下发：curl/git/pnpm 认，Node 侧由核心判为不支持后保持直连（与只配
 /// 代理不改代码时一致）。
-pub fn proxy_child_env(value: &str) -> HashMap<String, String> {
+pub fn proxy_child_env(
+    value: &str,
+    host: Option<std::net::IpAddr>,
+) -> HashMap<String, String> {
     let url = match normalize_proxy_url(value) {
         Ok(url) if !url.is_empty() => url,
         _ => return HashMap::new(),
@@ -247,7 +258,7 @@ pub fn proxy_child_env(value: &str) -> HashMap<String, String> {
     HashMap::from([
         ("http_proxy".to_string(), url.clone()),
         ("https_proxy".to_string(), url),
-        ("no_proxy".to_string(), child_no_proxy()),
+        ("no_proxy".to_string(), child_no_proxy(host)),
     ])
 }
 
@@ -258,7 +269,7 @@ pub(crate) fn prepare_inherited_proxy() {
         .iter()
         .any(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()))
     {
-        let bypass = child_no_proxy();
+        let bypass = child_no_proxy(None);
         unsafe { std::env::set_var("no_proxy", &bypass); }
         unsafe { std::env::set_var("NO_PROXY", bypass); }
     }
@@ -269,14 +280,14 @@ pub(crate) fn prepare_inherited_proxy() {
 /// 追加而不是覆盖：Node 与 curl 都是「命中即绕过」，追加不会让既有例外失效；
 /// 小写 `no_proxy` 在 Node 中优先于大写，若直接覆盖，企业内网例外
 /// （如 `.corp.example`）就会失效，内网请求被送去代理。两个名字都读、按原样去重。
-fn child_no_proxy() -> String {
+fn child_no_proxy(host: Option<std::net::IpAddr>) -> String {
     let inherited = ["NO_PROXY", "no_proxy"]
         .iter()
         .filter_map(std::env::var_os)
         .map(|value| value.to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join(",");
-    merge_no_proxy(&inherited)
+    merge_no_proxy(&inherited, host)
 }
 
 /// 桌面 Rust 侧的绕过列表：回环基线加上用户已有的例外。
@@ -286,13 +297,13 @@ fn child_no_proxy() -> String {
 /// 但核心自己按 `isLoopbackHost` 绕开整段回环，Node 子进程只绕 `127.0.0.1`。
 /// 用户例外两边都带上（写法展开，见 [`expand_bypass_entry`]），否则桌面侧会把
 /// 本该直连的内网地址送去代理，而核心侧直连。
-fn rust_no_proxy() -> String {
-    rust_no_proxy_from(&inherited_no_proxy())
+fn rust_no_proxy(host: Option<std::net::IpAddr>) -> String {
+    rust_no_proxy_from(&inherited_no_proxy(), host)
 }
 
 /// [`rust_no_proxy`] 的纯函数形态：回环基线 + 给定的继承条目。
-fn rust_no_proxy_from(inherited: &str) -> String {
-    merge_entries(LOOPBACK_NO_PROXY, inherited)
+fn rust_no_proxy_from(inherited: &str, host: Option<std::net::IpAddr>) -> String {
+    merge_entries(&with_bind_host(LOOPBACK_NO_PROXY, host), inherited)
 }
 
 /// 进程已有的 `NO_PROXY` / `no_proxy` 条目（两个名字都读，按原样拼接）。
@@ -315,8 +326,28 @@ fn no_proxy_disables_proxy(list: &str) -> bool {
 /// 只保留各消费者都认的写法。「起-止」IPv4 段（`127.0.0.1-127.255.255.255`）曾经
 /// 在这里，理由是「Node 认这种区间」——实测不成立：curl、undici、reqwest 都不解析
 /// 区间，那条在每个消费者那里都只当一个字面主机名，匹配不到任何东西，已删。
-fn merge_no_proxy(inherited: &str) -> String {
-    merge_entries(CHILD_NO_PROXY, inherited)
+fn merge_no_proxy(inherited: &str, host: Option<std::net::IpAddr>) -> String {
+    merge_entries(&with_bind_host(CHILD_NO_PROXY, host), inherited)
+}
+
+/// 把用户选择的监听地址补进绕过列表：核心绑定到内网网卡后，它自己访问
+/// `http://<host>:<port>` 的请求不能被代理截走。IPv6 同时给裸地址与方括号写法，
+/// 各消费者认的形式不同。
+fn with_bind_host(base: &str, host: Option<std::net::IpAddr>) -> String {
+    let Some(host) = host else { return base.to_string() };
+    let host = crate::config::canonical_service_host(host);
+    let text = host.to_string();
+    let mut entries: Vec<String> = base.split(',').map(str::to_string).collect();
+    if !entries.contains(&text) {
+        entries.push(text.clone());
+    }
+    if host.is_ipv6() {
+        let bracketed = format!("[{text}]");
+        if !entries.contains(&bracketed) {
+            entries.push(bracketed);
+        }
+    }
+    entries.join(",")
 }
 
 /// 按基线 + 继承条目合并出一份绕过列表（去重、保持顺序）。
@@ -690,7 +721,7 @@ mod tests {
                 .await
                 .unwrap();
         });
-        let bypass = rust_no_proxy_from(".dsh-proxy-test.invalid");
+        let bypass = rust_no_proxy_from(".dsh-proxy-test.invalid", None);
         let client = client_builder_with_bypass(&format!("http://{address}"), &bypass)
             .unwrap()
             .timeout(std::time::Duration::from_secs(3))
@@ -736,7 +767,7 @@ mod tests {
 
     #[test]
     fn the_rust_bypass_list_carries_the_loopback_baseline_and_the_user_entries() {
-        let list = rust_no_proxy_from(" .corp.example ,localhost,, 10.0.0.0/8 ");
+        let list = rust_no_proxy_from(" .corp.example ,localhost,, 10.0.0.0/8 ", None);
         let entries = list.split(',').collect::<Vec<_>>();
         for entry in [
             "localhost",
@@ -769,12 +800,12 @@ mod tests {
 
     #[test]
     fn proxy_child_env_exports_policy_names_for_usable_urls_only() {
-        assert!(proxy_child_env("").is_empty());
-        assert!(proxy_child_env("   ").is_empty());
-        assert!(proxy_child_env("socks4://127.0.0.1:1080").is_empty());
-        assert!(proxy_child_env("http://127.0.0.1:7897/path").is_empty());
+        assert!(proxy_child_env("", None).is_empty());
+        assert!(proxy_child_env("   ", None).is_empty());
+        assert!(proxy_child_env("socks4://127.0.0.1:1080", None).is_empty());
+        assert!(proxy_child_env("http://127.0.0.1:7897/path", None).is_empty());
 
-        let envs = proxy_child_env(" http://user:secret@127.0.0.1:7897 ");
+        let envs = proxy_child_env(" http://user:secret@127.0.0.1:7897 ", None);
         let mut keys = envs.keys().cloned().collect::<Vec<_>>();
         keys.sort();
         assert_eq!(keys, vec!["http_proxy", "https_proxy", "no_proxy"]);
@@ -784,7 +815,7 @@ mod tests {
 
     #[test]
     fn proxy_child_env_bypasses_loopback_with_bare_hosts() {
-        let envs = proxy_child_env("socks5h://127.0.0.1:1080");
+        let envs = proxy_child_env("socks5h://127.0.0.1:1080", None);
         assert!(envs["http_proxy"].starts_with("socks5h://127.0.0.1:1080"));
         let entries = envs["no_proxy"].split(',').collect::<Vec<_>>();
         for entry in [
@@ -977,9 +1008,9 @@ mod tests {
 
     #[test]
     fn merge_no_proxy_appends_inherited_entries_without_duplicates() {
-        assert_eq!(merge_no_proxy(""), CHILD_NO_PROXY);
+        assert_eq!(merge_no_proxy("", None), CHILD_NO_PROXY);
 
-        let merged = merge_no_proxy(" .corp.example ,localhost,, 10.0.0.0/8 ");
+        let merged = merge_no_proxy(" .corp.example ,localhost,, 10.0.0.0/8 ", None);
         let entries = merged.split(',').collect::<Vec<_>>();
         assert!(entries.contains(&"corp.example"));
         assert!(entries.contains(&".corp.example"));
@@ -993,6 +1024,36 @@ mod tests {
         );
         assert!(!entries.contains(&"127.0.0.1-127.255.255.255"));
         assert!(!entries.contains(&""));
+    }
+
+    /// 绑定到指定网卡后，核心自己访问 `http://<host>:<port>` 的请求不能被代理截走：
+    /// 用户填的监听地址必须同时出现在下发给核心的 `no_proxy` 与桌面端 reqwest 的绕过列表。
+    #[test]
+    fn the_bind_address_is_appended_to_both_bypass_lists() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+        let lan = Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)));
+        let child = proxy_child_env("http://127.0.0.1:7897", lan);
+        assert!(
+            child["no_proxy"].split(',').any(|entry| entry == "192.168.1.20"),
+            "child no_proxy must bypass the configured bind address: {}",
+            child["no_proxy"]
+        );
+        let rust = rust_no_proxy_from("", lan);
+        assert!(rust.split(',').any(|entry| entry == "192.168.1.20"));
+
+        let v6 = Some(IpAddr::V6(Ipv6Addr::LOCALHOST));
+        let child = child_no_proxy(v6);
+        assert!(child.split(',').any(|entry| entry == "::1"));
+        assert!(child.split(',').any(|entry| entry == "[::1]"));
+        assert_eq!(
+            child
+                .split(',')
+                .filter(|entry| *entry == "::1" || *entry == "[::1]")
+                .count(),
+            2,
+            "loopback entries must stay deduplicated: {child}"
+        );
     }
 
     /// 用户条目的写法展开：同一个域名给两种形式，两种形式的并集在每个消费者那里

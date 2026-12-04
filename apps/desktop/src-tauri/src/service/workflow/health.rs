@@ -19,7 +19,10 @@ fn not_owned_probe_signal(launch_in_progress: bool) -> &'static str {
     }
 }
 
-pub async fn proxy_health_check(port: u16) -> Result<HealthCheck, String> {
+pub async fn proxy_health_check(
+    host: Option<std::net::IpAddr>,
+    port: u16,
+) -> Result<HealthCheck, String> {
     if !has_owned_process() {
         return Err(not_owned_probe_signal(launch_guard().load(Ordering::SeqCst)).to_string());
     }
@@ -27,7 +30,7 @@ pub async fn proxy_health_check(port: u16) -> Result<HealthCheck, String> {
     Ok(HealthCheck {
         status: "healthy - Harness process ready".into(),
         boot_html: String::new(),
-        service_url: config::get_dsh_service_url(port),
+        service_url: config::get_dsh_service_url(host, port),
     })
 }
 

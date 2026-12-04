@@ -551,12 +551,16 @@ pub struct RuntimeInfo {
     pub arch: String,
 }
 
-pub fn runtime_info<R: Runtime>(app: &AppHandle<R>, port: u16) -> RuntimeInfo {
+pub fn runtime_info<R: Runtime>(
+    app: &AppHandle<R>,
+    host: Option<std::net::IpAddr>,
+    port: u16,
+) -> RuntimeInfo {
     RuntimeInfo {
         app_version: app.package_info().version.to_string(),
         dsh_version: get_dsh_version(app),
         node_version: get_active_node_version(app),
-        service_url: get_dsh_service_url(port),
+        service_url: get_dsh_service_url(host, port),
         // 用户数据所在目录 = $DSH_HOME（release 为官方 ~/.dsh，debug 为独立
         // ~/.dsh.dev，见 get_dsh_data_path），不再是 AppData
         data_dir: get_dsh_data_path(app).to_string_lossy().into_owned(),

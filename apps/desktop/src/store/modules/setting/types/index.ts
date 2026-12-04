@@ -4,6 +4,7 @@ export interface AppSettingUpdate {
   proxyUrl?: string
   appearance?: Appearance
   port?: number
+  host?: string
   zoomFactor?: number
   harnessMaxHeapMb?: number
   autoStart?: boolean

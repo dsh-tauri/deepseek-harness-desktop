@@ -24,6 +24,8 @@ pub(super) struct Instance {
     pub launching: Arc<std::sync::atomic::AtomicBool>,
     pub status: Mutex<Status>,
     pub port: Mutex<Option<u16>>,
+    /// 本代进程的监听地址；外层 `None` = 尚未启动（回落到已保存设置）。
+    pub host: Mutex<Option<Option<std::net::IpAddr>>>,
 }
 
 impl Instance {
@@ -47,6 +49,7 @@ impl Default for Instance {
             launching: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             status: Mutex::new(Status::Initial),
             port: Mutex::new(None),
+            host: Mutex::new(None),
         }
     }
 }
@@ -225,6 +228,15 @@ pub fn port<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> u16 {
         .unwrap_or_else(|| crate::config::get_store_dat_setting(app).port)
 }
 
+/// 本代进程实际监听的地址；尚未启动时回落到已保存的设置。
+pub fn host<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> Option<std::net::IpAddr> {
+    instance()
+        .host
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .unwrap_or_else(|| crate::config::get_store_dat_setting(app).service_host())
+}
+
 /// 主窗口文档即 DSH 时，本机服务在 origin 层面的地址；其它窗口返回 `None`。
 pub fn dsh_service_origin(webview: &crate::Webview) -> Option<tauri::Url> {
     use tauri::Manager;
@@ -238,8 +250,8 @@ pub fn dsh_service_origin(webview: &crate::Webview) -> Option<tauri::Url> {
         .windows
         .get(webview.window().label())
         .cloned()?;
-    let port = scope_sync(profile, || port(app));
-    tauri::Url::parse(&crate::config::get_dsh_service_url(port)).ok()
+    let (port, host) = scope_sync(profile, || (port(app), host(app)));
+    tauri::Url::parse(&crate::config::get_dsh_service_url(host, port)).ok()
 }
 
 pub fn set_port(port: u16) {
@@ -247,6 +259,13 @@ pub fn set_port(port: u16) {
         .port
         .lock()
         .unwrap_or_else(|error| error.into_inner()) = Some(port);
+}
+
+pub fn set_host(host: Option<std::net::IpAddr>) {
+    *instance()
+        .host
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(host);
 }
 
 #[cfg(test)]

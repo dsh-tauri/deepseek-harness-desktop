@@ -1,13 +1,12 @@
 import type { HeapLimitInfo, RuntimeInfo } from '@/types'
-import { ArrowRotateRight, ArrowsRotateRight, ArrowUpRightFromSquare, ChevronRight, CircleInfo, Copy, Power, TriangleExclamation } from '@gravity-ui/icons'
-import { Button, Chip, Description, Input, InputGroup, Link, Spinner, Switch, Tooltip } from '@heroui/react'
+import { ArrowRotateRight, ArrowsRotateRight, ArrowUpRightFromSquare, CircleInfo, Copy, Power, TriangleExclamation } from '@gravity-ui/icons'
+import { Button, Chip, Description, Input, InputGroup, Spinner, Switch, Tooltip } from '@heroui/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
-import { Info } from '@/components/info'
 import { Panel } from '@/components/panel'
 import { queryKeys } from '@/config/query-keys'
 import { useListen } from '@/hooks/use-listen'
@@ -16,7 +15,6 @@ import { store } from '@/store'
 import { HARNESS_HEAP_MAX_MB, HARNESS_HEAP_MIN_MB } from '@/store/modules/setting'
 import { ApplicationPreferences } from '@/ui/config/components/application-preferences'
 import { RemoteApplication } from '@/ui/config/components/remote-application'
-import { writeClipboardText } from '@/utils/clipboard'
 import { isSocksProxy } from '@/utils/proxy'
 import { toast } from '@/utils/toast'
 
@@ -43,6 +41,32 @@ const PROXY_TEST_MESSAGE: Record<string, string> = {
 }
 
 /**
+ * 监听地址只接受留空（默认 127.0.0.1）或具体 IPv4/IPv6 字面量。
+ *
+ * 通配地址会让核心一次监听全部网卡（核心自身也会拒绝），这里保持同一规则；
+ * 真正的权威校验在 Rust 侧，输入框只做保存前的即时拦截。
+ */
+function isServiceHostValid(value: string): boolean {
+  const host = value.trim()
+  if (host === '')
+    return true
+  if (host === '0.0.0.0' || host === '::')
+    return false
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
+    return host.split('.').every(octet => Number(octet) <= 255 && String(Number(octet)) === octet)
+  }
+  if (!host.includes(':') || host.includes('%'))
+    return false
+  try {
+    const normalized = new URL(`http://[${host}]`).hostname.slice(1, -1)
+    return normalized !== '::' && normalized !== '::ffff:0:0'
+  }
+  catch {
+    return false
+  }
+}
+
+/**
  * 「应用」面板：本机窗口描述本机核心，远端窗口描述那台机器上的实例。
  *
  * 两块内容互不相通——远端窗口里点本机的重启/停止动的是发起端的核心，正是
@@ -60,11 +84,11 @@ export function ConfigDebug() {
 function LocalApplication() {
   const { t } = useTranslation()
   const { serviceRunning, busyAction } = useStore(store.harness)
-  const { updateInfo } = useStore(store.harnessUpdater)
 
-  // 端口编辑态：用户尚未输入时为 undefined，展示值始终以 store 中已保存的端口为准。
+  // 地址编辑态：用户尚未输入时为 undefined，展示值始终以 store 中已保存的值为准。
   // 初值不写入 state（避免渲染期副作用），用户一旦输入即以输入值为准。
-  const [portInput, setPortInput] = useState<number>()
+  const [hostInput, setHostInput] = useState<string>()
+  const [portInput, setPortInput] = useState<string>()
   const [proxyInput, setProxyInput] = useState<string>()
   const [heapInput, setHeapInput] = useState<string>()
 
@@ -84,8 +108,10 @@ function LocalApplication() {
     void refreshHeapLimit()
   })
 
-  const { port: savedPort, proxy_url: savedProxy, harness_max_heap_mb: savedHeapMb } = useStore(store.setting)
-  const port = portInput ?? savedPort
+  const { host: savedHost, port: savedPort, proxy_url: savedProxy, harness_max_heap_mb: savedHeapMb } = useStore(store.setting)
+  const host = hostInput ?? savedHost
+  const portText = portInput ?? String(savedPort)
+  const addressDirty = host.trim() !== savedHost || portText.trim() !== String(savedPort)
   const proxy = proxyInput ?? savedProxy
   // SOCKS 只有桌面端认：核心侧拒绝该协议并直连，设置页必须如实说明，不能让「代理测试通过」误导
   const proxyIsSocks = isSocksProxy(proxy)
@@ -99,10 +125,6 @@ function LocalApplication() {
     queryKey: queryKeys.cliStatus,
     queryFn: () => invoke<CliLinkStatus>('get_cli_link_status'),
   })
-
-  function handleShowNewVersion() {
-    store.harnessUpdater.showToast(() => store.harnessUpdater.handleUpdate())
-  }
 
   const { mutate: onToggleCliLink } = useMutation({
     mutationFn: async (enabled: boolean) => {
@@ -127,31 +149,19 @@ function LocalApplication() {
     },
   })
 
-  const { mutate: onCopyEnvironment, isPending: copyingEnvironment } = useMutation({
-    mutationFn: async () => {
-      if (!info)
-        return
-      await writeClipboardText([
-        `${t('ui.current_version')}: ${info.app_version}`,
-        `${t('ui.dsh_version')}: ${info.dsh_version ?? '-'}`,
-        `${t('ui.node_version')}: ${info.node_version ? `v${info.node_version}` : '-'}`,
-        `${t('ui.platform')}: ${info.platform} / ${info.arch}`,
-      ].join('\n'), t('messages.environment_copied'))
-    },
-    onError: (err: unknown) => {
-      console.error('[ConfigDebug] copy environment info failed:', err)
-    },
-  })
-
-  const { mutate: onSavePort } = useMutation({
-    mutationFn: async (port: number) => {
+  const { mutate: onSaveAddress } = useMutation({
+    mutationFn: async (address: { host: string, port: number }) => {
+      const host = address.host.trim()
+      if (!isServiceHostValid(host)) {
+        throw new Error('HOST_INVALID')
+      }
       // 保存前校验：必须是 1–65535 的整数（输入框可能被清空成 0 / 浮点 / NaN）
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      if (!Number.isInteger(address.port) || address.port < 1 || address.port > 65535) {
         throw new Error('PORT_INVALID')
       }
       // 后端会同时记录 manual_port（端口避让后回落到用户选择，issue #91）
-      await store.setting.update({ port })
-      const key = toast(t('messages.port_changed'), {
+      await store.setting.update({ host, port: address.port })
+      const key = toast(t('messages.address_changed'), {
         variant: 'accent',
         description: t('messages.port_restart_hint'),
         timeout: 10_000,
@@ -165,12 +175,15 @@ function LocalApplication() {
       })
     },
     onError: (err: unknown) => {
-      console.error('[ConfigDebug] save port failed:', err)
-      if (String(err).includes('PORT_INVALID')) {
+      console.error('[ConfigDebug] save address failed:', err)
+      if (String(err).includes('HOST_INVALID')) {
+        toast(t('messages.host_invalid'), { variant: 'danger' })
+      }
+      else if (String(err).includes('PORT_INVALID')) {
         toast(t('messages.port_invalid'), { variant: 'danger' })
       }
       else {
-        toast(t('messages.port_save_failed'), { variant: 'danger' })
+        toast(t('messages.address_save_failed'), { variant: 'danger' })
       }
     },
   })
@@ -267,17 +280,6 @@ function LocalApplication() {
       <Panel.Header
         title={t('config.application')}
         testId="dsh-config-panel-title"
-        action={(
-          <Button
-            size="sm"
-            variant="tertiary"
-            isDisabled={!info || copyingEnvironment}
-            onPress={() => onCopyEnvironment()}
-          >
-            <If cond={copyingEnvironment} then={<Spinner size="sm" color="current" />} else={<Copy className="size-3.5" />} />
-            {t('buttons.copy_environment')}
-          </Button>
-        )}
       />
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
@@ -333,6 +335,43 @@ function LocalApplication() {
               <ArrowsRotateRight className="size-3.5" />
             </Button>
           </div>
+          <div className="flex items-center gap-1.5" data-testid="dsh-config-address-row">
+            <Input
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              variant="secondary"
+              value={host}
+              placeholder="127.0.0.1"
+              onChange={e => setHostInput(e.target.value)}
+              className="min-w-0 flex-1 h-8 font-mono text-xs"
+              aria-label={t('ui.host')}
+              data-testid="dsh-config-host"
+            />
+            <Input
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              spellCheck={false}
+              variant="secondary"
+              value={portText}
+              placeholder="3080"
+              onChange={e => setPortInput(e.target.value)}
+              className="w-24 h-8 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              aria-label={t('ui.port')}
+              data-testid="dsh-config-port"
+            />
+            <Button
+              size="sm"
+              variant="primary"
+              className="h-8"
+              onPress={() => onSaveAddress({ host, port: Number(portText) })}
+              isDisabled={!addressDirty}
+              data-testid="dsh-config-address-save"
+            >
+              {t('buttons.save')}
+            </Button>
+          </div>
         </div>
       </div>
       <div className="flex items-center gap-2">
@@ -358,26 +397,6 @@ function LocalApplication() {
             {t('app.shutdown')}
           </Button>
         </If>
-      </div>
-      <div className="border-t border-line/30" />
-      <div>
-        <div className="space-y-1">
-          <Info term={t('ui.current_version')}>{info?.app_version ?? '-'}</Info>
-          <Info term={t('ui.dsh_version')}>
-            <span>{info?.dsh_version ?? '-'}</span>
-            <If cond={updateInfo}>
-              <Link className="ml-2 text-[10px] text-info" onClick={handleShowNewVersion}>
-                {t('menu.new_version')}
-                <ChevronRight className="scale-75" />
-              </Link>
-            </If>
-
-          </Info>
-          <Info term={t('ui.node_version')}>{info?.node_version ? `v${info.node_version}` : '-'}</Info>
-          <Info term={t('ui.platform')}>
-            {info ? `${info.platform} / ${info.arch}` : '-'}
-          </Info>
-        </div>
       </div>
       <div className="border-t border-line/30" />
       <div className="space-y-1.5">
@@ -451,27 +470,6 @@ function LocalApplication() {
             <span className="text-[11px] leading-4 text-warning">{t('network.socks_warning')}</span>
           </div>
         )}
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-ink">{t('ui.port')}</span>
-          <div className="flex items-center gap-1.5">
-            <Input
-              type="number"
-              variant="secondary"
-              value={String(port)}
-              onChange={e => setPortInput(Number(e.target.value))}
-              className="w-24 h-8 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-              aria-label={t('ui.port')}
-            />
-            <Button
-              size="sm"
-              variant="primary"
-              className="h-8"
-              onPress={() => onSavePort(port)}
-            >
-              {t('buttons.save')}
-            </Button>
-          </div>
-        </div>
         <div className="space-y-1">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-ink">{t('ui.heap_limit')}</span>

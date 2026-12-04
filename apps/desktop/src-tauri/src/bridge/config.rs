@@ -20,6 +20,8 @@ pub async fn get_app_config(
         let mut setting = config::get_store_dat_setting(&app_handle);
         setting.active_profile = crate::service::profile::active_profile(&app_handle);
         setting.port = crate::service::workflow::instances::port(&app_handle);
+        setting.host =
+            config::service_host_value(crate::service::workflow::instances::host(&app_handle));
         Ok(setting)
     })
     .await
@@ -67,6 +69,7 @@ pub async fn update_app_config(
     proxy_url: Option<String>,
     appearance: Option<config::Appearance>,
     port: Option<u16>,
+    host: Option<String>,
     zoom_factor: Option<f64>,
     harness_max_heap_mb: Option<u32>,
     auto_start: Option<bool>,
@@ -85,6 +88,11 @@ pub async fn update_app_config(
     {
         return Err("port must be a positive number".to_string());
     }
+    let host = host
+        .as_deref()
+        .map(config::parse_service_host)
+        .transpose()?
+        .map(|host| config::service_host_value(host));
     // 命令行集成：先执行文件系统/PATH 操作，成功后再持久化开关，
     // 失败时配置保持不变，避免"开关已开但 shim 未生成"的不一致状态。
     if let Some(enabled) = cli_link_enabled {
@@ -106,6 +114,9 @@ pub async fn update_app_config(
             // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
             // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
             setting.manual_port = Some(port);
+        }
+        if let Some(host) = host {
+            setting.host = host;
         }
         if let Some(zoom_factor) = zoom_factor {
             setting.zoom_factor = zoom_factor;
@@ -147,9 +158,14 @@ pub async fn update_app_config(
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     let mut setting = setting;
     setting.active_profile = profile.clone();
-    setting.port = crate::service::workflow::instances::scope_sync(profile, || {
-        crate::service::workflow::instances::port(&app_handle)
+    let (port, host) = crate::service::workflow::instances::scope_sync(profile, || {
+        (
+            crate::service::workflow::instances::port(&app_handle),
+            crate::service::workflow::instances::host(&app_handle),
+        )
     });
+    setting.port = port;
+    setting.host = config::service_host_value(host);
     Ok(setting)
 }
 

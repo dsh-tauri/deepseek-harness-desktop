@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   update: vi.fn(),
   build: vi.fn(),
-  settingState: { proxy_url: '', port: 3080, zoom_factor: 1, harness_max_heap_mb: null } as Record<string, unknown>,
+  settingState: { proxy_url: '', port: 3080, host: '', zoom_factor: 1, harness_max_heap_mb: null } as Record<string, unknown>,
   harnessState: { serviceRunning: true, busyAction: null } as Record<string, unknown>,
   harnessUpdaterState: { updateInfo: null } as Record<string, unknown>,
   proxyTestResult: { ok: true, reason: null, status: 200, latency_ms: 12 } as Record<string, unknown>,
@@ -102,10 +102,19 @@ function heapInput(): HTMLInputElement {
   return screen.getByTestId('dsh-config-heap-input') as HTMLInputElement
 }
 
+function hostInput(): HTMLInputElement {
+  return screen.getByTestId('dsh-config-host') as HTMLInputElement
+}
+
+function portInput(): HTMLInputElement {
+  return screen.getByTestId('dsh-config-port') as HTMLInputElement
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.settingState.proxy_url = SAVED
   mocks.settingState.port = 3080
+  mocks.settingState.host = ''
   mocks.settingState.zoom_factor = 1
   mocks.settingState.harness_max_heap_mb = null
   mocks.harnessState.serviceRunning = true
@@ -202,6 +211,92 @@ describe('配置面板代理地址保存', () => {
     await waitFor(() => expect(proxyInput().value).toBe(SAVED))
   })
 })
+describe('配置面板服务地址', () => {
+  it('host 与端口同一行保存，并给出现有的重启引导', async () => {
+    renderDebug()
+
+    await waitFor(() => expect(hostInput().value).toBe(''))
+    expect(hostInput().placeholder).toBe('127.0.0.1')
+    expect(portInput().value).toBe('3080')
+    const row = screen.getByTestId('dsh-config-address-row')
+    expect(row.contains(hostInput())).toBe(true)
+    expect(row.contains(portInput())).toBe(true)
+    expect(row.contains(screen.getByTestId('dsh-config-address-save'))).toBe(true)
+
+    fireEvent.change(hostInput(), { target: { value: '192.168.1.20' } })
+    fireEvent.change(portInput(), { target: { value: '4000' } })
+    fireEvent.click(screen.getByTestId('dsh-config-address-save'))
+
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ host: '192.168.1.20', port: 4000 }))
+    expect(mocks.toast).toHaveBeenCalledWith('messages.address_changed', expect.objectContaining({
+      description: 'messages.port_restart_hint',
+    }))
+  })
+
+  it('留空即默认回环：保存空 host 时按空串落库', async () => {
+    mocks.settingState.host = '192.168.1.20'
+    renderDebug()
+
+    await waitFor(() => expect(hostInput().value).toBe('192.168.1.20'))
+    fireEvent.change(hostInput(), { target: { value: '' } })
+    fireEvent.click(screen.getByTestId('dsh-config-address-save'))
+
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ host: '', port: 3080 }))
+  })
+
+  it('IPv6 字面量按原样提交', async () => {
+    renderDebug()
+
+    await waitFor(() => expect(hostInput().value).toBe(''))
+    fireEvent.change(hostInput(), { target: { value: '::1' } })
+    fireEvent.click(screen.getByTestId('dsh-config-address-save'))
+
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ host: '::1', port: 3080 }))
+  })
+
+  it.each(['localhost', '0.0.0.0', '::', 'example.com', '1.2.3.4.5'])('非法监听地址 %s 在保存前拦下', async (invalid) => {
+    renderDebug()
+
+    await waitFor(() => expect(hostInput().value).toBe(''))
+    fireEvent.change(hostInput(), { target: { value: invalid } })
+    fireEvent.click(screen.getByTestId('dsh-config-address-save'))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('messages.host_invalid', { variant: 'danger' }))
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('非法端口在保存前拦下，且不会把 host 一起写进去', async () => {
+    renderDebug()
+
+    await waitFor(() => expect(portInput().value).toBe('3080'))
+    fireEvent.change(hostInput(), { target: { value: '192.168.1.20' } })
+    fireEvent.change(portInput(), { target: { value: '70000' } })
+    fireEvent.click(screen.getByTestId('dsh-config-address-save'))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('messages.port_invalid', { variant: 'danger' }))
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
+  it('没有改动时保存按钮禁用', async () => {
+    renderDebug()
+
+    await waitFor(() => expect(hostInput().value).toBe(''))
+    expect((screen.getByTestId('dsh-config-address-save') as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.change(hostInput(), { target: { value: '192.168.1.20' } })
+    expect((screen.getByTestId('dsh-config-address-save') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('环境信息不再占用「应用」首屏', async () => {
+    renderDebug()
+
+    await screen.findByTestId('dsh-config-reload-page')
+    expect(screen.queryByTestId('dsh-config-copy-environment')).toBeNull()
+    expect(screen.queryByText('ui.current_version')).toBeNull()
+    expect(screen.queryByText('ui.dsh_version')).toBeNull()
+  })
+})
+
 describe('配置面板服务内存上限', () => {
   it('运行时上限探测完成前禁用保存，避免按旧范围落库', async () => {
     mocks.heapLimitDeferred = true

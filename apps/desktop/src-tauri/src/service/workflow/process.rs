@@ -972,10 +972,14 @@ pub(super) fn terminate_windows_process(
 }
 
 #[cfg(windows)]
-pub(super) fn reclaim_orphan_port(dsh_bin: &Path, port: u16) -> Result<bool, String> {
+pub(super) fn reclaim_orphan_port(
+    host: Option<std::net::IpAddr>,
+    dsh_bin: &Path,
+    port: u16,
+) -> Result<bool, String> {
     use super::sweep::port_owner_pid;
     use super::utils::is_port_in_use;
-    if !is_port_in_use(port) {
+    if !is_port_in_use(host, port) {
         return Ok(true);
     }
     let Some(pid) = port_owner_pid(port) else {
@@ -1009,7 +1013,7 @@ pub(super) fn reclaim_orphan_port(dsh_bin: &Path, port: u16) -> Result<bool, Str
         String::from_utf8_lossy(&output).trim()
     );
     if targets.is_empty() {
-        return Ok(!is_port_in_use(port));
+        return Ok(!is_port_in_use(host, port));
     }
     let listener = String::from_utf8_lossy(&output)
         .lines()
@@ -1019,7 +1023,7 @@ pub(super) fn reclaim_orphan_port(dsh_bin: &Path, port: u16) -> Result<bool, Str
         terminate_confirmed_process(root_pid, created)?;
     }
     let terminated = terminate_confirmed_process(listener.pid, listener.created)?;
-    if wait_for_port_release(port, PORT_RELEASE_WAIT) {
+    if wait_for_port_release(host, port, PORT_RELEASE_WAIT) {
         return Ok(true);
     }
     if !terminated || port_owner_pid(port) != Some(pid) {
@@ -1307,16 +1311,17 @@ pub async fn stop<R: tauri::Runtime>(app_handle: crate::AppHandle<R>) -> Result<
         let _ = fs::remove_file(harness_pid_path(&app_handle));
 
         let port = super::instances::port(&app_handle);
+        let host = super::instances::host(&app_handle);
         #[cfg(windows)]
         let entry = crate::service::core::active_dsh_binary(&app_handle);
         let profile = super::instances::current_profile().unwrap();
         tauri::async_runtime::spawn_blocking(move || {
             super::instances::scope_sync(profile, || -> Result<(), String> {
-                if terminated && wait_for_port_release(port, PORT_RELEASE_WAIT) {
+                if terminated && wait_for_port_release(host, port, PORT_RELEASE_WAIT) {
                     return Ok(());
                 }
                 #[cfg(windows)]
-                reclaim_orphan_port(&entry, port)?;
+                reclaim_orphan_port(host, &entry, port)?;
                 Ok(())
             })
         })
@@ -1344,6 +1349,7 @@ pub async fn stop<R: tauri::Runtime>(app_handle: crate::AppHandle<R>) -> Result<
 fn stop_instance_for_installer(app_handle: &crate::AppHandle) -> Result<(), String> {
     stop_instance_at(
         &harness_pid_path(app_handle),
+        super::instances::host(app_handle),
         super::instances::port(app_handle),
         #[cfg(windows)]
         &crate::service::core::active_dsh_binary(app_handle),
@@ -1352,6 +1358,7 @@ fn stop_instance_for_installer(app_handle: &crate::AppHandle) -> Result<(), Stri
 
 pub(super) fn stop_instance_at(
     pid_path: &Path,
+    host: Option<std::net::IpAddr>,
     port: u16,
     #[cfg(windows)] entry: &Path,
 ) -> Result<(), String> {
@@ -1364,10 +1371,10 @@ pub(super) fn stop_instance_at(
     #[cfg(windows)]
     let _ = terminated;
     let _ = fs::remove_file(pid_path);
-    if !wait_for_port_release(port, PORT_RELEASE_WAIT) {
+    if !wait_for_port_release(host, port, PORT_RELEASE_WAIT) {
         #[cfg(windows)]
         {
-            reclaim_orphan_port(entry, port)?;
+            reclaim_orphan_port(host, entry, port)?;
         }
     }
     log::info!("Harness stopped for installer handoff");
@@ -1551,6 +1558,7 @@ mod tests {
             assert_eq!(
                 stop_instance_at(
                     &marker,
+                    None,
                     0,
                     #[cfg(windows)]
                     &root.path().join("entry.js"),
@@ -1684,7 +1692,7 @@ mod tests {
                 .build()
                 .unwrap();
             let health = runtime
-                .block_on(super::super::health::proxy_health_check(41010))
+                .block_on(super::super::health::proxy_health_check(None, 41010))
                 .unwrap();
             assert_eq!(health.status, "healthy - Harness process ready");
             assert_eq!(health.boot_html, "");
@@ -2436,7 +2444,7 @@ setTimeout(() => process.exit(0), 60000);
                 );
                 if mode == "hosted" {
                     assert_eq!(selected, vec![]);
-                    assert!(!reclaim_orphan_port(&bin, port).unwrap());
+                    assert!(!reclaim_orphan_port(None, &bin, port).unwrap());
                     terminate_stale_harness_processes_at(&bin).unwrap();
                     for (pid, handle) in &handles {
                         assert_eq!(
@@ -2459,7 +2467,7 @@ setTimeout(() => process.exit(0), 60000);
                     );
                     assert_ne!(selected[0].1, 0);
                     if mode == "port" {
-                        assert!(reclaim_orphan_port(&bin, port).unwrap());
+                        assert!(reclaim_orphan_port(None, &bin, port).unwrap());
                     } else {
                         terminate_stale_harness_processes_at(&bin).unwrap();
                     }
@@ -2470,7 +2478,7 @@ setTimeout(() => process.exit(0), 60000);
                             "{mode}: fixture {pid} must exit"
                         );
                     }
-                    assert!(!super::super::utils::is_port_in_use(port));
+                    assert!(!super::super::utils::is_port_in_use(None, port));
                     fs::rename(&core, case.join("renamed"))
                         .expect("orphan shim must release core for rename");
                 }
@@ -2535,7 +2543,7 @@ setTimeout(() => process.exit(0), 60000);
                 .unwrap()
                 .parse::<u16>()
                 .unwrap();
-            assert!(!reclaim_orphan_port(&bin, port).expect("live peer port must be preserved"));
+            assert!(!reclaim_orphan_port(None, &bin, port).expect("live peer port must be preserved"));
             terminate_stale_harness_processes_at(&bin).expect("temporary core sweep");
             assert!(
                 child.try_wait().unwrap().is_none(),
@@ -2619,11 +2627,11 @@ setTimeout(() => process.exit(0), 60000);
                     .unwrap()
                     .parse::<u16>()
                     .unwrap();
-                assert!(super::super::utils::is_port_in_use(port));
+                assert!(super::super::utils::is_port_in_use(None, port));
                 assert!(
-                    reclaim_orphan_port(&bin, port).expect("reclaim temporary orphan listener")
+                    reclaim_orphan_port(None, &bin, port).expect("reclaim temporary orphan listener")
                 );
-                assert!(!super::super::utils::is_port_in_use(port));
+                assert!(!super::super::utils::is_port_in_use(None, port));
                 assert_eq!(
                     unsafe { WaitForSingleObject(handle, 5000) },
                     WAIT_OBJECT_0,

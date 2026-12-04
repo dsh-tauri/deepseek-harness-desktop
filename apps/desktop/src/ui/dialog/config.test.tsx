@@ -25,6 +25,7 @@ vi.mock('@/ui/config/data-dir', () => ({ ConfigDataDir: () => <div data-testid="
 vi.mock('@/ui/config/debug', () => ({ ConfigDebug: () => <div data-testid="config-debug" /> }))
 vi.mock('@/ui/config/plugin', () => ({ ConfigPlugin: () => <div data-testid="config-plugin" /> }))
 vi.mock('@/ui/config/profile', () => ({ ConfigProfile: () => <div data-testid="config-profile" /> }))
+vi.mock('@/ui/config/runtime', () => ({ ConfigRuntime: () => <div data-testid="config-runtime" /> }))
 
 let client: QueryClient
 let translations = createInstance()
@@ -100,5 +101,18 @@ describe('配置面板的核心页', () => {
     fireEvent.click(screen.getByTestId('dsh-config-nav-dataDir'))
     await waitFor(() => expect(screen.getByTestId('dsh-config-panel-title').textContent).toBe('Data Directory'))
     expect(screen.queryByTestId('config-data-dir')).toBeNull()
+  })
+
+  it('opens the runtime environment tab after the data directory entry', async () => {
+    await openConfig('application')
+
+    const dataDir = screen.getByTestId('dsh-config-nav-dataDir')
+    const runtime = screen.getByTestId('dsh-config-nav-runtime')
+    expect(dataDir.compareDocumentPosition(runtime) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(runtime.textContent).toBe('Runtime')
+
+    fireEvent.click(runtime)
+    expect(await screen.findByTestId('config-runtime')).toBeTruthy()
+    expect(screen.queryByTestId('config-debug')).toBeNull()
   })
 })

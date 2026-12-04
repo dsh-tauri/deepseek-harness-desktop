@@ -90,12 +90,13 @@ fn build_harness_args(
     dsh_binary: &Path,
     profile: &str,
     patch: Option<&Path>,
+    host: Option<std::net::IpAddr>,
     port: u16,
     heap_mb: Option<u32>,
     report_path: &Path,
     use_system_ca: bool,
 ) -> Vec<OsString> {
-    let mut args = Vec::with_capacity(13);
+    let mut args = Vec::with_capacity(15);
     args.extend(super::heap::heap_option_arg(heap_mb));
     let mut directory = OsString::from("--report-directory=");
     directory.push(report_path.parent().unwrap_or(Path::new(".")));
@@ -121,6 +122,11 @@ fn build_harness_args(
     if let Some(patch) = patch {
         args.push(OsString::from("--patch"));
         args.push(patch.as_os_str().to_os_string());
+    }
+    // 只传具体地址；留空时交给核心自身的回环默认值，行为与旧版一致。
+    if let Some(host) = host {
+        args.push(OsString::from("--host"));
+        args.push(OsString::from(host.to_string()));
     }
     args.extend([
         OsString::from("--port"),
@@ -189,23 +195,31 @@ fn node_options_has_system_ca_flag(node_options: &str) -> bool {
 }
 
 /// 从起始端口向上查找第一个空闲端口，绝不结束未知的端口占用进程。
-fn find_available_port(start: u16, dsh_binary: &Path) -> Result<u16, String> {
+fn find_available_port(
+    host: Option<std::net::IpAddr>,
+    start: u16,
+    dsh_binary: &Path,
+) -> Result<u16, String> {
     find_available_port_by(start, |port| {
-        prepare_port(dsh_binary, port).map(|free| !free)
+        prepare_port(host, dsh_binary, port).map(|free| !free)
     })
 }
 
-fn prepare_port(dsh_binary: &Path, port: u16) -> Result<bool, String> {
-    if !super::utils::is_port_in_use(port) {
+fn prepare_port(
+    host: Option<std::net::IpAddr>,
+    dsh_binary: &Path,
+    port: u16,
+) -> Result<bool, String> {
+    if !super::utils::is_port_in_use(host, port) {
         return Ok(true);
     }
     #[cfg(windows)]
     {
-        super::process::reclaim_orphan_port(dsh_binary, port)
+        super::process::reclaim_orphan_port(host, dsh_binary, port)
     }
     #[cfg(not(windows))]
     {
-        let _ = dsh_binary;
+        let _ = (host, dsh_binary);
         log::warn!(
             "PORT_OWNER: port={port} pid={:?} ownership=unknown",
             super::sweep::port_owner_pid(port)
@@ -566,6 +580,8 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     };
     let mut setting = config::get_store_dat_setting(&app_handle);
     setting.port = super::instances::port(&app_handle);
+    // 本次启动要绑定的地址：端口自愈与 stdout 启动 URL 解析都必须以它为准。
+    let host = setting.service_host();
     let transition = super::process::acquire_core_transition();
     tokio::pin!(transition);
     let _transition_guard = loop {
@@ -657,8 +673,8 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     let profile = crate::service::profile::active_profile(&app_handle);
     let heal_target_free = tauri::async_runtime::spawn_blocking(move || {
         super::instances::scope_sync(profile, || {
-            wait_for_port_release(heal_target, PORT_RELEASE_WAIT);
-            prepare_port(&entry, heal_target)
+            wait_for_port_release(host, heal_target, PORT_RELEASE_WAIT);
+            prepare_port(host, &entry, heal_target)
         })
     })
     .await
@@ -687,9 +703,9 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     let available_port = tauri::async_runtime::spawn_blocking(move || {
         super::instances::scope_sync(profile, || {
             if port != heal_target {
-                wait_for_port_release(port, PORT_RELEASE_WAIT);
+                wait_for_port_release(host, port, PORT_RELEASE_WAIT);
             }
-            find_available_port(port, &entry)
+            find_available_port(host, port, &entry)
         })
     })
     .await
@@ -704,6 +720,7 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
         super::instances::set_port(setting.port);
     }
     super::instances::set_port(setting.port);
+    super::instances::set_host(host);
     mark_phase("stale_sweep_and_port", &mut phase_started);
 
     // 构造环境变量：隔离的 $DSH_HOME + 隐私默认（关闭遥测）
@@ -862,6 +879,9 @@ pub(super) async fn launch_prepared(
     } else {
         None
     };
+    // 核心自己（及其子进程）访问本机服务时必须绕过用户代理，否则绑定到内网地址后
+    // 会被代理截走；no_proxy 的下发与桌面端 reqwest 客户端同源。
+    let service_host = setting.service_host();
     let mut envs: HashMap<String, String> = HashMap::new();
     envs.insert(
         "DSH_HOME".to_string(),
@@ -988,7 +1008,7 @@ pub(super) async fn launch_prepared(
     // 的子进程补 `NODE_USE_ENV_PROXY`；桌面端 spawn 的这个服务进程不在那条链路上，
     // 必须显式下发，否则配置页的代理只作用于桌面端自身的下载与更新请求。
     // 最佳努力：空值返回空 map，不覆盖用户已有的同名环境变量。
-    envs.extend(config::proxy::proxy_child_env(&setting.proxy_url));
+    envs.extend(config::proxy::proxy_child_env(&setting.proxy_url, service_host));
 
     envs.insert("DSH_TAURI_EMBEDDED".to_string(), "0".to_string());
     envs.insert("DSH_TAURI_DESKTOP".to_string(), "1".to_string());
@@ -1161,6 +1181,7 @@ pub(super) async fn launch_prepared(
                             &dsh_binary_path,
                             &active_profile,
                             hmr_patch.as_deref(),
+                            service_host,
                             port,
                             heap_mb,
                             report_path,
@@ -1326,6 +1347,7 @@ mod tests {
             Path::new("D:/core/lib/bin.js"),
             "tauri",
             Some(patch),
+            None,
             3080,
             None,
             Path::new("D:/app-data/logs/fatal.json"),
@@ -1350,12 +1372,55 @@ mod tests {
     }
 
     #[test]
+    fn host_argument_is_passed_only_for_a_concrete_bind_address() {
+        let args = build_harness_args(
+            Path::new("D:/core/lib/bin.js"),
+            "tauri",
+            None,
+            Some("192.168.1.20".parse().unwrap()),
+            4000,
+            None,
+            Path::new("D:/logs/fatal.json"),
+            false,
+        );
+        assert_eq!(
+            text_args(&args),
+            vec![
+                "--report-on-fatalerror".to_string(),
+                "--report-directory=D:/logs".to_string(),
+                "--report-filename=fatal.json".to_string(),
+                "D:/core/lib/bin.js".to_string(),
+                "--profile".to_string(),
+                "tauri".to_string(),
+                "--host".to_string(),
+                "192.168.1.20".to_string(),
+                "--port".to_string(),
+                "4000".to_string(),
+                "--no-open".to_string(),
+            ]
+        );
+
+        let ipv6 = text_args(&build_harness_args(
+            Path::new("D:/core/lib/bin.js"),
+            "tauri",
+            None,
+            Some("::1".parse().unwrap()),
+            4000,
+            None,
+            Path::new("D:/logs/fatal.json"),
+            false,
+        ));
+        assert!(ipv6.windows(2).any(|pair| pair[0] == "--host" && pair[1] == "::1"));
+    }
+
+    #[test]
     fn desktop_carrier_keeps_original_entry_and_host_arguments() {
         let bin = Path::new("D:/core/lib/bin.js");
         let args = build_harness_args(
             bin,
             "desktop",
             Some(Path::new("D:/patch.yml")),
+            None,
             3080,
             Some(4096),
             Path::new("D:/fatal.json"),
@@ -1387,6 +1452,7 @@ mod tests {
         let args = build_harness_args(
             Path::new("D:/core/lib/bin.js"),
             "tauri",
+            None,
             None,
             3081,
             None,
@@ -1441,6 +1507,7 @@ mod tests {
             Path::new("D:/core/lib/bin.js"),
             "tauri",
             None,
+            None,
             3081,
             Some(4096),
             Path::new("D:/logs/fatal.json"),
@@ -1462,6 +1529,7 @@ mod tests {
             bin,
             "tauri",
             None,
+            None,
             3080,
             None,
             Path::new("D:/logs/fatal.json"),
@@ -1473,6 +1541,7 @@ mod tests {
         let carrier = text_args(&build_harness_args(
             bin,
             "desktop",
+            None,
             None,
             3080,
             None,
