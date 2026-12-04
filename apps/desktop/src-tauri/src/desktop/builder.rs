@@ -882,6 +882,19 @@ fn main_shell_theme(
     }
 }
 
+/// 壳层注入是窗口 UI 的唯一来源，debug 下 `dist.shell/shell.mjs` 缺失时必须在建窗前
+/// 明确失败；否则窗口建出来没有任何界面，也不会在文件补上后自愈。
+fn shell_injection(
+    app: &crate::AppHandle<ElectronRuntime>,
+) -> tauri::Result<crate::desktop::shell::ShellInjection> {
+    crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)).ok_or_else(|| {
+        tauri::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "SHELL_MODULE_MISSING: dist.shell/shell.mjs is missing; run `pnpm --filter dsh-desktop build:shell` before starting the desktop app",
+        ))
+    })
+}
+
 pub fn build_main_window(
     app: &crate::AppHandle<ElectronRuntime>,
 ) -> tauri::Result<crate::WebviewWindow<ElectronRuntime>> {
@@ -903,10 +916,8 @@ pub fn build_main_window(
             .title(crate::desktop::product_name(app))
             .initialization_script(include_str!("browser.js.inc"))
             .initialization_script(page_locale_script(&setting));
-    if let Some(injection) = crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None))
-    {
-        webview_builder = webview_builder.initialization_script(injection.source().to_owned());
-    }
+    let injection = shell_injection(app)?;
+    webview_builder = webview_builder.initialization_script(injection.source().to_owned());
 
     #[cfg(windows)]
     let webview_builder = webview_builder.visible(false);
@@ -981,10 +992,8 @@ pub fn build_shell_window(
             .initialization_script(include_str!("browser.js.inc"))
             .initialization_script(page_locale_script(&setting)),
     )?;
-    if let Some(injection) = crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None))
-    {
-        webview_builder = webview_builder.initialization_script(injection.source().to_owned());
-    }
+    let injection = shell_injection(app)?;
+    webview_builder = webview_builder.initialization_script(injection.source().to_owned());
 
     let webview_builder = match navigation_script {
         Some(script) => webview_builder.initialization_script_for_all_frames(script),
