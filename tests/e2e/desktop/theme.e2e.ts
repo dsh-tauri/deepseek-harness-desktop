@@ -190,7 +190,7 @@ for (const preference of ['light'] as const) {
       ).toContain(`preference: ${preference === 'light' ? 'dark' : 'light'}`)
     }
     catch (error) {
-      const dialogText = await page.getByRole('dialog', { name: /设置|Settings/, exact: true }).innerText().catch(() => '')
+      const dialogText = await page.getByRole('dialog', { name: /设置|Settings/, exact: true }).evaluate(element => element.textContent ?? '').catch(() => '')
       await captureTheme('failure').catch(captureError => runtimeErrors.push(String(captureError)))
       console.error('NATIVE_THEME_DIAGNOSTICS', JSON.stringify({
         preference,
