@@ -66,8 +66,8 @@ catalogs:
       specifier: ^2.4.4
       version: 2.5.0
     dsh-h3:
-      specifier: 0.2.1
-      version: 0.2.1
+      specifier: 0.2.3
+      version: 0.2.3
     dsh-taiwind:
       specifier: ^0.3.6
       version: 0.3.6
@@ -741,7 +741,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.2.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -814,7 +814,7 @@ importers:
         version: 4.1.4
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.2.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
       tsdown:
         specifier: catalog:cli
         version: 0.17.4(@emnapi/core@1.10.0)(@emnapi/runtime@1.10.0)(publint@0.3.25)(synckit@0.11.13)(typescript@5.8.3)
@@ -826,7 +826,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.2.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -887,7 +887,7 @@ importers:
         version: 1.4.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@8.11.2)(ws@8.22.1)(zod@4.6.7)
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.2.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -921,7 +921,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.2.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -943,7 +943,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.2.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -998,7 +998,7 @@ importers:
         version: 2.12.4
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.2.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
       h3:
         specifier: 'catalog:'
         version: 2.0.1
@@ -1050,7 +1050,7 @@ importers:
     dependencies:
       dsh-h3:
         specifier: 'catalog:'
-        version: 0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.2.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
       dsh-tauri:
         specifier: workspace:*
         version: link:../builtin-plugin-tauri
@@ -4182,8 +4182,8 @@ packages:
     resolution: {integrity: sha512-nI4U3TottKAcAD9LLud4Cb7b2QztQMUEfHbvhTH09bqXTxnSie8WnjPALV/WMCrJZ6UV/qHJ6L03OqO3LcdYZw==}
     engines: {node: '>=12'}
 
-  dsh-h3@0.2.1:
-    resolution: {integrity: sha512-QqZ2iODuDzObFXNk2ZQ7htiaE5UpybHnWNFSdvc8BsayIh9L6MOiv5rwYqIYPnW3NmMoONdkHPfd5nEqzMd6aw==}
+  dsh-h3@0.2.3:
+    resolution: {integrity: sha512-nkYZ98vx45uJd2YNgDWjDfcLPdYJrsBuy65A0H12uigJyCLkCRsKhjtwX7C/3kesmdnKvvb36jStG8a1mU/Xzg==}
     peerDependencies:
       '@deepseek-ai/cordis': ^4.0.4
       '@deepseek-ai/dsh-host-webserver': ^0.2.0-rc.2
@@ -9765,7 +9765,7 @@ snapshots:
 
   dotenv@17.4.2: {}
 
-  dsh-h3@0.2.1(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3):
+  dsh-h3@0.2.3(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.2.2-rc.2(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3):
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
       '@deepseek-ai/dsh-host-webserver': 0.2.2-rc.2(@deepseek-ai/cordis@4.1.0)
