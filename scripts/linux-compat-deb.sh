@@ -91,7 +91,7 @@ if [ "${#add_depends_if_needed[@]}" -gt 0 ]; then
   command -v python3 >/dev/null 2>&1 || die "required tool not found: python3 (needed by --add-depends-if-needed)"
   [ -f "$script_dir/appimage_lib_closure.py" ] || die "missing appimage_lib_closure.py next to $0"
   needed_sonames_file="$work/needed-sonames"
-  python3 -B "$script_dir/appimage_lib_closure.py" --needed-sonames "$work/root" > "$needed_sonames_file" \
+  python3 -B "$script_dir/appimage_lib_closure.py" --root "$work/root" --needed-sonames > "$needed_sonames_file" \
     || die "cannot read ELF NEEDED entries from $input"
 fi
 
