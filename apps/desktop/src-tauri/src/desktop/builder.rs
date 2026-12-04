@@ -76,6 +76,10 @@ pub fn setup(app_handle: crate::AppHandle) {
         log::warn!("plugin snapshot cleanup skipped: {e}");
     }
 
+    if let Err(e) = crate::service::core::retire_directory_core(&app_handle) {
+        log::warn!("legacy directory core retirement skipped: {e}");
+    }
+
     crate::service::profile::ensure_desktop_profile(&app_handle);
 
     crate::service::workflow::instances::bind_window(
@@ -1419,7 +1423,9 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::bridge::delete_backup,
         crate::bridge::get_cores,
         crate::bridge::set_active_core,
-        crate::bridge::install_core,
+        crate::bridge::get_core_asar,
+        crate::bridge::set_core_asar,
+        crate::bridge::download_core,
         crate::bridge::remove_core,
         crate::bridge::update_local_core,
         crate::bridge::proxy_health_check,

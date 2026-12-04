@@ -3,12 +3,9 @@ import path from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 
-const DSH_NPM_NAME = '@deepseek-ai/dsh'
-const NPM_REGISTRY_URL = 'https://registry.npmjs.org/'
-const NPM_MIRROR_URL = 'https://registry.npmmirror.com/'
-const MINIMUM_DSH_VERSION = '0.2.2-rc.1'
+const DSH_PKG_REPO = 'dsh-tauri/deepseek-harness-pkg'
+const DSH_LATEST_DOWNLOAD_SEGMENT = 'releases/latest/download/'
 const RESOURCES_TOKEN = '$Resources'
-const SUPPORTED_DSH_VERSION = /^0\.2\.(\d+)(?:-rc\.([1-9]\d*))?(?:\+[0-9A-Za-z.-]+)?$/
 
 const BUNDLED_DIRS = { pnpm: 'pnpm', dsh: 'dsh', git: 'git' }
 
@@ -17,6 +14,12 @@ function bundleError(message, cause) {
   if (cause !== undefined)
     error.cause = cause
   return error
+}
+
+function requireString(value, label) {
+  if (typeof value !== 'string' || value.length === 0)
+    throw bundleError(`${label} must be a non-empty string`)
+  return value
 }
 
 function readRustStringConst(source, name) {
@@ -93,13 +96,40 @@ export function readManifest(repo = process.cwd()) {
   }
 }
 
-export function isSupportedDshVersion(version) {
-  if (typeof version !== 'string')
-    return false
-  const match = SUPPORTED_DSH_VERSION.exec(version)
-  if (match === null)
-    return false
-  return Number(match[1]) >= 2
+export function parseVersionFromTag(tag) {
+  if (typeof tag !== 'string')
+    return null
+  const hasDshPrefix = tag.startsWith('dsh-')
+  let rest = hasDshPrefix ? tag.slice(4) : tag
+  if (rest.startsWith('src-')) {
+    rest = rest.slice(4)
+    if (hasDshPrefix) {
+      const cut = rest.lastIndexOf('-')
+      if (cut < 0)
+        return null
+      rest = rest.slice(0, cut)
+    }
+    return rest.length > 0 ? rest : null
+  }
+  if (!hasDshPrefix)
+    return null
+  const cut = rest.lastIndexOf('-')
+  if (cut < 0)
+    return null
+  rest = rest.slice(0, cut)
+  return rest.length > 0 ? rest : null
+}
+
+export function dshAssetName(platform, arch) {
+  if (platform === 'windows')
+    return arch === 'arm64' ? 'deepseek-harness-pkg-windows-arm64.asar.zip' : 'deepseek-harness-pkg-windows.asar.zip'
+  if (platform === 'linux')
+    return arch === 'arm64' ? 'deepseek-harness-pkg-linux-arm64.asar.zip' : 'deepseek-harness-pkg-linux.asar.zip'
+  return arch === 'arm64' ? 'deepseek-harness-pkg-macos-arm64.asar.zip' : 'deepseek-harness-pkg-macos-x64.asar.zip'
+}
+
+export function dshArchiveName(platform, arch) {
+  return dshAssetName(platform, arch).replace(/\.zip$/, '')
 }
 
 export function mingitAssetName(arch, version) {
@@ -127,6 +157,7 @@ export function readBuildConstants(repo = process.cwd()) {
     mingitBaseUrl: readRustStringConst(source, 'MINGIT_BASE_URL'),
     mingitX64Sha256: readRustStringConst(source, 'MINGIT_X64_SHA256'),
     mingitArm64Sha256: readRustStringConst(source, 'MINGIT_ARM64_SHA256'),
+    dshCoreUrl: readRustStringConst(source, 'DSH_CORE_URL'),
   }
 }
 
@@ -137,12 +168,20 @@ export function bundleTargets(platform, { withGit = false } = {}) {
   return keys
 }
 
-export function bundleAssets({ platform, arch, constants, withGit = false }) {
+export function bundleAssets({ platform, arch, constants, dshTag, withGit = false }) {
+  if (!isSupportedDshVersion(parseVersionFromTag(dshTag)))
+    throw bundleError(`unsupported core tag ${dshTag}; expected 0.2.2 from rc.1`)
+  const dshName = dshAssetName(platform, arch)
   const assets = {
     pnpm: {
       name: `pnpm-${constants.pnpmVersion}.tgz`,
       url: `${constants.pnpmBaseUrl}pnpm-${constants.pnpmVersion}.tgz`,
       sha256: constants.pnpmSha256,
+    },
+    dsh: {
+      name: dshName,
+      url: `${constants.dshCoreUrl.replace(DSH_LATEST_DOWNLOAD_SEGMENT, `releases/download/${dshTag}/`)}${dshName}`,
+      sha256: '',
     },
   }
   if (platform === 'windows' && withGit) {
@@ -186,38 +225,43 @@ export function applyBundleManifest({ repo = process.cwd(), platform, withGit = 
   return { file, applied }
 }
 
-async function npmJson(url) {
-  const response = await fetch(url, {
-    headers: {
-      'accept': 'application/vnd.npm.install-v1+json',
-      'user-agent': 'deepseek-harness-desktop-bundle',
-    },
-  })
+async function githubJson(url) {
+  const headers = {
+    'accept': 'application/vnd.github+json',
+    'user-agent': 'deepseek-harness-desktop-bundle',
+  }
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN
+  if (token)
+    headers.authorization = `Bearer ${token}`
+  const response = await fetch(url, { headers })
   if (!response.ok)
-    throw bundleError(`npm registry ${url} responded ${response.status}`)
+    throw bundleError(`GitHub API ${url} responded ${response.status}`)
   return response.json()
 }
 
-export async function resolveLatestDshVersion(fetchJson = npmJson) {
-  const documentPath = DSH_NPM_NAME.replace('/', '%2F')
-  let document
-  try {
-    document = await fetchJson(`${NPM_REGISTRY_URL}${documentPath}`)
-  }
-  catch (primaryError) {
-    try {
-      document = await fetchJson(`${NPM_MIRROR_URL}${documentPath}`)
-    }
-    catch {
-      throw bundleError(`cannot read ${DSH_NPM_NAME} from the npm registry`, primaryError)
-    }
-  }
-  const latest = document?.['dist-tags']?.latest
-  if (typeof latest !== 'string' || latest.length === 0)
-    throw bundleError('npm package document has no dist-tags.latest')
-  if (!isSupportedDshVersion(latest))
-    throw bundleError(`npm dist-tags.latest ${JSON.stringify(latest)} is not a supported 0.2 core (>= ${MINIMUM_DSH_VERSION})`)
-  return latest
+function isSupportedDshVersion(version) {
+  return typeof version === 'string' && /^0\.2\.2(?:-rc\.[1-9]\d*)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)
+}
+
+export async function resolveLatestStableDshTag(fetchJson = githubJson) {
+  const releases = await fetchJson(
+    `https://api.github.com/repos/${DSH_PKG_REPO}/releases?per_page=100`,
+  )
+  if (!Array.isArray(releases))
+    throw bundleError('GitHub releases response is not an array')
+  const requiredAssets = ['windows', 'macos', 'linux']
+    .flatMap(platform => ['x64', 'arm64'].map(arch => dshAssetName(platform, arch)))
+  const release = releases.find((item) => {
+    if (item?.draft === true || item?.prerelease === true)
+      return false
+    const version = parseVersionFromTag(item?.tag_name)
+    return isSupportedDshVersion(version)
+      && requiredAssets.every(name => item.assets?.some(asset => asset.name === name
+        && asset.state === 'uploaded' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)))
+  })
+  if (!release)
+    throw bundleError(`no stable 0.2.2 ${DSH_PKG_REPO} release with verified asar assets found`)
+  return requireString(release.tag_name, 'release tag_name')
 }
 
 function appendOutputs(outputPath, values) {
@@ -230,17 +274,17 @@ function appendOutputs(outputPath, values) {
 }
 
 function parseArgs(argv) {
-  const args = { assets: false, manifest: false, platform: '', arch: '', withGit: false, validateVersion: null }
+  const args = { assets: false, archive: false, manifest: false, platform: '', arch: '', withGit: false }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--assets')
       args.assets = true
+    else if (arg === '--archive-name')
+      args.archive = true
     else if (arg === '--manifest')
       args.manifest = true
     else if (arg === '--with-git')
       args.withGit = true
-    else if (arg === '--validate-version')
-      args.validateVersion = argv[++i] ?? ''
     else if (arg === '--platform')
       args.platform = argv[++i] ?? ''
     else if (arg === '--arch')
@@ -261,18 +305,18 @@ function requirePlatformArch(args) {
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   const repo = process.env.GITHUB_WORKSPACE || process.cwd()
-
-  if (args.validateVersion !== null) {
-    if (!isSupportedDshVersion(args.validateVersion))
-      throw bundleError(`unsupported core version ${JSON.stringify(args.validateVersion)}; expected the 0.2 series from ${MINIMUM_DSH_VERSION}`)
-    return
-  }
-
   const constants = readBuildConstants(repo)
 
   if (args.assets) {
     requirePlatformArch(args)
-    process.stdout.write(`${toAssetTable(bundleAssets({ platform: args.platform, arch: args.arch, constants, withGit: args.withGit }))}\n`)
+    const dshTag = requireString(process.env.DSH_TAG || '', 'DSH_TAG environment variable')
+    process.stdout.write(`${toAssetTable(bundleAssets({ platform: args.platform, arch: args.arch, constants, dshTag, withGit: args.withGit }))}\n`)
+    return
+  }
+
+  if (args.archive) {
+    requirePlatformArch(args)
+    process.stdout.write(`${dshArchiveName(args.platform, args.arch)}\n`)
     return
   }
 
@@ -283,11 +327,11 @@ async function main() {
     return
   }
 
-  const dshVersion = await resolveLatestDshVersion()
+  const dshTag = await resolveLatestStableDshTag()
   appendOutputs(process.env.GITHUB_OUTPUT, {
     pnpm_version: constants.pnpmVersion,
     mingit_version: constants.mingitVersion,
-    dsh_version: dshVersion,
+    dsh_tag: dshTag,
   })
 }
 
@@ -305,8 +349,5 @@ if (entryPoint && import.meta.url === pathToFileURL(path.resolve(entryPoint)).hr
 
 export {
   BUNDLED_DIRS,
-  DSH_NPM_NAME,
-  MINIMUM_DSH_VERSION,
-  NPM_MIRROR_URL,
-  NPM_REGISTRY_URL,
+  DSH_PKG_REPO,
 }

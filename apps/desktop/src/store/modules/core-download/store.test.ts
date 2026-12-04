@@ -32,7 +32,7 @@ vi.mock('../harness', () => ({ harness: { restart: mocks.restart } }))
 
 const { coreDownload } = await import('./store')
 
-const CORE = { id: 'app-0.2.3' }
+const CORE = { id: 'app-dsh-0.2.3' }
 
 interface ToastCall {
   title: string
@@ -72,7 +72,7 @@ beforeEach(() => {
 describe('核心下载的进度气泡', () => {
   it('下载中弹一条常驻加载气泡，描述位带进度条', async () => {
     mocks.invoke.mockReturnValue(new Promise(() => {}))
-    void coreDownload.start('0.2.3')
+    void coreDownload.start('dsh-0.2.3', '0.2.3')
     await vi.waitFor(() => expect(mocks.listeners.length).toBe(1))
 
     const [title, options] = mocks.toast.mock.calls[0] as unknown as [string, { timeout: number, isLoading: boolean, description: unknown }]
@@ -84,7 +84,7 @@ describe('核心下载的进度气泡', () => {
 
   it('进度只前进不后退，且每次推送都原地更新同一条气泡', async () => {
     mocks.invoke.mockReturnValue(new Promise(() => {}))
-    void coreDownload.start('0.2.3')
+    void coreDownload.start('dsh-0.2.3', '0.2.3')
     await vi.waitFor(() => expect(mocks.listeners.length).toBe(1))
 
     emitProgress(40, '已下载 3.2 MB / 38.0 MB')
@@ -100,7 +100,7 @@ describe('核心下载的进度气泡', () => {
 
   it('下载成功后收起进度气泡并给出切换入口', async () => {
     mocks.invoke.mockResolvedValue(CORE)
-    await coreDownload.start('0.2.3')
+    await coreDownload.start('dsh-0.2.3', '0.2.3')
 
     expect(mocks.toast.close).toHaveBeenCalledWith('progress-key')
     const { title, options } = lastToastCall()
@@ -115,7 +115,7 @@ describe('核心下载的进度气泡', () => {
   it('下载失败后收起进度气泡并给出重试入口', async () => {
     const warn = vi.spyOn(console, 'error').mockImplementation(() => {})
     mocks.invoke.mockRejectedValue(new Error('CORE_DOWNLOAD_FAILED: network unreachable'))
-    await coreDownload.start('0.2.3')
+    await coreDownload.start('dsh-0.2.3', '0.2.3')
 
     expect(mocks.toast.close).toHaveBeenCalledWith('progress-key')
     const { title, options } = lastToastCall()
@@ -134,12 +134,12 @@ describe('核心下载的进度气泡', () => {
 
   it('旧气泡的切换入口不会作用到后来开始的新版本', async () => {
     mocks.invoke.mockResolvedValueOnce(CORE)
-    await coreDownload.start('0.2.3')
+    await coreDownload.start('dsh-0.2.3', '0.2.3')
     const stale = lastToastCall()
 
     mocks.invoke.mockReturnValue(new Promise(() => {}))
     mocks.listeners.length = 0
-    void coreDownload.start('0.2.4')
+    void coreDownload.start('dsh-0.2.4', '0.2.4')
     await vi.waitFor(() => expect(mocks.listeners.length).toBe(1))
 
     mocks.invoke.mockClear()
@@ -148,18 +148,18 @@ describe('核心下载的进度气泡', () => {
 
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
     expect(mocks.restart).not.toHaveBeenCalled()
-    expect(coreDownload.task?.version).toBe('0.2.4')
+    expect(coreDownload.task?.tag).toBe('dsh-0.2.4')
   })
 
   it('旧气泡的重试入口不会重下后来开始的新版本', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     mocks.invoke.mockRejectedValueOnce(new Error('CORE_DOWNLOAD_FAILED: network unreachable'))
-    await coreDownload.start('0.2.3')
+    await coreDownload.start('dsh-0.2.3', '0.2.3')
     const stale = lastToastCall()
 
     mocks.invoke.mockReturnValue(new Promise(() => {}))
     mocks.listeners.length = 0
-    void coreDownload.start('0.2.4')
+    void coreDownload.start('dsh-0.2.4', '0.2.4')
     await vi.waitFor(() => expect(mocks.listeners.length).toBe(1))
     emitProgress(30, '已下载 9.0 MB / 38.0 MB')
 
@@ -167,15 +167,15 @@ describe('核心下载的进度气泡', () => {
     stale.options.actionProps!.onPress()
     await Promise.resolve()
 
-    expect(mocks.invoke).not.toHaveBeenCalledWith('install_core', expect.anything())
-    expect(coreDownload.task?.version).toBe('0.2.4')
+    expect(mocks.invoke).not.toHaveBeenCalledWith('download_core', expect.anything())
+    expect(coreDownload.task?.tag).toBe('dsh-0.2.4')
     expect(coreDownload.task?.percentage).toBe(30)
     error.mockRestore()
   })
 
   it('进度气泡被可见限额淘汰后重建，而不是继续更新死 key', async () => {
     mocks.invoke.mockReturnValue(new Promise(() => {}))
-    void coreDownload.start('0.2.3')
+    void coreDownload.start('dsh-0.2.3', '0.2.3')
     await vi.waitFor(() => expect(mocks.listeners.length).toBe(1))
 
     mocks.toast.isActive.mockReturnValue(false)
@@ -189,10 +189,10 @@ describe('核心下载的进度气泡', () => {
 
   it('已有任务在跑时不重复开第二条下载', async () => {
     mocks.invoke.mockReturnValue(new Promise(() => {}))
-    void coreDownload.start('0.2.3')
+    void coreDownload.start('dsh-0.2.3', '0.2.3')
     await vi.waitFor(() => expect(mocks.listeners.length).toBe(1))
 
-    await coreDownload.start('0.2.4')
+    await coreDownload.start('dsh-0.2.4', '0.2.4')
 
     expect(mocks.invoke).toHaveBeenCalledOnce()
     expect(coreDownload.task?.version).toBe('0.2.3')
@@ -200,28 +200,14 @@ describe('核心下载的进度气泡', () => {
 })
 
 describe('核心下载的切换', () => {
-  it('下载失败后切换入口不生效，不会写入激活设置也不重启', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    mocks.invoke.mockRejectedValueOnce(new Error('CORE_DOWNLOAD_FAILED: network unreachable'))
-    await coreDownload.start('0.2.3')
-    expect(lastToastCall().title).toBe('core.download_failed')
-
-    mocks.invoke.mockClear()
-    await coreDownload.activate('0.2.3')
-
-    expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
-    expect(mocks.restart).not.toHaveBeenCalled()
-    error.mockRestore()
-  })
-
   it('切换失败时收起气泡并重新给出失败提示', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     mocks.invoke.mockResolvedValueOnce(CORE)
-    await coreDownload.start('0.2.3')
+    await coreDownload.start('dsh-0.2.3', '0.2.3')
     mocks.toast.mockClear()
 
     mocks.invoke.mockRejectedValueOnce(new Error('CORE_ACTIVATE_FAILED'))
-    await coreDownload.activate('0.2.3')
+    await coreDownload.activate('dsh-0.2.3')
 
     expect(mocks.restart).not.toHaveBeenCalled()
     expect(coreDownload.task?.status).toBe('failed')

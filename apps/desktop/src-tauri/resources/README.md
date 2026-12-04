@@ -3,15 +3,16 @@
 This directory is bundled into the installer as `resources/**`.
 
 The desktop supports the 0.2 core series, starting at `0.2.2-rc.1`.
-Offline bundles install `@deepseek-ai/dsh` from the npm registry and ship the
-resulting directory tree; the bundled version follows `dist-tags.latest`.
+Offline bundles select the newest compatible, non-draft, non-preview release
+with uploaded, SHA-256-verifiable asar assets for all supported desktop targets.
+RC tags are accepted unless GitHub marks the release as a prerelease.
 
 At runtime, the application downloads everything it needs into the OS user-data
 directory (the Tauri app-data dir for identifier `dsh-tauri`, e.g.
 `%APPDATA%/dsh-tauri/` on Windows):
 
-- `dependencies/dsh/` — the DeepSeek Harness distribution installed from the npm
-  registry (`@deepseek-ai/dsh`)
+- `dependencies/dsh/` — the packaged DeepSeek Harness distribution (downloaded from the
+  `dsh-tauri/deepseek-harness-pkg` release feed)
 - `data/dsh/` — **legacy** `$DSH_HOME` location (pre-migration builds only; see below)
 - `logs/` — application and `dsh` service logs
 - `.store.dat` — desktop settings (port, auto-start, language, etc.)
@@ -107,44 +108,28 @@ in `src-tauri` has to move.
 
 ### Offline bundle
 
-`Build & Release (Offline Bundle)` prepares pnpm and the npm-installed core under
+`Build & Release (Offline Bundle)` prepares pnpm and the packaged asar core under
 `resources/`. Electron is already provided by the desktop build.
 
 | Directory | Bundled contents |
 | --------- | ---------------- |
 | `resources/pnpm` | pnpm distribution (`bin/pnpm.cjs`) |
-| `resources/dsh` | `@deepseek-ai/dsh` npm tree: root `package.json` plus `node_modules/@deepseek-ai/dsh/lib/bin.js` |
+| `resources/dsh` | `deepseek-harness-pkg-<platform>.asar` and any accompanying unpacked files |
 | `resources/git` | MinGit, only with the `bundle_git` opt-in |
 
-The core is installed on each target runner in a staging directory with the
-repository pnpm and a hoisted linker:
+The action downloads `.asar.zip` assets, verifies the GitHub release SHA-256
+digest, and unpacks them without extracting the asar itself. Names match
+`config::runtime::dsh_core_asar_filename`: Windows x64 uses `windows`,
+Windows ARM64 uses `windows-arm64`, Linux uses `linux` or `linux-arm64`,
+and macOS uses `macos-x64` or `macos-arm64`. Windows ARM64 uses native
+Electron and a matching core; the current Windows release workflow builds x64 only.
 
-```bash
-pnpm add @deepseek-ai/dsh@<version> --config.node-linker=hoisted
-```
-
-The hoisted layout keeps every package as a real directory under `node_modules`,
-so the tree has no package symlinks and Tauri can copy it into the installer.
-The staging install also allowlists the install scripts the core needs
-(`@deepseek-ai/dsh-subprocess-local`, `koffi`, `node-pty`); the `protobufjs`
-postinstall only prints a dependency-version warning and stays off. A new core
-dependency with an install script fails the build until it is allowlisted.
-Package-manager bookkeeping (`node_modules/.pnpm`, `.bin`, `.modules.yaml`) is
-pruned before the tree is copied, so each package ships once in the flat layout.
-
-The bundled core version is the resolved `dist-tags.latest` of `@deepseek-ai/dsh`
-on `registry.npmjs.org` (falling back to `registry.npmmirror.com`), validated
-against the 0.2 series starting at `0.2.2-rc.1` (a unit test keeps that floor in
-sync with `engines.dsh.minimum`); only `rc.N` prereleases are accepted, so an
-alpha never ships as the bundled core. It is written to
-`resources/dsh/.dsh-core-version` for traceability and printed in the workflow
-step summary. Every platform in a release bundles the same version. The offline
-bundle no longer contains a `deepseek-harness-pkg` release archive or any
-`.asar` file.
-
-pnpm and optional MinGit still use the SHA-256 pins in
-`src-tauri/src/config/constants.rs`; the action verifies those archives on disk,
-then rewrites `manifest.jsonc` in the build workspace:
+pnpm and optional MinGit use the SHA-256 pins in
+`src-tauri/src/config/constants.rs`. The core tag is resolved from published
+0.2.2 releases with the complete supported asar asset set, without pinning an
+unreleased build. Missing assets or digests exclude a release from selection.
+The action verifies the archive file on disk because its inner entry is read
+through Electron, then rewrites `manifest.jsonc` in the build workspace:
 
 ```jsonc
 {
@@ -157,9 +142,9 @@ then rewrites `manifest.jsonc` in the build workspace:
 
 The committed manifest keeps its `$AppData/...` defaults. Bundled pnpm and optional
 MinGit are pinned to resources so stale dependency mappings cannot override them.
-The core stays overridable: users can switch between its read-only bundled tree
-and downloaded slots in app data. The bundled tree uses the same layout the app
-installs from npm into app data, so directory cores need no separate handling.
+The core stays overridable: users can switch between its read-only bundled asar
+and downloaded slots in app data. Core archives are loaded through Electron's
+`client.node`; local npm directory cores remain supported separately.
 
 Git is not needed to start dsh and is omitted by default. Git-backed features
 (worktrees and `github:` plugins) need an existing Git installation or the opt-in

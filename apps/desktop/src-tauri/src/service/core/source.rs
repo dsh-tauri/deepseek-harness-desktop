@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use super::local::{local_core, local_core_package_dir};
+use crate::service::download::parse_version_from_tag;
 
 /// 核心来源
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -43,11 +44,13 @@ impl CoreSource {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessCore {
-    /// `local` | `app` | `app-bundled` | `app-<version>`
+    /// `local` | `app`（无 tag 记录的旧激活行）| `app-<tag>`
     pub id: String,
     pub source: CoreSource,
-    /// 干净 SemVer 版本号（缺失为空串）
+    /// 版本号（不含 `v` 前缀；缺失为空串）
     pub version: String,
+    /// 完整 release tag（如 `dsh-0.1.0-rc.8-32331963388`；local 行为空串）
+    pub tag: String,
     /// 核心入口（cli path）：本地核心为 bin.js 绝对路径，预打包为安装目录
     pub path: String,
     /// 「打开目录」入口：本地核心为包目录，预打包为安装/槽位目录；未下载为空
@@ -64,7 +67,7 @@ pub struct HarnessCore {
     /// `download::is_preview_tag`）：预览版不参与自动更新提示，但可在核心列表
     /// 手动下载安装，并以「预览版」标签展示。
     pub preview: bool,
-    /// 本地存在但 npm registry 上已不再提供的版本。
+    /// 本地存在但远程 pkg 仓库已不再提供的历史槽位。
     pub orphaned: bool,
     /// 是否随安装包分发（离线包把内核托管到 `$Resources/dsh`）：核心面板把它置顶并
     /// 标记「本地」，且不提供卸载——它是内网/离线环境唯一的兜底内核。
@@ -95,17 +98,10 @@ pub(crate) fn core_supports_bundled_plugins(version: &str, baseline: Option<&str
 ///
 /// 先读磁盘清单，再回落到安装记录的 tag：tag 只说明「上次下载了哪个发布」，
 /// 磁盘上那份文件才是真正会被启动的（issue #1374）。
-pub(crate) fn app_core_version(
-    core_dir: &std::path::Path,
-    recorded: Option<&str>,
-) -> Option<String> {
+pub(crate) fn app_core_version(core_dir: &std::path::Path, tag: Option<&str>) -> Option<String> {
     config::dsh_version_at(&config::manifest_in(core_dir))
         .filter(|version| semver::Version::parse(version).is_ok())
-        .or_else(|| {
-            recorded
-                .filter(|version| semver::Version::parse(version).is_ok())
-                .map(str::to_string)
-        })
+        .or_else(|| tag.and_then(parse_version_from_tag))
 }
 
 /// 托管核心是否可启动：只按盘上那份文件的清单判版本，归档与目录两种形态一视同仁
@@ -238,12 +234,12 @@ pub fn active_version(app_handle: &AppHandle) -> Option<String> {
             if active_is_bundled(app_handle) {
                 return config::get_dsh_version(app_handle);
             }
-            // 磁盘上的实际文件优先：store 里的版本只记录「上次安装的是哪个版本」，
+            // 磁盘上的实际文件优先：store 里的 tag 只记录「上次下载的是哪个发布」，
             // 应用自动更新后它与目录里的旧文件可能不一致（issue #1374 的「自报版本与
             // 实际校验版本不一致」）。
             app_core_version(
                 &config::get_dsh_install_path(app_handle),
-                config::get_dsh_core_version(app_handle).as_deref(),
+                config::get_dsh_pkg_tag(app_handle).as_deref(),
             )
             .or_else(|| config::get_dsh_version(app_handle))
         }
@@ -258,7 +254,7 @@ pub fn app_core_meets_baseline(app_handle: &AppHandle) -> bool {
     core_supports_bundled_plugins(
         app_core_version(
             &config::get_dsh_install_path(app_handle),
-            config::get_dsh_core_version(app_handle).as_deref(),
+            config::get_dsh_pkg_tag(app_handle).as_deref(),
         )
         .as_deref()
         .unwrap_or_default(),
@@ -329,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn app_core_version_prefers_disk_over_the_recorded_version() {
+    fn app_core_version_prefers_disk_over_the_recorded_tag() {
         let root = tempfile::tempdir().unwrap();
         let manifest = root.path().join(config::DSH_MANIFEST_RELATIVE);
         std::fs::write(
@@ -338,12 +334,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            app_core_version(root.path(), Some("0.2.2-rc.2")).as_deref(),
+            app_core_version(root.path(), Some("dsh-0.2.2-rc.2-123")).as_deref(),
             Some("0.2.2-rc.1")
         );
         std::fs::remove_file(manifest).unwrap();
         assert_eq!(
-            app_core_version(root.path(), Some("0.2.2-rc.2")).as_deref(),
+            app_core_version(root.path(), Some("dsh-0.2.2-rc.2-123")).as_deref(),
             Some("0.2.2-rc.2")
         );
     }

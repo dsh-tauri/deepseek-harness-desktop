@@ -1,5 +1,5 @@
 //! 文件下载（断点续传 + 多源回退）、SHA-256 完整性校验与原子解压落盘。
-//! npm 发行版元数据与更新判定见 [`super::npm`]。
+//! GitHub 发行版元数据与更新判定见 [`super::github`]。
 
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};

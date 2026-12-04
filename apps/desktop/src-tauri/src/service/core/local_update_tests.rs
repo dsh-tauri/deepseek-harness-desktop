@@ -222,14 +222,38 @@ fn local_update_isolation_child() {
     } else {
         br#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#.as_slice()
     };
-    std::fs::create_dir_all(&managed).unwrap();
-    std::fs::write(managed.join(config::DSH_MANIFEST_RELATIVE), managed_manifest).unwrap();
-    let package_dir = managed.join("node_modules/@deepseek-ai/dsh");
-    std::fs::create_dir_all(package_dir.join("lib")).unwrap();
-    std::fs::write(package_dir.join("package.json"), managed_package).unwrap();
+    let mut lib_files = serde_json::json!({});
     if case != "missing-app" {
-        std::fs::write(package_dir.join("lib/bin.js"), b"managed entry").unwrap();
+        lib_files["bin.js"] = serde_json::json!({
+            "size": b"managed entry".len(),
+            "offset": (managed_manifest.len() + managed_package.len()).to_string()
+        });
     }
+    let json = serde_json::to_vec(&serde_json::json!({"files": {
+        "package.json": {"size": managed_manifest.len(), "offset": "0"},
+        "node_modules": {"files": {"@deepseek-ai": {"files": {"dsh": {"files": {
+            "package.json": {"size": managed_package.len(), "offset": managed_manifest.len().to_string()},
+            "lib": {"files": lib_files}
+        }}}}}}
+    }}))
+    .unwrap();
+    let payload = 4 + json.len() + (4 - json.len() % 4) % 4;
+    let header = payload + 4;
+    let mut archive_bytes = Vec::new();
+    for word in [4u32, header as u32, payload as u32, json.len() as u32] {
+        archive_bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    archive_bytes.extend_from_slice(&json);
+    archive_bytes.resize(8 + header, 0);
+    archive_bytes.extend_from_slice(managed_manifest);
+    archive_bytes.extend_from_slice(managed_package);
+    if case != "missing-app" {
+        archive_bytes.extend_from_slice(b"managed entry");
+    }
+    let archive = managed.join(config::dsh_core_asar_filename().unwrap());
+    std::fs::create_dir_all(&managed).unwrap();
+    std::fs::write(&archive, &archive_bytes).unwrap();
+    // 入口形状按磁盘事实解析：归档落盘后才能拿到归档内的入口路径。
     let entry = config::get_dsh_binary_path(app.handle());
     assert!(entry.starts_with(&managed));
     assert_eq!(config::core_entry_exists(&entry), case != "missing-app");
@@ -433,14 +457,6 @@ fn local_update_isolation_child() {
         std::fs::read(profile.join("session.jsonl")).unwrap(),
         b"keep session"
     );
-    let managed = config::get_dsh_install_path(app.handle());
-    assert_eq!(
-        std::fs::read(managed.join(config::DSH_MANIFEST_RELATIVE)).unwrap(),
-        match case.as_str() {
-            "unsupported-app" => br#"{"dependencies":{"@deepseek-ai/dsh":"0.1.6"}}"#.as_slice(),
-            "unreadable-app" => b"not json".as_slice(),
-            _ => br#"{"dependencies":{"@deepseek-ai/dsh":"0.2.2-rc.1"}}"#.as_slice(),
-        }
-    );
+    assert_eq!(std::fs::read(archive).unwrap(), archive_bytes);
     println!("LOCAL_UPDATE_ISOLATION_VERIFIED");
 }

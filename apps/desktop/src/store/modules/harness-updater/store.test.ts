@@ -26,7 +26,7 @@ vi.mock('../harness', () => ({
   },
 }))
 
-const UPDATE = { version: '0.2.2-rc.3' }
+const UPDATE = { tag: 'dsh-0.2.2-rc.3-43434887577', commit: '4343488757' }
 
 let harnessUpdater: (typeof import('./store'))['harnessUpdater']
 
@@ -59,16 +59,14 @@ it('keeps the failed check observable instead of throwing into the caller', asyn
   warn.mockRestore()
 })
 
-it('renders the prompt with the clean version and replays the update action', async () => {
+it('renders the prompt with the new tag and replays the update action', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const onUpdate = vi.fn()
   harnessUpdater.showToast(onUpdate)
   expect(mocks.toast).toHaveBeenCalledTimes(1)
-  const [message, options] = mocks.toast.mock.calls[0] as [string, { actionProps: { onPress: () => void }, description?: string }]
-  // 载荷已是干净版本号：弹窗不再出现 pkg tag 尾部的构建号
-  expect(message).toBe('update.available:0.2.2-rc.3')
-  expect(options.description).toBeUndefined()
+  const [message, options] = mocks.toast.mock.calls[0] as [string, { actionProps: { onPress: () => void } }]
+  expect(message).toBe(`update.available:${UPDATE.tag}`)
   options.actionProps.onPress()
   expect(onUpdate).toHaveBeenCalledTimes(1)
 })
@@ -89,7 +87,7 @@ it('surfaces a newer release after the announced one', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const announced = harnessUpdater.updateInfo
-  const newer = { version: '0.2.2-rc.4' }
+  const newer = { tag: 'dsh-0.2.2-rc.4-43450000000', commit: '4345000000' }
   mocks.invoke.mockResolvedValue(newer)
   await harnessUpdater.checkForUpdate()
   expect(harnessUpdater.updateInfo).not.toBe(announced)

@@ -99,7 +99,7 @@ beforeEach(() => {
   toast.mockReset()
   mockIPC((command, args) => {
     if (command === 'get_cores')
-      return [{ id: 'app', source: 'app', version: '0.1.7', active: true }]
+      return [{ id: 'app', source: 'app', version: '0.1.7', tag: 'dsh-0.1.7', active: true }]
     if (command === 'get_profiles') {
       return [
         { id: 'core-021', name: 'core-021' },

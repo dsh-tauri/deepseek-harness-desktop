@@ -30,10 +30,12 @@ pub struct Setting {
     /// 不区分就会把默认值当成显式选择下发给核心，让英文系统的用户被强制成中文。
     #[serde(default)]
     pub language_explicit: bool,
-    /// 已安装托管核心的版本号（干净 SemVer）。旧版本存的是 pkg release tag，
-    /// 读取时由 [`get_dsh_core_version`] 归一；同一版本不可重发，版本号即身份。
-    #[serde(default, alias = "dsh_pkg_tag")]
-    pub dsh_core_version: Option<String>,
+    #[serde(default)]
+    pub dsh_pkg_commit: Option<String>,
+    /// 已安装 Harness 发行版对应的 GitHub release tag（与 dsh_pkg_commit 配套，
+    /// 用于甄别“记录滞后于文件”与“同版本热修”两种不一致）
+    #[serde(default)]
+    pub dsh_pkg_tag: Option<String>,
     /// 命令行集成开关：安装后在用户 PATH 中注册 `dsh` 命令
     #[serde(default = "default_cli_link_enabled")]
     pub cli_link_enabled: bool,
@@ -81,6 +83,10 @@ pub struct Setting {
     /// 源码改动即时生效（无需重启服务）。没有本地插件时不产生任何补丁层。
     #[serde(default = "default_local_plugin_hmr")]
     pub local_plugin_hmr: bool,
+    /// 核心引擎的发行格式：开启时下载并以 asar 归档运行，关闭时改用解压后的目录核心。
+    /// 只决定下载哪种资产；磁盘上实际是哪一种以文件为准（见 config::dependencies::binary_path_at）。
+    #[serde(default = "default_core_asar")]
+    pub core_asar: bool,
     /// 依赖（核心运行时）安装根：`None` = `<AppData>/dependencies`（issue #1285）。
     /// 记录绝对路径即可把约 1GB 的 dsh/pnpm/git 运行时搬出系统盘；入口与槽位布局不变。
     #[serde(default)]
@@ -132,6 +138,11 @@ pub fn default_backup_retention_count() -> u32 {
 /// 本地插件热重载默认开启：只有确实装了本地路径插件时才会产生监听目录，
 /// 未使用该能力的用户完全不受影响。
 pub fn default_local_plugin_hmr() -> bool {
+    true
+}
+
+/// 核心引擎默认以 asar 归档分发：归档体积更小、解压更快，也是既有的安装形态。
+pub fn default_core_asar() -> bool {
     true
 }
 
@@ -203,7 +214,8 @@ impl Default for Setting {
             auto_update: default_auto_update(),
             language: super::i18n::DEFAULT_LANGUAGE.to_string(),
             language_explicit: false,
-            dsh_core_version: None,
+            dsh_pkg_commit: None,
+            dsh_pkg_tag: None,
             cli_link_enabled: default_cli_link_enabled(),
             preinstall_done: false,
             preset_hash: None,
@@ -216,6 +228,7 @@ impl Default for Setting {
             backup_include_credentials: false,
             force_xwayland: false,
             local_plugin_hmr: default_local_plugin_hmr(),
+            core_asar: default_core_asar(),
             dependencies_root: None,
         }
     }
@@ -350,6 +363,7 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
     replacement.language_explicit = current.language_explicit;
     replacement.force_xwayland = current.force_xwayland;
     replacement.local_plugin_hmr = current.local_plugin_hmr;
+    replacement.core_asar = current.core_asar;
     replacement.dependencies_root.clone_from(&current.dependencies_root);
     replacement
 }
@@ -406,43 +420,21 @@ pub fn get_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>) -> Setting {
     read_store_dat_setting(app_handle)
 }
 
-/// 已安装托管核心的版本号：旧的 pkg tag 记录（`dsh-0.2.2-rc.5-44422722515`）
-/// 在读取时归一成干净 SemVer，避免构建号泄漏到版本判定与界面。
-pub fn get_dsh_core_version(app_handle: &AppHandle) -> Option<String> {
-    get_store_dat_setting(app_handle)
-        .dsh_core_version
-        .and_then(|value| normalize_core_version(&value))
+/// 已安装 Harness 发行版对应的 GitHub release commit hash
+pub fn get_dsh_pkg_commit(app_handle: &AppHandle) -> Option<String> {
+    get_store_dat_setting(app_handle).dsh_pkg_commit
 }
 
-/// 归一核心版本记录：去掉 `dsh-` / `src-` 前缀与 tag 尾部的构建号，只留 SemVer。
-pub(crate) fn normalize_core_version(value: &str) -> Option<String> {
-    let raw = value.trim();
-    // pkg 时代的 release tag 形如 `dsh-0.2.2-rc.5-44422722515`（尾部是构建号）；
-    // `src-` 前缀的源码 tag 不带构建号，照原样解析。
-    let mut version = raw;
-    let mut build_suffix = false;
-    if let Some(rest) = raw.strip_prefix("dsh-") {
-        version = rest.strip_prefix("src-").unwrap_or(rest);
-        build_suffix = true;
-    } else if let Some(rest) = raw.strip_prefix("src-") {
-        version = rest;
-    }
-    let without_build = || {
-        version
-            .rsplit_once('-')
-            .filter(|(_, tail)| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))
-            .map(|(head, _)| head)
-    };
-    let candidate = if build_suffix {
-        without_build().unwrap_or(version)
-    } else if semver::Version::parse(version).is_ok() {
-        version
-    } else {
-        without_build().unwrap_or(version)
-    };
-    semver::Version::parse(candidate)
-        .ok()
-        .map(|parsed| parsed.to_string())
+/// 已安装 Harness 发行版对应的 GitHub release tag
+pub fn get_dsh_pkg_tag(app_handle: &AppHandle) -> Option<String> {
+    get_store_dat_setting(app_handle).dsh_pkg_tag
+}
+
+pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String) {
+    update_store_dat_setting(app_handle, |setting| {
+        setting.dsh_pkg_commit = Some(commit);
+        setting.dsh_pkg_tag = Some(tag);
+    });
 }
 
 #[cfg(test)]
@@ -578,7 +570,8 @@ mod tests {
                 "language": "en-US",
                 "active_profile": "custom-profile",
                 "active_core": "app",
-                "dsh_core_version": "0.2.2-rc.5",
+                "dsh_pkg_commit": "saved-core",
+                "dsh_pkg_tag": "saved-release",
                 "preinstall_done": true,
                 "cli_link_enabled": false,
                 "harness_max_heap_mb": 2048,
@@ -734,31 +727,28 @@ mod tests {
     }
 
     #[test]
-    fn legacy_pkg_tags_normalize_to_clean_semver() {
-        use super::normalize_core_version;
-        assert_eq!(
-            normalize_core_version("dsh-0.2.2-rc.5-44422722515").as_deref(),
-            Some("0.2.2-rc.5")
-        );
-        assert_eq!(
-            normalize_core_version("src-0.1.2-alpha.1").as_deref(),
-            Some("0.1.2-alpha.1")
-        );
-        assert_eq!(normalize_core_version("0.2.3").as_deref(), Some("0.2.3"));
-        assert_eq!(normalize_core_version("not-a-version"), None);
-    }
-
-    #[test]
-    fn legacy_setting_without_core_format_still_deserializes() {
+    fn core_asar_defaults_on_and_survives_stale_full_writes() {
         let legacy: Setting = serde_json::from_value(serde_json::json!({
             "installed": true,
             "port": 3080,
             "auto_start": true,
-            "language": "zh-CN",
-            "core_asar": true
+            "language": "zh-CN"
         }))
-        .expect("legacy setting with the removed core_asar field should still deserialize");
-        assert!(legacy.installed);
+        .expect("legacy setting should deserialize");
+        assert!(
+            legacy.core_asar,
+            "旧配置缺失 core_asar 时应回落默认的 asar 核心，不能把老用户静默切到目录核心"
+        );
+
+        let current = Setting {
+            core_asar: false,
+            ..Default::default()
+        };
+        let merged = preserve_persisted_fields(Setting::default(), &current);
+        assert!(
+            !merged.core_asar,
+            "整对象写入不得把用户显式关闭的 ASAR 开关翻回开启"
+        );
     }
 
     #[test]
@@ -796,7 +786,8 @@ mod tests {
             port: 4099,
             harness_max_heap_mb: Some(1024),
             backup_retention_count: 50,
-            dsh_core_version: Some("0.2.2-rc.6".to_string()),
+            dsh_pkg_commit: Some("new-commit".to_string()),
+            dsh_pkg_tag: Some("new-tag".to_string()),
             zoom_factor: 0.8,
             close_action: "quit".to_string(),
             auto_update: false,
@@ -828,7 +819,8 @@ mod tests {
         assert_eq!(merged.language, "en-US");
         assert_eq!(merged.port, 4099);
         assert_eq!(merged.backup_retention_count, 50);
-        assert_eq!(merged.dsh_core_version.as_deref(), Some("0.2.2-rc.6"));
+        assert_eq!(merged.dsh_pkg_commit.as_deref(), Some("new-commit"));
+        assert_eq!(merged.dsh_pkg_tag.as_deref(), Some("new-tag"));
         assert_eq!(merged.harness_max_heap_mb, Some(4096));
         assert_eq!(merged.zoom_factor, 1.6);
         assert_eq!(merged.appearance, current.appearance);

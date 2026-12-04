@@ -258,7 +258,7 @@ pub(super) fn run(
 /// 旧根退役：空根直接删，非空改名为 `<原名>.moved-<时间戳>`，永远不删内容。
 ///
 /// 改名而不是删除：新根的复制虽已按「文件数 + 字节数」校验，但 pnpm 的
-/// `node_modules` 链接可能因权限而重建失败，旧根是用户唯一的兜底。
+/// `node_modules` 链接与 asar 归档都可能因权限而重建失败，旧根是用户唯一的兜底。
 fn retire_old_root(source: &Path) -> Result<Option<PathBuf>, String> {
     if super::data_dir::is_dir_empty(source) {
         std::fs::remove_dir(source)

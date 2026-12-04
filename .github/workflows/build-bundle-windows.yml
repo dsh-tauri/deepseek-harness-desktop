@@ -6,8 +6,7 @@ on:
       source_ref:
         required: true
         type: string
-      dsh_version:
-        description: npm version of @deepseek-ai/dsh installed as the built-in core
+      dsh_tag:
         required: true
         type: string
       bundle_git:
@@ -28,7 +27,7 @@ jobs:
   build:
     name: Build offline bundle (windows)
     runs-on: windows-latest
-    # 离线包要安装 npm 内核树并压缩数百 MB 资源，远慢于普通构建。
+    # 离线包要下载 Node/dsh 并压缩数百 MB 资源，远慢于普通构建。
     timeout-minutes: 180
     steps:
       - name: Checkout repository
@@ -53,7 +52,7 @@ jobs:
         with:
           platform: windows
           arch: x64
-          dsh-version: ${{ inputs.dsh_version }}
+          dsh-tag: ${{ inputs.dsh_tag }}
           bundle-git: ${{ inputs.bundle_git }}
 
       - name: Build offline application
