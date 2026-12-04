@@ -48,12 +48,21 @@ pub fn is_port_in_use(host: Option<IpAddr>, port: u16) -> bool {
         Some(IpAddr::V6(_)) => [probe, IpAddr::V6(Ipv6Addr::UNSPECIFIED)],
         None | Some(IpAddr::V4(_)) => [probe, IpAddr::V4(Ipv4Addr::UNSPECIFIED)],
     };
-    // 只有「地址已被占用」才算端口被占：用户填了本机不存在的网卡地址时，探测会
-    // 得到 AddrNotAvailable；若把它也当成占用，启动会沿着端口表一路递增到耗尽。
     addresses.iter().any(|ip| {
         TcpListener::bind(SocketAddr::new(*ip, port))
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrInUse)
+            .is_err_and(|error| bind_error_means_in_use(error.kind()))
     })
+}
+
+/// 绑定失败是否说明端口被占。
+///
+/// `AddrInUse` 是标准信号；Windows 上已有独占监听时后续绑定可能返回
+/// `WSAEACCES`（映射为 `PermissionDenied`），同样必须按占用处理，否则端口
+/// 选择器不会避让、核心拿到一个仍绑不上的端口。用户填了本机不存在的网卡
+/// 地址时会得到 `AddrNotAvailable`，这不是端口被占，否则启动会沿端口表一路
+/// 递增到耗尽。其余失败保持旧行为的保守判定（视为占用）。
+fn bind_error_means_in_use(kind: std::io::ErrorKind) -> bool {
+    kind != std::io::ErrorKind::AddrNotAvailable
 }
 
 #[cfg(test)]
@@ -491,6 +500,18 @@ mod tests {
         );
         drop(listener);
         assert!(!is_port_in_use(Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2))), port));
+    }
+
+    /// Windows 的独占监听会返回 `WSAEACCES`（`PermissionDenied`），必须按占用
+    /// 处理；只有「本机没有这个地址」的 `AddrNotAvailable` 才算空闲。
+    #[test]
+    fn bind_errors_classify_occupancy_without_swallowing_permission_denied() {
+        use std::io::ErrorKind::{AddrInUse, AddrNotAvailable, Other, PermissionDenied, TimedOut};
+        assert!(bind_error_means_in_use(AddrInUse));
+        assert!(bind_error_means_in_use(PermissionDenied));
+        assert!(bind_error_means_in_use(Other));
+        assert!(bind_error_means_in_use(TimedOut));
+        assert!(!bind_error_means_in_use(AddrNotAvailable));
     }
 
     /// keep=0 时把当前日志也删掉。
