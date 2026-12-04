@@ -84,24 +84,43 @@ for (const preference of ['light'] as const) {
     const page = app.window.page
     const themeTrace: object[] = []
     const runtimeErrors: string[] = []
+    const consoleLogs: string[] = []
+    const apiCalls: object[] = []
     const settingsWrites: object[] = []
     const patchFile = path.join(app.home, 'home', '.dsh.dev', 'profiles', 'desktop', 'cordis.patch.yml')
     page.on('pageerror', error => runtimeErrors.push(error.message))
     page.on('console', (message) => {
       if (message.type() === 'error')
         runtimeErrors.push(message.text())
+      if (consoleLogs.length < 200)
+        consoleLogs.push(`[${message.type()}] ${message.text()}`)
     })
-    page.on('response', async (response) => {
-      if (response.request().method() !== 'POST' || new URL(response.url()).pathname !== '/api/settings/mutate')
+    page.on('request', (request) => {
+      const pathname = new URL(request.url()).pathname
+      if (request.method() !== 'POST' || !pathname.startsWith('/api'))
         return
-      try {
-        const request = response.request().postDataJSON() as { payload?: { args?: { ns?: string } } }
-        if (request.payload?.args?.ns === 'ui-theme')
-          settingsWrites.push({ request, status: response.status(), result: await response.json() })
-      }
-      catch (error) {
-        settingsWrites.push({ status: response.status(), error: String(error) })
-      }
+      const body = request.postData() ?? ''
+      if (body.includes('ui-theme'))
+        settingsWrites.push({ path: pathname, body: body.slice(0, 1000) })
+    })
+    page.on('response', (response) => {
+      const request = response.request()
+      const pathname = new URL(response.url()).pathname
+      const requestBody = request.postData() ?? ''
+      // 只留设置相关的 RPC 回包，避免把无关会话数据写进 CI 日志。
+      if (request.method() !== 'POST' || !pathname.startsWith('/api') || !/settings|ui-theme/.test(requestBody))
+        return
+      void response.text().then((body) => {
+        if (apiCalls.length < 40)
+          apiCalls.push({ path: pathname, status: response.status(), body: body.slice(0, 1500) })
+      }).catch(() => {})
+    })
+    page.on('requestfailed', (request) => {
+      const pathname = new URL(request.url()).pathname
+      if (!pathname.startsWith('/api'))
+        return
+      if (apiCalls.length < 40)
+        apiCalls.push({ method: request.method(), path: pathname, failure: request.failure()?.errorText ?? '' })
     })
     async function captureTheme(stage: string) {
       themeTrace.push({
@@ -163,20 +182,25 @@ for (const preference of ['light'] as const) {
       await expect.poll(() => oppositeButton.getAttribute('aria-pressed'), { message: '反色主题按钮必须完成选中状态更新' }).toBe('true')
       await captureTheme('after-opposite')
       // 从「跟随系统」切回具体主题同样要落盘，否则用户重启后选择就丢了。
-      // 这里分开断言「有没有发出写入请求」和「请求有没有写进 patch」：前者说明前端
-      // 根本没提交（UI 变了但没落盘），后者说明后端收了却没写，定位方向完全不同。
-      await expect.poll(
-        () => settingsWrites.filter(write => JSON.stringify(write).includes(`"value":"${preference === 'light' ? 'dark' : 'light'}"`)).length,
-        { message: '切回具体主题必须提交一次 settings/mutate 写入' },
-      ).toBeGreaterThan(0)
+      // 不绑定具体写入通道（0.2.2 走 settings/mutate HTTP，0.2.3 走 Typert Remote）：
+      // 持久化落点始终是 profile 补丁文件，请求轨迹只在失败诊断里输出。
       await expect.poll(
         () => readFile(path.join(info.data_dir, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8'),
         { message: '真实用户主题修改必须持久化' },
       ).toContain(`preference: ${preference === 'light' ? 'dark' : 'light'}`)
     }
     catch (error) {
+      const dialogText = await page.getByRole('dialog', { name: /设置|Settings/, exact: true }).innerText().catch(() => '')
       await captureTheme('failure').catch(captureError => runtimeErrors.push(String(captureError)))
-      console.error('NATIVE_THEME_DIAGNOSTICS', JSON.stringify({ preference, themeTrace, runtimeErrors, settingsWrites }))
+      console.error('NATIVE_THEME_DIAGNOSTICS', JSON.stringify({
+        preference,
+        themeTrace,
+        runtimeErrors,
+        consoleLogs,
+        apiCalls,
+        settingsWrites,
+        dialogText: dialogText.slice(0, 4000),
+      }))
       console.error(await diagnose(app))
       throw error
     }

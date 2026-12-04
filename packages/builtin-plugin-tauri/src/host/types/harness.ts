@@ -1,5 +1,4 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import type { SessionStore } from '@deepseek-ai/dsh-session'
 
@@ -24,8 +23,6 @@ export type {
   ToolRuntime,
 } from '@deepseek-ai/dsh-tools'
 export type { WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
-
-export type ConnectionGate = Pick<HostConnectionHandle, 'admit'>
 
 export type HostRoute = WebRoute
 export type RouteHandler = WebRoute['handler']
