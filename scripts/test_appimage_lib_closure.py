@@ -391,6 +391,14 @@ class DebHostAllowlistTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn(name, host_libs)
 
+    def test_openssl_1_1_runtime_is_declared_by_the_compat_depends(self):
+        self.assertEqual(deb_host_libs('libssl1.1'), ('libssl.so.1.1', 'libcrypto.so.1.1'))
+        self.desktop_tree(('libssl.so.1.1', 'libcrypto.so.1.1'))
+        host_libs = HOST_LIBS + deb_host_libs('libssl1.1')
+        problems, stats = check_tree(self.root, host_libs=host_libs, allow_host_owned=True)
+        self.assertEqual(problems, [])
+        self.assertEqual(stats.host_needed, 4)
+
     def test_gtk_stack_is_not_assumed_without_depends(self):
         self.desktop_tree(('libgtk-3.so.0', 'libatk-1.0.so.0', 'libcairo.so.2'))
         problems, _ = check_tree(self.root, allow_host_owned=True)

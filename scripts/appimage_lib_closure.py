@@ -102,6 +102,10 @@ DEB_PACKAGE_LIBS = {
         'libXrandr.so.2',
     ),
     'libudev1': ('libudev.so.1',),
+    # Debian 10 / UOS 20 兼容构建的壳在 glibc 2.28 环境里动态链接 OpenSSL 1.1
+    # （常规构建链 libssl.so.3）。Depends 不声明它，UOS 20 上就是启动即报
+    # libssl.so.1.1 缺失；所以这一条必须来自 control，而不是放宽 HOST_LIBS。
+    'libssl1.1': ('libssl.so.1.1', 'libcrypto.so.1.1'),
 }
 
 # 镜像内绝不打包的宿主接口库（AppImage 专用）。这些库在宿主侧属于同一条加载链，

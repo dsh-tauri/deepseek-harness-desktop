@@ -1,0 +1,171 @@
+name: Reusable Linux glibc 2.28 Compat Build
+
+# 统信 UOS 20 专业版（Debian 10 buster 底座、glibc 2.28、OpenSSL 1.1）的可安装 deb。
+#
+# 这是一条 **EOL 构建线**：Debian 10 已停止维护，这里只为了在 glibc 2.28 环境重编
+# Tauri/Electron 壳（Electron 运行时与前端资源与常规构建完全一致，壳的 NEEDED 里
+# 只有 libssl.so.1.1 与 GLIBC <= 2.28 是新增约束）。维护成本是每次发版多一次
+# Debian 10 容器构建；等 UOS 20 停用、或上游 Electron/Tauri 把 glibc 基线降回
+# <= 2.28，这条线就可以整段删除。
+#
+# 仅 x64：UOS 20 目标机型不涉及 ARM64；ARM64 兼容构建需要另一套 buster 工具链，
+# 不在本轮范围内。AppImage 不在此线产出（linuxdeploy 打包链未在 glibc 2.28 验证）。
+
+on:
+  workflow_call:
+    inputs:
+      source_ref:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 要构建的提交；留空使用当前 ref
+        required: false
+        type: string
+        default: ''
+  # 这条线自身的改动（脚本/门禁）在 PR 上直接跑一遍，避免发布时才发现坏掉。
+  pull_request:
+    paths:
+      - '.github/workflows/build-linux-glibc228.yml'
+      - 'scripts/linux-compat-deb.sh'
+      - 'scripts/test_linux_compat_deb.py'
+      - 'scripts/check-linux-glibc-abi.sh'
+      - 'scripts/appimage_lib_closure.py'
+      - 'scripts/linux_host_abi_ceiling.py'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (linux-x64-glibc228)
+    runs-on: ubuntu-22.04
+    container:
+      image: debian:10
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      # 与 Copr/发行版构建一致：这条线由用户重新下载 deb 升级，关闭应用内自更新，
+      # 否则下一个正式版会把常规（glibc 2.35）安装包推给 UOS 20 用户。
+      DSH_DISTRO_MANAGED: debian10-glibc228
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      # 容器里没有 git/curl，且 Debian 10 的软件源已迁到 archive.debian.org。
+      # 这一步必须排在 checkout 之前，否则连仓库都拉不下来。
+      - name: Bootstrap Debian 10 (buster) apt
+        run: |
+          set -euo pipefail
+          cat > /etc/apt/sources.list <<'EOF'
+          deb http://archive.debian.org/debian buster main
+          EOF
+          cat > /etc/apt/apt.conf.d/99debian10-archive <<'EOF'
+          Acquire::Check-Valid-Until "false";
+          Acquire::ForceIPv4 "true";
+          Acquire::Retries "5";
+          Acquire::http::Timeout "60";
+          EOF
+          apt_ok=0
+          for attempt in 1 2 3; do
+            if apt-get update; then
+              apt_ok=1
+              break
+            fi
+            echo "apt-get update 失败，准备重试 ($attempt/3)..."
+            sleep 10
+          done
+          [ "$apt_ok" = "1" ] || { echo "apt-get update 连续 3 次失败，中止"; exit 1; }
+          apt-get install -y --no-install-recommends \
+            git curl ca-certificates xz-utils unzip file binutils python3 \
+            build-essential pkg-config \
+            libssl-dev libgtk-3-dev libappindicator3-dev librsvg2-dev \
+            libdbus-1-dev libwayland-dev libxkbcommon-dev libx11-dev libxtst-dev
+          apt-get clean
+          rm -rf /var/cache/apt/archives/*.deb
+          git config --system --add safe.directory '*'
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source_ref != '' && inputs.source_ref || github.sha }}
+          persist-credentials: false
+
+      # pnpm 的 root preinstall 会把子仓库初始化丢到后台，冷启动时可能和 cargo 抢跑；
+      # 构建真正需要的三个子仓库在这里同步取齐。
+      - name: Checkout build submodules
+        run: git submodule update --init crates/electron-rs crates/tauri-runtime-electron crates/tauri-plugin-notifications
+
+      # 官方 Node.js Linux 二进制要求 glibc >= 2.28，Debian 10 正好是 2.28；
+      # 版本与常规构建共用同一个 composite action，不改 NODE_VERSION。
+      - name: Setup Node.js and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Install Rust 1.98.1
+        uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          toolchain: 1.98.1
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test Debian 10 packaging script
+        run: python3 -B scripts/test_linux_compat_deb.py
+
+      - name: Build Deb package
+        run: pnpm tauri build --bundles deb
+
+      - name: Rewrite Deb dependencies for Debian 10
+        run: |
+          set -euo pipefail
+          mapfile -d '' inputs < <(find apps/desktop/src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name '*.deb' -print0)
+          [ "${#inputs[@]}" -eq 1 ] || { echo "::error::expected exactly one built .deb, found ${#inputs[@]}"; exit 1; }
+          mkdir -p compat
+          name="$(basename "${inputs[0]}" .deb)"
+          bash scripts/linux-compat-deb.sh \
+            --input "${inputs[0]}" \
+            --output "compat/${name}-glibc228.deb" \
+            --drop-depends libwebkit2gtk-4.1-0 \
+            --add-depends libssl1.1
+
+      - name: Verify the package installs on Debian 10
+        run: |
+          set -euo pipefail
+          deb="$(find compat -maxdepth 1 -type f -name '*.deb' | head -n 1)"
+          [ -n "$deb" ] || { echo "::error::compat deb is missing"; exit 1; }
+          depends="$(dpkg-deb --field "$deb" Depends)"
+          echo "Depends: $depends"
+          case ",$depends," in
+            *,libwebkit2gtk-4.1-0,*)
+              echo "::error::libwebkit2gtk-4.1-0 is still declared; Debian 10 cannot install it"
+              exit 1
+              ;;
+          esac
+          case ",$depends," in
+            *,libssl1.1,*) ;;
+            *)
+              echo "::error::libssl1.1 is not declared; the shell links libssl.so.1.1 on glibc 2.28"
+              exit 1
+              ;;
+          esac
+          # 用 Debian 10 源做一次安装模拟：任何 buster 装不上的依赖都会在这里失败。
+          apt-get -s install "$(realpath "$deb")" > apt-install.log
+          tail -n 20 apt-install.log
+
+      - name: Verify GLIBC 2.28 ceiling and ELF dependency closure
+        run: |
+          set -euo pipefail
+          deb="$(find compat -maxdepth 1 -type f -name '*.deb' | head -n 1)"
+          bash scripts/check-linux-glibc-abi.sh --max 2.28 "$deb"
+
+      - name: Normalize release asset names
+        run: node scripts/rename-release-assets.mjs compat
+
+      - name: Upload build outputs
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-linux-glibc228
+          path: compat/*.deb
+          if-no-files-found: error
+          retention-days: 7
