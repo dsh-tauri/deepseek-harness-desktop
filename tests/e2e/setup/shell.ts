@@ -30,10 +30,10 @@ export const SHELL_ROOT = '[data-testid="dsh-shell-root"]'
 /**
  * 「壳层已经承载起内部页面」的判据。
  *
- * 生产路径下 DSH 就是主文档本身，没有子视图，就绪标志是 DSH 的主框架
- * `div[class$="_frame"]` 出现；dev 的独立壳层页用 `<webview>` 标签承载，判据是它出现。
+ * DSH 就是主文档本身，没有子视图，就绪标志是 DSH 的主框架
+ * `div[class$="_frame"]` 出现。
  */
-export const HARNESS_READY = 'div[class$="_frame"], [data-testid="dsh-harness-webview"]'
+export const HARNESS_READY = 'div[class$="_frame"]'
 /** 壳层 UI 渲染在注入的 Shadow root 内，选择器必须带穿透段。 */
 export const SHELL_HOST = '[data-dsh-shell-host]'
 export const NAVBAR_MENU_CONFIG = `${SHELL_HOST} >> [data-testid="dsh-navbar-menu-config"]`

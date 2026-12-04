@@ -105,8 +105,8 @@ function nativeEvent(event: string, payload?: unknown, label?: string) {
   }
 }
 
-function webview() {
-  return screen.getByTestId<HTMLElement>('dsh-harness-webview')
+function loadingContent() {
+  return screen.getByTestId<HTMLElement>('dsh-hosted-loading')
 }
 
 function reportShortcuts() {
@@ -185,8 +185,9 @@ describe('native View menu state', () => {
       const view = render(<Shell />)
       const main = view.container.querySelector('main')!
       expect(getComputedStyle(main).pointerEvents).toBe('none')
+      const content = loadingContent()
       fireEvent.click(screen.getByRole('button', { name: 'Remote alpha' }))
-      expect(screen.queryByTestId('dsh-harness-webview')).toBeNull()
+      expect(loadingContent()).toBe(content)
       expect(getComputedStyle(main).pointerEvents).toBe('none')
       fireEvent.click(screen.getByRole('button', { name: 'Local' }))
       expect(getComputedStyle(main).pointerEvents).toBe('none')
@@ -209,15 +210,13 @@ describe('native View menu state', () => {
     await act(async () => {
       render(<Shell />)
     })
-    expect(screen.getByTestId('dsh-hosted-document')).not.toBeNull()
+    const content = screen.getByTestId('dsh-hosted-document')
     fireEvent.click(screen.getByRole('button', { name: 'Remote alpha' }))
-    expect(screen.queryByTestId('dsh-harness-webview')).toBeNull()
-    expect(screen.getByTestId('dsh-hosted-document')).not.toBeNull()
+    expect(screen.getByTestId('dsh-hosted-document')).toBe(content)
     fireEvent.click(screen.getByRole('button', { name: 'Remote beta' }))
-    expect(screen.queryByTestId('dsh-harness-webview')).toBeNull()
+    expect(screen.getByTestId('dsh-hosted-document')).toBe(content)
     fireEvent.click(screen.getByRole('button', { name: 'Local' }))
-    expect(screen.getByTestId('dsh-hosted-document')).not.toBeNull()
-    expect(screen.queryByTestId('dsh-harness-webview')).toBeNull()
+    expect(screen.getByTestId('dsh-hosted-document')).toBe(content)
   })
 
   it('settles equivalent catalogs whose registration order changes during rendering', () => {
@@ -339,14 +338,14 @@ describe('native View menu state', () => {
     const view = render(<Shell />)
     fireEvent.click(screen.getByRole('button', { name: 'Remote alpha' }))
     reportShortcuts()
-    const frame = webview()
+    const content = loadingContent()
     store.harness.serviceHealthy = false
     view.rerender(<Shell />)
     act(() => nativeEvent('tauri://focus', null, 'main'))
     await waitFor(() => expect(menuEntries[0].enabled).toBe(true))
     act(() => nativeEvent('macos-menu-action', 'desktop-toggle-sidebar', 'main'))
     expect(emitEvent.mock.calls.filter(([event]) => event === 'dsh://view:command')).toEqual([['dsh://view:command', { command: 'sidebar.left.toggle' }]])
-    expect(webview()).toBe(frame)
+    expect(loadingContent()).toBe(content)
     store.harness.serviceHealthy = true
     view.rerender(<Shell />)
     await waitFor(() => expect(menuEntries[0].enabled).toBe(true))
@@ -373,13 +372,13 @@ describe('native View menu state', () => {
     await waitFor(() => expect(menuEntries[0].enabled).toBe(true))
   })
 
-  it('clears the remote catalog when the shell removes the webview', async () => {
+  it('clears the remote catalog when the shell removes the content area', async () => {
     const view = render(<Shell />)
     fireEvent.click(screen.getByRole('button', { name: 'Remote alpha' }))
     reportShortcuts()
     store.harness.status = 'error'
     view.rerender(<Shell />)
-    expect(screen.queryByTestId('dsh-harness-webview')).toBeNull()
+    expect(screen.queryByTestId('dsh-hosted-loading')).toBeNull()
     await waitFor(() => expect(menuEntries[0].enabled).toBe(false))
     store.harness.status = 'ready'
     view.rerender(<Shell />)

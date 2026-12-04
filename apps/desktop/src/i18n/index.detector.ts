@@ -39,7 +39,7 @@ export function normalizeLanguage(value: string | null | undefined): BundledLang
   return BUNDLED_PREFIXES.find(([prefix]) => prefix === primary)?.[1] ?? null
 }
 
-/** 桌面壳注入的语言初始化数据；独立壳层页与浏览器里没有该注入。 */
+/** 桌面壳注入的语言初始化数据；浏览器与任何未注入场景没有该数据。 */
 export function desktopLocaleInjection(): DesktopLocaleInjection | undefined {
   return (globalThis as { __DSH_DESKTOP_LOCALE__?: DesktopLocaleInjection }).__DSH_DESKTOP_LOCALE__
 }
@@ -48,7 +48,7 @@ export function desktopLocaleInjection(): DesktopLocaleInjection | undefined {
  * 系统语言候选：桌面壳探测的顺序优先，其后是浏览器自己的 `navigator`。
  *
  * 两者都要读：注入数据在桌面端最准（能问到 `gsettings` 与 `/etc/default/locale`），
- * 浏览器数据则覆盖独立壳层页（dev）与任何未注入的场景。
+ * 浏览器数据则覆盖任何未注入的场景。
  */
 export function systemLanguages(): string[] {
   const injected = desktopLocaleInjection()?.languages ?? []

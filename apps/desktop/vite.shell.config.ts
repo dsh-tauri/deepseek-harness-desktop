@@ -66,7 +66,9 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist.shell',
-    emptyOutDir: true,
+    // watch:shell 重建期间调试窗口仍会读取该文件；清空输出目录会让并发建窗读到缺失的
+    // shell.mjs。产物只有单个 shell.mjs，保留旧文件到新文件覆盖即可。
+    emptyOutDir: false,
     // 注入侧只有一个 Blob URL，无法解析相对导入；依赖的动态 import 必须内联成一个文件。
     rollupOptions: {
       onwarn(warning, warn) {

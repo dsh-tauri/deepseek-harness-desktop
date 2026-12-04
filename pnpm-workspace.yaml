@@ -4,6 +4,7 @@ inject-workspace-packages: true
 
 minimumReleaseAgeExclude:
   - dsh-taiwind
+  - dsh-h3@0.2.3
   - '@deepseek-ai/cordis-plugin-group@1.1.0'
   - '@deepseek-ai/cordis-plugin-include@1.1.0'
   - '@deepseek-ai/cordis-plugin-loader@1.1.0'
@@ -131,7 +132,7 @@ catalog:
   '@modelcontextprotocol/client': 2.2.0
   '@tauri-apps/plugin-os': ^2.3.2
   '@tauri-apps/plugin-store': ^2.4.4
-  dsh-h3: 0.2.1
+  dsh-h3: 0.2.3
   dsh-taiwind: ^0.3.6
   fake-indexeddb: ^6.2.6
   h3: 2.0.1

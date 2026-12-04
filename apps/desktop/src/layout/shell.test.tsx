@@ -68,10 +68,8 @@ vi.mock('./navbar/navbar', () => ({
     return null
   },
 }))
-vi.mock('./harness/content', () => ({
-  HarnessContent: ({ srcOverride }: { srcOverride?: string | null }) => (
-    <div data-src={srcOverride ?? 'http://127.0.0.1:3081'} title="Harness" />
-  ),
+vi.mock('./harness/hosted-content', () => ({
+  HostedContent: () => <div title="Harness" />,
 }))
 
 function installLocalStorage() {
