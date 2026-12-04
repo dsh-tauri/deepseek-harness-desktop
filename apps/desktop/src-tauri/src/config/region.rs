@@ -99,21 +99,8 @@ fn current_locale() -> String {
 fn is_china_timezone() -> bool {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::System::Time::{
-            GetDynamicTimeZoneInformation, DYNAMIC_TIME_ZONE_INFORMATION, TIME_ZONE_ID_INVALID,
-        };
-        let mut info: DYNAMIC_TIME_ZONE_INFORMATION = unsafe { std::mem::zeroed() };
-        let id = unsafe { GetDynamicTimeZoneInformation(&mut info) };
-        if id == TIME_ZONE_ID_INVALID {
-            return false;
-        }
-        // TimeZoneKeyName 是定长 UTF-16 数组，取到首个 NUL 为止
-        let len = info
-            .TimeZoneKeyName
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(info.TimeZoneKeyName.len());
-        tz_name_is_china(&String::from_utf16_lossy(&info.TimeZoneKeyName[..len]))
+        super::timezone::windows_time_zone_key()
+            .is_some_and(|name| tz_name_is_china(&name))
     }
     #[cfg(not(windows))]
     {

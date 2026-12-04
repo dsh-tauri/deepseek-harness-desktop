@@ -4,14 +4,7 @@ import type { RemoteGatewayEntryKind } from '../types/index'
 import type { RemoteForwardPlan, RemoteResponsePlan, RemoteResponsePlanInput } from './gateway.types'
 import * as zlib from 'node:zlib'
 import { GATEWAY_SESSION_HEADER, GATEWAY_SOURCE_HEADER } from '../config/constants'
-import { classifyPeer, isIpAddress } from '../utils/source'
-
-declare const __GATEWAY_AUTH_HTML__: string
-
-const AUTH_HTML = typeof __GATEWAY_AUTH_HTML__ === 'string'
-  ? __GATEWAY_AUTH_HTML__
-  // eslint-disable-next-line antfu/no-top-level-await -- 源码测试复用构建期模板；宿主产物通过 define 删除该分支。
-  : await import('./gateway.auth').then(module => module.gatewayAuthHtml())
+import { classifyPeer } from '../utils/source'
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -104,46 +97,27 @@ export function isUpgradeOf(headers: IncomingHttpHeaders): boolean {
   return typeof connection === 'string' && connection.toLowerCase().split(',').some(token => token.trim() === 'upgrade')
 }
 
-export function isNavigationRequest(headers: IncomingHttpHeaders): boolean {
-  const accept = headers.accept
-  return typeof accept === 'string' && accept.toLowerCase().includes('text/html')
-}
-
 /**
- * 跨站发起方判定：网关会把任何非空 Origin 改写成回环 authority，因此必须在改写前拦下跨站来源，
- * 否则上游仅存的 `sec-fetch-site` 防线（WebSocket 握手不带该头时只剩 Origin）会被抹平。
- * 同源判定以浏览器实际使用的 Host 为准；隧道腿的 Host 由 cloudflared 改写成回环 authority，
- * 该比对无从进行，此时以隧道**公网主机名**为准：Origin / Referer 命中该主机名即同源，跨站页面
- * 的 Origin 必然不同，仍被拦下。Safari 与旧浏览器不发 Fetch 元数据（`sec-fetch-site`），
- * 只靠该头会让本机浏览器也进不来，因此主机名命中优先于元数据判定。
- * 元数据仍用于补强：非导航请求在隧道腿上只接受 `same-origin` / `none`
- * （`same-site` 说明是同一注册域下的兄弟子域，SameSite=Lax 会话 cookie 会被带上，必须拒绝），
- * 元数据缺失且又无 Origin / Referer 可对时一律拒绝。
- * 跨站的文档导航（壳层 iframe、外站链接）一律放行：落地文档的源随即变成入口自身，后续请求都同源。
+ * 跨站发起方判定：网关会把任何非空 Origin 改写成回环 authority，因此必须在改写前拦下跨站来源。
+ * 同源判定以浏览器实际使用的 Host 为准；Safari 与旧浏览器不发 Fetch 元数据，
+ * 只靠元数据会让本机浏览器也进不来。跨站的文档导航一律放行：落地文档的源随即变成入口自身，后续请求都同源。
  */
-export function isCrossSiteRequest(kind: RemoteGatewayEntryKind, headers: IncomingHttpHeaders, publicHost?: string | undefined, allowHeaderless = false): boolean {
+export function isCrossSiteRequest(kind: RemoteGatewayEntryKind, headers: IncomingHttpHeaders, allowHeaderless = false): boolean {
   if (allowHeaderless && headers.origin === undefined && headers.referer === undefined && headers['sec-fetch-site'] === undefined && headers['sec-fetch-mode'] === undefined)
     return false
   const rewritten = hostRewritten(kind, headers)
   const origin = headerText(headers.origin)
-  if (origin !== undefined && origin !== '') {
-    if (isSamePublicHost(origin, publicHost) && headerText(headers['sec-fetch-site']) !== 'cross-site')
-      return false
-    if (!rewritten) {
-      const host = headerText(headers.host)
-      if (host === undefined || host === '')
+  if (origin !== undefined && origin !== '' && !rewritten) {
+    const host = headerText(headers.host)
+    if (host === undefined || host === '')
+      return true
+    try {
+      if (new URL(origin).host !== new URL(`http://${host}`).host)
         return true
-      try {
-        if (new URL(origin).host !== new URL(`http://${host}`).host)
-          return true
-      }
-      catch {
-        return true
-      }
     }
-  }
-  else if (isSamePublicHost(headerText(headers.referer), publicHost)) {
-    return false
+    catch {
+      return true
+    }
   }
   const site = headerText(headers['sec-fetch-site'])
   const navigate = headerText(headers['sec-fetch-mode']) === 'navigate'
@@ -253,57 +227,7 @@ export function mergeCookieHeader(existing: string | undefined, minted: string[]
   return merged.length === 0 ? undefined : merged.join('; ')
 }
 
-export function parseCookieHeader(value: string | undefined): Map<string, string> {
-  const pairs = new Map<string, string>()
-  for (const segment of (value ?? '').split(';')) {
-    const at = segment.indexOf('=')
-    if (at === -1)
-      continue
-    const name = segment.slice(0, at).trim()
-    if (name !== '')
-      pairs.set(name, segment.slice(at + 1).trim())
-  }
-  return pairs
-}
-
-export function parseFormField(body: string, name: string): string | undefined {
-  const value = new URLSearchParams(body).get(name)
-  return value === null || value === '' ? undefined : value
-}
-
-/** 隧道侧声明的客户端 IP：只用于限速分桶，绝不参与放行判定（S2 §7.1）。只认边缘改写的 `cf-connecting-ip`：`x-forwarded-for` 首跳由访客自填，轮换即可绕过封禁。 */
-export function tunnelClientIpOf(headers: IncomingHttpHeaders): string | undefined {
-  const direct = headers['cf-connecting-ip']
-  const declared = typeof direct === 'string' ? direct.trim() : undefined
-  return isIpAddress(declared) ? declared : undefined
-}
-
-export function loginPageHtml(message?: string): string {
-  return AUTH_HTML.replace('__GATEWAY_AUTH_MESSAGE__', () => message === undefined ? '' : `<p role="alert">${escapeHtml(message)}</p>`)
-}
-
-export function deniedHtml(reason: string): string {
-  return [
-    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width,initial-scale=1">',
-    '<title>访问被拒绝</title></head><body>',
-    `<main><h1>访问被拒绝</h1><p>${escapeHtml(reason)}</p></main>`,
-    '</body></html>',
-  ].join('')
-}
-
 // --- internal ---
-function isSamePublicHost(value: string | undefined, publicHost: string | undefined): boolean {
-  if (value === undefined || value === '' || publicHost === undefined || publicHost === '')
-    return false
-  try {
-    return new URL(value).host === publicHost
-  }
-  catch {
-    return false
-  }
-}
-
 function hostRewritten(kind: RemoteGatewayEntryKind, headers: IncomingHttpHeaders): boolean {
   if (kind !== 'tunnel')
     return false
@@ -353,8 +277,4 @@ function parseQuality(acceptEncoding: string | undefined): Map<string, number> {
 
 function qualityOf(quality: Map<string, number>, coding: string): number {
   return quality.get(coding) ?? quality.get('*') ?? 0
-}
-
-function escapeHtml(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 }

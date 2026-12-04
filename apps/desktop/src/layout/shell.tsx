@@ -19,7 +19,7 @@ import { store } from '@/store'
 import { ConfigDialog } from '@/ui/dialog/config'
 import { Recovery } from '@/ui/plugin/recovery'
 import { isFullSidebarWindow, isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
-import { HarnessContent } from './harness/content'
+import { HostedContent } from './harness/hosted-content'
 import { FullSidebarNavbar } from './navbar/full-sidebar-navbar'
 import { Navbar } from './navbar/navbar'
 import { PreinstallSetup } from './startup/preinstall'
@@ -27,7 +27,6 @@ import { Setup } from './startup/setup'
 
 const REMOTE_SECTION = 'dsh-tauri-remote'
 const REMOTE_TAB_MACHINES = 'machines'
-const REMOTE_TAB_ACCESS = 'access'
 const REMOTE_TAB_SYNC = 'sync'
 
 const FULL_SIDEBAR_REVEAL_MS = 15_000
@@ -45,12 +44,10 @@ export function Shell() {
   // 2. 本地用户选择状态
   const [fullSidebarRevealed, setFullSidebarRevealed] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [remoteView, setRemoteView] = useState({ url: '', tint: null as string | null })
+  const [activeTunnelUrl, setActiveTunnelUrl] = useState('')
   const pendingSettingsTabRef = useRef<string | null>(null)
 
   // 3. 远程视图数据 Query
-  const activeTunnelUrl = remoteView.url
-  const borderTint = remoteView.tint
   const remoteMode = activeTunnelUrl !== ''
   const live = status === 'ready' && (remoteMode || serviceHealthy || isHostedServiceDocument())
   const notificationSource = isHostedServiceDocument() ? location.origin : activeTunnelUrl || webviewSrc
@@ -158,8 +155,8 @@ export function Shell() {
     }
   })
 
-  function handleRemoteChange(url: string, tint: string | null) {
-    setRemoteView({ url, tint })
+  function handleRemoteChange(url: string) {
+    setActiveTunnelUrl(url)
   }
 
   function openSettingsTab(tab: string) {
@@ -193,7 +190,6 @@ export function Shell() {
         onOpenShortcuts: () => { broadcast('dsh://shortcuts:open') },
         onViewCommand: (command: DshViewCommand) => { broadcast('dsh://view:command', { command }) },
         onOpenMachineManager: () => openLocalSettingsTab(REMOTE_TAB_MACHINES),
-        onOpenRemoteAccess: () => openLocalSettingsTab(REMOTE_TAB_ACCESS),
         onOpenSyncToRemote: () => openLocalSettingsTab(REMOTE_TAB_SYNC),
       }
     : {}
@@ -236,7 +232,7 @@ export function Shell() {
               else={(
                 <If
                   cond={status === 'ready'}
-                  then={<HarnessContent srcOverride={remoteMode ? activeTunnelUrl : null} borderTint={borderTint} />}
+                  then={<HostedContent />}
                   else={<Setup />}
                 />
               )}

@@ -91,6 +91,12 @@ pub struct Setting {
     /// 记录绝对路径即可把约 1GB 的 dsh/pnpm/git 运行时搬出系统盘；入口与槽位布局不变。
     #[serde(default)]
     pub dependencies_root: Option<String>,
+    /// 插件安装页「数据源」保存的 npm registry 地址（issue #1665）。
+    ///
+    /// 目前只做持久化，壳驱动的安装/升级/卸载与探测仍沿用 pnpm 自身配置；
+    /// 后续接入消费侧时再读这份值。空值表示未填写。
+    #[serde(default)]
+    pub plugin_registry: Option<String>,
 }
 
 pub const ZOOM_FACTOR_MIN: f64 = 0.5;
@@ -184,6 +190,26 @@ fn normalize_setting(setting: &mut Setting) {
     setting.close_action = normalize_close_action(&setting.close_action);
     setting.backup_retention_count = normalize_backup_retention(setting.backup_retention_count);
     setting.dependencies_root = normalize_dependencies_root(setting.dependencies_root.take());
+    setting.plugin_registry = setting
+        .plugin_registry
+        .take()
+        .and_then(|value| normalize_plugin_registry(&value));
+}
+
+/// 数据源只保存 http(s) registry 根；空串与非法值都按未设置处理。
+pub fn normalize_plugin_registry(value: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(value.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    if !url.path().ends_with('/') {
+        url.set_path(&format!("{}/", url.path().trim_end_matches('/')));
+    }
+    Some(url.to_string())
 }
 
 /// 依赖根归一化：空白视为未设置（注册表/store 可被手工编辑成空串）。
@@ -230,6 +256,7 @@ impl Default for Setting {
             local_plugin_hmr: default_local_plugin_hmr(),
             core_asar: default_core_asar(),
             dependencies_root: None,
+            plugin_registry: None,
         }
     }
 }
@@ -365,6 +392,7 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
     replacement.local_plugin_hmr = current.local_plugin_hmr;
     replacement.core_asar = current.core_asar;
     replacement.dependencies_root.clone_from(&current.dependencies_root);
+    replacement.plugin_registry.clone_from(&current.plugin_registry);
     replacement
 }
 
@@ -440,8 +468,9 @@ pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String)
 #[cfg(test)]
 mod tests {
     use super::{
-        default_close_action, default_zoom_factor, normalize_close_action, normalize_setting,
-        normalize_zoom_factor, preserve_persisted_fields, resolve_e2e_app_data_dir,
+        default_close_action, default_zoom_factor, normalize_close_action,
+        normalize_plugin_registry, normalize_setting, normalize_zoom_factor,
+        preserve_persisted_fields, resolve_e2e_app_data_dir,
         resolve_store_dat_file, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
         STORE_DAT_FILE, STORE_DAT_TEST_FILE, ZOOM_FACTOR_MAX, ZOOM_FACTOR_MIN,
     };
@@ -915,6 +944,35 @@ mod tests {
         value.as_object_mut().unwrap().remove("proxy_url");
         let legacy: Setting = serde_json::from_value(value).unwrap();
         assert_eq!(legacy.proxy_url, "");
+    }
+
+    #[test]
+    fn plugin_registry_defaults_normalizes_and_survives_stale_writes() {
+        assert_eq!(Setting::default().plugin_registry, None);
+        assert_eq!(
+            normalize_plugin_registry(" https://registry.npmmirror.com ").as_deref(),
+            Some("https://registry.npmmirror.com/")
+        );
+        for invalid in ["", "not-a-url", "ftp://registry.npmjs.org/", "https://host/x?token=1"] {
+            assert_eq!(normalize_plugin_registry(invalid), None, "{invalid}");
+        }
+
+        let current = Setting {
+            plugin_registry: Some("https://registry.npmmirror.com/".into()),
+            ..Default::default()
+        };
+        let merged = preserve_persisted_fields(
+            Setting {
+                language: "en-US".into(),
+                ..Default::default()
+            },
+            &current,
+        );
+        assert_eq!(
+            merged.plugin_registry.as_deref(),
+            Some("https://registry.npmmirror.com/"),
+            "整对象写入不得丢掉刚保存的数据源"
+        );
     }
 
     #[test]

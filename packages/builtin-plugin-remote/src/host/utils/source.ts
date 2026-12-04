@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from 'node:http'
-import type { RemoteAccessDecision, RemoteAuthPolicy, RemoteSourceClass } from '../types/index'
+import type { RemoteSourceClass } from '../types/index'
 import { Buffer } from 'node:buffer'
 import { timingSafeEqual } from 'node:crypto'
 import { GATEWAY_SESSION_HEADER, GATEWAY_SOURCE_HEADER } from '../config/constants'
@@ -22,9 +22,9 @@ export function isLoopbackPeer(address: string | undefined): boolean {
 
 /**
  * 来源分类判定：两枚内部标识头都不存在时回退 TCP 对端地址，但带 CDN 边缘标记（`cf-ray` /
- * `cdn-loop`）的请求恒为 tunnel——同机 cloudflared 转入时对端恒为回环，回退会让公网访客拿到回环权限；
- * 任一枚存在则必须两枚同时有效（单值 + 会话标识匹配 + 取值合法）才采用其声明，否则一律按不可信处理——
- * 网关转发到本机 DSH 时对端恒为回环，回退会把伪造头变成回环权限。转发头（X-Forwarded-For 等）不参与判定。
+ * `cdn-loop`）的请求恒为 tunnel；任一枚存在则必须两枚同时有效（单值 + 会话标识匹配 + 取值合法）
+ * 才采用其声明，否则一律按不可信处理——网关转发到本机 DSH 时对端恒为回环，回退会把伪造头变成回环权限。
+ * 转发头（X-Forwarded-For 等）不参与判定。
  */
 export function classifySource(headers: IncomingHttpHeaders, peerAddress: string | undefined, session: string): RemoteSourceClass {
   const declared = headers[GATEWAY_SOURCE_HEADER]
@@ -36,39 +36,6 @@ export function classifySource(headers: IncomingHttpHeaders, peerAddress: string
   if (session === '' || !sessionMatches(token, session))
     return 'public'
   return isSourceClass(declared) ? declared : 'public'
-}
-
-export function isLoopbackSource(headers: IncomingHttpHeaders, peerAddress: string | undefined, session: string): boolean {
-  return classifySource(headers, peerAddress, session) === 'loopback'
-}
-
-export function isAuthConfigured(policy: RemoteAuthPolicy | undefined): policy is RemoteAuthPolicy {
-  return policy?.enabled === true && ((typeof policy.linkToken === 'string' && policy.linkToken !== '') || (typeof policy.pairingCode === 'string' && policy.pairingCode !== ''))
-}
-
-/** 判定矩阵（S2 §7.2）：回环恒放行，不提供 lan_only 档位。 */
-export function decideSourceAccess(source: RemoteSourceClass, policy: RemoteAuthPolicy | undefined): RemoteAccessDecision {
-  if (source === 'loopback')
-    return 'allow'
-  if (!isAuthConfigured(policy))
-    return source === 'private' ? 'allow' : 'deny'
-  if (source === 'private' && policy.scope === 'public_only')
-    return 'allow'
-  return 'authenticate'
-}
-
-/** 限速分桶键：仅经同机连接器（回环对端）转入的隧道来源允许采用隧道侧声明的客户端 IP，且只影响分桶（S2 §7.1/§7.4）；私网对端能自报边缘头，不得借此换桶。 */
-export function rateLimitKeyOf(source: RemoteSourceClass, peerAddress: string | undefined, declaredClientIp: string | undefined): string {
-  if (source === 'tunnel' && isLoopbackPeer(peerAddress) && isIpAddress(declaredClientIp))
-    return declaredClientIp
-  return peerAddress === undefined || peerAddress === '' ? 'unknown' : peerAddress
-}
-
-export function isIpAddress(value: string | undefined): value is string {
-  if (value === undefined || value === '')
-    return false
-  const host = mappedHost(value)
-  return host.includes(':') ? /^[0-9a-f:]+$/i.test(host) : classifyIpv4Shape(host)
 }
 
 // --- internal ---
@@ -102,11 +69,6 @@ function classifyIpv6(host: string): PeerSourceClass {
   if (/^f[cd]/.test(lower) || /^fe[89ab]/.test(lower))
     return 'private'
   return 'public'
-}
-
-function classifyIpv4Shape(host: string): boolean {
-  const octets = host.split('.').map(octetOf)
-  return octets.length === 4 && octets.every(octet => octet !== undefined)
 }
 
 function octetOf(value: string | undefined): number | undefined {

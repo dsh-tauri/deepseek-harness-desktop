@@ -24,6 +24,7 @@ export const setting = defineStore({
     close_action: 'tray',
     backup_retention_count: 10,
     backup_include_credentials: false,
+    plugin_registry: null as string | null,
     language: null as string | null,
     hydrated: false,
   }),

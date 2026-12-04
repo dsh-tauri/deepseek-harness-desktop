@@ -1,7 +1,7 @@
 import type { IconComponent } from './loadable'
 import type { PluginProcess } from '@/store/modules/plugins'
 import type { PreinstallPlugin } from '@/store/modules/preinstall'
-import { ArrowUpRightFromSquare, ArrowUturnCcwLeft, BranchesRightArrowRight, Comments, Copy, Cubes3Overlap, FileText, Layers, LayoutSideContentLeft, PlugConnection, ShoppingCart, Sparkles, Xmark } from '@gravity-ui/icons'
+import { ArrowUpRightFromSquare, ArrowUturnCcwLeft, BranchesRightArrowRight, Comments, Copy, Cubes3Overlap, FileText, Globe, Layers, LayoutSideContentLeft, PlugConnection, ShoppingCart, Sparkles, Xmark } from '@gravity-ui/icons'
 import { Button, Card, Checkbox, Chip, ScrollShadow, Spinner, Switch, Typography } from '@heroui/react'
 import { useMount } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
@@ -54,6 +54,7 @@ const TRANSFER_PLUGINS = new Set(['dsh-neartoken'])
 const PLUGIN_ICONS: Record<string, IconComponent | undefined> = {
   'dshmarket': ShoppingCart,
   'dsh-better-sidebar': LayoutSideContentLeft,
+  'ds-harness-remote': Globe,
   'dsh-rewind-plugin': ArrowUturnCcwLeft,
   'billion-context': Cubes3Overlap,
   'dsh-office-kit': FileText,
@@ -360,7 +361,7 @@ export function PreinstallSetup() {
               else={(
                 <>
                   {/* 卡片网格限定高度滚动，上下溢出由 ScrollShadow 渐隐提示 */}
-                  <ScrollShadow className="max-h-[min(70vh,480px)]" size={36} data-testid="dsh-setup-preinstall-scroll">
+                  <ScrollShadow className="max-h-[min(50vh,420px)]" size={36} data-testid="dsh-setup-preinstall-scroll">
                     <div className="grid grid-cols-1 gap-2.5 pr-1 min-[640px]:grid-cols-2 min-[1024px]:grid-cols-3 min-[1440px]:grid-cols-4" data-testid="dsh-setup-preinstall-grid">
                       <If
                         cond={preinstall.loadError === ''}

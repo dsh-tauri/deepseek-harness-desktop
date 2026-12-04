@@ -150,8 +150,7 @@ function ensureHostRoot(): void {
  * 渲染整棵壳层 UI —— 只负责「文档即 DSH」这一种形态。
  *
  * 主窗口 webContents 直接加载 DSH 页面，注入脚本先备好 Shadow host，这里把壳层渲染
- * 进去，与 DSH 双向隔离。dev 下的独立壳层页（没有 DSH 文档）由 `main.tsx` 用 webview
- * 标签承载 DSH，不在本文件处理，因此这里不再回退到 `#root` 的 light DOM。
+ * 进去，与 DSH 双向隔离。
  */
 function start(): void {
   if (typeof document === 'undefined')
@@ -176,8 +175,7 @@ function start(): void {
 }
 
 /**
- * 壳层自举入口：只在「文档即 DSH」时由 `main.tsx` 调用（注入脚本已备好 Shadow host）。
- * 独立壳层页（dev）走 `main.tsx` 的另一分支，不经过这里。
+ * 壳层自举入口：由注入脚本在「文档即 DSH」时调用（注入脚本已备好 Shadow host）。
  */
 export function startShell(): void {
   start()
