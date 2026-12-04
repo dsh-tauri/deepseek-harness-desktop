@@ -253,11 +253,10 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
     // 激活副本的引擎版本：发行包清单里 `dependencies["@deepseek-ai/dsh"]` 是打包时钉住的
     // 引擎版本（版本行的版本号就是它），顶层 `version` 还滞后一个发行版。旧记录没有版本
     // 号时从激活目录兜底读取。
-    let manifest_version = config::get_dsh_version(app_handle).or_else(|| {
-        active_present
-            .then(|| read_manifest_dsh_version(&active_dir))
-            .flatten()
-    });
+    let manifest_version = active_present
+        .then(|| read_manifest_dsh_version(&active_dir))
+        .flatten()
+        .or_else(|| config::get_dsh_version(app_handle));
     // 就地安装的激活副本（`dependencies/dsh` 那一份目录）的 release 身份只认 store 里的
     // tag 记录：引擎版本号只是"版本行的版本号"，凭它认领版本行会把这份目录标成另一个
     // tag 的已装行——切换找不到槽位（CORE_VERSION_NOT_DOWNLOADED）、卸载找不到目录
