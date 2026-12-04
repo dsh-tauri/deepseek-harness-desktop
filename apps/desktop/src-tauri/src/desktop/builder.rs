@@ -152,22 +152,6 @@ fn retry_tray_on_watcher<R: Runtime>(app: crate::AppHandle<R>) {
             else {
                 return;
             };
-            let dbus = match zbus::blocking::fdo::DBusProxy::new(&connection) {
-                Ok(dbus) => dbus,
-                Err(error) => {
-                    log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}");
-                    return;
-                }
-            };
-            match dbus.name_has_owner(watcher) {
-                Ok(true) => {
-                    if build_tray(&app).is_ok() {
-                        return;
-                    }
-                }
-                Ok(false) => {}
-                Err(error) => log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}"),
-            }
             let Ok(rule) = (|| {
                 Ok::<_, zbus::Error>(
                     MatchRule::builder()
@@ -185,6 +169,22 @@ fn retry_tray_on_watcher<R: Runtime>(app: crate::AppHandle<R>) {
             else {
                 return;
             };
+            let dbus = match zbus::blocking::fdo::DBusProxy::new(&connection) {
+                Ok(dbus) => dbus,
+                Err(error) => {
+                    log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}");
+                    return;
+                }
+            };
+            match dbus.name_has_owner(watcher) {
+                Ok(true) => {
+                    if build_tray(&app).is_ok() {
+                        return;
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}"),
+            }
             for signal in &mut signals {
                 let Ok(signal) = signal else {
                     break;
