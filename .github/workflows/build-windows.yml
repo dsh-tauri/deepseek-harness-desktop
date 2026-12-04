@@ -143,6 +143,14 @@ jobs:
           $link = 'apps/desktop/src-tauri/target'
           if (Test-Path $link) { Remove-Item $link -Recurse -Force }
           New-Item -ItemType Junction -Path $link -Target 'D:\t' | Out-Null
+      # 清单是安装期解压到 resources/<dep> 的依据；缺它会退回默认托管根并刷 RESOURCE_MANIFEST_MISSING。
+      - name: Ensure resource manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/bundle-metadata.mjs --manifest --platform windows --arch ${{ matrix.arch }}
+          test -f apps/desktop/src-tauri/resources/manifest.jsonc
+
       - name: Build packages
         env:
           CARGO_TARGET_DIR: D:\t
