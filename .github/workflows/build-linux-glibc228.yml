@@ -79,7 +79,7 @@ jobs:
           done
           [ "$apt_ok" = "1" ] || { echo "apt-get update 连续 3 次失败，中止"; exit 1; }
           apt-get install -y --no-install-recommends \
-            git curl ca-certificates xz-utils unzip file binutils python3 \
+            git curl ca-certificates xz-utils unzip file binutils python3 libatomic1 \
             build-essential pkg-config \
             libssl-dev libgtk-3-dev libappindicator3-dev librsvg2-dev \
             libdbus-1-dev libwayland-dev libxkbcommon-dev libx11-dev libxtst-dev

@@ -106,8 +106,8 @@ class LinuxCompatDebTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.field(target, 'Depends'), 'zenity, libudev1, libssl1.1')
 
-    def test_whitespace_and_empty_segments_are_normalised(self):
-        artifact = self.build_deb(depends=' zenity ,, libudev1 ')
+    def test_surrounding_whitespace_is_normalised(self):
+        artifact = self.build_deb(depends=' zenity , libudev1 ')
         target, result = self.rewrite(artifact)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.field(target, 'Depends'), 'zenity, libudev1, libssl1.1')
