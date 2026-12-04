@@ -244,7 +244,7 @@ describe('配置面板服务地址', () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ host: '', port: 3080 }))
   })
 
-  it('IPv6 字面量按原样提交', async () => {
+  it('监听地址接受 IPv6 字面量并按原样提交', async () => {
     renderDebug()
 
     await waitFor(() => expect(hostInput().value).toBe(''))
