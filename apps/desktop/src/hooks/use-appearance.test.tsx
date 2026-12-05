@@ -198,13 +198,16 @@ describe('desktop appearance projection', () => {
     expect(emit.mock.calls.at(-1)?.[1]).toEqual({ appearance: expect.objectContaining({ palette: 'default', transparency: true, opacity: 100 }) })
   })
 
-  it('lets the hosted page carry the translucent navbar fill exactly once', async () => {
+  it('paints the navbar with the same translucent fill as the sidebar column', async () => {
     mocks.hosted = true
     const { hook } = setup(true)
     await act(async () => {
       mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: true, opacity: 70, blur: true }
     })
-    expect(hook.result.current).toContain('[data-testid="dsh-navbar-root"]{background:transparent!important')
+    // 导航栏单独透明会露出页面底色，和侧栏叠一层填充后不等色，顶部会出现一条色差。
+    expect(hook.result.current).toContain('[data-testid="dsh-navbar-root"]{background:color-mix(in srgb,#2e3440 70%,transparent)!important')
+    expect(hook.result.current).not.toContain('[data-testid="dsh-navbar-root"]{background:transparent')
+    // 托管页的模糊由系统材质负责，壳层不再叠 CSS blur。
     expect(hook.result.current).not.toContain('backdrop-filter:blur(16px)')
   })
 

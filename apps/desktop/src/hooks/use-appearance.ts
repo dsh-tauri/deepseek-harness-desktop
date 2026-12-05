@@ -70,9 +70,9 @@ export function useAppearance() {
   return [
     alpha < 100 ? '[data-testid="dsh-shell-root"]{background:transparent!important}' : '',
     `html[data-theme]{--color-canvas:${canvas};--color-startup:${appearanceStartupFill(value, canvas)};--color-panel:${panel};--color-panel-2:${surface};--color-ink:${text};--color-info:${accent};--foreground:${text};--muted:${muted};--background:${canvas};--surface:${panel};--surface-secondary:${surface};--surface-tertiary:${surface};${border ? `--color-line:${border};--color-line-strong:${border};--color-btn-border:${border};--border:${border};--separator:${border};--field-border:${border};` : ''}}`,
-    // 半透明窗里页面背景层已经铺满填色，导航栏再叠一层会把两层透明压成接近不透明
-    // （顶部导航比侧栏明显更暗）。这里让页面背景单独负责，导航栏只保持透明。
-    `[data-testid="dsh-navbar-root"]{background:${alpha < 100 && (hosted || material) ? 'transparent' : appearanceSidebarFill(canvas, panel, alpha < 100, alpha)}!important;${backdropFilter === 'none' ? '' : `backdrop-filter:${backdropFilter};-webkit-backdrop-filter:${backdropFilter};`}}`,
+    // 导航栏与侧栏必须用同一层填色：导航栏单独透明会露出页面底色，和侧栏叠一层填充后不等色，
+    // 顶部就出现一条色差。这里统一交给 appearanceSidebarFill。
+    `[data-testid="dsh-navbar-root"]{background:${appearanceSidebarFill(canvas, panel, alpha < 100, alpha)}!important;${backdropFilter === 'none' ? '' : `backdrop-filter:${backdropFilter};-webkit-backdrop-filter:${backdropFilter};`}}`,
     alpha < 100 && value.sidebarOnly ? `[data-testid="dsh-config-dialog"]{background:${panel}!important}` : '',
     '[data-testid="dsh-shell-root"]>main{background:transparent!important}',
   ].filter(Boolean).join('\n')
