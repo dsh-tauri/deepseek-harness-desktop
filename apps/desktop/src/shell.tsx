@@ -32,8 +32,20 @@ const SHELL_CSS = '__DSH_SHELL_CSS_PLACEHOLDER__'
 
 const HOST_ATTRIBUTE = 'data-dsh-shell-host'
 const NEUTRALIZER_ATTRIBUTE = 'data-dsh-shell-drag-neutralizer'
+const FRAME_STYLE_ATTRIBUTE = 'data-dsh-frame-style'
 const MOUNT_ID = 'dsh-shell-root'
 const PORTAL_ID = 'dsh-shell-portal'
+
+// 自绘窗沿只能落在 light DOM：壳层样式表在 Shadow root 内，`html` / `body` / `#root`
+// 这类外层文档选择器在里面永远匹配不到。透明窗（Windows 未走材质、Linux）没有
+// DWM 圆角与边框，只能由页面自身裁出圆角并在边缘补一条 1px 线。
+const FRAME_CSS = `
+:root { --dsh-frame-radius: 10px; --dsh-frame-border: rgba(255,255,255,.14); }
+html[data-theme="light"] { --dsh-frame-border: rgba(0,0,0,.55); }
+html[data-dsh-frame="border"] #root { border-radius: var(--dsh-frame-radius); clip-path: inset(0 round var(--dsh-frame-radius)); box-shadow: inset 0 0 0 1px var(--dsh-frame-border), inset 0 0 18px rgba(0,0,0,.32); }
+html[data-dsh-frame="border"] [data-dsh-shell-host] { border-radius: var(--dsh-frame-radius); overflow: hidden; }
+html[data-dsh-frame="flat"] [data-dsh-shell-host] { border-radius: 0; overflow: visible; }
+`
 
 // 壳层整棵树渲染在 Shadow DOM 里，必须先打开 react-aria 的 Shadow DOM 支持。
 // 该开关默认关闭，关闭时 `usePress` 判定「事件目标是否在按下元素内」用的是普通
@@ -106,10 +118,21 @@ function createOverlayInset(): HTMLStyleElement {
   return element
 }
 
+/** 把自绘窗沿样式装进 light DOM；与 Shadow host 同一生命周期，重复调用无副作用。 */
+function ensureFrameStyle(): void {
+  if (document.querySelector(`[${FRAME_STYLE_ATTRIBUTE}]`) !== null)
+    return
+  const style = document.createElement('style')
+  style.setAttribute(FRAME_STYLE_ATTRIBUTE, '')
+  style.textContent = FRAME_CSS
+  document.head.append(style)
+}
+
 /** 确保 Shadow host 与挂载点已就绪；主世界注入脚本与 dev 自举都走这里。 */
 function ensureHostRoot(): void {
   if (document.querySelector(`[${HOST_ATTRIBUTE}]`) !== null)
     return
+  ensureFrameStyle()
   const env = globalThis as ShellEnv
   const css = env.__DSH_SHELL_CSS__ ?? SHELL_CSS
   const root = document.documentElement

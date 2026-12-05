@@ -51,6 +51,12 @@ impl From<serde_json::Value> for Appearance {
 }
 
 impl Appearance {
+    /// 用户真正想让页面透出背景：开启透明且不透明度低于 100。
+    /// 与前端 `appearanceTranslucent` 同一判定，避免把「窗口原生透明」（Linux 恒为真）当成这里的前提。
+    pub fn translucent(&self) -> bool {
+        self.transparency && self.opacity < 100
+    }
+
     #[cfg(any(windows, target_os = "macos", test))]
     pub fn native_blur_enabled(&self) -> bool {
         self.transparency && self.blur

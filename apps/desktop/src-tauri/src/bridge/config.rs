@@ -42,6 +42,18 @@ pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service
     ))
 }
 
+/// 当前 dsh 主题偏好（跟随系统 / 亮色 / 暗色）。
+#[tauri::command]
+pub fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
+    config::get_dsh_theme(&app_handle)
+}
+
+/// 写入 dsh 主题偏好；写回当前档案补丁层的 `ui-theme` 条目。
+#[tauri::command]
+pub fn set_dsh_theme(app_handle: AppHandle, theme: config::DshTheme) -> Result<config::DshTheme, String> {
+    config::set_dsh_theme(&app_handle, theme).map_err(|error| error.to_string())
+}
+
 /// 当前桌面端是否为 dev 构建（`tauri dev` / `pnpm dev:desktop`）。
 ///
 /// 插件用它决定是否挂载只面向开发的调试入口（例如 dsh-tauri-ui 的「UI 组件」页）；
@@ -245,12 +257,6 @@ pub async fn test_proxy(app_handle: AppHandle) -> Result<config::proxy::ProxyTes
         config::PROXY_TEST_TIMEOUT,
     )
     .await)
-}
-
-/// 当前 dsh 主题偏好（light/dark/system），用于让桌面外壳跟随内嵌页面主题
-#[tauri::command]
-pub fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
-    config::get_dsh_theme(&app_handle)
 }
 
 /// Linux 下是否强制 Electron 走 X11（Wayland 下透明置顶窗口不可用）

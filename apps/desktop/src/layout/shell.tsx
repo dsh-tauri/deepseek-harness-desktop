@@ -43,7 +43,15 @@ export function Shell() {
   const { recovery } = useStore(store.recovery)
   const [dshStyle, setDshStyle] = useDshStyle()
   const [{ rows: shortcutRows }, setDshShortcuts] = useDshShortcuts()
-  const appearanceCss = useAppearance()
+  // 只有 DSH 主界面（带侧栏那一层）出来之后，顶部才跟着整窗一起透。
+  // 加载内核、加载插件、官方引导页这些都还没有侧栏，那几屏顶部必须保持不透明。
+  const [hostedSidebar, setHostedSidebar] = useState(() => document.querySelector('[data-slot="sidebar"]') !== null)
+  useEffect(() => {
+    const sync = () => setHostedSidebar(document.querySelector('[data-slot="sidebar"]') !== null)
+    const observer = new MutationObserver(sync)
+    observer.observe(document.documentElement, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [])
   const openConfigDialog = useOverlay(ConfigDialog)
   const openUpdateDialog = useOverlay(DesktopUpdateDialog)
 
@@ -53,6 +61,12 @@ export function Shell() {
   const [activeTunnelUrl, setActiveTunnelUrl] = useState('')
   const [remoteSwitchOpen, setRemoteSwitchOpen] = useState(false)
   const pendingSettingsTabRef = useRef<string | null>(null)
+  const { appearance } = useStore(store.setting)
+  // 内容区也透明时顶部跟着整窗一起透，不受主界面/侧栏状态限制；
+  // 只有「仅侧栏透明」才需要顶部去对齐侧栏——侧栏都没展开时就不透。
+  const navbarOpaque = appearance?.sidebarOnly ? (!hostedSidebar || sidebarCollapsed) : false
+  // 只让导航栏不透明；画布变量必须照常输出，否则启动期首屏拿不到 --color-canvas。
+  const appearanceCss = useAppearance(false, navbarOpaque)
 
   // 3. 远程视图数据 Query
   const remoteMode = activeTunnelUrl !== ''

@@ -97,6 +97,61 @@ fn parse_profile_theme(content: &str) -> Option<DshTheme> {
     None
 }
 
+/// 把主题偏好写回当前档案补丁层的 `ui-theme` 条目；条目或 `preference` 缺失时补一条。
+pub fn set_dsh_theme(app_handle: &AppHandle, theme: DshTheme) -> std::io::Result<DshTheme> {
+    let profile = crate::service::profile::profile_dir_of(
+        app_handle,
+        &crate::service::profile::active_profile(app_handle),
+    );
+    fs::create_dir_all(&profile)?;
+    let path = profile.join("cordis.patch.yml");
+    let content = fs::read_to_string(&path).unwrap_or_default();
+    if let Err(error) = fs::write(&path, write_profile_theme(&content, theme)) {
+        log::warn!("DSH_THEME_WRITE_FAILED: {} ({error})", path.display());
+        return Err(error);
+    }
+    log::info!("DSH_THEME_SAVED: {}", path.display());
+    Ok(theme)
+}
+
+fn theme_name(theme: DshTheme) -> &'static str {
+    match theme {
+        DshTheme::Dark => "dark",
+        DshTheme::Light => "light",
+        DshTheme::System => "system",
+    }
+}
+
+fn write_profile_theme(content: &str, theme: DshTheme) -> String {
+    let name = theme_name(theme);
+    let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
+    let mut in_theme_entry = false;
+    for index in 0..lines.len() {
+        let line = lines[index].clone();
+        let trimmed = line.trim();
+        if line.starts_with('-') {
+            in_theme_entry = trimmed
+                .strip_prefix("- id:")
+                .map(|value| value.trim().trim_matches(['"', '\'']) == UI_THEME_ENTRY_ID)
+                .unwrap_or(false);
+            continue;
+        }
+        if in_theme_entry
+            && trimmed.starts_with("preference:")
+        {
+            let indent = &line[..line.len() - line.trim_start().len()];
+            lines[index] = format!("{indent}preference: {name}");
+            return format!("{}\n", lines.join("\n"));
+        }
+    }
+    let mut out = lines.join("\n");
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&format!("- id: {UI_THEME_ENTRY_ID}\n  config:\n    preference: {name}\n"));
+    out
+}
+
 fn parse_theme_name(value: &str) -> Option<DshTheme> {
     match value {
         "light" => Some(DshTheme::Light),
@@ -219,6 +274,29 @@ mod tests {
     fn parses_profile_patch_theme_entry() {
         let content = "- id: ui-theme\n  name: \"@deepseek-ai/dsh-client-ui-theme\"\n  config:\n    preference: light\n- id: locale\n  name: \"@deepseek-ai/dsh-client-locale\"\n  config:\n    preference: zh\n";
         assert_eq!(parse_profile_theme(content), Some(DshTheme::Light));
+    }
+
+    /// 写回主题只改 `ui-theme` 条目里的 `preference`，不碰语言条目。
+    #[test]
+    fn writes_theme_into_profile_patch() {
+        let content = "- id: locale\n  config:\n    preference: zh\n- id: ui-theme\n  name: \"@deepseek-ai/dsh-client-ui-theme\"\n  config:\n    preference: dark\n";
+        assert_eq!(
+            write_profile_theme(content, DshTheme::Light),
+            "- id: locale\n  config:\n    preference: zh\n- id: ui-theme\n  name: \"@deepseek-ai/dsh-client-ui-theme\"\n  config:\n    preference: light\n"
+        );
+        assert_eq!(
+            parse_profile_theme(&write_profile_theme(content, DshTheme::System)),
+            Some(DshTheme::System)
+        );
+    }
+
+    /// 档案里还没有主题条目时补一条完整体。
+    #[test]
+    fn appends_theme_entry_when_missing() {
+        assert_eq!(
+            write_profile_theme("", DshTheme::Dark),
+            "- id: ui-theme\n  config:\n    preference: dark\n"
+        );
     }
 
     /// 只有 `locale` 条目时不得把界面语言当成主题。

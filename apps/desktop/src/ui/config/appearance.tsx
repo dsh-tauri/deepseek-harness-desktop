@@ -1,7 +1,10 @@
 import type { AppSettingUpdate } from '@/store/modules/setting/types'
 import { Alert, Button, Description, Label, ListBox, Select, Slider, Switch, Typography } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { emitTo } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
@@ -14,16 +17,27 @@ import { APPEARANCE_DEFAULTS, APPEARANCE_PALETTES, normalizeAppearance } from '.
 /** 打开「原生透明」时一并给出的初始组合：内容区保持不透明、背景 80%、开启模糊。 */
 const TRANSPARENCY_DEFAULTS = { opacity: 80, blur: true, sidebarOnly: true }
 
+type DshTheme = 'system' | 'light' | 'dark'
+const THEME_OPTIONS: readonly DshTheme[] = ['system', 'light', 'dark']
+
 export function ConfigAppearance() {
   const { t } = useTranslation()
   const { appearance: saved, zoom_factor: zoomFactor } = useStore(store.setting)
   const appearance = normalizeAppearance(saved)
   const [opacity, setOpacity] = useState<number>()
+  const [theme, setTheme] = useState<DshTheme>('system')
+  useEffect(() => {
+    void invoke<DshTheme>('get_dsh_theme').then(setTheme).catch(() => {})
+  }, [])
   const transparent = (window as Window & { __DSH_TRANSPARENT__?: boolean }).__DSH_TRANSPARENT__ === true
   // 自绘窗沿与透明度能否实时切换是两件事：Windows 透明窗也要自绘窗沿，
-  // 但它的透明与否仍由建窗决定，改动必须重启。
+  // 但它的透明与否仍由建窗决定，改动必须重启。Windows 的材质窗同理：
+  // 背景模糊在建窗时选定，运行中切换也要重启。
   const liveTransparency = (window as Window & { __DSH_LIVE_TRANSPARENCY__?: boolean }).__DSH_LIVE_TRANSPARENCY__ === true
+  const liveBlur = (window as Window & { __DSH_LIVE_BLUR__?: boolean }).__DSH_LIVE_BLUR__ === true
+  const startupBlur = (window as Window & { __DSH_STARTUP_BLUR__?: boolean }).__DSH_STARTUP_BLUR__ === true
   const restartPending = (liveTransparency ? true : appearance.transparency) !== transparent
+    || (!liveTransparency && !liveBlur && transparent && appearance.blur !== startupBlur)
   const { mutate: save, isPending } = useMutation({
     mutationFn: (update: AppSettingUpdate) => store.setting.update(update),
     onError: () => toast(t('appearance.save_failed'), { variant: 'danger' }),
@@ -53,6 +67,41 @@ export function ConfigAppearance() {
                 {APPEARANCE_PALETTES.map(palette => (
                   <ListBox.Item className="min-h-8!" key={palette} id={palette} textValue={t(`appearance.palette.${palette}`)} data-testid={`dsh-appearance-palette-${palette}`}>
                     {t(`appearance.palette.${palette}`)}
+                  </ListBox.Item>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <Typography type="body-sm" weight="medium">{t('appearance.theme')}</Typography>
+          <Select
+            variant="secondary"
+            aria-label={t('appearance.theme')}
+            selectedKey={theme}
+            onSelectionChange={(key) => {
+              const next = String(key) as DshTheme
+              setTheme(next)
+              // 主题由核心 ui-theme 插件持有，先让它即时切；写回档案只负责下次启动。
+              void emitTo({ kind: 'Window', label: getCurrentWindow().label }, 'dsh://theme', { preference: next })
+              void invoke('set_dsh_theme', { theme: next }).catch((error) => {
+                console.error('[appearance] save theme failed:', error)
+                setTheme(theme)
+                toast(t('appearance.save_failed'), { variant: 'danger' })
+              })
+            }}
+            className="w-[140px]"
+          >
+            <Select.Trigger data-testid="dsh-appearance-theme" className="min-h-8! h-8 py-0 items-center">
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                {THEME_OPTIONS.map(option => (
+                  <ListBox.Item className="min-h-8!" key={option} id={option} textValue={t(`appearance.theme.${option}`)} data-testid={`dsh-appearance-theme-${option}`}>
+                    {t(`appearance.theme.${option}`)}
                   </ListBox.Item>
                 ))}
               </ListBox>

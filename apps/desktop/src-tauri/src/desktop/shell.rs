@@ -21,9 +21,11 @@ pub struct ShellInjection {
     source: String,
 }
 
-fn initial_theme_script(theme: Theme) -> String {
+/// `translucent`：用户把不透明度调到 100 以下时，boot 底色不能水合到 body 上——否则页面在插件接管前
+/// 会先铺一层不透明画布再变透明。这里只跳过底色读写，主题保护逻辑照常运行。
+fn initial_theme_script(theme: Theme, translucent: bool) -> String {
     format!(
-        r#"const initialTheme = {};
+        r#"const initialTheme = {theme};
 const applyTheme = () => {{
   const root = document.documentElement;
   if (root) root.dataset.theme = initialTheme;
@@ -49,7 +51,7 @@ const themeHydration = new MutationObserver(() => {{
   const root = document.documentElement;
   const body = document.body;
   if (!root || !body) return;
-  if (bootBackground === undefined) {{
+  if (bootBackground === undefined && !{translucent}) {{
     const background = getComputedStyle(body).getPropertyValue('--dsh-boot-bg').trim();
     if (!background) return;
     bootBackground = background;
@@ -74,12 +76,13 @@ const themeHydration = new MutationObserver(() => {{
   if (body.hasAttribute('data-ds-dark-theme') !== (bootPreference === 'dark')) body.toggleAttribute('data-ds-dark-theme', bootPreference === 'dark');
 }});
 themeHydration.observe(document, {{ childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-ds-theme-source', 'data-ds-dark-theme'] }});"#,
-        json!(theme.as_str()),
+        theme = json!(theme.as_str()),
+        translucent = json!(translucent),
     )
 }
 
 impl ShellInjection {
-    pub fn new(theme: Theme) -> Option<Self> {
+    pub fn new(theme: Theme, translucent: bool) -> Option<Self> {
         let js = shell_module()?;
         let source = format!(
             r#"(() => {{
@@ -94,7 +97,7 @@ impl ShellInjection {
   import(url).then((mod) => mod.startShell()).catch((error) => console.error('[shell] bootstrap failed', error)).finally(() => URL.revokeObjectURL(url));
 }})();"#,
             theme = json!(theme.as_str()),
-            initial_theme = initial_theme_script(theme),
+            initial_theme = initial_theme_script(theme, translucent),
             js = json!(js),
         );
         Some(Self { source })
@@ -120,11 +123,28 @@ fn shell_module() -> Option<String> {
 mod tests {
     use super::{Theme, initial_theme_script};
 
+    /// 探针就是普通 node 脚本：GUI 应用在 Windows 上不能闪出控制台窗口，也不该继承外部的
+    /// NODE_OPTIONS/NODE_PATH，否则 Electron 会带着宿主的调试参数启动。
+    fn probe_command(runtime: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        #[allow(unused_mut)]
+        let mut command = std::process::Command::new(runtime);
+        command
+            .env("ELECTRON_RUN_AS_NODE", "1")
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt as _;
+            command.creation_flags(0x0800_0000);
+        }
+        command
+    }
+
     #[test]
     fn theme_hydration_releases_after_the_first_durable_presenter_snapshot() {
         let runtime = crate::service::workflow::test_runtime_executable()
             .expect("bundled Electron runtime required for bootstrap test");
-        let script = initial_theme_script(Theme::Light);
+        let script = initial_theme_script(Theme::Light, false);
         let probe = format!(
             r#"const assert = require('node:assert/strict');
 const {{ JSDOM }} = require({jsdom});
@@ -179,11 +199,49 @@ async function run(boot, first, hydrated, concurrentBackground) {{
             jsdom = serde_json::json!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../node_modules/jsdom")),
             script = serde_json::json!(script),
         );
-        let output = std::process::Command::new(runtime)
+        let output = probe_command(runtime)
             .args(["-e", &probe])
-            .env("ELECTRON_RUN_AS_NODE", "1")
-            .env_remove("NODE_OPTIONS")
-            .env_remove("NODE_PATH")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    fn translucent_shell_never_hydrates_the_boot_background() {
+        let runtime = crate::service::workflow::test_runtime_executable()
+            .expect("bundled Electron runtime required for bootstrap test");
+        let script = initial_theme_script(Theme::Dark, true);
+        let probe = format!(
+            r#"const assert = require('node:assert/strict');
+const {{ JSDOM }} = require({jsdom});
+const dom = new JSDOM('<!doctype html><html><body style="background-color: red !important"></body></html>', {{ runScripts: 'outside-only' }});
+const window = dom.window;
+let disconnected = 0;
+const Original = window.MutationObserver;
+window.MutationObserver = class extends Original {{
+  disconnect() {{ disconnected++; super.disconnect(); }}
+}};
+window.document.body.style.setProperty('--dsh-boot-bg', '#151517');
+(async () => {{
+  await new Promise(resolve => setImmediate(resolve));
+  window.eval({script});
+  window.document.body.append(window.document.createElement('span'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(window.document.body.style.backgroundColor, 'red', 'boot background must not be hydrated onto a translucent shell');
+  assert.equal(disconnected, 0, '主题保护必须继续观察，透明窗只是不铺底色');
+  const root = window.document.documentElement;
+  root.dataset.dsThemeSource = 'dark';
+  root.style.colorScheme = 'dark';
+  window.document.body.append(window.document.createElement('span'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(root.dataset.theme, 'dark');
+  assert.ok(disconnected >= 1, '持久主题接管后观察器才释放');
+}})().catch(error => {{ console.error(error); process.exitCode = 1; }});"#,
+            jsdom = serde_json::json!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../node_modules/jsdom")),
+            script = serde_json::json!(script),
+        );
+        let output = probe_command(runtime)
+            .args(["-e", &probe])
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -194,7 +252,7 @@ async function run(boot, first, hydrated, concurrentBackground) {{
         let runtime = crate::service::workflow::test_runtime_executable()
             .expect("bundled Electron runtime required for bootstrap test");
         for theme in [Theme::Light, Theme::Dark] {
-            let script = initial_theme_script(theme);
+            let script = initial_theme_script(theme, false);
             let probe = format!(
                 r#"const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -221,11 +279,8 @@ for (const hasRoot of [false, true]) {{
                 script = serde_json::json!(script),
                 theme = serde_json::json!(theme.as_str()),
             );
-            let output = std::process::Command::new(&runtime)
+            let output = probe_command(&runtime)
                 .args(["-e", &probe])
-                .env("ELECTRON_RUN_AS_NODE", "1")
-                .env_remove("NODE_OPTIONS")
-                .env_remove("NODE_PATH")
                 .output()
                 .unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

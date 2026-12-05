@@ -878,6 +878,51 @@ fn shell_window_transparent(appearance: &crate::config::Appearance) -> bool {
     }
 }
 
+/// Windows 11 22H2 起 DWM 才提供 Acrylic/Mica 背景材质。
+///
+/// 透明窗会强制关掉 thick frame，DWM 因此既不给圆角也不给阴影；改用不透明窗加
+/// `backgroundMaterial` 能把系统外框、圆角和阴影一起拿回来，只有系统材质可用时才走这条路。
+#[cfg(windows)]
+fn windows_supports_backdrop_material() -> bool {
+    use std::sync::OnceLock;
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    use winreg::RegKey;
+
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+            .and_then(|key| key.get_value::<String, _>("CurrentBuildNumber"))
+            .ok()
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .is_some_and(|build| build >= 22621)
+    })
+}
+
+fn shell_window_material_for(transparent: bool, blur: bool, material_supported: bool) -> bool {
+    transparent && blur && material_supported
+}
+
+fn shell_window_material(appearance: &crate::config::Appearance) -> bool {
+    #[cfg(windows)]
+    {
+        shell_window_material_for(
+            appearance.transparency,
+            appearance.blur,
+            windows_supports_backdrop_material(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = appearance;
+        false
+    }
+}
+
+fn shell_window_native_transparent(appearance: &crate::config::Appearance) -> bool {
+    shell_window_transparent(appearance) && !shell_window_material(appearance)
+}
+
 pub(super) fn shell_platform_script() -> String {
     platform_script(SHELL_PLATFORM)
 }
@@ -947,37 +992,39 @@ fn with_shell_chrome<'a>(
 ) -> tauri::Result<WebviewWindowBuilder<'a, ElectronRuntime, crate::AppHandle<ElectronRuntime>>> {
     let appearance = crate::config::get_store_dat_setting(app).appearance;
     let transparent = shell_window_transparent(&appearance);
-    let frame = shell_frame_for(transparent);
+    let material = shell_window_material(&appearance);
+    let native_transparent = shell_window_native_transparent(&appearance);
+    let frame = shell_frame_for(native_transparent);
     // Linux 与 macOS 的窗口恒为透明窗，透明度只是前端渲染参数，改设置无需重开；
     // Windows 的透明窗在创建时定型，改动必须重启才生效。
     let live_transparency = cfg!(any(target_os = "linux", target_os = "macos"));
+    // 材质窗的模糊在建窗时选定，改动必须重启；没有材质的透明窗只靠 CSS 模糊，可以实时切换。
+    let live_blur = cfg!(target_os = "macos") || !material;
+    // 材质窗必须以不透明窗创建（保住 thick frame → DWM 圆角/边框/阴影），但 Electron 的
+    // backgroundColor 得在建窗时就透明：运行时 set_background_color 在不透明窗上会被钳回不透明，
+    // 建窗参数是唯一能把透明底色带到 Electron 的通道。
+    let clear = material.then_some(tauri::webview::Color(0, 0, 0, 0));
     let builder = builder
-        .transparent(transparent)
+        .transparent(native_transparent)
         .initialization_script(native_notifications_script(app))
         .initialization_script(shell_platform_script())
         .initialization_script(format!(
             "window.__DSH_TRANSPARENT__ = {transparent}; window.__DSH_FRAME__ = {frame}; \
-             window.__DSH_LIVE_TRANSPARENCY__ = {live_transparency}; window.__DSH_STORE_FILE__ = {};",
+             window.__DSH_MATERIAL_WINDOW__ = {material}; window.__DSH_STARTUP_BLUR__ = {}; \
+             window.__DSH_LIVE_TRANSPARENCY__ = {live_transparency}; window.__DSH_LIVE_BLUR__ = {live_blur}; \
+             window.__DSH_STORE_FILE__ = {};",
+            serde_json::json!(appearance.blur),
             serde_json::json!(crate::config::store_dat_file_name())
         ))
         .inner_size(1280.0, 840.0)
         .min_inner_size(860.0, 620.0)
         .resizable(true);
 
-    #[cfg(any(windows, target_os = "macos"))]
-    let builder = if appearance.native_blur_enabled() {
-        builder.effects(
-            tauri::window::EffectsBuilder::new()
-                .effects([
-                    tauri::window::Effect::Acrylic,
-                    tauri::window::Effect::Mica,
-                    tauri::window::Effect::UnderWindowBackground,
-                ])
-                .state(tauri::window::EffectState::FollowsWindowActiveState)
-                .build(),
-        )
-    } else {
-        builder
+    // `WebviewWindowBuilder::effects` 在 tauri-runtime-electron 里没有落到建窗参数上，
+    // 材质只能在建窗后由 apply_shell_window_material 通过 set_effects 补上。
+    let builder = match clear {
+        Some(color) => builder.background_color(color),
+        None => builder,
     };
 
     #[cfg(windows)]
@@ -1032,7 +1079,9 @@ fn main_shell_theme(
 fn shell_injection(
     app: &crate::AppHandle<ElectronRuntime>,
 ) -> tauri::Result<crate::desktop::shell::ShellInjection> {
-    crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)).ok_or_else(|| {
+    let appearance = crate::config::get_store_dat_setting(app).appearance;
+    crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None), appearance.translucent())
+        .ok_or_else(|| {
         tauri::Error::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "SHELL_MODULE_MISSING: dist.shell/shell.mjs is missing; run `pnpm --filter dsh-desktop build:shell` before starting the desktop app",
@@ -1083,6 +1132,8 @@ pub fn build_main_window(
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
+    #[cfg(windows)]
+    apply_shell_window_material(app, &webview_window);
     if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &webview_window) {
         log::warn!("[zoom] document zoom hook was not registered: {error}");
     }
@@ -1109,8 +1160,36 @@ fn apply_window_background(
     let Some(color) = background else {
         return;
     };
+    // 材质窗的透明底色已在建窗时带上；不透明窗上运行时清底会被 Electron 钳回不透明。
+    if shell_window_material(&appearance) {
+        return;
+    }
     if let Err(error) = window.as_ref().set_background_color(Some(color)) {
         log::debug!("[theme] window background color not applied: {error}");
+    }
+}
+
+/// 透明窗拿不到 DWM 外框；改用不透明窗加系统材质后，圆角、边框和阴影由系统绘制。
+#[cfg(windows)]
+fn apply_shell_window_material(
+    app: &crate::AppHandle<ElectronRuntime>,
+    window: &crate::WebviewWindow<ElectronRuntime>,
+) {
+    if !shell_window_material(&crate::config::get_store_dat_setting(app).appearance) {
+        return;
+    }
+    let effects = tauri::window::EffectsBuilder::new()
+        .effects([
+            tauri::window::Effect::Acrylic,
+            tauri::window::Effect::Mica,
+            tauri::window::Effect::UnderWindowBackground,
+        ])
+        .state(tauri::window::EffectState::Active)
+        .build();
+    if let Err(error) =
+        tauri_runtime_electron::window::Window::from(window.clone()).set_effects(effects)
+    {
+        log::warn!("[material] native backdrop material not applied: {error}");
     }
 }
 
@@ -1159,6 +1238,8 @@ pub fn build_shell_window(
     #[cfg(windows)]
     apply_windows_window_icon(&window);
     apply_window_background(app, &window);
+    #[cfg(windows)]
+    apply_shell_window_material(app, &window);
 
     if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &window) {
         log::warn!("[zoom] document zoom hook was not registered: {error}");
@@ -1299,7 +1380,7 @@ mod traffic_light_tests {
 
 #[cfg(test)]
 mod shell_frame_tests {
-    use super::shell_frame_for;
+    use super::{shell_frame_for, shell_window_material_for};
 
     #[test]
     fn transparent_shells_draw_their_own_frame_where_the_os_stops_rounding() {
@@ -1309,6 +1390,14 @@ mod shell_frame_tests {
             cfg!(target_os = "linux") || cfg!(windows),
             "Windows 透明窗拿不到 DWM 圆角，Linux 没有装饰边框，两边都要壳层自绘"
         );
+    }
+
+    #[test]
+    fn material_backdrop_only_replaces_the_transparent_window_when_supported() {
+        assert!(shell_window_material_for(true, true, true));
+        assert!(!shell_window_material_for(true, false, true), "关闭模糊后必须保留真正的透明窗");
+        assert!(!shell_window_material_for(false, true, true), "不透明窗不需要系统材质");
+        assert!(!shell_window_material_for(true, true, false), "Win10 没有 DWM 材质可用");
     }
 }
 
@@ -1584,6 +1673,8 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::bridge::get_runtime_info,
         crate::bridge::runtime_ready,
         crate::bridge::get_app_config,
+        crate::bridge::get_dsh_theme,
+        crate::bridge::set_dsh_theme,
         crate::bridge::update_app_config,
         crate::bridge::get_heap_limit_info,
         crate::bridge::test_proxy,

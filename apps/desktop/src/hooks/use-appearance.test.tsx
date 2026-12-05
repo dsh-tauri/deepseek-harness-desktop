@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   setting: {} as any,
   platform: 'linux',
   scheme: 'dark',
+  hosted: false,
   setEffects: vi.fn(() => Promise.resolve()),
   clearEffects: vi.fn(() => Promise.resolve()),
   emit: vi.fn(),
@@ -19,7 +20,7 @@ vi.mock('@/store', () => ({ store: { get setting() {
 } } }))
 vi.mock('tauri-runtime-electron/api/window', () => ({
   Effect: { Acrylic: 'acrylic', Mica: 'mica', UnderWindowBackground: 'underWindowBackground' },
-  EffectState: { FollowsWindowActiveState: 'followsWindowActiveState' },
+  EffectState: { Active: 'active', FollowsWindowActiveState: 'followsWindowActiveState' },
   getCurrentWindow: () => ({ label: 'appearance-window', setEffects: mocks.setEffects, clearEffects: mocks.clearEffects }),
 }))
 vi.mock('@tauri-apps/api/event', () => ({
@@ -30,6 +31,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 }))
 vi.mock('@tauri-apps/plugin-os', () => ({ type: () => mocks.platform }))
 vi.mock('./use-dsh-style', () => ({ useDshStyle: () => [{ colorScheme: mocks.scheme }] }))
+vi.mock('@/utils/window-presentation', () => ({ isHostedServiceDocument: () => mocks.hosted }))
 vi.mock('./use-listen', () => ({
   useListen: (event: string, handler: (event: { event: string, id: number, payload: unknown }) => void) => {
     useEffect(() => {
@@ -48,6 +50,7 @@ afterEach(() => {
   delete (window as any).__DSH_TRANSPARENT__
   mocks.platform = 'linux'
   mocks.scheme = 'dark'
+  mocks.hosted = false
   vi.clearAllMocks()
   vi.restoreAllMocks()
 })
@@ -115,7 +118,7 @@ describe('desktop appearance projection', () => {
       mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: true, opacity: 70, blur: true }
     })
     expect(hook.result.current).toContain('--color-canvas:#2e3440')
-    expect(hook.result.current).toContain('[data-testid="dsh-navbar-root"]{background:color-mix(in srgb,#2e3440 70%,transparent)!important')
+    expect(hook.result.current).toContain('[data-testid="dsh-navbar-root"]{background:transparent!important')
     await act(async () => {
       mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: false, opacity: 70 }
     })
@@ -139,14 +142,14 @@ describe('desktop appearance projection', () => {
   })
 
   it('serializes native window effects on supported transparent desktops', async () => {
-    mocks.platform = 'windows'
+    mocks.platform = 'macos'
     const { hook } = setup(true)
     await act(async () => {
       mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: true, opacity: 70, blur: true }
     })
     await vi.waitFor(() => expect(mocks.setEffects).toHaveBeenLastCalledWith({
       effects: ['acrylic', 'mica', 'underWindowBackground'],
-      state: 'followsWindowActiveState',
+      state: 'active',
     }))
 
     mocks.clearEffects.mockClear()
@@ -195,6 +198,18 @@ describe('desktop appearance projection', () => {
     expect(emit.mock.calls.at(-1)?.[1]).toEqual({ appearance: expect.objectContaining({ palette: 'default', transparency: true, opacity: 100 }) })
   })
 
+  it('leaves the navbar transparent so it matches the translucent sidebar column', async () => {
+    mocks.hosted = true
+    const { hook } = setup(true)
+    await act(async () => {
+      mocks.setting.appearance = { palette: 'nord', terminal: false, transparency: true, opacity: 70, blur: true }
+    })
+    // 导航栏单独透明会露出页面底色，和侧栏叠一层填充后不等色，顶部会出现一条色差。
+    expect(hook.result.current).toContain('[data-testid="dsh-navbar-root"]{background:transparent!important')
+    // 托管页的模糊由系统材质负责，壳层不再叠 CSS blur。
+    expect(hook.result.current).not.toContain('backdrop-filter:blur(16px)')
+  })
+
   it('keeps the settings dialog opaque with the content-area option', async () => {
     const { hook } = setup(true)
     await act(async () => {
@@ -204,7 +219,7 @@ describe('desktop appearance projection', () => {
   })
 
   it('does not clear the startup effect before native settings hydrate', async () => {
-    mocks.platform = 'windows'
+    mocks.platform = 'macos'
     setup(true, false)
     expect(mocks.setEffects).not.toHaveBeenCalled()
     expect(mocks.clearEffects).not.toHaveBeenCalled()

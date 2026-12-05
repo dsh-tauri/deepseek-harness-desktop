@@ -17,6 +17,8 @@ afterEach(() => {
   cleanup()
   delete (window as any).__DSH_TRANSPARENT__
   delete (window as any).__DSH_LIVE_TRANSPARENCY__
+  delete (window as any).__DSH_LIVE_BLUR__
+  delete (window as any).__DSH_STARTUP_BLUR__
   vi.clearAllMocks()
 })
 
@@ -53,6 +55,17 @@ describe('appearance settings controls', () => {
     setup()
     await waitFor(() => expect(screen.queryByTestId('dsh-appearance-restart')).toBeNull())
     fireEvent.click(screen.getByRole('switch', { name: 'appearance.transparency' }))
+    await waitFor(() => expect(screen.getByTestId('dsh-appearance-restart')).toBeTruthy())
+  })
+
+  it('asks for a restart when the native backdrop blur changes', async () => {
+    ;(window as any).__DSH_TRANSPARENT__ = true
+    ;(window as any).__DSH_LIVE_TRANSPARENCY__ = false
+    ;(window as any).__DSH_LIVE_BLUR__ = false
+    ;(window as any).__DSH_STARTUP_BLUR__ = false
+    setup()
+    await waitFor(() => expect(screen.queryByTestId('dsh-appearance-restart')).toBeNull())
+    fireEvent.click(screen.getByRole('switch', { name: 'appearance.blur' }))
     await waitFor(() => expect(screen.getByTestId('dsh-appearance-restart')).toBeTruthy())
   })
 
