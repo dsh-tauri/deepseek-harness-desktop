@@ -932,7 +932,8 @@ fn with_shell_chrome<'a>(
     // Linux 的窗口恒为透明窗，透明度只是前端渲染参数，改设置无需重开；
     // Windows / macOS 的透明窗在创建时定型，改动必须重启才生效。
     let live_transparency = cfg!(target_os = "linux");
-    let live_blur = cfg!(target_os = "macos");
+    // 材质窗的模糊在建窗时选定，改动必须重启；没有材质的透明窗只靠 CSS 模糊，可以实时切换。
+    let live_blur = cfg!(target_os = "macos") || !material;
     // 材质窗必须以不透明窗创建（保住 thick frame → DWM 圆角/边框/阴影），但 Electron 的
     // backgroundColor 得在建窗时就透明：运行时 set_background_color 在不透明窗上会被钳回不透明，
     // 建窗参数是唯一能把透明底色带到 Electron 的通道。
@@ -1011,11 +1012,9 @@ fn main_shell_theme(
 fn shell_injection(
     app: &crate::AppHandle<ElectronRuntime>,
 ) -> tauri::Result<crate::desktop::shell::ShellInjection> {
-    crate::desktop::shell::ShellInjection::new(
-        main_shell_theme(app, None),
-        shell_window_transparent(&crate::config::get_store_dat_setting(app).appearance),
-    )
-    .ok_or_else(|| {
+    let appearance = crate::config::get_store_dat_setting(app).appearance;
+    crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None), appearance.translucent())
+        .ok_or_else(|| {
         tauri::Error::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "SHELL_MODULE_MISSING: dist.shell/shell.mjs is missing; run `pnpm --filter dsh-desktop build:shell` before starting the desktop app",
