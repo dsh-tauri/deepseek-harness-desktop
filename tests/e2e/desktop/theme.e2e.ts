@@ -13,6 +13,9 @@ interface ThemeFrame {
   background: string
   scheme: string
   source: string | undefined
+  /** 采样发生在哪个文档：壳层引导页与 DSH 文档的区别只能靠它分辨。 */
+  url: string
+  ready: string
 }
 
 function recordThemeFrames() {
@@ -24,6 +27,8 @@ function recordThemeFrames() {
         background: getComputedStyle(document.body).backgroundColor,
         scheme: getComputedStyle(document.documentElement).colorScheme,
         source: document.documentElement.dataset.dsThemeSource,
+        url: location.href,
+        ready: document.readyState,
       }
       if (JSON.stringify(frames.at(-1)) !== JSON.stringify(frame))
         frames.push(frame)
@@ -136,7 +141,10 @@ for (const preference of ['light'] as const) {
       const background = preference === 'light' ? 'rgb(255, 255, 255)' : 'rgb(21, 21, 23)'
       const bootFrames = await page.evaluate(() => window.__dshThemeFrames)
       expect(bootFrames.length, '必须采集真实原生文档首帧').toBeGreaterThan(0)
-      expect(bootFrames.filter(frame => frame.background !== background), '原生启动至DSH首屏不能出现相反画布帧').toEqual([])
+      expect(
+        bootFrames.filter(frame => frame.background !== background),
+        `原生启动至DSH首屏不能出现相反画布帧；异常帧=${JSON.stringify(bootFrames.filter(frame => frame.background !== background))}`,
+      ).toEqual([])
       const accountMenu = page.getByRole('button', { name: /账号菜单|Account menu/, exact: true })
       if (!await accountMenu.isVisible())
         await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
