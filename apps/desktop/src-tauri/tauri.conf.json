@@ -5,7 +5,7 @@
   "identifier": "dsh-tauri",
   "build": {
     "beforeBuildCommand": "pnpm -w build:plugins && pnpm build",
-    "beforeBundleCommand": "node ../../crates/tauri-runtime-electron/tools/macos-sign/sign.mjs",
+    "beforeBundleCommand": "node scripts/macos-sign.mjs",
     "frontendDist": "../dist"
   },
   "app": {
