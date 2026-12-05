@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use super::local::{local_core, local_core_package_dir};
-use crate::service::download::parse_version_from_tag;
 
 /// 核心来源
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -98,10 +97,10 @@ pub(crate) fn core_supports_bundled_plugins(version: &str, baseline: Option<&str
 ///
 /// 先读磁盘清单，再回落到安装记录的 tag：tag 只说明「上次下载了哪个发布」，
 /// 磁盘上那份文件才是真正会被启动的（issue #1374）。
-pub(crate) fn app_core_version(core_dir: &std::path::Path, tag: Option<&str>) -> Option<String> {
+pub(crate) fn app_core_version(core_dir: &std::path::Path, recorded: Option<&str>) -> Option<String> {
     config::dsh_version_at(&config::manifest_in(core_dir))
         .filter(|version| semver::Version::parse(version).is_ok())
-        .or_else(|| tag.and_then(parse_version_from_tag))
+        .or_else(|| recorded.and_then(config::normalize_core_version))
 }
 
 /// 托管核心是否可启动：只按盘上那份文件的清单判版本，归档与目录两种形态一视同仁
@@ -239,10 +238,23 @@ pub fn active_version(app_handle: &AppHandle) -> Option<String> {
             // 实际校验版本不一致」）。
             app_core_version(
                 &config::get_dsh_install_path(app_handle),
-                config::get_dsh_pkg_tag(app_handle).as_deref(),
+                recorded_core_identity(app_handle).as_deref(),
             )
             .or_else(|| config::get_dsh_version(app_handle))
         }
+    }
+}
+
+pub(crate) fn running_npm_root(app_handle: &AppHandle) -> bool {
+    config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH)
+        .starts_with(config::dependencies::npm_deps_root(app_handle))
+}
+
+pub(crate) fn recorded_core_identity(app_handle: &AppHandle) -> Option<String> {
+    if running_npm_root(app_handle) {
+        config::get_dsh_core_version(app_handle)
+    } else {
+        config::get_dsh_pkg_tag(app_handle).or_else(|| config::get_dsh_core_version(app_handle))
     }
 }
 
@@ -254,7 +266,7 @@ pub fn app_core_meets_baseline(app_handle: &AppHandle) -> bool {
     core_supports_bundled_plugins(
         app_core_version(
             &config::get_dsh_install_path(app_handle),
-            config::get_dsh_pkg_tag(app_handle).as_deref(),
+            recorded_core_identity(app_handle).as_deref(),
         )
         .as_deref()
         .unwrap_or_default(),

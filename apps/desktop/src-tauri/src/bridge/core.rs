@@ -6,12 +6,12 @@
 use crate::AppHandle;
 use crate::service::core;
 
-/// 核心列表：本地 CLI 核心 + 预打包各版本（含 active 标记、cli path 与
-/// preview 预览版标记）。版本行数据源为 GitHub releases（含 Pre-release label），
-/// 拉取失败时降级为 git tags / 磁盘扫描（离线/限流仍可用）。
 #[tauri::command]
-pub async fn get_cores(app_handle: AppHandle) -> Vec<core::HarnessCore> {
-    core::list(&app_handle).await
+pub async fn get_cores(
+    app_handle: AppHandle,
+    core_asar: Option<bool>,
+) -> Vec<core::HarnessCore> {
+    core::list(&app_handle, core_asar).await
 }
 
 /// 切换活动核心（id: `local` | `app` | `app-<tag>`；持久化 + 预打包版本目录
@@ -38,6 +38,17 @@ pub async fn download_core(
         .await
 }
 
+#[tauri::command]
+pub async fn install_core(
+    window: crate::Window,
+    app_handle: AppHandle,
+    version: String,
+) -> Result<core::HarnessCore, String> {
+    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
+    crate::service::workflow::instances::scope(profile, core::install_version(&app_handle, &version))
+        .await
+}
+
 /// 卸载已下载的历史版本（激活中的版本不可卸载）
 #[tauri::command]
 pub async fn remove_core(app_handle: AppHandle, id: String) -> Result<(), String> {
@@ -51,14 +62,11 @@ pub async fn get_core_asar(app_handle: AppHandle) -> bool {
 }
 
 #[tauri::command]
-pub async fn set_core_asar(
-    window: crate::Window,
-    app_handle: AppHandle,
-    enabled: bool,
-) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, core::switch_format(&app_handle, enabled))
-        .await
+pub async fn set_core_asar(app_handle: AppHandle, enabled: bool) -> Result<(), String> {
+    crate::config::update_store_dat_setting(&app_handle, |setting| {
+        setting.core_asar = enabled;
+    });
+    Ok(())
 }
 
 #[tauri::command]

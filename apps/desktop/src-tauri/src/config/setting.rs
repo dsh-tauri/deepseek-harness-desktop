@@ -36,6 +36,8 @@ pub struct Setting {
     /// 用于甄别“记录滞后于文件”与“同版本热修”两种不一致）
     #[serde(default)]
     pub dsh_pkg_tag: Option<String>,
+    #[serde(default)]
+    pub dsh_core_version: Option<String>,
     /// 命令行集成开关：安装后在用户 PATH 中注册 `dsh` 命令
     #[serde(default = "default_cli_link_enabled")]
     pub cli_link_enabled: bool,
@@ -216,6 +218,7 @@ impl Default for Setting {
             language_explicit: false,
             dsh_pkg_commit: None,
             dsh_pkg_tag: None,
+            dsh_core_version: None,
             cli_link_enabled: default_cli_link_enabled(),
             preinstall_done: false,
             preset_hash: None,
@@ -435,6 +438,48 @@ pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String)
         setting.dsh_pkg_commit = Some(commit);
         setting.dsh_pkg_tag = Some(tag);
     });
+}
+
+pub fn get_dsh_core_version(app_handle: &AppHandle) -> Option<String> {
+    get_store_dat_setting(app_handle)
+        .dsh_core_version
+        .and_then(|value| normalize_core_version(&value))
+}
+
+pub fn set_dsh_core_version(app_handle: &AppHandle, version: &str) {
+    update_store_dat_setting(app_handle, |setting| {
+        setting.dsh_core_version = Some(version.to_string());
+        setting.dsh_pkg_tag = None;
+        setting.dsh_pkg_commit = None;
+    });
+}
+
+pub fn normalize_core_version(value: &str) -> Option<String> {
+    let raw = value.trim();
+    let mut version = raw;
+    let mut build_suffix = false;
+    if let Some(rest) = raw.strip_prefix("dsh-") {
+        version = rest.strip_prefix("src-").unwrap_or(rest);
+        build_suffix = true;
+    } else if let Some(rest) = raw.strip_prefix("src-") {
+        version = rest;
+    }
+    let without_build = || {
+        version
+            .rsplit_once('-')
+            .filter(|(_, tail)| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))
+            .map(|(head, _)| head)
+    };
+    let candidate = if build_suffix {
+        without_build().unwrap_or(version)
+    } else if semver::Version::parse(version).is_ok() {
+        version
+    } else {
+        without_build().unwrap_or(version)
+    };
+    semver::Version::parse(candidate)
+        .ok()
+        .map(|parsed| parsed.to_string())
 }
 
 #[cfg(test)]
@@ -749,6 +794,21 @@ mod tests {
             !merged.core_asar,
             "整对象写入不得把用户显式关闭的 ASAR 开关翻回开启"
         );
+    }
+
+    #[test]
+    fn legacy_pkg_tags_normalize_to_clean_semver() {
+        use super::normalize_core_version;
+        assert_eq!(
+            normalize_core_version("dsh-0.2.2-rc.5-44422722515").as_deref(),
+            Some("0.2.2-rc.5")
+        );
+        assert_eq!(
+            normalize_core_version("src-0.1.2-alpha.1").as_deref(),
+            Some("0.1.2-alpha.1")
+        );
+        assert_eq!(normalize_core_version("0.2.3").as_deref(), Some("0.2.3"));
+        assert_eq!(normalize_core_version("not-a-version"), None);
     }
 
     #[test]

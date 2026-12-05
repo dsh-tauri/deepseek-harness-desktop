@@ -15,6 +15,7 @@ use super::process::{has_owned_process, stop, terminate_stale_harness_processes}
 pub async fn install(
     app_handle: &crate::AppHandle,
     mut dsh_latest: Option<download::LatestDshPkg>,
+    dsh_version: Option<String>,
 ) -> Result<bool, String> {
     let _transition = super::process::acquire_core_transition().await?;
     super::instances::require_exclusive_profile()?;
@@ -54,7 +55,8 @@ pub async fn install(
     // 若先下载 latest、再因 API 限流从 Atom/HTML 解析 tag，latest 在两次请求间
     // 发生切换就会把另一份资产拿来匹配摘要，最终触发 INTEGRITY_CHECK_FAILED。
     let dsh_missing = !download::Dsh.check_installed(app_handle);
-    if dsh_latest.is_none() && dsh_missing {
+    let core_asar = config::get_store_dat_setting(app_handle).core_asar;
+    if core_asar && dsh_latest.is_none() && dsh_missing {
         for attempt in 0..3 {
             // 安装目标跟随最新稳定发行版（推荐版本策略已废弃）：否则「提示有稳定版更新」
             // 与「安装后仍是旧推荐版」会互相打脸。
@@ -99,26 +101,27 @@ pub async fn install(
         // rc.7 误判为"已最新"而跳过下载——日志表现为"All installation tasks
         // completed"但实际什么都没下载，重启后仍是旧版，且前端丢掉更新提示。
         let outdated = kind == download::InstallKind::Dsh
-            && dsh_latest.as_ref().is_some_and(|info| {
-                let installed_version = config::get_dsh_version(app_handle);
-                let latest_version = download::parse_version_from_tag(&info.tag);
-                // 版本号可解析且不同 → 必须更新；版本不可解析时退回同一发布判定
-                let version_differs =
-                    match (installed_version.as_deref(), latest_version.as_deref()) {
-                        (Some(a), Some(b)) => a != b,
-                        _ => false,
-                    };
-                // 「同一发布」判定与 resolve_update 完全一致：记录 tag 与最新 tag
-                // 相同、或记录 commit 与 release 的任一合法标识（完整 SHA / build-id）
-                // 一致。限流期安装会把 build-id 写进记录，API 恢复后解析出的完整
-                // SHA 与之不等但仍是同一 release，不能据此误判为过期而重下。
-                version_differs
-                    || !download::record_matches_latest_release(
-                        config::get_dsh_pkg_commit(app_handle).as_deref(),
-                        config::get_dsh_pkg_tag(app_handle).as_deref(),
-                        info,
-                    )
-            });
+            && if core_asar {
+                dsh_latest.as_ref().is_some_and(|info| {
+                    let installed_version = config::get_dsh_version(app_handle);
+                    let latest_version = download::parse_version_from_tag(&info.tag);
+                    let version_differs =
+                        match (installed_version.as_deref(), latest_version.as_deref()) {
+                            (Some(a), Some(b)) => a != b,
+                            _ => false,
+                        };
+                    version_differs
+                        || !download::record_matches_latest_release(
+                            config::get_dsh_pkg_commit(app_handle).as_deref(),
+                            config::get_dsh_pkg_tag(app_handle).as_deref(),
+                            info,
+                        )
+                })
+            } else {
+                dsh_version.as_ref().is_some_and(|target| {
+                    config::get_dsh_version(app_handle).as_deref() != Some(target.as_str())
+                })
+            };
         if task.check_installed(app_handle) && !outdated {
             log::debug!(
                 "Task {} already installed and up to date, skipping",
@@ -131,6 +134,21 @@ pub async fn install(
         }
 
         log::info!("Task {} not installed, starting installation", index + 1);
+
+        if kind == download::InstallKind::Dsh && !core_asar {
+            let version = match dsh_version.clone() {
+                Some(version) => version,
+                None => crate::service::core::resolve_install_target(app_handle, None).await?,
+            };
+            let dest = crate::service::core::install_dir(app_handle, false, &version);
+            log::info!("Installing npm core {version} into {}", dest.display());
+            crate::service::core::install_into(app_handle, &dest, &version, &mut tracker).await?;
+            tracker.skip_phases(1);
+            config::dependencies::record(app_handle, config::dependencies::DEP_DSH, Some(dest));
+            config::set_dsh_core_version(app_handle, &version);
+            dsh_updated = true;
+            continue;
+        }
 
         // 1. 下载
         tracker.start_phase(

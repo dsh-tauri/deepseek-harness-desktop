@@ -112,6 +112,14 @@ describe('核心下载的进度气泡', () => {
     await vi.waitFor(() => expect(mocks.restart).toHaveBeenCalledOnce())
   })
 
+  it('npm 目录核心按版本号调用 install_core', async () => {
+    mocks.invoke.mockResolvedValue({ id: 'app-0.2.3' })
+    await coreDownload.start('', '0.2.3')
+
+    expect(mocks.invoke).toHaveBeenCalledWith('install_core', { version: '0.2.3' })
+    expect(coreDownload.task?.status).toBe('success')
+  })
+
   it('下载失败后收起进度气泡并给出重试入口', async () => {
     const warn = vi.spyOn(console, 'error').mockImplementation(() => {})
     mocks.invoke.mockRejectedValue(new Error('CORE_DOWNLOAD_FAILED: network unreachable'))

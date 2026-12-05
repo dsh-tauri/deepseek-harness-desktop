@@ -26,7 +26,7 @@ vi.mock('../harness', () => ({
   },
 }))
 
-const UPDATE = { tag: 'dsh-0.2.2-rc.3-43434887577', commit: '4343488757' }
+const UPDATE = { version: '0.2.2-rc.3' }
 
 let harnessUpdater: (typeof import('./store'))['harnessUpdater']
 
@@ -66,7 +66,7 @@ it('renders the prompt with the new tag and replays the update action', async ()
   harnessUpdater.showToast(onUpdate)
   expect(mocks.toast).toHaveBeenCalledTimes(1)
   const [message, options] = mocks.toast.mock.calls[0] as [string, { actionProps: { onPress: () => void } }]
-  expect(message).toBe(`update.available:${UPDATE.tag}`)
+  expect(message).toBe(`update.available:${UPDATE.version}`)
   options.actionProps.onPress()
   expect(onUpdate).toHaveBeenCalledTimes(1)
 })
@@ -87,7 +87,7 @@ it('surfaces a newer release after the announced one', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const announced = harnessUpdater.updateInfo
-  const newer = { tag: 'dsh-0.2.2-rc.4-43450000000', commit: '4345000000' }
+  const newer = { version: '0.2.2-rc.4' }
   mocks.invoke.mockResolvedValue(newer)
   await harnessUpdater.checkForUpdate()
   expect(harnessUpdater.updateInfo).not.toBe(announced)

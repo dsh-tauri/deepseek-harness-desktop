@@ -13,12 +13,6 @@ import { toast } from '@/utils/toast'
 import { harness } from '../harness'
 import { coreDownloadDescription } from './progress'
 
-/**
- * 核心下载任务：进度复用首次安装的 `install-progress` 事件流（下载与解压合并计一档）。
- *
- * 全过程走右下角 toast，与插件下载同款：下载中是一条常驻的加载气泡（描述位放状态行 +
- * 进度条），结束后换成成功/失败气泡并带切换或重试入口，不再占用界面的模态或浮层。
- */
 export const coreDownload = defineStore({
   state: () => ({
     task: null as CoreDownloadTask | null,
@@ -83,7 +77,9 @@ export const coreDownload = defineStore({
           this.task = { ...current, percentage: next, detail }
           this.syncProgress()
         })
-        const core = await invoke<HarnessCore>('download_core', { tag: pending.tag })
+        const core = pending.tag
+          ? await invoke<HarnessCore>('download_core', { tag: pending.tag })
+          : await invoke<HarnessCore>('install_core', { version: pending.version })
         const current = this.task
         if (current?.tag === pending.tag) {
           this.task = { ...current, coreId: core.id, status: 'success', percentage: 100 }

@@ -53,14 +53,14 @@ pub(super) fn preserve_directory_core(root: &Path, deps: &Path, tag: &str) -> Re
     Ok(())
 }
 
-/// 需要退役的目录核心：目录核心正是当前要求的格式（`core_asar` 关闭）且入口可用时一律
-/// 保留——否则用户刚下载的目录核心会在下次启动时被改名搬走。asar 模式下仍按历史行为
-/// 清理，入口已损坏的目录残留也照常退役。
-fn needs_retirement<R: tauri::Runtime>(app: &AppHandle<R>, root: &Path, core_asar: bool) -> bool {
-    if !is_directory_core(root) {
+fn needs_retirement(root: &Path, core_asar: bool) -> bool {
+    if !is_directory_core(root) || !core_asar {
         return false;
     }
-    core_asar || !config::core_entry_exists(&config::dsh_binary_at(root, app))
+    if root.join("pnpm-workspace.yaml").is_file() {
+        return false;
+    }
+    true
 }
 
 pub fn retire_directory_core<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
@@ -68,15 +68,15 @@ pub fn retire_directory_core<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<()
     let default = deps.join("dsh");
     let active = config::dependencies::active_root(app, config::dependencies::DEP_DSH);
     let core_asar = config::get_store_dat_setting(app).core_asar;
-    let active_legacy = needs_retirement(app, &active, core_asar);
-    if !active_legacy && !needs_retirement(app, &default, core_asar) {
+    let active_legacy = needs_retirement(&active, core_asar);
+    if !active_legacy && !needs_retirement(&default, core_asar) {
         return Ok(());
     }
     let resources = config::manifest::resource_root(app);
     let local = super::local::local_core(app).map(|core| core.package_dir);
     let recorded_tag = config::get_store_dat_setting(app).dsh_pkg_tag;
     for root in [&active, &default] {
-        if !needs_retirement(app, root, core_asar) {
+        if !needs_retirement(root, core_asar) {
             continue;
         }
         let real = dunce::canonicalize(root)
@@ -109,6 +109,7 @@ pub fn retire_directory_core<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<()
             }
             setting.dsh_pkg_tag = None;
             setting.dsh_pkg_commit = None;
+            setting.dsh_core_version = None;
         });
     }
     Ok(())

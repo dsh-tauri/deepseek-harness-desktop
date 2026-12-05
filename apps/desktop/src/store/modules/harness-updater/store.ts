@@ -24,7 +24,7 @@ export const harnessUpdater = defineStore({
         const info = await invoke<DshUpdateInfo | null>('check_dsh_update')
         // 同一版本不重复写回：引用变化会让界面层重复弹提示，而定时复查每轮都会
         // 拿到内容相同的新对象。null 必须写回，否则会留下已经过期的更新入口。
-        if (info === null || info.tag !== this.updateInfo?.tag)
+        if (info === null || info.version !== this.updateInfo?.version)
           this.updateInfo = info
       }
       catch (err) {
@@ -84,7 +84,7 @@ export const harnessUpdater = defineStore({
     showToast(onUpdate: () => void) {
       if (!this.updateInfo)
         return
-      toast(t('update.available', { tag: this.updateInfo.tag }), {
+      toast(t('update.available', { tag: this.updateInfo.version }), {
         actionProps: {
           children: t('update.now'),
           onPress: () => {
@@ -94,7 +94,6 @@ export const harnessUpdater = defineStore({
           variant: 'tertiary',
         },
         placement: 'bottom end',
-        description: this.updateInfo.commit.slice(0, 7),
         variant: 'default',
       })
     },

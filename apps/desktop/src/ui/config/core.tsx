@@ -1,6 +1,6 @@
 import type { DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
-import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
-import { Button, Checkbox, Chip, Description, Label, Spinner, Switch } from '@heroui/react'
+import { ArrowRotateRight, ChevronRight, FolderOpen } from '@gravity-ui/icons'
+import { Button, Chip, Description, Label, Spinner, Switch } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -33,10 +33,6 @@ export function ConfigCore() {
   // 写操作（切换/下载/卸载/更新）落盘后后端会触发 `setting_updated`，这里监听该事件
   // 一并失效重拉，保证「核心被外部 CLI 更新后重开面板即最新」。
   const queryClient = useQueryClient()
-  const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
-    queryKey: queryKeys.cores,
-    queryFn: () => invoke<HarnessCore[]>('get_cores'),
-  })
   const { data: coreAsar, isPending: asarLoading } = useQuery({
     queryKey: queryKeys.coreAsar,
     queryFn: () => invoke<boolean>('get_core_asar'),
@@ -48,6 +44,9 @@ export function ConfigCore() {
   useInvalidateOnSettingUpdated(queryKeys.cores)
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
+
+  const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
+  const activeCoreAsar = asarDraft ?? coreAsar ?? true
 
   function invalidate() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.cores })
@@ -69,6 +68,7 @@ export function ConfigCore() {
     mutationFn: (enabled: boolean) => invoke<void>('set_core_asar', { enabled }),
     onSuccess: (_data, enabled) => {
       queryClient.setQueryData(queryKeys.coreAsar, enabled)
+      setAsarDraft(null)
       invalidate()
     },
     onError: () => {
@@ -77,13 +77,17 @@ export function ConfigCore() {
     },
   })
 
+  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending
+
+  const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
+    queryKey: [...queryKeys.cores, activeCoreAsar],
+    queryFn: () => invoke<HarnessCore[]>('get_cores', { coreAsar: activeCoreAsar }),
+  })
+
   const cores = coreList ?? []
   const loading = isLoading
   const error = coreError ? String(coreError) : ''
-  /** 操作进行中标记（任一写操作 pending） */
-  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending
 
-  /** 行内操作进行中的核心 id（该行的下载/卸载按钮显示 Spinner 并禁用重复点击） */
   const [busyId, setBusyId] = useState<string | null>(null)
   /** 「不兼容版本」分组是否展开：默认折叠，旧版本不参与首选 */
   const [showIncompatible, setShowIncompatible] = useState(false)
@@ -110,9 +114,6 @@ export function ConfigCore() {
       return -compareVersions(a.version || a.tag, b.version || b.tag)
     })
   const localCore = cores.find(c => c.source === 'local')
-  /** 随包内核随安装包分发、无法重下：这类构建不允许切换核心格式 */
-  const bundledBuild = cores.some(core => core.bundled)
-  const localCoreActive = cores.some(core => core.active && core.source === 'local')
   const currentRows = rows.filter(core => !core.orphaned)
   const orphanRows = rows.filter(core => core.orphaned)
   const orderedRows = [...currentRows, ...orphanRows]
@@ -234,8 +235,8 @@ export function ConfigCore() {
     }
   }
 
-  async function onActivate(core: HarnessCore) {
-    if (core.active || busy || !core.present || isUnavailableApp(core))
+  async function onSwitch(core: HarnessCore) {
+    if (core.active || busy || isUnavailableApp(core))
       return
     if (isUnsupportedLocal(core)) {
       toast(t('core.local_unsupported_toast'), {
@@ -245,50 +246,58 @@ export function ConfigCore() {
       })
       return
     }
+    const needsInstall = !core.present
+    const storedAsar = coreAsar ?? true
     try {
       await openDialog({
         status: 'warning',
         title: t('core.switch_confirm_title'),
-        description: (
-          <p>
-            {t('core.switch_confirm_desc', { version: displayVersion(core) })}
-          </p>
-        ),
+        description: t('core.switch_confirm_desc', { version: displayVersion(core) }),
       })
     }
     catch (e) {
       silence(e, 'core switch: dialog cancelled')
+      setAsarDraft(null)
       return
     }
-    try {
-      // 激活后由 restart 完成时统一失效核心查询；这里不等待联网列表重拉，
-      // 避免 setting 已切换但旧服务仍运行期间人为扩大竞态窗口。
-      await runBusy(core.id, () => activate.mutateAsync(core.id))
-      const key = toast(t('core.activate_toast', { version: displayVersion(core) }), {
-        variant: 'accent',
-        description: t('core.switch_restart_hint'),
-        timeout: 10_000,
-      })
-      // 需求 5：切换核心后自动重启服务；等待重启完成后再收起提示 toast，
-      // 避免切换请求返回后旧 webview 与新核心启动流程并发运行。
+    if (activeCoreAsar !== storedAsar) {
       try {
-        await store.harness.restart()
-        toast.close(key)
+        await setCoreAsar.mutateAsync(activeCoreAsar)
       }
-      catch (e) {
-        silence(e, 'core switch: restart failure already shown by app error state')
+      catch (err) {
+        console.error('[ConfigCore] switch core format failed:', err)
+        setAsarDraft(null)
+        toast(t('core.asar_switch_failed'), { variant: 'danger', description: String(err) })
+        return
       }
+    }
+    try {
+      await runBusy(core.id, async () => {
+        if (needsInstall) {
+          const identity = core.tag || core.version
+          await store.coreDownload.start(identity, displayVersion(core))
+          await store.coreDownload.activate(identity)
+          return
+        }
+        await activate.mutateAsync(core.id)
+        const key = toast(t('core.activate_toast', { version: displayVersion(core) }), {
+          variant: 'accent',
+          description: t('core.switch_restart_hint'),
+          timeout: 10_000,
+        })
+        try {
+          await store.harness.restart()
+          toast.close(key)
+        }
+        catch (e) {
+          silence(e, 'core switch: restart failure already shown by app error state')
+        }
+      })
     }
     catch (err) {
       console.error('[ConfigCore] switch failed:', err)
       toast(t('core.switch_failed'), {})
     }
-  }
-
-  function onDownload(core: HarnessCore) {
-    if (busy)
-      return
-    void store.coreDownload.start(core.tag, displayVersion(core))
   }
 
   /** 打开核心所在目录（文件夹图标） */
@@ -353,7 +362,6 @@ export function ConfigCore() {
     }
   }
 
-  /** 切换核心格式：成功下载并切换后重启服务。 */
   async function onCoreAsarChange(enabled: boolean) {
     if (busy)
       return
@@ -361,34 +369,17 @@ export function ConfigCore() {
       try {
         await openDialog({
           status: 'warning',
-          title: t('core.asar_confirm_title'),
-          description: <p>{t('core.asar_confirm_desc')}</p>,
+          title: t('core.asar_off_warning_title'),
+          description: t('core.asar_off_warning_desc'),
         })
       }
       catch (e) {
-        silence(e, 'core asar: dialog cancelled')
+        silence(e, 'core asar: warning cancelled')
+        setAsarDraft(null)
         return
       }
     }
-    try {
-      await setCoreAsar.mutateAsync(enabled)
-      const key = toast(t(enabled ? 'core.asar_enabled_toast' : 'core.asar_disabled_toast'), {
-        variant: 'accent',
-        description: t('core.switch_restart_hint'),
-        timeout: 10_000,
-      })
-      try {
-        await store.harness.restart()
-        toast.close(key)
-      }
-      catch (e) {
-        silence(e, 'core asar: restart failure already shown by app error state')
-      }
-    }
-    catch (err) {
-      console.error('[ConfigCore] switch core format failed:', err)
-      toast(t('core.asar_switch_failed'), { variant: 'danger', description: String(err) })
-    }
+    setAsarDraft(enabled === (coreAsar ?? true) ? null : enabled)
   }
 
   function showLocalUpdateWarning() {
@@ -471,15 +462,15 @@ export function ConfigCore() {
       {/* 加载 / 失败 / 列表 */}
       <Panel.Loadable loading={loading} error={error}>
         <div className="flex flex-col gap-4">
-          {/* 高级选项：核心引擎的发行格式。关闭 asar 会重下目录版核心并重启 */}
+          {/* 高级选项：核心引擎的发行格式。开关只切换预览数据源，点「切换」确认后才落库 */}
           <If cond={advanced}>
             <div className="flex flex-col gap-1 px-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-ink">{t('core.asar')}</span>
                 <Switch
                   size="sm"
-                  isSelected={coreAsar ?? true}
-                  isDisabled={asarLoading || busy || bundledBuild || localCoreActive}
+                  isSelected={activeCoreAsar}
+                  isDisabled={asarLoading || busy}
                   onChange={enabled => void onCoreAsarChange(enabled)}
                   aria-label={t('core.asar')}
                 >
@@ -546,7 +537,7 @@ export function ConfigCore() {
               </If>
               <Item
                 className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
-                onClick={core.present && !core.active && !isUnavailableApp(core) ? () => onActivate(core) : undefined}
+                onClick={core.present && !core.active && !isUnavailableApp(core) ? () => void onSwitch(core) : undefined}
                 footer={(
                   <If cond={core.source === 'app' && !!core.error}>
                     <Description className="text-xs text-danger">
@@ -597,7 +588,7 @@ export function ConfigCore() {
                         <FolderOpen className="size-3.5" />
                       </Button>
                     </If>
-                    <If cond={!core.present}>
+                    <If cond={!core.present && activeCoreAsar}>
                       <Description className="min-w-0 text-xs text-muted">
                         {t('core.not_downloaded')}
                       </Description>
@@ -606,36 +597,26 @@ export function ConfigCore() {
                 )}
                 right={(
                   <>
-                    {/* 已下载：切换（选中当前使用版本） */}
-                    <If cond={core.present}>
-                      <Checkbox
-                        isSelected={core.active}
-                        isDisabled={busy || isUnavailableApp(core)}
-                        onChange={() => onActivate(core)}
-                        aria-label={core.version || core.id}
-                        className="shrink-0"
-                      >
-                        <Checkbox.Content>
-                          <Checkbox.Control>
-                            <Checkbox.Indicator />
-                          </Checkbox.Control>
-                        </Checkbox.Content>
-                      </Checkbox>
+                    {/* 使用中：状态标记，不再提供切换入口 */}
+                    <If cond={core.active}>
+                      <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium">
+                        {t('core.active')}
+                      </Chip>
                     </If>
-                    {/* 未下载（app 版本）：下载入口（进度与日志在右下角浮窗展示） */}
-                    <If cond={!core.present && core.source === 'app'}>
+                    {/* 未使用中：一个「切换」动作；未下载的版本行先安装再激活（进度在右下角浮窗展示） */}
+                    <If cond={!core.active}>
                       <Button
                         size="sm"
                         variant="tertiary"
                         className="h-7 text-xs"
-                        isDisabled={busy}
+                        isDisabled={busy || busyId !== null || isUnavailableApp(core)}
                         onClick={(event) => {
                           event.stopPropagation()
-                          onDownload(core)
+                          void onSwitch(core)
                         }}
                       >
-                        <DownloadIcon className="size-3.5" />
-                        {t('core.download')}
+                        <If cond={busyId === core.id} then={<Spinner size="sm" color="current" />} />
+                        {t('core.switch')}
                       </Button>
                     </If>
                     {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}
