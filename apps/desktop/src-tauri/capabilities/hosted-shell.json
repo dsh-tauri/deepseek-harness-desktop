@@ -38,6 +38,7 @@
     "core:window:allow-set-size",
     "core:window:allow-cursor-position",
     "core:window:allow-set-ignore-cursor-events",
+    "core:window:allow-set-theme",
     "core:webview:allow-set-webview-zoom",
     "notification:default",
     "notifications:default",
