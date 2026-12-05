@@ -31,8 +31,15 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
     const translucent = appearanceTranslucent(current)
     const framed = (window as Window & { __DSH_FRAME__?: boolean }).__DSH_FRAME__ === true
     const fill = appearanceSidebarFill(canvas, panel, translucent, current.opacity)
+    // 自绘窗沿只需要 `#root` 承载圆角；`body` 必须继续铺主题画布，否则 Linux 这类恒透明窗
+    // 的整页都会漏成桌面，启动首帧也会是一块 rgba(0,0,0,0)。
+    const frame = framed
+      ? `html,body{border-radius:var(--dsh-frame-radius,10px);clip-path:inset(0 round var(--dsh-frame-radius,10px));overflow:hidden}`
+      : ''
     style.textContent = [
-      translucent || framed ? `html,body{background:transparent!important}#root{background:${fill}!important}` : '',
+      translucent ? 'html,body{background:transparent!important}' : '',
+      translucent || framed ? `#root{background:${translucent ? fill : canvas}!important}` : '',
+      frame,
       translucent && current.sidebarOnly
         ? `body :has(>[data-slot="main"]),body [data-rightbar-col]{--dsw-alias-bg-base:${canvas};background:${canvas}!important} `
         + `[data-slot="settings.content"]{--dsw-alias-bg-base:${canvas};background:${canvas}!important}`
