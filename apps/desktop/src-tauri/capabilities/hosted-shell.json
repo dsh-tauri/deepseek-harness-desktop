@@ -13,6 +13,7 @@
   "permissions": [
     "allow-shell-commands",
     "allow-harness-commands",
+    "electron-window:allow-set-effects",
     "core:default",
     "core:event:allow-listen",
     "core:event:allow-unlisten",

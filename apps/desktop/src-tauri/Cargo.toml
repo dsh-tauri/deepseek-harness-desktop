@@ -33,7 +33,7 @@ tauri-runtime-electron = { version = "0.1.0", path = "../../../crates/tauri-runt
   "tauri",
   "devtools"
 ] }
-electron-rs = { git = "https://github.com/hairyf/electron-rs.git", rev = "59c7a19191c4a177ec74fc2f4a7d0e5aa8993b66" }
+electron-rs = { git = "https://github.com/hairyf/electron-rs.git", rev = "e4a3ec6070a984fece2a55a745899bff5e38913f" }
 tauri-plugin-single-instance = { version = "2", features = [ "deep-link" ] }
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"

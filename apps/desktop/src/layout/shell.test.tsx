@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { NavbarProps } from '@/layout/navbar/navbar'
 import { invoke } from '@tauri-apps/api/core'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Shell } from './shell'
 
@@ -68,6 +68,8 @@ vi.mock('./navbar/navbar', () => ({
     return null
   },
 }))
+vi.mock('@/layout/macos-menu-actions', () => ({ MacOSMenuActions: () => null }))
+vi.mock('@/layout/remote/view-bridge', () => ({ RemoteViewBridge: () => null }))
 vi.mock('./harness/hosted-content', () => ({
   HostedContent: () => <div title="Harness" />,
 }))
@@ -124,6 +126,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   window.location.hash = ''
+  delete document.documentElement.dataset.platform
   delete (globalThis as Record<string, unknown>).__DSH_NAVIGATION__
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -147,6 +150,14 @@ it.each(['ready', 'timeout'])('mirrors frame and sidebar reports until the full-
       vi.advanceTimersByTime(15_000)
   })
   expect(view.queryByTestId('dsh-full-sidebar-cover')).toBeNull()
+})
+
+it('renders no shell navbar in the macOS desktop document', () => {
+  document.documentElement.dataset.platform = 'darwin'
+  const view = render(<Shell />)
+  expect(mocks.navbar).not.toHaveBeenCalled()
+  expect(view.queryByTestId('full-sidebar-navbar')).toBeNull()
+  expect(screen.queryByTestId('dsh-navbar-root')).toBeNull()
 })
 
 it('sends sidebar and settings actions through the registered Tauri event contracts', () => {

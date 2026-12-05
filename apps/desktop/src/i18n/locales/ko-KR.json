@@ -612,6 +612,7 @@
   "backup.recovery_created": "복구 압축 파일을 저장했습니다. 서비스는 중지된 상태로 유지됩니다. 준비가 되면 다시 시작하십시오.",
   "backup.reveal_recovery": "폴더에서 복구 압축 파일 보기",
   "backup.size_unit": "MB",
+  "remote.switch_title": "원격 기기 전환",
   "remote.switcher": "원격 기기",
   "remote.local": "로컬",
   "remote.manage": "기기 관리",

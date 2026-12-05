@@ -3,6 +3,7 @@ import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
 import { useHostedDocumentReady } from '@/hooks/use-hosted-document-ready'
 import { store } from '@/store'
+import { isDarwinDesktop } from '@/utils/window-frame'
 import { Loadable } from '../startup/loadable'
 
 export function HostedContent() {
@@ -22,7 +23,7 @@ export function HostedContent() {
 
   if (!ready) {
     return (
-      <div className="fixed inset-x-0 bottom-0 top-11 z-10 pointer-events-auto" data-testid="dsh-hosted-loading">
+      <div className={`fixed inset-x-0 bottom-0 ${isDarwinDesktop() ? 'top-0' : 'top-11'} z-10 pointer-events-auto`} data-testid="dsh-hosted-loading">
         <Loadable />
       </div>
     )

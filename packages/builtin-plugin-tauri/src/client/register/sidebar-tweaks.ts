@@ -14,8 +14,11 @@ const SIDEBAR_LEFT_TOP_SELECTOR = '[class*="hHd-Xa_toggle"],[class*="hHd-Xa_bran
 const CENTER_COL_COLLAPSED_SELECTOR = '[data-sidebar-collapsed] [class*="pI_x6G_centerCol"]'
 
 const SIDEBAR_TWEAKS_STYLE_ID = 'dsh-tauri:sidebar-tweaks'
+const DARWIN_PLATFORM = 'darwin'
 
 export const sidebarTweaksFeature = defineRegister((controller) => {
+  if (document.documentElement.dataset.platform === DARWIN_PLATFORM)
+    return
   try {
     const { c } = CssRender()
     const style = c([
