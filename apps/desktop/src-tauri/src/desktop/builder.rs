@@ -1520,6 +1520,10 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::desktop::window::update_harness_webview,
         crate::desktop::window::acquire_browser_guest,
         crate::desktop::window::release_browser_guest,
+        crate::bridge::shortcuts_get,
+        crate::bridge::shortcuts_edit,
+        crate::bridge::shortcuts_recording,
+        crate::bridge::shortcuts_close_window,
         crate::bridge::install_dependencies,
         crate::bridge::check_dsh_update,
         crate::bridge::launch_harness,
@@ -1720,6 +1724,7 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
             install_macos_menu(&app_handle)?;
             tray(&app_handle)?;
             setup(app_handle.clone());
+            crate::bridge::shortcuts::setup(&app_handle);
             Ok(())
         })
         .on_menu_event(|app, event| match event.id().as_ref() {

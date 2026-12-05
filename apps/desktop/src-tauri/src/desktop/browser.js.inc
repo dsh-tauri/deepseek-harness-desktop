@@ -31,6 +31,81 @@
     return subscription
   }
 
+
+  // 上游 desktop 运行时的两座原生桥：键盘输入经 electron-rs 主进程捕获验证，
+  // 偏好读写走同一个单写者协调器；未标记 data-platform 的文档停留在 web 运行时。
+  function shortcutsBridge(ipc) {
+    if (typeof document === 'undefined' || !document.documentElement.dataset.platform) return {}
+    const webviewLabel = () => ipc.metadata.currentWebview.label
+    function listen(event, dispatch) {
+      const handler = ipc.transformCallback(({ payload }) => dispatch(payload))
+      return ipc.invoke('plugin:event|listen', {
+        event,
+        target: { kind: 'Webview', label: webviewLabel() },
+        handler,
+      }).catch((error) => {
+        ipc.unregisterCallback(handler)
+        throw error
+      })
+    }
+    const keyboardListeners = new Set()
+    let keyboardReady
+    function ensureKeyboard() {
+      if (!keyboardReady) {
+        keyboardReady = listen('dsh-shortcuts-input', (input) => {
+          // 输入事件全局广播：只有焦点窗口的文档消费，等价于按窗口路由。
+          if (!document.hasFocus()) return
+          for (const listener of [...keyboardListeners]) {
+            try { listener(input) }
+            catch (error) { console.error('Desktop keyboard listener failed', error) }
+          }
+        })
+      }
+      return keyboardReady
+    }
+    const changeListeners = new Set()
+    let changeReady
+    function ensureChanged() {
+      if (!changeReady) {
+        changeReady = listen('dsh-shortcuts-changed', (snapshot) => {
+          for (const listener of [...changeListeners]) {
+            try { listener(snapshot) }
+            catch (error) { console.error('Desktop shortcuts listener failed', error) }
+          }
+        })
+      }
+      return changeReady
+    }
+    return {
+      keyboard: {
+        subscribe(listener) {
+          keyboardListeners.add(listener)
+          void ensureKeyboard().catch(error => console.error('Desktop keyboard bridge unavailable', error))
+          return () => keyboardListeners.delete(listener)
+        },
+        closeWindow(revision) {
+          return ipc.invoke('shortcuts_close_window', { revision })
+        },
+      },
+      shortcuts: {
+        get(definitions) {
+          return ipc.invoke('shortcuts_get', { definitions })
+        },
+        edit(edit, revision) {
+          return ipc.invoke('shortcuts_edit', { edit, revision })
+        },
+        subscribe(listener) {
+          changeListeners.add(listener)
+          void ensureChanged().catch(error => console.error('Desktop shortcuts bridge unavailable', error))
+          return () => changeListeners.delete(listener)
+        },
+        recording(active) {
+          return ipc.invoke('shortcuts_recording', { active })
+        },
+      },
+    }
+  }
+
   window.dshDesktop = {
     ...window.dshDesktop,
     protocolVersion: 1,
@@ -58,5 +133,6 @@
         }
       },
     },
+    ...shortcutsBridge(ipc),
   }
 })()
