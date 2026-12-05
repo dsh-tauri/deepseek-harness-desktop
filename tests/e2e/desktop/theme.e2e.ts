@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import process from 'node:process'
 import { expect, it } from 'vitest'
 import { ASSEMBLY_TIMEOUT_MS, completePreinstall, diagnose, invoke, SHELL_ROOT, startShellApp, WINDOW_TIMEOUT_MS } from '../setup/shell'
 
@@ -12,7 +13,7 @@ declare global {
 interface ThemeFrame {
   /** 视口中心实际叠出来的画布色：逐级向上找第一个不透明背景。 */
   background: string
-  /** body 自身的背景色；darwin 下它按设计是透明的（见下方 collectThemeFrame 注释）。 */
+  /** body 自身的背景色；darwin 下它按设计是透明的（见 recordThemeFrames 注释）。 */
   body: string
   scheme: string
   source: string | undefined
@@ -21,59 +22,70 @@ interface ThemeFrame {
   ready: string
 }
 
-/** 透明判定：alpha 为 0 的背景不算画布。 */
-function opaque(color: string): boolean {
-  if (color === '' || color === 'transparent')
-    return false
-  const match = /^rgba?\(([^)]+)\)$/u.exec(color)
-  if (!match)
-    return true
-  const parts = match[1].split(',').map(part => part.trim())
-  return parts.length < 4 || Number(parts[3]) > 0
-}
-
 /**
- * 采样视口中心真正叠出来的画布色。
+ * 主题帧采样器。
  *
- * darwin 桌面形态下 DSH 把 frame 画成透明，让窗口 vibrancy 透到侧栏，中间列
- * 自己涂 --dsw-alias-bg-base（ui-layout/AppFrame.module.css）。因此 `body` 的
- * 背景色在 mac 上按设计就是 rgba(0,0,0,0)，判断"画布是什么颜色"必须看实际
- * 覆盖视口中心的那一层，而不是 body。
+ * 整段必须自包含：`page.addInitScript(fn)` 只把 fn 自身序列化进页面，
+ * 任何外部辅助函数在页面里都是未定义的（曾因此让采样循环首帧即抛、录到 0 帧）。
+ *
+ * 画布色取「视口中心实际叠出来的那一层」：darwin 桌面形态下 DSH 把 frame 画成
+ * 透明让窗口 vibrancy 透到侧栏，中间列自己涂 --dsw-alias-bg-base
+ * （ui-layout/AppFrame.module.css）。因此 mac 上 body 按设计就是透明的，
+ * 判断画布颜色必须看真正覆盖视口中心的那一层，而不是 body。
  */
-function collectThemeFrame() {
-  let node: Element | null = document.elementFromPoint(innerWidth / 2, innerHeight / 2)
-  let background = ''
-  while (node) {
-    const color = getComputedStyle(node).backgroundColor
-    if (opaque(color)) {
-      background = color
-      break
-    }
-    node = node.parentElement
-  }
-  return {
-    background,
-    body: getComputedStyle(document.body).backgroundColor,
-    scheme: getComputedStyle(document.documentElement).colorScheme,
-    source: document.documentElement.dataset.dsThemeSource,
-  }
-}
-
 function recordThemeFrames() {
   const frames: ThemeFrame[] = []
   Object.assign(window, { __dshThemeFrames: frames })
-  function sample() {
-    if (document.body) {
-      const frame = {
-        ...collectThemeFrame(),
-        url: location.href,
-        ready: document.readyState,
-      }
-      if (JSON.stringify(frames.at(-1)) !== JSON.stringify(frame))
-        frames.push(frame)
-    }
-    requestAnimationFrame(sample)
+
+  function opaque(color: string): boolean {
+    if (!color || color === 'transparent')
+      return false
+    const match = /^rgba?\(([^)]+)\)$/u.exec(color)
+    if (!match)
+      return true
+    const parts = match[1].split(',').map(part => part.trim())
+    return parts.length < 4 || Number(parts[3]) > 0
   }
+
+  function collect(): ThemeFrame {
+    const body = document.body
+    let node = document.elementFromPoint(innerWidth / 2, innerHeight / 2)
+    let background = ''
+    while (node) {
+      const color = getComputedStyle(node).backgroundColor
+      if (opaque(color)) {
+        background = color
+        break
+      }
+      node = node.parentElement
+    }
+    return {
+      background,
+      body: body ? getComputedStyle(body).backgroundColor : '',
+      scheme: getComputedStyle(document.documentElement).colorScheme,
+      source: document.documentElement.dataset.dsThemeSource,
+      url: location.href,
+      ready: document.readyState,
+    }
+  }
+
+  function sample(): void {
+    try {
+      if (document.body) {
+        const frame = collect()
+        if (JSON.stringify(frames.at(-1)) !== JSON.stringify(frame))
+          frames.push(frame)
+      }
+    }
+    catch (error) {
+      // 单帧采样失败不能终止循环：录制本身是诊断手段，不是被测行为。
+      console.error('[theme-frames] sample failed', error)
+    }
+    finally {
+      requestAnimationFrame(sample)
+    }
+  }
+
   requestAnimationFrame(sample)
 }
 
@@ -181,15 +193,17 @@ for (const preference of ['light'] as const) {
       const bootFrames = await page.evaluate(() => window.__dshThemeFrames)
       expect(bootFrames.length, '必须采集真实原生文档首帧').toBeGreaterThan(0)
       const opposite = preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)'
-      const flashing = bootFrames.filter(frame => frame.background === opposite || frame.body === opposite)
+      // 反色闪屏零容忍：body 或视口中心实际画布任一出现反色都算失败。
+      const flashing = bootFrames.filter(frame => frame.body === opposite || frame.background === opposite)
       expect(flashing, `原生启动至DSH首屏不能出现相反画布帧；异常帧=${JSON.stringify(flashing)}`).toEqual([])
-      // 首屏落定后视口中心必须真的涂成持久主题色：darwin 的透明 frame 不算，
-      // 因为那时覆盖视口中心的是中间列自己的 --dsw-alias-bg-base。
       const settled = bootFrames.filter(frame => frame.ready === 'complete')
       expect(settled.length, '必须采集到 DSH 文档加载完成后的画布帧').toBeGreaterThan(0)
+      // darwin 下 body 按设计透明（frame 透明 + 中间列自绘底色），画布要看视口中心；
+      // 其它平台 body 就是画布，保持原有严格度。
+      const canvas = (frame: ThemeFrame): string => process.platform === 'darwin' ? frame.background : frame.body
       expect(
-        settled.filter(frame => frame.background !== background),
-        `DSH 首屏画布必须是持久主题色；异常帧=${JSON.stringify(settled.filter(frame => frame.background !== background))}`,
+        settled.filter(frame => canvas(frame) !== background),
+        `DSH 首屏画布必须是持久主题色；异常帧=${JSON.stringify(settled.filter(frame => canvas(frame) !== background))}`,
       ).toEqual([])
       const accountMenu = page.getByRole('button', { name: /账号菜单|Account menu/, exact: true })
       if (!await accountMenu.isVisible())
