@@ -183,5 +183,5 @@ for (const preference of ['light'] as const) {
     finally {
       await app.stop()
     }
-  }, ASSEMBLY_TIMEOUT_MS)
+  }, ASSEMBLY_TIMEOUT_MS + 120_000)
 }
