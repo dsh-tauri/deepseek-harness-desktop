@@ -2,7 +2,7 @@ import type { PointerEvent } from 'react'
 import { useWatch } from '@reause/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useState } from 'react'
-import { applyDarwinDocument, applyFrameMode, applyHostedTitlebar, hasNativeWindow, IS_MACOS, isDarwinDesktop, isFramedWindow } from '@/utils/window-frame'
+import { applyDarwinDocument, applyFrameMode, applyHostedTitlebar, hasNativeWindow, IS_MACOS, isFramedWindow } from '@/utils/window-frame'
 import { isHostedDocument } from '@/utils/window-presentation'
 
 /** 订阅窗口布尔状态（最大化 / 全屏）：随窗口尺寸变化重读。 */
@@ -78,8 +78,10 @@ export function useFrameChrome(): void {
     applyFrameMode(maximized, fullscreen)
   }, { immediate: true })
   useWatch([fullscreen], () => {
-    if (isDarwinDesktop()) {
+    if (IS_MACOS) {
+      // macOS 恒走 darwin 文档形态：清掉 Windows 标题栏标记与让位变量。
       applyDarwinDocument(Boolean(fullscreen))
+      applyHostedTitlebar(false)
       return
     }
     applyHostedTitlebar(isHostedDocument())
