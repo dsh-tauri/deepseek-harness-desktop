@@ -21,9 +21,10 @@ pub struct ShellInjection {
     source: String,
 }
 
-fn initial_theme_script(theme: Theme) -> String {
+/// `translucent`：透明/材质窗不能让 boot 底色水合到 body 上，否则页面在插件接管前会先不透明再透明。
+fn initial_theme_script(theme: Theme, translucent: bool) -> String {
     format!(
-        r#"const initialTheme = {};
+        r#"const initialTheme = {theme};
 const applyTheme = () => {{
   const root = document.documentElement;
   if (root) root.dataset.theme = initialTheme;
@@ -50,6 +51,7 @@ const themeHydration = new MutationObserver(() => {{
   const body = document.body;
   if (!root || !body) return;
   if (bootBackground === undefined) {{
+    if ({translucent}) {{ releaseThemeHydration(); return; }}
     const background = getComputedStyle(body).getPropertyValue('--dsh-boot-bg').trim();
     if (!background) return;
     bootBackground = background;
@@ -74,12 +76,13 @@ const themeHydration = new MutationObserver(() => {{
   if (body.hasAttribute('data-ds-dark-theme') !== (bootPreference === 'dark')) body.toggleAttribute('data-ds-dark-theme', bootPreference === 'dark');
 }});
 themeHydration.observe(document, {{ childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'data-ds-theme-source', 'data-ds-dark-theme'] }});"#,
-        json!(theme.as_str()),
+        theme = json!(theme.as_str()),
+        translucent = json!(translucent),
     )
 }
 
 impl ShellInjection {
-    pub fn new(theme: Theme) -> Option<Self> {
+    pub fn new(theme: Theme, translucent: bool) -> Option<Self> {
         let js = shell_module()?;
         let source = format!(
             r#"(() => {{
@@ -94,7 +97,7 @@ impl ShellInjection {
   import(url).then((mod) => mod.startShell()).catch((error) => console.error('[shell] bootstrap failed', error)).finally(() => URL.revokeObjectURL(url));
 }})();"#,
             theme = json!(theme.as_str()),
-            initial_theme = initial_theme_script(theme),
+            initial_theme = initial_theme_script(theme, translucent),
             js = json!(js),
         );
         Some(Self { source })
@@ -124,7 +127,7 @@ mod tests {
     fn theme_hydration_releases_after_the_first_durable_presenter_snapshot() {
         let runtime = crate::service::workflow::test_runtime_executable()
             .expect("bundled Electron runtime required for bootstrap test");
-        let script = initial_theme_script(Theme::Light);
+        let script = initial_theme_script(Theme::Light, false);
         let probe = format!(
             r#"const assert = require('node:assert/strict');
 const {{ JSDOM }} = require({jsdom});
@@ -190,11 +193,47 @@ async function run(boot, first, hydrated, concurrentBackground) {{
     }
 
     #[test]
+    fn translucent_shell_never_hydrates_the_boot_background() {
+        let runtime = crate::service::workflow::test_runtime_executable()
+            .expect("bundled Electron runtime required for bootstrap test");
+        let script = initial_theme_script(Theme::Dark, true);
+        let probe = format!(
+            r#"const assert = require('node:assert/strict');
+const {{ JSDOM }} = require({jsdom});
+const dom = new JSDOM('<!doctype html><html><body style="background-color: red !important"></body></html>', {{ runScripts: 'outside-only' }});
+const window = dom.window;
+let disconnected = 0;
+const Original = window.MutationObserver;
+window.MutationObserver = class extends Original {{
+  disconnect() {{ disconnected++; super.disconnect(); }}
+}};
+window.document.body.style.setProperty('--dsh-boot-bg', '#151517');
+await new Promise(resolve => setImmediate(resolve));
+window.eval({script});
+window.document.body.append(window.document.createElement('span'));
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(window.document.body.style.backgroundColor, 'red', 'boot background must not be hydrated onto a translucent shell');
+assert.ok(disconnected >= 1, 'hydration observer must be released instead of waiting for a theme presenter');
+assert.equal(window.document.documentElement.dataset.theme, 'dark');"#,
+            jsdom = serde_json::json!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../node_modules/jsdom")),
+            script = serde_json::json!(script),
+        );
+        let output = std::process::Command::new(runtime)
+            .args(["-e", &probe])
+            .env("ELECTRON_RUN_AS_NODE", "1")
+            .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
     fn initial_theme_waits_for_document_root_when_injected_at_document_start() {
         let runtime = crate::service::workflow::test_runtime_executable()
             .expect("bundled Electron runtime required for bootstrap test");
         for theme in [Theme::Light, Theme::Dark] {
-            let script = initial_theme_script(theme);
+            let script = initial_theme_script(theme, false);
             let probe = format!(
                 r#"const assert = require('node:assert/strict');
 const vm = require('node:vm');

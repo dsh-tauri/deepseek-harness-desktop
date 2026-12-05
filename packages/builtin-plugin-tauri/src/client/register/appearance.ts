@@ -29,8 +29,10 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
       return
     const { canvas, panel } = appearanceColors(current, theme!.getTheme().active.colorScheme)
     const translucent = appearanceTranslucent(current)
+    const framed = (window as Window & { __DSH_FRAME__?: boolean }).__DSH_FRAME__ === true
+    const fill = appearanceSidebarFill(canvas, panel, translucent, current.opacity)
     style.textContent = [
-      translucent ? `html{background:transparent!important}body{background:${appearanceSidebarFill(canvas, panel, translucent, current.opacity)}!important}` : '',
+      translucent || framed ? `html,body{background:transparent!important}#root{background:${fill}!important}` : '',
       translucent && current.sidebarOnly
         ? `body :has(>[data-slot="main"]),body [data-rightbar-col]{--dsw-alias-bg-base:${canvas};background:${canvas}!important} `
         + `[data-slot="settings.content"]{--dsw-alias-bg-base:${canvas};background:${canvas}!important}`
