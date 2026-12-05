@@ -20,7 +20,7 @@ vi.mock('@/store', () => ({ store: { get setting() {
 } } }))
 vi.mock('tauri-runtime-electron/api/window', () => ({
   Effect: { Acrylic: 'acrylic', Mica: 'mica', UnderWindowBackground: 'underWindowBackground' },
-  EffectState: { AlwaysActive: 'alwaysActive', FollowsWindowActiveState: 'followsWindowActiveState' },
+  EffectState: { Active: 'active', FollowsWindowActiveState: 'followsWindowActiveState' },
   getCurrentWindow: () => ({ label: 'appearance-window', setEffects: mocks.setEffects, clearEffects: mocks.clearEffects }),
 }))
 vi.mock('@tauri-apps/api/event', () => ({
@@ -149,7 +149,7 @@ describe('desktop appearance projection', () => {
     })
     await vi.waitFor(() => expect(mocks.setEffects).toHaveBeenLastCalledWith({
       effects: ['acrylic', 'mica', 'underWindowBackground'],
-      state: 'alwaysActive',
+      state: 'active',
     }))
 
     mocks.clearEffects.mockClear()

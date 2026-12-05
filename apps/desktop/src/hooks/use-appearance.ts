@@ -57,7 +57,7 @@ export function useAppearance(startup = false) {
       .then(() => value.transparency && value.blur
         ? appWindow.setEffects({
             effects: [Effect.Acrylic, Effect.Mica, Effect.UnderWindowBackground],
-            state: EffectState.AlwaysActive,
+            state: EffectState.Active,
           })
         : appWindow.clearEffects())
       .catch(error => console.warn('[useAppearance] native backdrop effect failed:', error))
