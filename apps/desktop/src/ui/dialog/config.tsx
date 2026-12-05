@@ -72,7 +72,7 @@ export function ConfigDialog(props: ConfigDialogProps) {
               </Modal.Heading>
             </Modal.Header>
             <Modal.Body className="flex gap-6 pr-0">
-              <aside className="w-[164px]">
+              <aside className="w-[200px] shrink-0">
                 <nav className="flex flex-col gap-2 w-full">
                   {navs.map((item) => {
                     const isActive = item.value === activeTab
@@ -100,7 +100,7 @@ export function ConfigDialog(props: ConfigDialogProps) {
                 </nav>
               </aside>
               <div data-testid="dsh-config-panel-body" className="flex flex-col flex-1 overflow-auto min-h-0 pr-2.5 px-1">
-                <div className="mx-auto w-full max-w-[720px]">
+                <div className="mx-auto w-full max-w-[760px]">
                   <Switch value={activeTab} as="div">
                     <Case cond="application">
                       <ConfigDebug />
