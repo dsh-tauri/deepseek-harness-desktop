@@ -71,6 +71,15 @@ vi.mock('@/layout/remote/switcher', () => ({
     </>
   ),
 }))
+vi.mock('@/layout/remote/view-bridge', () => ({
+  RemoteViewBridge: ({ onChange }: { onChange: (url: string, tint: string | null) => void }) => (
+    <>
+      <button onClick={() => onChange('http://127.0.0.1:4001', null)}>Remote alpha</button>
+      <button onClick={() => onChange('http://127.0.0.1:4002', null)}>Remote beta</button>
+      <button onClick={() => onChange('', null)}>Local</button>
+    </>
+  ),
+}))
 
 interface Listener {
   event: string
@@ -116,6 +125,7 @@ function reportShortcuts() {
 }
 
 beforeEach(() => {
+  document.documentElement.dataset.platform = 'darwin'
   listeners.clear()
   closedWindows.length = 0
   emitEvent.mockClear()
@@ -164,6 +174,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  delete document.documentElement.dataset.platform
   document.body.replaceChildren()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -182,6 +193,7 @@ describe('shell remote share availability', () => {
   })
 
   it('hides remote sharing when local health is lost and restores it after recovery', () => {
+    delete document.documentElement.dataset.platform
     const view = render(<Shell />)
     expect(screen.getByRole('button', { name: 'remote.share' })).not.toBeNull()
     store.harness.serviceHealthy = false

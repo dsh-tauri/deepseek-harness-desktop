@@ -34,13 +34,17 @@ const MACOS_VIEW_COMMANDS: [(&str, &str); 4] = [
 
 use crate::utils::show_main_window;
 
-pub const SHELL_NAV_HEIGHT: u32 = 44;
+#[cfg(any(target_os = "macos", test))]
+const TRAFFIC_LIGHT_INSET_X: f64 = 16.0;
+
+#[cfg(any(target_os = "macos", test))]
+const TRAFFIC_LIGHT_INSET_Y: f64 = 18.0;
 
 #[cfg(target_os = "macos")]
-const TRAFFIC_LIGHT_INSET_X: f64 = 18.0;
+const SHELL_PLATFORM: &str = "darwin";
 
-#[cfg(target_os = "macos")]
-const TRAFFIC_LIGHT_VISUAL_OFFSET: f64 = 2.0;
+#[cfg(not(target_os = "macos"))]
+const SHELL_PLATFORM: &str = "";
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
 
@@ -235,6 +239,34 @@ pub fn install_macos_menu(app: &crate::AppHandle<ElectronRuntime>) -> tauri::Res
         true,
         None::<&str>,
     )?;
+    let remote_machines = MenuItem::with_id(
+        app,
+        "desktop-remote-machines",
+        crate::config::i18n::t("menu.remote_machines"),
+        true,
+        None::<&str>,
+    )?;
+    let remote_share = MenuItem::with_id(
+        app,
+        "desktop-remote-access",
+        crate::config::i18n::t("menu.remote_share"),
+        true,
+        None::<&str>,
+    )?;
+    let remote_sync = MenuItem::with_id(
+        app,
+        "desktop-remote-sync",
+        crate::config::i18n::t("menu.remote_sync"),
+        true,
+        None::<&str>,
+    )?;
+    let remote_menu = Submenu::with_id_and_items(
+        app,
+        "desktop-remote-menu",
+        crate::config::i18n::t("menu.remote"),
+        true,
+        &[&remote_machines, &remote_share, &remote_sync],
+    )?;
     let run_separator = PredefinedMenuItem::separator(app)?;
     let is_fullscreen = app
         .get_window("main")
@@ -253,7 +285,7 @@ pub fn install_macos_menu(app: &crate::AppHandle<ElectronRuntime>) -> tauri::Res
         "desktop-run-menu",
         crate::config::i18n::t("menu.run"),
         true,
-        &[&profiles, &plugins, &harness, &run_separator, &restart],
+        &[&profiles, &plugins, &harness, &remote_menu, &run_separator, &restart],
     )?;
     let view_commands = MACOS_VIEW_COMMANDS
         .iter()
@@ -749,10 +781,36 @@ fn shell_window_transparent(appearance: &crate::config::Appearance) -> bool {
         let _ = appearance;
         !crate::shell_window_opaque()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = appearance;
+        true
+    }
+    #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
     {
         appearance.transparency
     }
+}
+
+pub(super) fn shell_platform_script() -> String {
+    platform_script(SHELL_PLATFORM)
+}
+
+fn platform_script(platform: &str) -> String {
+    if platform.is_empty() {
+        return String::new();
+    }
+    format!(
+        r#"(() => {{
+  const platform = {};
+  const mark = () => {{
+    if (document.documentElement) document.documentElement.dataset.platform = platform;
+  }};
+  if (document.documentElement) mark();
+  else document.addEventListener('DOMContentLoaded', mark, {{ once: true }});
+}})();"#,
+        serde_json::json!(platform)
+    )
 }
 
 fn shell_frame_for(transparent: bool) -> bool {
@@ -804,12 +862,13 @@ fn with_shell_chrome<'a>(
     let appearance = crate::config::get_store_dat_setting(app).appearance;
     let transparent = shell_window_transparent(&appearance);
     let frame = shell_frame_for(transparent);
-    // Linux 的窗口恒为透明窗，透明度只是前端渲染参数，改设置无需重开；
-    // Windows / macOS 的透明窗在创建时定型，改动必须重启才生效。
-    let live_transparency = cfg!(target_os = "linux");
+    // Linux 与 macOS 的窗口恒为透明窗，透明度只是前端渲染参数，改设置无需重开；
+    // Windows 的透明窗在创建时定型，改动必须重启才生效。
+    let live_transparency = cfg!(any(target_os = "linux", target_os = "macos"));
     let builder = builder
         .transparent(transparent)
         .initialization_script(native_notifications_script(app))
+        .initialization_script(shell_platform_script())
         .initialization_script(format!(
             "window.__DSH_TRANSPARENT__ = {transparent}; window.__DSH_FRAME__ = {frame}; \
              window.__DSH_LIVE_TRANSPARENCY__ = {live_transparency}; window.__DSH_STORE_FILE__ = {};",
@@ -851,7 +910,7 @@ fn with_shell_chrome<'a>(
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(
             TRAFFIC_LIGHT_INSET_X,
-            f64::from(SHELL_NAV_HEIGHT) / 2.0 + TRAFFIC_LIGHT_VISUAL_OFFSET,
+            TRAFFIC_LIGHT_INSET_Y,
         ))
         .theme(match crate::config::get_dsh_theme(app) {
             crate::config::DshTheme::System => None,
@@ -1032,10 +1091,17 @@ pub fn build_extra_window(
     let sequence = EXTRA_WINDOW_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let label = format!("window-{sequence}");
     crate::service::workflow::instances::bind_window(&label, profile);
+    let title = crate::desktop::product_name(app).to_owned();
+    #[cfg(target_os = "macos")]
+    let title = format!(
+        "{} · {}",
+        title,
+        crate::config::i18n::t("menu.child_window")
+    );
     let result = build_shell_window(
         app,
         label.clone(),
-        crate::desktop::product_name(app),
+        &title,
         path,
         navigation_script,
     );
@@ -1117,36 +1183,31 @@ mod page_locale_tests {
 }
 
 #[cfg(test)]
-mod shell_nav_tests {
-    use super::SHELL_NAV_HEIGHT;
-    use std::path::PathBuf;
-
-    const TAILWIND_SPACING_PX: u32 = 4;
+mod platform_tests {
+    use super::platform_script;
 
     #[test]
-    fn shell_nav_height_matches_navbar_height_class() {
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/layout/navbar/navbar.tsx");
-        let source = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("read {} failed: {error}", path.display()));
+    fn darwin_script_marks_the_document_root_before_page_scripts() {
+        let script = platform_script("darwin");
+        assert!(script.contains("dataset.platform"));
+        assert!(script.contains("\"darwin\""));
+        assert!(script.contains("DOMContentLoaded"));
+    }
 
-        let pattern = regex::Regex::new(r"relative flex h-(\d+) w-full flex-none").unwrap();
-        let captures = pattern.captures(&source).unwrap_or_else(|| {
-            panic!(
-                "{} 里找不到导航栏根元素的 `relative flex h-N w-full flex-none` class；\
-                 若换了高度类的写法，请同步本测试",
-                path.display()
-            )
-        });
-        let steps: u32 = captures[1].parse().expect("h-N 的 N 必须是整数");
+    #[test]
+    fn other_platforms_inject_no_platform_script() {
+        assert!(platform_script("").is_empty());
+    }
+}
 
-        assert_eq!(
-            steps * TAILWIND_SPACING_PX,
-            SHELL_NAV_HEIGHT,
-            "navbar.tsx 的 h-{steps}（{}px）与 SHELL_NAV_HEIGHT（{SHELL_NAV_HEIGHT}px）不一致：\
-             macOS 交通灯纵向位置由 SHELL_NAV_HEIGHT 推导，改栏高必须两处同步（issue #524）",
-            steps * TAILWIND_SPACING_PX,
-        );
+#[cfg(test)]
+mod traffic_light_tests {
+    use super::{TRAFFIC_LIGHT_INSET_X, TRAFFIC_LIGHT_INSET_Y};
+
+    #[test]
+    fn macos_traffic_lights_use_the_official_hidden_inset_position() {
+        assert_eq!(TRAFFIC_LIGHT_INSET_X, 16.0);
+        assert_eq!(TRAFFIC_LIGHT_INSET_Y, 18.0);
     }
 }
 
@@ -1630,6 +1691,9 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
             | "desktop-profiles"
             | "desktop-plugins"
             | "desktop-harness"
+            | "desktop-remote-machines"
+            | "desktop-remote-access"
+            | "desktop-remote-sync"
             | "desktop-about"
             | "desktop-copy-run-logs"
             | "desktop-toggle-devtools"

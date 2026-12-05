@@ -702,6 +702,7 @@ pub async fn prepare_harness_webview(
         .transparent(true)
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
         .initialization_script(include_str!("browser.js.inc"))
+        .initialization_script(super::builder::shell_platform_script())
         .initialization_script(super::builder::native_notifications_script(&app))
         .initialization_script(super::builder::page_locale_script(
             &crate::config::get_store_dat_setting(&app),
