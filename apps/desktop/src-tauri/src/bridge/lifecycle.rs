@@ -158,20 +158,13 @@ pub async fn install_dependencies(
         return Ok(false);
     }
 
-    // 安装目标：ASAR 开启时跟随 pkg 仓库的最新稳定发行版（`fetch_latest_dsh_pkg_info`
-    // 内部已排除预览版，并保证资产 URL 与摘要来自同一个 tag）；关闭时跟随 npm 上的
-    // 最新稳定版，用 pnpm 装成目录树。
     let installed_version = dsh_files_ok
         .then(|| installed_dsh_version(&app_handle))
         .flatten();
     let core_asar = config::get_store_dat_setting(&app_handle).core_asar;
-    // 当前生效核心的形态与 ASAR 偏好不一致时保持现状：切换格式只在用户显式点
-    // 「切换」时发生，启动流程不做静默转换（也不会把另一形态的核心目录搬走）。
     let format_pending = crate::service::core::format_pending(&app_handle);
     let (dsh_latest, dsh_version, dsh_need_install) = if core_asar {
         let dsh_latest = download::fetch_latest_dsh_pkg_info(&app_handle).await;
-        // 已装核心高于最新稳定版（用户主动装了预览版/更高版本）时保持本地安装：
-        // 自动流程不做降级，用户想要更低的版本请自己到核心面板切换。
         let latest_version = dsh_latest
             .as_ref()
             .ok()
@@ -189,18 +182,11 @@ pub async fn install_dependencies(
         } else {
             Some(dsh_latest)
         };
-        // 已安装文件在盘时，用 resolve_update 甄别「记录滞后」与「真更新」：
-        // 记录滞后（HealUpToDate）只修正 store 记录、绝不整包重下。否则会把一个
-        // 可用的 node_modules 整目录删除重解压，Windows 上原生模块 DLL 锁/重解压
-        // 很容易留下破损安装，导致启动报找不到 @deepseek-ai/dsh-client-ui-settings
-        // 或 HARNESS_NOT_FOUND。仅在真更新（UpdateAvailable）时才允许重新下载。
         let need = match dsh_latest.as_ref() {
             None => false,
             Some(Ok(latest)) if dsh_files_ok => {
                 let record_commit = config::get_dsh_pkg_commit(&app_handle);
                 let record_tag = config::get_dsh_pkg_tag(&app_handle);
-                // 老记录没有 tag，反查 pkg 仓库 tags 列表确认记录对应的发布版本；
-                // 反查失败时由 resolve_update 回退到“以实际文件为准”的保守分支
                 let legacy_tags = if record_tag.is_none() {
                     download::fetch_dsh_pkg_tags(&app_handle)
                         .await
@@ -215,8 +201,6 @@ pub async fn install_dependencies(
                     latest,
                     &legacy_tags,
                 ) {
-                    // 安装文件已是最新 release，只是记录滞后：修正记录后下次
-                    // 启动直接走 commit 快速比对，不再误判、也绝不整包重下。
                     download::UpdateCheck::UpToDate | download::UpdateCheck::HealUpToDate => {
                         if record_tag.as_deref() != Some(latest.tag.as_str())
                             || record_commit.as_deref() != Some(latest.commit.as_str())
@@ -235,8 +219,6 @@ pub async fn install_dependencies(
                         false
                     }
                     download::UpdateCheck::UpdateAvailable => {
-                        // 有新版但 GitHub API 限流拿不到可信源码摘要时，不自动整包重下
-                        // （无法校验完整性，Windows 上重解压还易损坏 node_modules）。
                         if latest.digest.is_none() {
                             log::warn!(
                                 "New dsh release {} found but trusted digest unavailable (API rate-limited), keeping local install",
@@ -249,10 +231,8 @@ pub async fn install_dependencies(
                     }
                 }
             }
-            // 核心文件缺失（首次安装或目录被清空）→ 需要安装
             Some(Ok(_)) => true,
             Some(Err(e)) => {
-                // 网络不可用或 GitHub API 限流时保留本地安装，不阻塞启动
                 log::warn!(
                     "Failed to check latest dsh release info, keeping local install: {}",
                     e
@@ -290,7 +270,6 @@ pub async fn install_dependencies(
                     installed_version.as_deref() != Some(version.as_str())
                 }
                 (_, Some(_)) => true,
-                // npm 上没有可安装版本：有本地安装就保持，没有才判为缺失
                 _ => !dsh_files_ok,
             }
         };
@@ -348,8 +327,6 @@ pub async fn check_dsh_update(
     if !download::Dsh.check_installed(&app_handle) {
         return Ok(None);
     }
-    // 盘上核心的形态与 ASAR 偏好不同：等用户点「切换」再谈更新，避免自动流程
-    // 把更新装进另一种形态，和「切换格式只在用户显式操作时发生」冲突。
     if crate::service::core::format_pending(&app_handle) {
         return Ok(None);
     }

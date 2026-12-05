@@ -53,9 +53,6 @@ pub(super) fn preserve_directory_core(root: &Path, deps: &Path, tag: &str) -> Re
     Ok(())
 }
 
-/// 需要退役的目录核心：目录核心正是当前要求的格式（`core_asar` 关闭）时一律保留。
-/// ASAR 开启时，pnpm 装出的目录核心（ASAR 关闭通道，安装目录预写
-/// `pnpm-workspace.yaml`）同样保留；只有历史 pkg 时代的目录核心按旧行为退役。
 fn needs_retirement(root: &Path, core_asar: bool) -> bool {
     if !is_directory_core(root) || !core_asar {
         return false;

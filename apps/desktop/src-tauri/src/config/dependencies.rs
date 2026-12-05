@@ -244,8 +244,6 @@ pub(crate) fn deps_root_from(base: &Path, recorded: Option<&str>) -> PathBuf {
         .unwrap_or_else(|| base.join(DEPS_DIR_NAME))
 }
 
-/// npm 核心（ASAR 关闭通道）的独立依赖根：与 asar 的 `dependencies` 根并列
-/// （`dependencies.npm`），两套核心的激活目录与历史槽位互不覆盖，可以同时保留。
 pub fn npm_deps_root<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
     npm_deps_root_from(&deps_root(app))
 }

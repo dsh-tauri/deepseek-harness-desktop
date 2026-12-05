@@ -105,16 +105,11 @@ pub async fn install(
                 dsh_latest.as_ref().is_some_and(|info| {
                     let installed_version = config::get_dsh_version(app_handle);
                     let latest_version = download::parse_version_from_tag(&info.tag);
-                    // 版本号可解析且不同 → 必须更新；版本不可解析时退回同一发布判定
                     let version_differs =
                         match (installed_version.as_deref(), latest_version.as_deref()) {
                             (Some(a), Some(b)) => a != b,
                             _ => false,
                         };
-                    // 「同一发布」判定与 resolve_update 完全一致：记录 tag 与最新 tag
-                    // 相同、或记录 commit 与 release 的任一合法标识（完整 SHA / build-id）
-                    // 一致。限流期安装会把 build-id 写进记录，API 恢复后解析出的完整
-                    // SHA 与之不等但仍是同一 release，不能据此误判为过期而重下。
                     version_differs
                         || !download::record_matches_latest_release(
                             config::get_dsh_pkg_commit(app_handle).as_deref(),
@@ -140,7 +135,6 @@ pub async fn install(
 
         log::info!("Task {} not installed, starting installation", index + 1);
 
-        // ASAR 关闭：核心用 pnpm 从 npm 装成目录树，不走 GitHub 资产下载/解压。
         if kind == download::InstallKind::Dsh && !core_asar {
             let version = match dsh_version.clone() {
                 Some(version) => version,
@@ -149,7 +143,6 @@ pub async fn install(
             let dest = crate::service::core::install_dir(app_handle, false, &version);
             log::info!("Installing npm core {version} into {}", dest.display());
             crate::service::core::install_into(app_handle, &dest, &version, &mut tracker).await?;
-            // Dsh 任务按两阶段计入总进度，pnpm 安装只占一阶段。
             tracker.skip_phases(1);
             config::dependencies::record(app_handle, config::dependencies::DEP_DSH, Some(dest));
             config::set_dsh_core_version(app_handle, &version);

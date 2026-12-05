@@ -1,18 +1,10 @@
-//! npm registry 元数据：`@deepseek-ai/dsh` 的版本列表与更新判定。
-//!
-//! 取代原 GitHub pkg 仓库的 release / tag 映射：npm 版本号是干净的 SemVer，同一版本
-//! 不可重发，dist-tags 直接给出 latest 通道，不再需要从 tag 里反解版本与构建号。
-
 use crate::config;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// npm registry 官方源。
 pub const NPM_REGISTRY_URL: &str = "https://registry.npmjs.org/";
-/// npmmirror 镜像源（国内），元数据与 tarball 同源同步。
 pub const NPM_MIRROR_URL: &str = "https://registry.npmmirror.com/";
 
-/// 按下载地域选择 registry：镜像只换主机，包名与版本号完全一致。
 pub fn registry_base(region: config::Region) -> &'static str {
     match region {
         config::Region::Domestic => NPM_MIRROR_URL,
@@ -20,13 +12,10 @@ pub fn registry_base(region: config::Region) -> &'static str {
     }
 }
 
-/// 包文档地址：scoped 包的 `/` 必须转义成 `%2F`。
 pub fn package_document_url(base: &str, name: &str) -> String {
     format!("{base}{}", name.replace('/', "%2F"))
 }
 
-/// 版本是否预览版：预发布段含非 rc 的预览标记（preview / beta / alpha / canary / next）。
-/// rc 不算预览版：核心更新照常提示。
 pub fn is_preview_version(version: &str) -> bool {
     let Ok(parsed) = semver::Version::parse(version) else {
         return false;
@@ -39,7 +28,6 @@ pub fn is_preview_version(version: &str) -> bool {
         .any(|identifier| PREVIEW_MARKERS.iter().any(|marker| identifier.starts_with(marker)))
 }
 
-/// 版本列表规整：剔除无法解析的条目、去重，按 SemVer 从新到旧排列。
 pub fn sorted_versions(versions: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut parsed: Vec<(semver::Version, String)> = versions
         .into_iter()
@@ -54,7 +42,6 @@ pub fn sorted_versions(versions: impl IntoIterator<Item = String>) -> Vec<String
     parsed.into_iter().map(|(_, version)| version).collect()
 }
 
-/// 更新提示的载荷：只暴露干净版本号（构建号留在发布侧）。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct UpdateInfo {
     pub version: String,
@@ -85,7 +72,6 @@ async fn package_document<R: tauri::Runtime>(
         .map_err(|error| format!("NPM_REGISTRY_INVALID: {error}"))
 }
 
-/// 全部发行版本（含预览版），按 SemVer 从新到旧。
 pub async fn fetch_versions<R: tauri::Runtime>(
     app: &crate::AppHandle<R>,
 ) -> Result<Vec<String>, String> {
@@ -97,7 +83,6 @@ pub async fn fetch_versions<R: tauri::Runtime>(
     Ok(sorted_versions(versions.keys().cloned().collect::<Vec<_>>()))
 }
 
-/// dist-tags（latest / next / 其它通道）到版本号的映射。
 pub async fn fetch_dist_tags<R: tauri::Runtime>(
     app: &crate::AppHandle<R>,
 ) -> Result<BTreeMap<String, String>, String> {
@@ -112,7 +97,6 @@ pub async fn fetch_dist_tags<R: tauri::Runtime>(
         .collect())
 }
 
-/// 最新稳定版（`dist-tags.latest`）；解析不到合法 SemVer 时返回 None。
 pub async fn fetch_latest<R: tauri::Runtime>(
     app: &crate::AppHandle<R>,
 ) -> Result<Option<String>, String> {

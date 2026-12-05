@@ -83,12 +83,6 @@ impl Installable for Dsh {
         }
     }
     fn check_installed(&self, app: &AppHandle) -> bool {
-        // 文件在盘还不够：应用自动更新会把清单的最低支持核心版本顶高，而托管目录里
-        // 还是升级前的旧文件。此时判为「未安装」才能让安装流程按记录 tag 重新下载，
-        // 否则启动永远停在校验失败，重试也走同一条链路（issue #1374）。
-        // 核心入口可能在 asar 归档内部（std::fs 看不到），必须走归档感知的判定。
-        // ASAR 偏好只决定新安装的形态：盘上已是另一种形态（用户还没点「切换」）时
-        // 仍算就绪，避免启动流程静默转换格式。
         config::core_entry_exists(&crate::service::core::active_dsh_binary(app))
             && crate::service::core::app_core_meets_baseline(app)
     }

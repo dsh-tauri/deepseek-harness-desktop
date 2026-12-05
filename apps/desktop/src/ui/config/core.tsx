@@ -45,7 +45,6 @@ export function ConfigCore() {
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
 
-  /** ASAR 开关草稿：只切换版本列表的数据源，`core_asar` 真正落库发生在用户点「切换」并确认之后 */
   const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
   const activeCoreAsar = asarDraft ?? coreAsar ?? true
 
@@ -78,7 +77,6 @@ export function ConfigCore() {
     },
   })
 
-  /** 操作进行中标记（任一写操作 pending） */
   const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending
 
   const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
@@ -90,7 +88,6 @@ export function ConfigCore() {
   const loading = isLoading
   const error = coreError ? String(coreError) : ''
 
-  /** 行内操作进行中的核心 id（该行的切换/卸载按钮显示 Spinner 并禁用重复点击） */
   const [busyId, setBusyId] = useState<string | null>(null)
   /** 「不兼容版本」分组是否展开：默认折叠，旧版本不参与首选 */
   const [showIncompatible, setShowIncompatible] = useState(false)
@@ -249,7 +246,6 @@ export function ConfigCore() {
       })
       return
     }
-    // 切换版本永远走同一套确认框；关闭 ASAR 的警告已经发在开关那一侧。
     const needsInstall = !core.present
     const storedAsar = coreAsar ?? true
     try {
@@ -264,7 +260,6 @@ export function ConfigCore() {
       setAsarDraft(null)
       return
     }
-    // 「ASAR 关闭」只在用户确认切换这一下才落库：取消确认框不会改配置。
     if (activeCoreAsar !== storedAsar) {
       try {
         await setCoreAsar.mutateAsync(activeCoreAsar)
@@ -278,23 +273,18 @@ export function ConfigCore() {
     }
     try {
       await runBusy(core.id, async () => {
-        // 未下载的版本行：先走安装/下载 store 的进度气泡，装好后再由它切换与重启
         if (needsInstall) {
           const identity = core.tag || core.version
           await store.coreDownload.start(identity, displayVersion(core))
           await store.coreDownload.activate(identity)
           return
         }
-        // 激活后由 restart 完成时统一失效核心查询；这里不等待联网列表重拉，
-        // 避免 setting 已切换但旧服务仍运行期间人为扩大竞态窗口。
         await activate.mutateAsync(core.id)
         const key = toast(t('core.activate_toast', { version: displayVersion(core) }), {
           variant: 'accent',
           description: t('core.switch_restart_hint'),
           timeout: 10_000,
         })
-        // 需求 5：切换核心后自动重启服务；等待重启完成后再收起提示 toast，
-        // 避免切换请求返回后旧 webview 与新核心启动流程并发运行。
         try {
           await store.harness.restart()
           toast.close(key)
@@ -372,12 +362,10 @@ export function ConfigCore() {
     }
   }
 
-  /** 切换核心发行格式偏好：只切换预览的数据源，真正落库与换用发生在用户点「切换」并确认后。 */
   async function onCoreAsarChange(enabled: boolean) {
     if (busy)
       return
     if (!enabled) {
-      // 仅警告：关闭 ASAR 不会立即下载/切换，真正的格式保存与安装发生在点「切换」之后。
       try {
         await openDialog({
           status: 'warning',

@@ -36,10 +36,6 @@ pub struct Setting {
     /// 用于甄别“记录滞后于文件”与“同版本热修”两种不一致）
     #[serde(default)]
     pub dsh_pkg_tag: Option<String>,
-    /// 已安装托管核心的版本号（干净 SemVer）。
-    ///
-    /// ASAR 关闭后核心以 npm 版本号为身份，旧版本存的是 pkg release tag，读取时由
-    /// [`get_dsh_core_version`] 归一；asar 核心同时保留 tag 记录用于槽位命名。
     #[serde(default)]
     pub dsh_core_version: Option<String>,
     /// 命令行集成开关：安装后在用户 PATH 中注册 `dsh` 命令
@@ -444,16 +440,12 @@ pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String)
     });
 }
 
-/// 已安装托管核心的版本号：旧的 pkg tag 记录（`dsh-0.2.2-rc.5-44422722515`）在读取时
-/// 归一成干净 SemVer，避免构建号泄漏到版本判定与界面。
 pub fn get_dsh_core_version(app_handle: &AppHandle) -> Option<String> {
     get_store_dat_setting(app_handle)
         .dsh_core_version
         .and_then(|value| normalize_core_version(&value))
 }
 
-/// 记录托管目录核心的版本身份（ASAR 关闭 / pnpm 安装）。同时清掉 pkg tag 身份：
-/// 两者分别属于 asar 槽位与版本槽位，混用会让面板认领错误的行。
 pub fn set_dsh_core_version(app_handle: &AppHandle, version: &str) {
     update_store_dat_setting(app_handle, |setting| {
         setting.dsh_core_version = Some(version.to_string());
@@ -462,11 +454,8 @@ pub fn set_dsh_core_version(app_handle: &AppHandle, version: &str) {
     });
 }
 
-/// 归一核心版本记录：去掉 `dsh-` / `src-` 前缀与 tag 尾部的构建号，只留 SemVer。
 pub fn normalize_core_version(value: &str) -> Option<String> {
     let raw = value.trim();
-    // pkg 时代的 release tag 形如 `dsh-0.2.2-rc.5-44422722515`（尾部是构建号）；
-    // `src-` 前缀的源码 tag 不带构建号，照原样解析。
     let mut version = raw;
     let mut build_suffix = false;
     if let Some(rest) = raw.strip_prefix("dsh-") {

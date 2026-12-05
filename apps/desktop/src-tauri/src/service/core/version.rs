@@ -1,14 +1,3 @@
-//! 预打包核心的多版本管理：列出、切换、下载/安装、卸载。
-//!
-//! 磁盘布局：激活版本固定为 `dependencies/dsh`（既有代码全部依赖该路径）。
-//! 历史槽位有两种形态：ASAR 开启时按 pkg release tag 命名（`dependencies/<tag>`），
-//! ASAR 关闭时按 npm 版本号命名（`dependencies/<version>`，pnpm 装出的目录树）。
-//! 本地核心的探测见 [`super::local`]，来源判定与活动入口见 [`super::source`]。
-//!
-//! 随包资源构建（离线包）不适用上面的目录互换：随包内核必须留在安装目录里
-//! （`$Resources/dsh`，见 [`config::dependencies::bundled_core_dir`]），它在面板里
-//! 作为固定置顶的「本地」行存在，切换只是把 `dsh` 依赖根指向目标槽位或指回随包内核。
-
 use crate::AppHandle;
 use crate::config;
 use crate::service::{download, fs_guard, workflow};
@@ -36,24 +25,19 @@ fn dependencies_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     config::dependencies::deps_root(app_handle)
 }
 
-/// npm 核心的独立依赖根（`dependencies.npm`）：ASAR 关闭时安装与切换都限制在这里，
-/// 因此 asar 与 npm 两套激活目录可以同时存在、互不覆盖。
 fn npm_dependencies_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     config::dependencies::npm_deps_root(app_handle)
 }
 
-/// asar 核心自己的激活目录（与当前运行的是哪一套无关）。
 fn asar_active_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     dependencies_dir(app_handle).join("dsh")
 }
 
-/// 当前生效的核心根是否落在 npm 根下。
 fn running_npm<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
     config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH)
         .starts_with(npm_dependencies_dir(app_handle))
 }
 
-/// 当前生效的核心根是否就是 asar 激活目录。
 fn running_asar<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
     let active = dunce::simplified(&config::dependencies::active_root(
         app_handle,
@@ -63,30 +47,25 @@ fn running_asar<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
     active == dunce::simplified(&asar_active_dir(app_handle))
 }
 
-/// asar 槽位是否可用：必须是归档且入口存在（与当前 ASAR 偏好无关，便于预览另一形态列表）。
 fn installed_asar_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> bool {
     config::core_archive_in(dir).is_some()
         && config::core_entry_exists(&config::dsh_binary_at(dir, app))
 }
 
-/// npm 槽位是否可用：必须是普通目录树且入口存在。
 fn installed_npm_slot<R: tauri::Runtime>(dir: &Path, app: &AppHandle<R>) -> bool {
     config::core_archive_in(dir).is_none()
         && config::core_entry_exists(&config::dsh_binary_at(dir, app))
 }
 
-/// 定位指定根下已存在的槽位目录。
 fn existing_slot_dir_in(root: &Path, slot: &str) -> Option<PathBuf> {
     let path = safe_slot_path(root, slot).ok()?;
     path.is_dir().then_some(path)
 }
 
-/// 定位 asar 历史槽位。
 fn existing_slot_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>, slot: &str) -> Option<PathBuf> {
     existing_slot_dir_in(&dependencies_dir(app_handle), slot)
 }
 
-/// 定位 npm 历史槽位。
 fn existing_npm_slot_dir<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
     slot: &str,
@@ -109,12 +88,6 @@ fn read_manifest_dsh_version(dir: &Path) -> Option<String> {
     config::dsh_version_at(&config::manifest_in(dir))
 }
 
-/// 核心列表：本地核心 + 当前发行格式下的各发布版本（按版本去重）。
-///
-/// ASAR 开启时版本行来自 deepseek-harness-pkg 的 GitHub releases（tag 即槽位名）；
-/// ASAR 关闭时来自 npm registry（干净版本号即槽位名，pnpm 安装）。预览版照常列出
-/// 供手动安装，仅带「预览版」标记、不参与更新提示。远端拉取失败（离线/限流）时
-/// 降级为磁盘扫描，只列出本地、激活与已安装的历史版本。
 pub async fn list(app_handle: &AppHandle, core_asar: Option<bool>) -> Vec<HarnessCore> {
     let core_asar = core_asar.unwrap_or_else(|| config::get_store_dat_setting(app_handle).core_asar);
     if core_asar {
@@ -162,10 +135,6 @@ async fn fetch_release_catalog(app_handle: &AppHandle) -> (Vec<download::DshPkgR
     }
 }
 
-/// 只用本地信息（激活记录 + 磁盘槽位）构造核心列表，不联网。
-///
-/// 核心切换是纯本地操作，回包不该等一轮远端往返（GitHub / npm 均为秒级，离线更久）；
-/// 切换后的「新激活行」与离线列表都走这条路。
 fn list_local(app_handle: &AppHandle) -> Vec<HarnessCore> {
     if config::get_store_dat_setting(app_handle).core_asar {
         rows_with_release_catalog(app_handle, Vec::new(), false)
@@ -240,9 +209,6 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
         );
     }
 
-    // 激活的预打包信息：tag（可空，旧安装无记录）+ asar 激活目录状态。
-    // 注意 asar 根与 npm 根彼此独立：`active_dir` 只代表 asar 根里的那份激活副本，
-    // 当前真正运行的是哪一套由映射（`running_asar`）决定。
     let active_tag = config::get_store_dat_setting(app_handle).dsh_pkg_tag;
     let active_dir = asar_active_dir(app_handle);
     let active_present = config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle));
@@ -257,14 +223,6 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
         .then(|| read_manifest_dsh_version(&active_dir))
         .flatten()
         .or_else(|| config::get_dsh_version(app_handle));
-    // 就地安装的激活副本（`dependencies/dsh` 那一份目录）的 release 身份只认 store 里的
-    // tag 记录：引擎版本号只是"版本行的版本号"，凭它认领版本行会把这份目录标成另一个
-    // tag 的已装行——切换找不到槽位（CORE_VERSION_NOT_DOWNLOADED）、卸载找不到目录
-    // （CORE_VERSION_NOT_FOUND），并吞掉核心更新提示（issue #790）。
-    // 随包内核激活时（`app-bundled` 行已经代表它）不再让版本行认领同一份目录。
-    //
-    // 目录核心（ASAR 关闭通道 / 历史目录核心）不是 asar 行的一部分：它作为下面的
-    // 「无 release 身份」兜底行如实呈现，同版本行仍可点击 Switch 装成 asar 再切换。
     let installed_release = (!bundled_active && active_present)
         .then(|| trusted_release_version(active_tag.as_deref(), manifest_version.as_deref()))
         .flatten();
@@ -458,11 +416,6 @@ fn trusted_release_version(
     (Some(version.as_str()) == manifest_version).then_some(version)
 }
 
-/// ASAR 关闭时的核心列表：本地核心 + npm registry 各版本（按 SemVer 去重排序）。
-///
-/// 槽位是版本号命名的目录树（`dependencies/<version>`，pnpm 安装）。当前生效的 asar
-/// 核心不认领版本行，而是作为底部「无版本身份」的兜底行呈现；同版本行因此仍然可以
-/// 点击 Switch 装成目录核心并切换，不需要额外的格式转换操作。
 fn rows_with_npm_catalog(
     app_handle: &AppHandle,
     versions: Vec<String>,
@@ -522,7 +475,6 @@ fn rows_with_npm_catalog(
         );
     }
 
-    // npm 根自己的激活槽位：与 asar 根独立，当前运行的是哪一套由映射决定。
     let npm_root = npm_dependencies_dir(app_handle);
     let npm_running = source == CoreSource::App && running_npm(app_handle);
     let recorded = config::get_dsh_core_version(app_handle);
@@ -562,7 +514,6 @@ fn rows_with_npm_catalog(
         });
     }
 
-    // 记录里的 npm 版本不在这份清单里（离线/版本已下架）：只在它确实正在运行时补一行。
     if npm_running && !active_rendered && let Some(dir) = &active_slot {
         rows.push(HarnessCore {
             id: "app".to_string(),
@@ -591,7 +542,6 @@ fn rows_with_npm_catalog(
     if let Ok(entries) = std::fs::read_dir(&npm_root) {
         for entry in entries.flatten() {
             let slot = entry.file_name().to_string_lossy().into_owned();
-            // 只扫描版本号命名的槽位；`.retired-` / `dsh-` 等其他目录不参与 npm 列表。
             if slot.starts_with('.') || slot.starts_with("dsh-") || slot.starts_with("src-") || !entry.path().is_dir() {
                 continue;
             }
@@ -771,14 +721,10 @@ async fn rename_active_with_resweep(
 }
 
 async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), String> {
-    // 从切换开始到目录互换完成持续持有与 launch 共用的转换锁，避免两个切换
-    // 重叠，也避免 launch 在状态检查后插入并从旧的激活目录加载 DLL。
     let _transition_guard = workflow::acquire_core_transition().await?;
     workflow::instances::require_exclusive_profile()?;
     fs_guard::validate_id(slot)?;
 
-    // 槽位形态决定目标根：asar 走 `dependencies` 的目录互换；npm 走
-    // `dependencies.npm/<version>` 的直接映射（两套根互不搬动，可以共存）。
     if let Some(target_dir) = existing_slot_dir(app_handle, slot) {
         if !installed_asar_slot(&target_dir, app_handle) {
             return Err(format!("CORE_VERSION_NOT_DOWNLOADED: {slot}"));
@@ -818,8 +764,6 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
     Ok(())
 }
 
-/// 切换 asar 版本：只在 `dependencies` 根内做「激活目录 ↔ 槽位目录」互换，
-/// 不触碰 `dependencies.npm`。
 async fn switch_asar_version(
     app_handle: &AppHandle,
     slot: &str,
@@ -834,7 +778,6 @@ async fn switch_asar_version(
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
     )?;
 
-    // 该 asar 槽位就是当前 asar 激活目录（且映射正指向它）→ 仅切来源标记。
     let running_this_slot = running_asar(app_handle)
         && config::get_dsh_pkg_tag(app_handle).as_deref() == Some(slot)
         && config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle));
@@ -845,7 +788,6 @@ async fn switch_asar_version(
         return Ok(());
     }
 
-    // 随包资源构建：随包内核必须留在安装目录（`$Resources/dsh`），不能互换。
     if config::dependencies::bundled_core_dir(app_handle).is_some() {
         stop_harness_for_core_switch(app_handle).await?;
         let commit = resolve_tag_commit(app_handle, slot, true).await;
@@ -854,7 +796,6 @@ async fn switch_asar_version(
         return Ok(());
     }
 
-    // 该 asar 激活目录已经是目标槽位（例如从 npm 切回来）：只需把映射指过来。
     let active_matches_slot = config::get_dsh_pkg_tag(app_handle).as_deref() == Some(slot)
         && config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle));
     if active_matches_slot {
@@ -887,7 +828,6 @@ async fn switch_asar_version(
         .map_err(|e| format!("CORE_SWITCH_STOP_FAILED: {e}"))??;
     }
 
-    // 1. 当前 asar 激活目录让出激活位：改名为自己的 tag 槽位（旧备份先移走）
     let backup_slot = config::get_dsh_pkg_tag(app_handle).unwrap_or_else(|| {
         format!(
             "dsh-{}",
@@ -962,7 +902,6 @@ async fn switch_asar_version(
     Ok(())
 }
 
-/// asar 激活目录让出激活位时的槽位名（pkg tag）。
 fn asar_backup_slot(app_handle: &AppHandle, active_dir: &Path) -> String {
     config::get_dsh_pkg_tag(app_handle).unwrap_or_else(|| {
         format!(
@@ -972,7 +911,6 @@ fn asar_backup_slot(app_handle: &AppHandle, active_dir: &Path) -> String {
     })
 }
 
-/// asar 槽位的构建 commit（限流/离线时拿不到就保留旧记录）。
 async fn resolve_tag_commit(app_handle: &AppHandle, tag: &str, asar: bool) -> Option<String> {
     if !asar {
         return None;
@@ -1006,8 +944,6 @@ fn record_switch_identity(
     });
 }
 
-/// 下载指定 tag 的预打包核心到 asar 历史槽位 `dependencies/<tag>`（不激活，切换由
-/// `set_active` 完成）。幂等：已下载时直接返回该版本行。
 pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<HarnessCore, String> {
     // 路径安全：tag 直接进入 `dependencies/<tag>` 槽位路径，需挡 `..`/分隔符
     fs_guard::validate_id(tag)?;
@@ -1020,10 +956,7 @@ pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<Harne
     Ok(row_for_tag(app_handle, tag, &dest))
 }
 
-/// 用 pnpm 把指定版本安装到 npm 独立根的槽位 `dependencies.npm/<version>`
-/// （不激活，切换由 `set_active` 完成）。幂等：已安装时直接返回该版本行。
 pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<HarnessCore, String> {
-    // 路径安全：版本号直接进入 `dependencies.npm/<version>` 槽位路径，需挡 `..`/分隔符
     fs_guard::validate_id(version)?;
     let root = npm_dependencies_dir(app_handle);
     let dest = safe_slot_path(&root, version)?;
@@ -1111,7 +1044,6 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
         (None, Some(dir)) => (dir, false),
         (None, None) => return Err(format!("CORE_VERSION_NOT_FOUND: {tag}")),
     };
-    // 激活保护按「正在运行的那套根」判定：另一形态里同名版本即使有记录也不能挡卸载。
     let active_here = if is_asar_slot {
         running_asar(app_handle) && config::get_dsh_pkg_tag(app_handle).as_deref() == Some(tag)
     } else {
@@ -1177,7 +1109,6 @@ fn row_for_tag(app_handle: &AppHandle, tag: &str, dir: &Path) -> HarnessCore {
     }
 }
 
-/// 构造某个已安装目录核心版本行（pnpm 安装完成/已存在时返回）。
 fn row_for_npm_version(app_handle: &AppHandle, version: &str, dir: &Path) -> HarnessCore {
     let active = config::get_dsh_core_version(app_handle).as_deref() == Some(version)
         && active_source(app_handle) == CoreSource::App

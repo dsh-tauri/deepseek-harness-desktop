@@ -6,10 +6,6 @@
 use crate::AppHandle;
 use crate::service::core;
 
-/// 核心列表：本地 CLI 核心 + 预打包各版本（含 active 标记、cli path 与
-/// preview 预览版标记）。`core_asar` 是面板当前的发行格式草稿（默认读 store）：
-/// 关闭时版本行来自 npm registry，开启时来自 deepseek-harness-pkg 的 GitHub releases；
-/// 拉取失败时降级为磁盘扫描（离线/限流仍可用）。
 #[tauri::command]
 pub async fn get_cores(
     app_handle: AppHandle,
@@ -42,7 +38,6 @@ pub async fn download_core(
         .await
 }
 
-/// 用 pnpm 安装指定版本的核心到历史槽位（ASAR 关闭；不激活，切换由 `set_active_core` 完成）
 #[tauri::command]
 pub async fn install_core(
     window: crate::Window,
@@ -66,10 +61,6 @@ pub async fn get_core_asar(app_handle: AppHandle) -> bool {
     crate::config::get_store_dat_setting(&app_handle).core_asar
 }
 
-/// 切换核心发行格式偏好：只改设置，不立即下载/切换核心。
-///
-/// 面板据此把版本列表切到 npm（关闭）或 pkg releases（开启）；实际换用另一形态的
-/// 核心要由用户在行上点「切换」完成，下载与重启都发生在那里。
 #[tauri::command]
 pub async fn set_core_asar(app_handle: AppHandle, enabled: bool) -> Result<(), String> {
     crate::config::update_store_dat_setting(&app_handle, |setting| {
