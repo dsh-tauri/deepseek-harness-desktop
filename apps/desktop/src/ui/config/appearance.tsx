@@ -85,7 +85,8 @@ export function ConfigAppearance() {
               document.documentElement.dataset.theme = next === 'system'
                 ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
                 : next
-              void invoke('set_dsh_theme', { theme: next }).catch(() => {
+              void invoke('set_dsh_theme', { theme: next }).catch((error) => {
+                console.error('[appearance] save theme failed:', error)
                 setTheme(theme)
                 toast(t('appearance.save_failed'), { variant: 'danger' })
               })

@@ -65,7 +65,8 @@ export function Shell() {
   // 内容区也透明时顶部跟着整窗一起透，不受主界面/侧栏状态限制；
   // 只有「仅侧栏透明」才需要顶部去对齐侧栏——侧栏都没展开时就不透。
   const navbarOpaque = appearance?.sidebarOnly ? (!hostedSidebar || sidebarCollapsed) : false
-  const appearanceCss = useAppearance(!hostedSidebar, navbarOpaque)
+  // 只让导航栏不透明；画布变量必须照常输出，否则启动期首屏拿不到 --color-canvas。
+  const appearanceCss = useAppearance(false, navbarOpaque)
 
   // 3. 远程视图数据 Query
   const remoteMode = activeTunnelUrl !== ''

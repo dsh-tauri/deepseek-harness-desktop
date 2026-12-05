@@ -106,7 +106,11 @@ pub fn set_dsh_theme(app_handle: &AppHandle, theme: DshTheme) -> std::io::Result
     fs::create_dir_all(&profile)?;
     let path = profile.join("cordis.patch.yml");
     let content = fs::read_to_string(&path).unwrap_or_default();
-    fs::write(&path, write_profile_theme(&content, theme))?;
+    if let Err(error) = fs::write(&path, write_profile_theme(&content, theme)) {
+        log::warn!("DSH_THEME_WRITE_FAILED: {} ({error})", path.display());
+        return Err(error);
+    }
+    log::info!("DSH_THEME_SAVED: {}", path.display());
     Ok(theme)
 }
 
