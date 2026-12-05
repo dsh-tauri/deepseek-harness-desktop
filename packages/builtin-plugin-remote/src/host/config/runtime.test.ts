@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import process from 'node:process'
 import { dirname, join } from 'pathe'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { clearHostRuntime, migrateLegacyState, setHostConfig } from './runtime'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { clearHostRuntime, migrateLegacyState, mintAuthenticatedUrl, setCurrentHostInstance, setHostConfig } from './runtime'
 
 let home = ''
 
@@ -114,5 +114,86 @@ describe('migrateLegacyState', () => {
     expect(migrateLegacyState()).toBeUndefined()
 
     expect(existsSync(join(home, 'remote.ssh'))).toBe(false)
+  })
+})
+
+describe('mintAuthenticatedUrl', () => {
+  interface Entry {
+    label: string
+    url: string
+    open: boolean
+  }
+
+  function withHost(host: Record<string, unknown>): void {
+    setCurrentHostInstance({
+      webServer: {},
+      effect: () => undefined,
+      ...host,
+    } as never)
+  }
+
+  it('rc.2–rc.5：connection.authenticatedUrl 可用时优先使用它', async () => {
+    const authenticatedUrl = vi.fn((baseUrl: string) => `${baseUrl}?token=legacy`)
+    withHost({ connection: { authenticatedUrl } })
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBe('http://127.0.0.1:3080/?token=legacy')
+    expect(authenticatedUrl).toHaveBeenCalledWith('http://127.0.0.1:3080/')
+  })
+
+  it('0.2.2-rc.2+：没有 authenticatedUrl 时从 webserver/entry-url 取启动令牌入口', async () => {
+    const emit = vi.fn((_subject: unknown, _event: string, baseUrl: string, entries: Entry[]) => {
+      entries.push({ label: 'dsh web', url: `${baseUrl}?token=launch`, open: true })
+    })
+    withHost({ webServer: { getOrigin: () => 'http://127.0.0.1:3080' }, emit })
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBe('http://127.0.0.1:3080/?token=launch')
+    expect(emit).toHaveBeenCalledOnce()
+  })
+
+  it('authenticatedUrl 抛错时回退到启动令牌入口', async () => {
+    const authenticatedUrl = vi.fn(() => {
+      throw new TypeError('connection.authenticatedUrl is not a function')
+    })
+    const emit = vi.fn((_subject: unknown, _event: string, baseUrl: string, entries: Entry[]) => {
+      entries.push({ label: 'dsh web', url: `${baseUrl}?token=launch`, open: true })
+    })
+    withHost({ connection: { authenticatedUrl }, webServer: { getOrigin: () => 'http://127.0.0.1:3080' }, emit })
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBe('http://127.0.0.1:3080/?token=launch')
+  })
+
+  it('两条路径都拿不到凭据时返回 undefined，不阻断转发', async () => {
+    const emit = vi.fn()
+    withHost({ webServer: { getOrigin: () => 'http://127.0.0.1:3080' }, emit })
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBeUndefined()
+  })
+
+  it('多个带 token 的入口里只取本次派发的 origin', async () => {
+    const emit = vi.fn((_subject: unknown, _event: string, baseUrl: string, entries: Entry[]) => {
+      entries.push({ label: 'other', url: 'http://127.0.0.1:9999/?token=wrong', open: false })
+      entries.push({ label: 'dsh web', url: `${baseUrl}?token=right`, open: true })
+    })
+    withHost({ webServer: { getOrigin: () => 'http://127.0.0.1:3080' }, emit })
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBe('http://127.0.0.1:3080/?token=right')
+  })
+
+  it('入口 origin 与派发地址不一致时退回 dsh web label', async () => {
+    const emit = vi.fn((_subject: unknown, _event: string, _baseUrl: string, entries: Entry[]) => {
+      entries.push({ label: 'dsh web', url: 'http://localhost:3080/?token=right', open: true })
+    })
+    withHost({ webServer: { getOrigin: () => 'http://127.0.0.1:3080' }, emit })
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBe('http://127.0.0.1:3080/?token=right')
+  })
+
+  it('只有其他服务的 token 入口时不取，避免串用凭据', async () => {
+    const emit = vi.fn((_subject: unknown, _event: string, _baseUrl: string, entries: Entry[]) => {
+      entries.push({ label: 'other', url: 'http://127.0.0.1:9999/?token=wrong', open: false })
+    })
+    withHost({ webServer: { getOrigin: () => 'http://127.0.0.1:3080' }, emit })
+
+    await expect(mintAuthenticatedUrl('127.0.0.1:3080')).resolves.toBeUndefined()
   })
 })

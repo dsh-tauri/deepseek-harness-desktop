@@ -147,7 +147,85 @@ export function localUpstream(): string | undefined {
 /** 上游 authority 绑定凭据的铸造：宿主实例尚未绑定（或已随插件卸载清空）时放弃本次铸造，不阻断转发。 */
 export async function mintAuthenticatedUrl(authority: string): Promise<string | undefined> {
   try {
-    return await getCurrentHostInstance().connection?.authenticatedUrl(`http://${authority}/`)
+    const connection = getCurrentHostInstance().connection
+    if (typeof connection?.authenticatedUrl === 'function') {
+      try {
+        return await connection.authenticatedUrl(`http://${authority}/`)
+      }
+      catch {
+        // 0.2.2-rc.2+ 运行时已移除 connection.authenticatedUrl，继续尝试启动令牌入口。
+      }
+    }
+    return launchTokenUrlFor(authority)
+  }
+  catch {
+    return undefined
+  }
+}
+
+interface WebServerEntry {
+  label: string
+  url: string
+  open: boolean
+}
+
+interface LaunchTokenHost {
+  webServer: {
+    getOrigin?: () => string
+    port?: number
+  }
+  emit?: (subject: unknown, event: string, baseUrl: string, entries: WebServerEntry[]) => void
+}
+
+/**
+ * 0.2.2-rc.2+ 把 BrowserAuth 从 Connection 移到 `@deepseek-ai/dsh-host-authentication-token`，
+ * `connection.authenticatedUrl` 随之移除；启动令牌只通过同步的 `webserver/entry-url` 事件贡献。
+ * 这里主动收集一次内核自己的 `?token=` 入口，交给网关铸造 authority 绑定的 `dsh-auth-*` cookie。
+ * 见 #1661。
+ */
+function launchTokenUrlFor(authority: string): string | undefined {
+  const host = getCurrentHostInstance() as unknown as LaunchTokenHost
+  if (typeof host.emit !== 'function')
+    return undefined
+  const entries: WebServerEntry[] = []
+  let origin: string
+  try {
+    const port = host.webServer.port
+    const resolved = host.webServer.getOrigin?.()
+      ?? (isServicePort(port) ? `http://127.0.0.1:${port}/` : undefined)
+    if (resolved === undefined)
+      return undefined
+    origin = new URL(resolved).origin
+    host.emit.call(host, host.webServer, 'webserver/entry-url', resolved, entries)
+  }
+  catch {
+    return undefined
+  }
+  // 同一事件会跑所有监听器，别的服务也可能带自己的 token；
+  // 先按本次派发的 origin 过滤，再退回内核固定的 `dsh web` label，避免串用凭据。
+  const withToken = entries.filter((item) => {
+    try {
+      return new URL(item.url).searchParams.has('token')
+    }
+    catch {
+      return false
+    }
+  })
+  const entry = withToken.find((item) => {
+    try {
+      return new URL(item.url).origin === origin
+    }
+    catch {
+      return false
+    }
+  }) ?? withToken.find((item) => item.label === 'dsh web')
+  if (entry === undefined)
+    return undefined
+  try {
+    const url = new URL(entry.url)
+    url.protocol = 'http:'
+    url.host = authority
+    return url.href
   }
   catch {
     return undefined
