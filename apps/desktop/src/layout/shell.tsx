@@ -38,7 +38,9 @@ export function Shell() {
   const { recovery } = useStore(store.recovery)
   const [dshStyle, setDshStyle] = useDshStyle()
   const [{ rows: shortcutRows }, setDshShortcuts] = useDshShortcuts()
-  const appearanceCss = useAppearance()
+  // 启动期（恢复页 / 预装引导 / 启动页）先保持不透明：那时内容区还没铺满，
+  // 只有顶部透出材质会显得上透下不透。
+  const appearanceCss = useAppearance(status !== 'ready')
   const openConfigDialog = useOverlay(ConfigDialog)
 
   // 2. 本地用户选择状态

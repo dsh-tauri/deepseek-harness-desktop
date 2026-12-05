@@ -10,7 +10,7 @@ import { appearanceColors, appearanceSidebarFill, appearanceStartupFill, appeara
 import { useDshStyle } from './use-dsh-style'
 import { useListen } from './use-listen'
 
-export function useAppearance() {
+export function useAppearance(startup = false) {
   const { appearance, hydrated } = useStore(store.setting)
   const [dshStyle] = useDshStyle()
   const readyRef = useRef(false)
@@ -19,7 +19,7 @@ export function useAppearance() {
   const material = (window as Window & { __DSH_MATERIAL_WINDOW__?: boolean }).__DSH_MATERIAL_WINDOW__ === true
   const hosted = isHostedServiceDocument()
   const value = normalizeAppearance(appearance)
-  const payload = { ...value, transparency: transparent && value.transparency, opacity: transparent && value.transparency ? value.opacity : 100 }
+  const payload = { ...value, transparency: transparent && value.transparency && !startup, opacity: transparent && value.transparency && !startup ? value.opacity : 100 }
   const scheme = dshStyle.colorScheme ?? (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark')
 
   function sendAppearance() {
@@ -63,7 +63,7 @@ export function useAppearance() {
       .catch(error => console.warn('[useAppearance] native backdrop effect failed:', error))
   }, { immediate: true })
 
-  const alpha = transparent && value.transparency ? value.opacity : 100
+  const alpha = transparent && value.transparency && !startup ? value.opacity : 100
   // 材质窗的模糊由 DWM 做；Shadow root 里 `html,body` 选择器永远匹配不到，壳层只清自己那棵树。
   const backdropFilter = !hosted && !material && transparent && appearanceTranslucent(value) && value.blur ? 'blur(16px)' : 'none'
   if (value.palette === 'default' && alpha === 100 && !transparent)
