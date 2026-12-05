@@ -100,7 +100,7 @@ export function ConfigDialog(props: ConfigDialogProps) {
                 </nav>
               </aside>
               <div data-testid="dsh-config-panel-body" className="flex flex-col flex-1 overflow-auto min-h-0 pr-2.5 px-1">
-                <div className="mx-auto w-full max-w-[840px]">
+                <div className="mx-auto w-full max-w-[720px]">
                   <Switch value={activeTab} as="div">
                     <Case cond="application">
                       <ConfigDebug />
