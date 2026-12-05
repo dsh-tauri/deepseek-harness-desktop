@@ -100,31 +100,33 @@ export function ConfigDialog(props: ConfigDialogProps) {
                 </nav>
               </aside>
               <div data-testid="dsh-config-panel-body" className="flex flex-col flex-1 overflow-auto min-h-0 pr-2.5 px-1">
-                <Switch value={activeTab} as="div">
-                  <Case cond="application">
-                    <ConfigDebug />
-                  </Case>
-                  <Case cond="appearance">
-                    <ConfigAppearance />
-                  </Case>
-                  <Case cond="profiles">
-                    {remoteBlocked ? <RemoteUnsupported title={t('config.profiles')} /> : <ConfigProfile />}
-                  </Case>
-                  <Case cond="plugins">
-                    {remoteBlocked ? <RemoteUnsupported title={t('config.plugins')} /> : <ConfigPlugin />}
-                  </Case>
-                  <Case cond="harness">
-                    {remoteMachineId === undefined
-                      ? null
-                      : remoteMachineId === null ? <ConfigCore /> : <RemoteCoreSection machineId={remoteMachineId} />}
-                  </Case>
-                  <Case cond="dataDir">
-                    {remoteBlocked ? <RemoteUnsupported title={t('config.dataDir')} /> : <ConfigDataDir />}
-                  </Case>
-                  <Case cond="environment">
-                    <ConfigEnvironment />
-                  </Case>
-                </Switch>
+                <div className="mx-auto w-full max-w-[840px]">
+                  <Switch value={activeTab} as="div">
+                    <Case cond="application">
+                      <ConfigDebug />
+                    </Case>
+                    <Case cond="appearance">
+                      <ConfigAppearance />
+                    </Case>
+                    <Case cond="profiles">
+                      {remoteBlocked ? <RemoteUnsupported title={t('config.profiles')} /> : <ConfigProfile />}
+                    </Case>
+                    <Case cond="plugins">
+                      {remoteBlocked ? <RemoteUnsupported title={t('config.plugins')} /> : <ConfigPlugin />}
+                    </Case>
+                    <Case cond="harness">
+                      {remoteMachineId === undefined
+                        ? null
+                        : remoteMachineId === null ? <ConfigCore /> : <RemoteCoreSection machineId={remoteMachineId} />}
+                    </Case>
+                    <Case cond="dataDir">
+                      {remoteBlocked ? <RemoteUnsupported title={t('config.dataDir')} /> : <ConfigDataDir />}
+                    </Case>
+                    <Case cond="environment">
+                      <ConfigEnvironment />
+                    </Case>
+                  </Switch>
+                </div>
               </div>
             </Modal.Body>
           </Modal.Dialog>

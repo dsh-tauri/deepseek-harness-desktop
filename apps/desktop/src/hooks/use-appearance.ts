@@ -31,8 +31,10 @@ export function useAppearance() {
     sendAppearance()
   }
   useListen<void>('dsh://appearance:ready', onReady)
-  useWatch([appearance, dshStyle.colorScheme], () => {
-    if (readyRef.current)
+  // 插件在注册时就发一次 ready；壳层晚到时这条消息已经发过，只等 ready 会永久错过握手，
+  // 页面就一直是默认不透明样式。设置就绪后主动推一次，重复推送由插件侧比较后忽略。
+  useWatch([appearance, hydrated, dshStyle.colorScheme], () => {
+    if (readyRef.current || hydrated)
       sendAppearance()
   }, { immediate: true })
   useWatch([appearance, hydrated], () => {
