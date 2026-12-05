@@ -10,27 +10,122 @@ declare global {
 }
 
 interface ThemeFrame {
-  background: string
+  /** 文档画布色：body 不透明时取 body，darwin 的透明 frame 形态取中间列自绘底色。 */
+  canvas: string
+  /** body 自身的背景色；darwin 下它按设计是透明的（见 recordThemeFrames 注释）。 */
+  body: string
   scheme: string
   source: string | undefined
+  /** 采样发生在哪个文档：壳层引导页与 DSH 文档的区别只能靠它分辨。 */
+  url: string
+  ready: string
 }
 
+/**
+ * 主题帧采样器。
+ *
+ * 整段必须自包含：`page.addInitScript(fn)` 只把 fn 自身序列化进页面，
+ * 任何外部辅助函数在页面里都是未定义的（曾因此让采样循环首帧即抛、录到 0 帧）。
+ *
+ * 画布色取「视口中心实际叠出来的那一层」：darwin 桌面形态下 DSH 把 frame 画成
+ * 透明让窗口 vibrancy 透到侧栏，中间列自己涂 --dsw-alias-bg-base
+ * （ui-layout/AppFrame.module.css）。因此 mac 上 body 按设计就是透明的，
+ * 判断画布颜色必须看真正覆盖视口中心的那一层，而不是 body。
+ */
 function recordThemeFrames() {
   const frames: ThemeFrame[] = []
   Object.assign(window, { __dshThemeFrames: frames })
-  function sample() {
-    if (document.body) {
-      const frame = {
-        background: getComputedStyle(document.body).backgroundColor,
-        scheme: getComputedStyle(document.documentElement).colorScheme,
-        source: document.documentElement.dataset.dsThemeSource,
-      }
-      if (JSON.stringify(frames.at(-1)) !== JSON.stringify(frame))
-        frames.push(frame)
-    }
-    requestAnimationFrame(sample)
+
+  function opaque(color: string): boolean {
+    if (!color || color === 'transparent')
+      return false
+    const match = /^rgba?\(([^)]+)\)$/u.exec(color)
+    if (!match)
+      return true
+    const parts = match[1].split(',').map(part => part.trim())
+    return parts.length < 4 || Number(parts[3]) > 0
   }
+
+  function collect(): ThemeFrame {
+    const body = document.body
+    const bodyColor = body ? getComputedStyle(body).backgroundColor : ''
+    // 画布规则：body 不透明时它自己就是画布；body 透明（darwin 的 frame 透明形态）
+    // 时画布由中间列自绘 —— 上游 AppFrame.module.css 用 `[data-platform='darwin'] .centerCol`。
+    const center = bodyColor && opaque(bodyColor)
+      ? undefined
+      : document.querySelector('[class*="centerCol"]')
+    const canvas = bodyColor && opaque(bodyColor)
+      ? bodyColor
+      : center ? getComputedStyle(center).backgroundColor : ''
+    return {
+      canvas,
+      body: bodyColor,
+      scheme: getComputedStyle(document.documentElement).colorScheme,
+      source: document.documentElement.dataset.dsThemeSource,
+      url: location.href,
+      ready: document.readyState,
+    }
+  }
+
+  function sample(): void {
+    try {
+      if (document.body) {
+        const frame = collect()
+        if (JSON.stringify(frames.at(-1)) !== JSON.stringify(frame))
+          frames.push(frame)
+      }
+    }
+    catch (error) {
+      // 单帧采样失败不能终止循环：录制本身是诊断手段，不是被测行为。
+      console.error('[theme-frames] sample failed', error)
+    }
+    finally {
+      requestAnimationFrame(sample)
+    }
+  }
+
   requestAnimationFrame(sample)
+}
+
+/**
+ * 校验采集到的画布帧。
+ *
+ * - 任何一帧只要画出了实色画布，就必须是持久主题色：既拦反色闪屏，也拦其它错色；
+ * - 空串表示该帧还没画出画布层（darwin 的 frame 透明形态由中间列承担底色，
+ *   首帧可能尚未绘制），因此只允许出现在"未落定"的帧里；
+ * - 文档进入 complete 之后必须已经画出持久主题色。
+ */
+/**
+ * 页面侧读画布色：与采样器同一套规则（body 不透明取 body，darwin 的透明
+ * frame 形态取中间列自绘底色）。必须自包含，会被 page.evaluate 序列化进页面。
+ */
+function readCanvas(): string {
+  const body = document.body
+  const bodyColor = body ? getComputedStyle(body).backgroundColor : ''
+  const opaque = (color: string): boolean => {
+    if (!color || color === 'transparent')
+      return false
+    const match = /^rgba?\(([^)]+)\)$/u.exec(color)
+    if (!match)
+      return true
+    const parts = match[1].split(',').map(part => part.trim())
+    return parts.length < 4 || Number(parts[3]) > 0
+  }
+  if (bodyColor && opaque(bodyColor))
+    return bodyColor
+  const center = document.querySelector('[class*="centerCol"]')
+  return center ? getComputedStyle(center).backgroundColor : ''
+}
+
+function expectThemeCanvas(frames: ThemeFrame[], expected: string, label: string): void {
+  const painted = frames.filter(frame => frame.canvas !== '' && frame.canvas !== expected)
+  expect(painted, `${label}不能出现非持久主题的画布帧；异常帧=${JSON.stringify(painted)}`).toEqual([])
+  const settled = frames.filter(frame => frame.ready === 'complete')
+  expect(settled.length, `${label}必须采集到文档加载完成后的画布帧`).toBeGreaterThan(0)
+  expect(
+    settled.filter(frame => frame.canvas !== expected),
+    `${label}落定后画布必须是持久主题色；异常帧=${JSON.stringify(settled.filter(frame => frame.canvas !== expected))}`,
+  ).toEqual([])
 }
 
 async function nativeSystemTheme(output: string, dark?: boolean) {
@@ -136,7 +231,7 @@ for (const preference of ['light'] as const) {
       const background = preference === 'light' ? 'rgb(255, 255, 255)' : 'rgb(21, 21, 23)'
       const bootFrames = await page.evaluate(() => window.__dshThemeFrames)
       expect(bootFrames.length, '必须采集真实原生文档首帧').toBeGreaterThan(0)
-      expect(bootFrames.filter(frame => frame.background !== background), '原生启动至DSH首屏不能出现相反画布帧').toEqual([])
+      expectThemeCanvas(bootFrames, background, '原生启动至DSH首屏')
       const accountMenu = page.getByRole('button', { name: /账号菜单|Account menu/, exact: true })
       if (!await accountMenu.isVisible())
         await page.getByTestId('dsh-navbar-sidebar-toggle').click({ timeout: WINDOW_TIMEOUT_MS })
@@ -147,7 +242,7 @@ for (const preference of ['light'] as const) {
       await expect.poll(() => dialog.getByRole('button', { name: preference === 'light' ? /浅色|Light/ : /深色|Dark/, exact: true }).getAttribute('aria-pressed'), { message: '设置面板必须完成持久主题水合' }).toBe('true')
       const frames = await page.evaluate(() => window.__dshThemeFrames)
       expect(frames.length, '必须采集真实原生文档首帧至就绪阶段').toBeGreaterThan(0)
-      expect(frames.filter(frame => frame.background !== background), '启动全链路不能出现与持久主题相反的画布帧').toEqual([])
+      expectThemeCanvas(frames, background, '启动全链路')
       await captureTheme('before-system')
       const systemButton = dialog.getByRole('button', { name: /跟随系统|System/, exact: true })
       await systemButton.click()
@@ -156,7 +251,7 @@ for (const preference of ['light'] as const) {
       await expect.poll(() => readFile(patchFile, 'utf8'), { message: '跟随系统偏好必须先完成真实持久化' }).toContain('preference: system')
       await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), { timeout: WINDOW_TIMEOUT_MS, message: '跟随系统必须在原生主题监控周期内恢复真实系统主题' }).toBe(preference === 'light')
       await expect.poll(() => page.evaluate(() => document.documentElement.dataset.dsThemeSource), { message: '初始化交接后必须允许用户选择跟随系统' }).toBe('system')
-      await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor), { timeout: WINDOW_TIMEOUT_MS, message: '用户切换跟随系统必须在原生主题监控周期内切换画布色' }).toBe(preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
+      await expect.poll(() => page.evaluate(readCanvas), { timeout: WINDOW_TIMEOUT_MS, message: '用户切换跟随系统必须在原生主题监控周期内切换画布色' }).toBe(preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
       await captureTheme('before-opposite')
       const oppositeButton = dialog.getByRole('button', { name: preference === 'light' ? /深色|Dark/ : /浅色|Light/, exact: true })
       await oppositeButton.click()
@@ -183,5 +278,5 @@ for (const preference of ['light'] as const) {
     finally {
       await app.stop()
     }
-  }, ASSEMBLY_TIMEOUT_MS)
+  }, ASSEMBLY_TIMEOUT_MS + 120_000)
 }

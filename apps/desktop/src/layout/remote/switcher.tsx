@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { cn } from 'tailwind-variants'
-import { dotClassOf, useRemote } from '@/hooks/use-remote'
+import { dotClassOf, remoteViewOf, useRemote } from '@/hooks/use-remote'
 import { toast } from '@/utils/toast'
 import { ConnectDialog } from './connect-dialog'
 import { remoteMachineSubtitleOf } from './machine.utils'
@@ -19,12 +19,12 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
 }) {
   const { t } = useTranslation()
   const remote = useRemote()
-  const { machines, activeId, activeTunnelUrl, available, enabled, pendingId } = remote
+  const { machines, activeId, available, enabled, pendingId } = remote
 
   const activeMachine = machines.find(machine => machine.id === activeId)
   const activeColor = activeMachine?.color
-  const tint = activeTunnelUrl !== '' && activeMachine?.tintBorder ? activeColor ?? null : null
-  useWatch([activeTunnelUrl, tint], () => onChange(activeTunnelUrl, tint), { immediate: true })
+  const view = remoteViewOf(remote)
+  useWatch([view.url, view.tint], () => onChange(view.url, view.tint), { immediate: true })
 
   const [openingId, setOpeningId] = useState<string | null>(null)
 

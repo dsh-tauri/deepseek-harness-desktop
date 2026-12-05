@@ -750,6 +750,8 @@ pub async fn prepare_harness_webview(
     let mut builder = tauri::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url.clone()))
         .transparent(true)
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        // 平台标记必须先于桥接脚本：dshDesktop 的两座原生桥按它判定 desktop 运行时。
+        .initialization_script(super::builder::shell_platform_script())
         .initialization_script(include_str!("browser.js.inc"))
         .initialization_script(super::builder::native_notifications_script(&app))
         .initialization_script(super::builder::page_locale_script(

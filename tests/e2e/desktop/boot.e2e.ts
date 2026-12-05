@@ -27,7 +27,8 @@ beforeAll(async () => {
     }
     throw error
   }
-}, ASSEMBLY_TIMEOUT_MS)
+  // 钩子预算必须大于装配预算：completePreinstall 超时抛出后，catch 还要时间打印诊断。
+}, ASSEMBLY_TIMEOUT_MS + 120_000)
 
 describe('desktop boot and profile lifecycle', () => {
   it('boots an isolated Electron shell with a ready Harness runtime', async () => {

@@ -124,6 +124,10 @@ commands.allow = [
   "remote_open_window",
   "get_force_xwayland",
   "set_force_xwayland",
+  "shortcuts_get",
+  "shortcuts_edit",
+  "shortcuts_recording",
+  "shortcuts_close_window",
 ]
 
 [[permission]]
@@ -132,6 +136,10 @@ description = "Commands available to the embedded Harness."
 commands.allow = [
   "acquire_browser_guest",
   "release_browser_guest",
+  "shortcuts_get",
+  "shortcuts_edit",
+  "shortcuts_recording",
+  "shortcuts_close_window",
   "is_dev_build",
   "open_external_url",
   "open_in_app",
