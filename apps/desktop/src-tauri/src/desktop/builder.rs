@@ -1673,6 +1673,8 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::bridge::get_runtime_info,
         crate::bridge::runtime_ready,
         crate::bridge::get_app_config,
+        crate::bridge::get_dsh_theme,
+        crate::bridge::set_dsh_theme,
         crate::bridge::update_app_config,
         crate::bridge::get_heap_limit_info,
         crate::bridge::test_proxy,
