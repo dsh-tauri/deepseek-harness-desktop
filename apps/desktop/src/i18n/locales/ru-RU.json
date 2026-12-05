@@ -613,7 +613,6 @@
   "backup.reveal_recovery": "Показать архив восстановления в папке",
   "backup.size_unit": "МБ",
   "remote.switch_title": "Переключить удалённую машину",
-  "remote.back_to_local": "Вернуться к локальной",
   "remote.switcher": "Удалённые машины",
   "remote.local": "Локальная",
   "remote.manage": "Управление машинами",
