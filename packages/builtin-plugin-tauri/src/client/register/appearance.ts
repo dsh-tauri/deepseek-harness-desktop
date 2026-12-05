@@ -34,7 +34,7 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
     // 自绘窗沿只需要 `#root` 承载圆角；`body` 必须继续铺主题画布，否则 Linux 这类恒透明窗
     // 的整页都会漏成桌面，启动首帧也会是一块 rgba(0,0,0,0)。
     const frame = framed
-      ? `html,body{border-radius:var(--dsh-frame-radius,10px);clip-path:inset(0 round var(--dsh-frame-radius,10px));overflow:hidden}`
+      ? `html[data-dsh-frame="border"],html[data-dsh-frame="border"] body{border-radius:var(--dsh-frame-radius,10px);clip-path:inset(0 round var(--dsh-frame-radius,10px));overflow:hidden}`
       : ''
     style.textContent = [
       translucent ? 'html,body{background:transparent!important}' : '',
