@@ -317,6 +317,20 @@ pub fn install_macos_menu(app: &crate::AppHandle<ElectronRuntime>) -> tauri::Res
         true,
         None::<&str>,
     )?;
+    let remote_switch = MenuItem::with_id(
+        app,
+        "desktop-remote-switch",
+        crate::config::i18n::t("menu.remote_switch"),
+        true,
+        None::<&str>,
+    )?;
+    let remote_local = MenuItem::with_id(
+        app,
+        "desktop-remote-local",
+        crate::config::i18n::t("menu.remote_local"),
+        true,
+        None::<&str>,
+    )?;
     let remote_machines = MenuItem::with_id(
         app,
         "desktop-remote-machines",
@@ -331,12 +345,13 @@ pub fn install_macos_menu(app: &crate::AppHandle<ElectronRuntime>) -> tauri::Res
         true,
         None::<&str>,
     )?;
+    let remote_separator = PredefinedMenuItem::separator(app)?;
     let remote_menu = Submenu::with_id_and_items(
         app,
         "desktop-remote-menu",
         crate::config::i18n::t("menu.remote"),
         true,
-        &[&remote_machines, &remote_sync],
+        &[&remote_switch, &remote_local, &remote_separator, &remote_machines, &remote_sync],
     )?;
     let run_separator = PredefinedMenuItem::separator(app)?;
     let is_fullscreen = app
@@ -1762,6 +1777,10 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
             | "desktop-profiles"
             | "desktop-plugins"
             | "desktop-harness"
+            | "desktop-remote-switch"
+            | "desktop-remote-local"
+            | "desktop-remote-machines"
+            | "desktop-remote-sync"
             | "desktop-about"
             | "desktop-copy-run-logs"
             | "desktop-toggle-devtools"

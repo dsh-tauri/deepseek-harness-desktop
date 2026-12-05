@@ -15,6 +15,8 @@ export interface MacOSMenuActionsProps {
   onViewCommand?: (command: DshViewCommand) => void
   onOpenConfig: (tab?: ConfigTab) => void
   onOpenUpdateDialog: () => void
+  onOpenRemoteSwitch?: () => void
+  onRemoteLocal?: () => void
   onOpenRemoteMachines?: () => void
   onOpenSyncToRemote?: () => void
 }
@@ -27,6 +29,8 @@ export function MacOSMenuActions({
   onViewCommand,
   onOpenConfig,
   onOpenUpdateDialog,
+  onOpenRemoteSwitch,
+  onRemoteLocal,
   onOpenRemoteMachines,
   onOpenSyncToRemote,
 }: MacOSMenuActionsProps) {
@@ -112,6 +116,12 @@ export function MacOSMenuActions({
         break
       case 'desktop-open-folder':
         onOpenFolder?.()
+        break
+      case 'desktop-remote-switch':
+        onOpenRemoteSwitch?.()
+        break
+      case 'desktop-remote-local':
+        onRemoteLocal?.()
         break
       case 'desktop-remote-machines':
         onOpenRemoteMachines?.()

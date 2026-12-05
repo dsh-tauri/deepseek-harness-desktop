@@ -51,6 +51,7 @@ export function Shell() {
   const [fullSidebarRevealed, setFullSidebarRevealed] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [activeTunnelUrl, setActiveTunnelUrl] = useState('')
+  const [remoteSwitchOpen, setRemoteSwitchOpen] = useState(false)
   const pendingSettingsTabRef = useRef<string | null>(null)
 
   // 3. 远程视图数据 Query
@@ -165,6 +166,11 @@ export function Shell() {
     setActiveTunnelUrl(url)
   }
 
+  function handleRemoteLocal() {
+    setRemoteSwitchOpen(false)
+    void invoke('navigate_remote_harness', { machineId: null }).catch(error => console.error('[remote] local navigation failed:', error))
+  }
+
   function openConfig(tab?: ConfigTab) {
     void openConfigDialog({ tab }).catch(() => {})
   }
@@ -238,12 +244,26 @@ export function Shell() {
           onViewCommand={live ? (command) => { broadcast('dsh://view:command', { command }) } : undefined}
           onOpenConfig={openConfig}
           onOpenUpdateDialog={openUpdate}
+          onOpenRemoteSwitch={() => setRemoteSwitchOpen(true)}
+          onRemoteLocal={handleRemoteLocal}
           onOpenRemoteMachines={() => openLocalSettingsTab(REMOTE_TAB_MACHINES)}
           onOpenSyncToRemote={() => openLocalSettingsTab(REMOTE_TAB_SYNC)}
         />
       </If>
       <If cond={darwin}>
-        <RemoteViewBridge onChange={handleRemoteChange} />
+        <RemoteViewBridge
+          onChange={handleRemoteChange}
+          open={remoteSwitchOpen}
+          onClose={() => setRemoteSwitchOpen(false)}
+          onManage={() => {
+            setRemoteSwitchOpen(false)
+            openLocalSettingsTab(REMOTE_TAB_MACHINES)
+          }}
+          onSync={() => {
+            setRemoteSwitchOpen(false)
+            openLocalSettingsTab(REMOTE_TAB_SYNC)
+          }}
+        />
       </If>
       <If cond={!darwin}>
         <If

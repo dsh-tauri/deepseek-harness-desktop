@@ -265,6 +265,8 @@ fn pick(key: &str, lang: Lang) -> String {
         "menu.plugins" => ("插件管理…", "Manage Plugins…", "플러그인 관리…", "Управление плагинами…"),
         "menu.harness" => ("核心管理…", "Manage Core…", "코어 관리…", "Управление ядром…"),
         "menu.remote" => ("远程", "Remote", "원격", "Удалённый доступ"),
+        "menu.remote_switch" => ("切换远端机器…", "Switch Remote Machine…", "원격 머신 전환…", "Переключить удалённую машину…"),
+        "menu.remote_local" => ("返回本地", "Back to Local", "로컬로 돌아가기", "Вернуться к локальной"),
         "menu.remote_machines" => ("远程机器…", "Remote Machines…", "원격 머신…", "Удалённые машины…"),
         "menu.remote_sync" => ("同步到远程…", "Sync to Remote…", "원격으로 동기화…", "Синхронизировать с удалённым…"),
         "menu.child_window" => ("子窗口", "Child Window", "하위 창", "Дочернее окно"),
