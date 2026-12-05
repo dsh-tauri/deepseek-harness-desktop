@@ -43,22 +43,16 @@ export function Shell() {
   const { recovery } = useStore(store.recovery)
   const [dshStyle, setDshStyle] = useDshStyle()
   const [{ rows: shortcutRows }, setDshShortcuts] = useDshShortcuts()
-  // 内嵌页自己启动期间（加载内核、加载插件）内容区是实心的，导航栏这时不能先透出去，
-  // 否则又是「上透下不透」。以内嵌页写入 data-theme 作为它已经画出来的信号。
-  const [pageBooted, setPageBooted] = useState(() => document.documentElement.dataset.theme !== undefined)
+  // 只有 DSH 主界面（带侧栏那一层）出来之后，顶部才跟着整窗一起透。
+  // 加载内核、加载插件、官方引导页这些都还没有侧栏，那几屏顶部必须保持不透明。
+  const [hostedSidebar, setHostedSidebar] = useState(() => document.querySelector('[data-slot="sidebar"]') !== null)
   useEffect(() => {
-    if (pageBooted)
-      return
-    const observer = new MutationObserver(() => {
-      if (document.documentElement.dataset.theme === undefined)
-        return
-      setPageBooted(true)
-      observer.disconnect()
-    })
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    const sync = () => setHostedSidebar(document.querySelector('[data-slot="sidebar"]') !== null)
+    const observer = new MutationObserver(sync)
+    observer.observe(document.documentElement, { childList: true, subtree: true })
     return () => observer.disconnect()
-  }, [pageBooted])
-  const appearanceCss = useAppearance(status !== 'ready' || !pageBooted)
+  }, [])
+  const appearanceCss = useAppearance(!hostedSidebar)
   const openConfigDialog = useOverlay(ConfigDialog)
   const openUpdateDialog = useOverlay(DesktopUpdateDialog)
 
