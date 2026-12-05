@@ -1060,17 +1060,16 @@ fn with_shell_chrome<'a>(
     Ok(builder)
 }
 
-/// 主窗口壳层注入的初始主题：显式偏好直接取；跟随系统时按窗口拿到的系统外观折算。
-fn main_shell_theme(
-    app: &crate::AppHandle<ElectronRuntime>,
-    system: Option<tauri::Theme>,
-) -> crate::desktop::shell::Theme {
+/// 主窗口壳层注入的初始主题：偏好原样下发，`system` 留给渲染进程在首帧前解析。
+///
+/// 建窗阶段拿不到窗口外观，这里若把 `system` 折成亮色，深色系统上整块引导页会先按
+/// 亮色画出来（issue #1696）。
+fn main_shell_theme(app: &crate::AppHandle<ElectronRuntime>) -> crate::desktop::shell::Theme {
     use crate::desktop::shell::Theme;
     match crate::config::get_dsh_theme(app) {
         crate::config::DshTheme::Light => Theme::Light,
         crate::config::DshTheme::Dark => Theme::Dark,
-        crate::config::DshTheme::System if system == Some(tauri::Theme::Dark) => Theme::Dark,
-        crate::config::DshTheme::System => Theme::Light,
+        crate::config::DshTheme::System => Theme::System,
     }
 }
 
@@ -1080,7 +1079,7 @@ fn shell_injection(
     app: &crate::AppHandle<ElectronRuntime>,
 ) -> tauri::Result<crate::desktop::shell::ShellInjection> {
     let appearance = crate::config::get_store_dat_setting(app).appearance;
-    crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None), appearance.translucent())
+    crate::desktop::shell::ShellInjection::new(main_shell_theme(app), appearance.translucent())
         .ok_or_else(|| {
         tauri::Error::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,

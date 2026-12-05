@@ -45,6 +45,23 @@ afterEach(async () => {
   vi.clearAllMocks()
 })
 
+it.each([
+  [true, 'dark'],
+  [false, 'light'],
+] as const)('paints the injected system preference before the saved preference loads (system dark=%s)', async (systemDark, expected) => {
+  ;(globalThis as { __DSH_SHELL_THEME__?: string }).__DSH_SHELL_THEME__ = 'system'
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: systemDark }))
+  const preference = Promise.withResolvers<'system'>()
+  mocks.invoke.mockReturnValue(preference.promise)
+  await act(async () => {
+    startShell()
+    expect(document.documentElement.dataset.theme).toBe(expected)
+  })
+  expect(document.querySelector('[data-dsh-shell-host]')?.getAttribute('data-theme')).toBe(expected)
+  await act(async () => preference.resolve('system'))
+  expect(document.documentElement.dataset.theme).toBe(expected)
+  expect(document.querySelector('[data-dsh-shell-host]')?.getAttribute('data-theme')).toBe(expected)
+})
 it('keeps native injected light through shell entry and delayed preference hydration on a dark system', async () => {
   ;(globalThis as { __DSH_SHELL_THEME__?: string }).__DSH_SHELL_THEME__ = 'light'
   document.documentElement.dataset.theme = 'light'

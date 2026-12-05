@@ -12,6 +12,9 @@ declare global {
 interface ThemeFrame {
   /** 文档画布色：body 不透明时取 body，darwin 的透明 frame 形态取中间列自绘底色。 */
   canvas: string
+  /** 壳层 host 的 data-theme 与启动配色；启动/预装屏由壳层自己画，画布色取不到。 */
+  hostTheme: string | null
+  startup: string
   /** body 自身的背景色；darwin 下它按设计是透明的（见 recordThemeFrames 注释）。 */
   body: string
   scheme: string
@@ -57,9 +60,12 @@ function recordThemeFrames() {
     const canvas = bodyColor && opaque(bodyColor)
       ? bodyColor
       : center ? getComputedStyle(center).backgroundColor : ''
+    const host = document.querySelector('[data-dsh-shell-host]')
     return {
       canvas,
       body: bodyColor,
+      hostTheme: host?.getAttribute('data-theme') ?? null,
+      startup: host ? getComputedStyle(host).getPropertyValue('--color-startup').trim() : '',
       scheme: getComputedStyle(document.documentElement).colorScheme,
       source: document.documentElement.dataset.dsThemeSource,
       url: location.href,
@@ -280,3 +286,36 @@ for (const preference of ['light'] as const) {
     }
   }, ASSEMBLY_TIMEOUT_MS + 120_000)
 }
+it('renders the startup shell with the native dark system appearance before preferences load', async () => {
+  const app = await startShellApp({
+    electronArgs: ['--inspect=127.0.0.1:0'],
+    prepareHome: async (home) => {
+      const profile = path.join(home, 'home', '.dsh.dev', 'profiles', 'desktop')
+      await mkdir(profile, { recursive: true })
+      await writeFile(path.join(profile, 'cordis.patch.yml'), '- id: ui-theme\n  config:\n    preference: system\n')
+    },
+  })
+  const page = app.window.page
+  try {
+    await page.locator(SHELL_ROOT).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+    await page.context().addInitScript(recordThemeFrames)
+    await page.emulateMedia({ colorScheme: null })
+    await nativeSystemTheme(app.output(), true)
+    await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), { timeout: WINDOW_TIMEOUT_MS, message: '原生主题必须先切到深色后才重载启动页' }).toBe(true)
+    await page.reload()
+    await page.locator(SHELL_ROOT).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+    await expect.poll(() => page.evaluate(() => window.__dshThemeFrames.length), { timeout: WINDOW_TIMEOUT_MS, message: '必须采集到启动首屏帧' }).toBeGreaterThan(0)
+    const frames = await page.evaluate(() => window.__dshThemeFrames)
+    const lightFrames = frames.filter(frame => frame.hostTheme === 'light' || frame.startup === '#fff')
+    expect(lightFrames, `系统深色时启动屏不得先按亮色渲染；异常帧=${JSON.stringify(lightFrames.slice(0, 5))}`).toEqual([])
+    expect(frames.some(frame => frame.hostTheme === 'dark' && frame.startup === '#151517'), '必须采集到深色启动帧').toBe(true)
+  }
+  catch (error) {
+    console.error('STARTUP_THEME_DIAGNOSTICS', JSON.stringify(await page.evaluate(() => window.__dshThemeFrames).catch(() => [])))
+    console.error(await diagnose(app))
+    throw error
+  }
+  finally {
+    await app.stop()
+  }
+}, ASSEMBLY_TIMEOUT_MS + 120_000)

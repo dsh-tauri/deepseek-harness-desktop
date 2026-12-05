@@ -6,6 +6,7 @@ pub const SHELL_HOST_ATTRIBUTE: &str = "data-dsh-shell-host";
 pub enum Theme {
     Light,
     Dark,
+    System,
 }
 
 impl Theme {
@@ -13,6 +14,7 @@ impl Theme {
         match self {
             Self::Light => "light",
             Self::Dark => "dark",
+            Self::System => "system",
         }
     }
 }
@@ -23,9 +25,16 @@ pub struct ShellInjection {
 
 /// `translucent`：用户把不透明度调到 100 以下时，boot 底色不能水合到 body 上——否则页面在插件接管前
 /// 会先铺一层不透明画布再变透明。这里只跳过底色读写，主题保护逻辑照常运行。
+///
+/// `system` 不能在建窗时折成亮色：那时还没有窗口外观，折出来的值会让壳层按亮色画首帧
+/// （issue #1696）。偏好原样交给渲染进程，在首帧前按媒体查询解析成具体的亮/暗。
 fn initial_theme_script(theme: Theme, translucent: bool) -> String {
     format!(
-        r#"const initialTheme = {theme};
+        r#"const initialPreference = {theme};
+const systemDark = () => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+const initialTheme = initialPreference === 'light' || initialPreference === 'dark'
+  ? initialPreference
+  : (systemDark() ? 'dark' : 'light');
 const applyTheme = () => {{
   const root = document.documentElement;
   if (root) root.dataset.theme = initialTheme;
@@ -251,7 +260,12 @@ window.document.body.style.setProperty('--dsh-boot-bg', '#151517');
     fn initial_theme_waits_for_document_root_when_injected_at_document_start() {
         let runtime = crate::service::workflow::test_runtime_executable()
             .expect("bundled Electron runtime required for bootstrap test");
-        for theme in [Theme::Light, Theme::Dark] {
+        for (theme, system_dark, expected) in [
+            (Theme::Light, false, "light"),
+            (Theme::Dark, false, "dark"),
+            (Theme::System, true, "dark"),
+            (Theme::System, false, "light"),
+        ] {
             let script = initial_theme_script(theme, false);
             let probe = format!(
                 r#"const assert = require('node:assert/strict');
@@ -267,17 +281,19 @@ for (const hasRoot of [false, true]) {{
       ready.push(callback);
     }}
   }};
-  vm.runInNewContext({script}, {{ document, MutationObserver: class {{ observe() {{}} disconnect() {{}} }} }});
+  const matchMedia = () => ({{ matches: {system_dark} }});
+  vm.runInNewContext({script}, {{ document, matchMedia, MutationObserver: class {{ observe() {{}} disconnect() {{}} }} }});
   if (!hasRoot) {{
     assert.equal(root.dataset.theme, undefined);
     assert.equal(ready.length, 2);
     document.documentElement = root;
     for (const callback of ready) callback();
   }}
-  assert.equal(root.dataset.theme, {theme});
+  assert.equal(root.dataset.theme, {expected});
 }}"#,
                 script = serde_json::json!(script),
-                theme = serde_json::json!(theme.as_str()),
+                system_dark = serde_json::json!(system_dark),
+                expected = serde_json::json!(expected),
             );
             let output = probe_command(&runtime)
                 .args(["-e", &probe])
