@@ -40,7 +40,7 @@ export function ToastProvider(props: ToastProviderProps) {
           key={placement}
           placement={placement}
           queue={activeQueues[placement]}
-          className="[&_[data-frontmost=true]_[data-slot=toast-close]]:pointer-events-auto [&_[data-frontmost=true]_[data-slot=toast-close]]:opacity-100"
+          className="[&_[data-slot=toast-indicator]]:self-center [&_[data-frontmost=true]_[data-slot=toast-close]]:pointer-events-auto [&_[data-frontmost=true]_[data-slot=toast-close]]:opacity-100"
         >
           {props.custom
             ? ({ toast: item }) => {
