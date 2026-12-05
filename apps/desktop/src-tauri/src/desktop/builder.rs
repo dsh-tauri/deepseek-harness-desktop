@@ -1117,7 +1117,7 @@ fn apply_shell_window_material(
             tauri::window::Effect::Mica,
             tauri::window::Effect::UnderWindowBackground,
         ])
-        .state(tauri::window::EffectState::FollowsWindowActiveState)
+        .state(tauri::window::EffectState::AlwaysActive)
         .build();
     if let Err(error) =
         tauri_runtime_electron::window::Window::from(window.clone()).set_effects(effects)
