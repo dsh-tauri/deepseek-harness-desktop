@@ -12,6 +12,13 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
     console.warn('[appearance] the core theme API is unavailable')
     return
   }
+  // 主题是核心 ui-theme 插件管的：桌面端改档案文件要等核心重载才生效，
+  // 这里直接调它的 setTheme，切换即时可见；持久化仍由桌面端写回档案。
+  const themePreference = (preference: string) => {
+    const setter = (theme as unknown as { setTheme?: (value: string) => void }).setTheme
+    if (typeof setter === 'function')
+      setter.call(theme, preference)
+  }
   const style = document.createElement('style')
   style.id = 'dsh-tauri:appearance'
   style.dataset.plugin = PLUGIN_ID
@@ -83,6 +90,11 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
     restoreSidebar = false
     frame = null
   }
+
+  controller.listenEvent<{ preference?: string }>('dsh://theme', ({ payload }) => {
+    if (typeof payload?.preference === 'string')
+      themePreference(payload.preference)
+  })
 
   controller.listenEvent<{ appearance?: unknown }>('dsh://appearance', ({ payload }) => {
     const next = normalizeAppearance(payload?.appearance)

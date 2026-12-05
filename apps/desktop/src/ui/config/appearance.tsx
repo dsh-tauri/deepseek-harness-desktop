@@ -2,6 +2,8 @@ import type { AppSettingUpdate } from '@/store/modules/setting/types'
 import { Alert, Button, Description, Label, ListBox, Select, Slider, Switch, Typography } from '@heroui/react'
 import { useMutation } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
+import { emitTo } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
@@ -81,10 +83,8 @@ export function ConfigAppearance() {
             onSelectionChange={(key) => {
               const next = String(key) as DshTheme
               setTheme(next)
-              // 核心按档案补丁层读主题，改完不一定立刻重绘；这里先把当前文档切过去，改完即见。
-              document.documentElement.dataset.theme = next === 'system'
-                ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-                : next
+              // 主题由核心 ui-theme 插件持有，先让它即时切；写回档案只负责下次启动。
+              void emitTo({ kind: 'Window', label: getCurrentWindow().label }, 'dsh://theme', { preference: next })
               void invoke('set_dsh_theme', { theme: next }).catch((error) => {
                 console.error('[appearance] save theme failed:', error)
                 setTheme(theme)
