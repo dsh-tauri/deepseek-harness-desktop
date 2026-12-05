@@ -95,6 +95,28 @@ function recordThemeFrames() {
  *   首帧可能尚未绘制），因此只允许出现在"未落定"的帧里；
  * - 文档进入 complete 之后必须已经画出持久主题色。
  */
+/**
+ * 页面侧读画布色：与采样器同一套规则（body 不透明取 body，darwin 的透明
+ * frame 形态取中间列自绘底色）。必须自包含，会被 page.evaluate 序列化进页面。
+ */
+function readCanvas(): string {
+  const body = document.body
+  const bodyColor = body ? getComputedStyle(body).backgroundColor : ''
+  const opaque = (color: string): boolean => {
+    if (!color || color === 'transparent')
+      return false
+    const match = /^rgba?\(([^)]+)\)$/u.exec(color)
+    if (!match)
+      return true
+    const parts = match[1].split(',').map(part => part.trim())
+    return parts.length < 4 || Number(parts[3]) > 0
+  }
+  if (bodyColor && opaque(bodyColor))
+    return bodyColor
+  const center = document.querySelector('[class*="centerCol"]')
+  return center ? getComputedStyle(center).backgroundColor : ''
+}
+
 function expectThemeCanvas(frames: ThemeFrame[], expected: string, label: string): void {
   const painted = frames.filter(frame => frame.canvas !== '' && frame.canvas !== expected)
   expect(painted, `${label}不能出现非持久主题的画布帧；异常帧=${JSON.stringify(painted)}`).toEqual([])
@@ -229,7 +251,7 @@ for (const preference of ['light'] as const) {
       await expect.poll(() => readFile(patchFile, 'utf8'), { message: '跟随系统偏好必须先完成真实持久化' }).toContain('preference: system')
       await expect.poll(() => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches), { timeout: WINDOW_TIMEOUT_MS, message: '跟随系统必须在原生主题监控周期内恢复真实系统主题' }).toBe(preference === 'light')
       await expect.poll(() => page.evaluate(() => document.documentElement.dataset.dsThemeSource), { message: '初始化交接后必须允许用户选择跟随系统' }).toBe('system')
-      await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor), { timeout: WINDOW_TIMEOUT_MS, message: '用户切换跟随系统必须在原生主题监控周期内切换画布色' }).toBe(preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
+      await expect.poll(() => page.evaluate(readCanvas), { timeout: WINDOW_TIMEOUT_MS, message: '用户切换跟随系统必须在原生主题监控周期内切换画布色' }).toBe(preference === 'light' ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
       await captureTheme('before-opposite')
       const oppositeButton = dialog.getByRole('button', { name: preference === 'light' ? /深色|Dark/ : /浅色|Light/, exact: true })
       await oppositeButton.click()
