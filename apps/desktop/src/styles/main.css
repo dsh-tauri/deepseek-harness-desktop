@@ -220,3 +220,10 @@ html[data-dsh-frame="border"] #root {
   border-radius: var(--frame-radius);
   border: 1px solid var(--color-frame-border);
 }
+
+/* 带动作按钮的气泡里行高由按钮撑起，图标按 HeroUI 的 items-start 顶对齐会高于
+   文字视觉中心；单行标题尤其明显（issue #1683）。只在有按钮时让图标跟随内容垂直居中。 */
+.toast:has(.toast__action) .toast__indicator {
+  align-self: center;
+}
+

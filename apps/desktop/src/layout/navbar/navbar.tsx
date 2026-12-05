@@ -23,7 +23,6 @@ import { useDshStyle } from '@/hooks/use-dsh-style'
 import { useHelpActions } from '@/hooks/use-help-menu'
 import { onDragRegionPointerDown, useMacOSFullscreen } from '@/hooks/use-window-chrome'
 import { MacOSMenuActions } from '@/layout/macos-menu-actions'
-import { RemoteShare } from '@/layout/remote/share'
 import { RemoteSwitcher } from '@/layout/remote/switcher'
 import { store } from '@/store'
 import { ConfigDialog } from '@/ui/dialog/config'
@@ -51,6 +50,7 @@ const CONFIG_TABS = [
   { id: 'plugins', labelKey: 'config.plugins' },
   { id: 'harness', labelKey: 'config.harness' },
   { id: 'dataDir', labelKey: 'config.dataDir' },
+  { id: 'environment', labelKey: 'config.environment' },
 ] as const
 
 export interface NavbarProps {
@@ -66,15 +66,13 @@ export interface NavbarProps {
 
   onOpenSyncToRemote?: () => void
 
-  onOpenRemoteAccess?: () => void
-
   onOpenFolder?: () => void
 
   onOpenShortcuts?: () => void
   onViewCommand?: (command: DshViewCommand) => void
 }
 
-export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSidebar, onNewChat, onOpenFolder, onOpenShortcuts, onViewCommand, onOpenMachineManager, onOpenSyncToRemote, onOpenRemoteAccess }: NavbarProps) {
+export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSidebar, onNewChat, onOpenFolder, onOpenShortcuts, onViewCommand, onOpenMachineManager, onOpenSyncToRemote }: NavbarProps) {
   const { t } = useTranslation()
   const isFullscreen = useMacOSFullscreen()
   const { data: appIdentifier } = useQuery(APP_IDENTIFIER_QUERY)
@@ -174,7 +172,6 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
           onOpenConfig={handleOpenConfig}
           onOpenUpdateDialog={handleOpenUpdateDialog}
           onOpenRemoteMachines={onOpenMachineManager}
-          onOpenRemoteAccess={onOpenRemoteAccess}
           onOpenSyncToRemote={onOpenSyncToRemote}
         />
       </If>
@@ -412,11 +409,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
         onPointerDown={onDragRegionPointerDown}
       />
 
-      {/* 右侧控件：入站分享（远程）排在本地/远端切换器之前；切换器在 SSH 未启用时自身不渲染。 */}
-      <If cond={onToggleSidebar != null}>
-        <RemoteShare onManage={onOpenRemoteAccess} />
-      </If>
-
+      {/* 右侧控件：本地/远端切换器在 SSH 未启用时自身不渲染。 */}
       <RemoteSwitcher onChange={onRemoteChange} visible={onToggleSidebar != null} onManage={onOpenMachineManager} onSync={onOpenSyncToRemote} />
 
       <If cond={!IS_MACOS}>

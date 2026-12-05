@@ -4,6 +4,7 @@ export interface AppSettingUpdate {
   proxyUrl?: string
   appearance?: Appearance
   port?: number
+  host?: string
   zoomFactor?: number
   harnessMaxHeapMb?: number
   autoStart?: boolean
@@ -12,6 +13,7 @@ export interface AppSettingUpdate {
   closeAction?: string
   backupRetentionCount?: number
   backupIncludeCredentials?: boolean
+  pluginRegistry?: string | null
 }
 
 export type ZoomAction = 'increase' | 'decrease' | 'reset'

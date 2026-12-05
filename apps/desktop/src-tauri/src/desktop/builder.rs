@@ -83,6 +83,11 @@ pub fn setup(app_handle: crate::AppHandle) {
     if let Err(e) = crate::service::core::retire_directory_core(&app_handle) {
         log::warn!("legacy directory core retirement skipped: {e}");
     }
+    // 必须在启动 Harness 之前同步迁移：入口路径可能在 setup 返回后立刻被解析，
+    // 一边启动一边改名会让刚解析出的旧路径失效。
+    if let Err(e) = crate::service::migrate::rename_legacy_core_archives(&app_handle) {
+        log::warn!("core archive migration skipped: {e}");
+    }
 
     crate::service::profile::ensure_desktop_profile(&app_handle);
 
@@ -129,10 +134,83 @@ pub fn tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     if let Err(error) = build_tray(app) {
         log::warn!("[tray] LINUX_TRAY_FAILED: {error}");
+        retry_tray_on_watcher(app.clone());
     }
     #[cfg(not(target_os = "linux"))]
     build_tray(app)?;
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn retry_tray_on_watcher<R: Runtime>(app: crate::AppHandle<R>) {
+    let spawned = std::thread::Builder::new()
+        .name("linux-tray-watcher".into())
+        .spawn(move || {
+            use zbus::MatchRule;
+            use zbus::blocking::{Connection, MessageIterator};
+            use zbus::message::Type;
+
+            let connection = match Connection::session() {
+                Ok(connection) => connection,
+                Err(error) => {
+                    log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}");
+                    return;
+                }
+            };
+            let Ok(watcher) = zbus::names::BusName::try_from("org.kde.StatusNotifierWatcher")
+            else {
+                return;
+            };
+            let Ok(rule) = (|| {
+                Ok::<_, zbus::Error>(
+                    MatchRule::builder()
+                        .msg_type(Type::Signal)
+                        .sender("org.freedesktop.DBus")?
+                        .interface("org.freedesktop.DBus")?
+                        .member("NameOwnerChanged")?
+                        .add_arg("org.kde.StatusNotifierWatcher")?
+                        .build(),
+                )
+            })() else {
+                return;
+            };
+            let Ok(mut signals) = MessageIterator::for_match_rule(rule, &connection, Some(4))
+            else {
+                return;
+            };
+            let dbus = match zbus::blocking::fdo::DBusProxy::new(&connection) {
+                Ok(dbus) => dbus,
+                Err(error) => {
+                    log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}");
+                    return;
+                }
+            };
+            match dbus.name_has_owner(watcher) {
+                Ok(true) => {
+                    if build_tray(&app).is_ok() {
+                        return;
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}"),
+            }
+            for signal in &mut signals {
+                let Ok(signal) = signal else {
+                    break;
+                };
+                let Ok((_, _, new_owner)) = signal.body().deserialize::<(String, String, String)>()
+                else {
+                    continue;
+                };
+                if !new_owner.is_empty() && build_tray(&app).is_ok() {
+                    return;
+                }
+            }
+            log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: watcher signal stream closed");
+        });
+    if let Err(error) = spawned {
+        log::warn!("[tray] LINUX_TRAY_WATCH_FAILED: {error}");
+    }
 }
 
 fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
@@ -246,13 +324,6 @@ pub fn install_macos_menu(app: &crate::AppHandle<ElectronRuntime>) -> tauri::Res
         true,
         None::<&str>,
     )?;
-    let remote_share = MenuItem::with_id(
-        app,
-        "desktop-remote-access",
-        crate::config::i18n::t("menu.remote_share"),
-        true,
-        None::<&str>,
-    )?;
     let remote_sync = MenuItem::with_id(
         app,
         "desktop-remote-sync",
@@ -265,7 +336,7 @@ pub fn install_macos_menu(app: &crate::AppHandle<ElectronRuntime>) -> tauri::Res
         "desktop-remote-menu",
         crate::config::i18n::t("menu.remote"),
         true,
-        &[&remote_machines, &remote_share, &remote_sync],
+        &[&remote_machines, &remote_sync],
     )?;
     let run_separator = PredefinedMenuItem::separator(app)?;
     let is_fullscreen = app
@@ -941,6 +1012,19 @@ fn main_shell_theme(
     }
 }
 
+/// 壳层注入是窗口 UI 的唯一来源，debug 下 `dist.shell/shell.mjs` 缺失时必须在建窗前
+/// 明确失败；否则窗口建出来没有任何界面，也不会在文件补上后自愈。
+fn shell_injection(
+    app: &crate::AppHandle<ElectronRuntime>,
+) -> tauri::Result<crate::desktop::shell::ShellInjection> {
+    crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)).ok_or_else(|| {
+        tauri::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "SHELL_MODULE_MISSING: dist.shell/shell.mjs is missing; run `pnpm --filter dsh-desktop build:shell` before starting the desktop app",
+        ))
+    })
+}
+
 pub fn build_main_window(
     app: &crate::AppHandle<ElectronRuntime>,
 ) -> tauri::Result<crate::WebviewWindow<ElectronRuntime>> {
@@ -962,15 +1046,8 @@ pub fn build_main_window(
             .title(crate::desktop::product_name(app))
             .initialization_script(include_str!("browser.js.inc"))
             .initialization_script(page_locale_script(&setting));
-    if let Some(injection) = (!cfg!(debug_assertions)
-        || cfg!(feature = "dsh-shell-dev")
-        || app.config().build.dev_url.is_none())
-        .then(|| crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)))
-        .flatten()
-    {
-        webview_builder = webview_builder.initialization_script(injection.source().to_owned());
-    }
-
+    let injection = shell_injection(app)?;
+    webview_builder = webview_builder.initialization_script(injection.source().to_owned());
 
     #[cfg(windows)]
     let webview_builder = webview_builder.visible(false);
@@ -1045,14 +1122,8 @@ pub fn build_shell_window(
             .initialization_script(include_str!("browser.js.inc"))
             .initialization_script(page_locale_script(&setting)),
     )?;
-    if let Some(injection) = (!cfg!(debug_assertions)
-        || cfg!(feature = "dsh-shell-dev")
-        || app.config().build.dev_url.is_none())
-        .then(|| crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)))
-        .flatten()
-    {
-        webview_builder = webview_builder.initialization_script(injection.source().to_owned());
-    }
+    let injection = shell_injection(app)?;
+    webview_builder = webview_builder.initialization_script(injection.source().to_owned());
 
     let webview_builder = match navigation_script {
         Some(script) => webview_builder.initialization_script_for_all_frames(script),
@@ -1394,436 +1465,3 @@ mod macos_bundle_tests {
             info_plist.contains("<key>LSUIElement</key>") && info_plist.contains("<true/>"),
             "supervisor bundle 只做宿主，Dock 身份必须留给嵌套的 Electron runtime"
         );
-
-        let entitlements = include_str!("../../Entitlements.plist");
-        assert!(entitlements.contains("<key>com.apple.security.device.audio-input</key>"));
-        assert!(entitlements.contains("<key>com.apple.security.device.camera</key>"));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_bundle_plists_are_valid() {
-        for file in ["Info.plist", "Entitlements.plist"] {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-            let output = std::process::Command::new("plutil")
-                .arg("-lint")
-                .arg(&path)
-                .output()
-                .expect("plutil must be available on macOS");
-            assert!(
-                output.status.success(),
-                "plutil -lint {} failed: {}{}",
-                path.display(),
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-    }
-}
-
-pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'static {
-    let handler: fn(Invoke<ElectronRuntime>) -> bool = tauri::generate_handler![
-        crate::desktop::window::host_harness_document,
-        crate::desktop::window::begin_harness_restart,
-        crate::desktop::window::get_harness_restart,
-        crate::desktop::window::prepare_harness_restart,
-        crate::desktop::window::resume_harness_restart,
-        crate::desktop::window::finish_harness_restart,
-        crate::desktop::window::prepare_harness_webview,
-        crate::desktop::window::release_harness_webview,
-        crate::desktop::window::update_harness_webview,
-        crate::desktop::window::acquire_browser_guest,
-        crate::desktop::window::release_browser_guest,
-        crate::bridge::install_dependencies,
-        crate::bridge::check_dsh_update,
-        crate::bridge::launch_harness,
-        crate::bridge::shutdown_harness,
-        crate::bridge::restart_harness,
-        crate::bridge::quarantine_broken_patch_layers,
-        crate::bridge::strip_unresolved_patch_entries,
-        crate::bridge::get_dsh_status,
-        crate::bridge::get_task_manager_processes,
-        crate::bridge::end_task_manager_process,
-        crate::bridge::is_dev_build,
-        crate::bridge::get_preinstall_plugins,
-        crate::bridge::get_preinstall_pending,
-        crate::bridge::install_preinstall_plugins,
-        crate::bridge::install_plugin_specs,
-        crate::bridge::inspect_plugin_specs,
-        crate::bridge::get_local_plugin_hmr,
-        crate::bridge::set_local_plugin_hmr,
-        crate::bridge::pick_local_plugin_dir,
-        crate::bridge::cancel_plugin_processes,
-        crate::bridge::allow_plugin_versions,
-        crate::bridge::allow_plugin_policy_versions,
-        crate::bridge::skip_preinstall_plugins,
-        crate::bridge::ensure_internal_plugins,
-        crate::bridge::cancel_internal_plugins,
-        crate::bridge::open_preinstall_repo,
-        crate::bridge::get_dsh_plugins,
-        crate::bridge::refresh_plugin_updates,
-        crate::bridge::update_dsh_plugins,
-        crate::bridge::remove_dsh_plugins,
-        crate::bridge::disable_dsh_plugin,
-        crate::bridge::enable_dsh_plugin,
-        crate::bridge::report_plugin_error,
-        crate::bridge::detect_plugin_recovery,
-        crate::bridge::recover_plugin,
-        crate::bridge::get_profiles,
-        crate::bridge::create_profile,
-        crate::bridge::set_active_profile,
-        crate::bridge::remove_profile,
-        crate::bridge::reset_profile,
-        crate::bridge::clone_profile,
-        crate::bridge::analyze_profile_migration,
-        crate::bridge::migrate_profile_data,
-        crate::bridge::backup_profile,
-        crate::bridge::export_recovery_backup,
-        crate::bridge::restore_profile,
-        crate::bridge::list_backups,
-        crate::bridge::delete_backup,
-        crate::bridge::get_cores,
-        crate::bridge::set_active_core,
-        crate::bridge::get_core_asar,
-        crate::bridge::set_core_asar,
-        crate::bridge::download_core,
-        crate::bridge::remove_core,
-        crate::bridge::update_local_core,
-        crate::bridge::proxy_health_check,
-        crate::bridge::harness_ownership,
-        crate::bridge::get_runtime_info,
-        crate::bridge::runtime_ready,
-        crate::bridge::get_app_config,
-        crate::bridge::update_app_config,
-        crate::bridge::get_heap_limit_info,
-        crate::bridge::test_proxy,
-        crate::bridge::get_launch_on_login,
-        crate::bridge::set_launch_on_login,
-        crate::bridge::get_cli_link_status,
-        crate::bridge::open_in_browser,
-        crate::bridge::copy_service_url,
-        crate::bridge::reveal_data_dir,
-        crate::bridge::get_data_dir_status,
-        crate::bridge::pick_data_dir,
-        crate::bridge::list_data_dir_entries,
-        crate::bridge::preview_data_dir_migration,
-        crate::bridge::migrate_data_dir,
-        crate::bridge::rollback_data_dir,
-        crate::bridge::get_dependencies_root_status,
-        crate::bridge::pick_dependencies_root,
-        crate::bridge::preview_dependencies_root_migration,
-        crate::bridge::migrate_dependencies_root,
-        crate::bridge::reveal_in_folder,
-        crate::bridge::open_dir,
-        crate::bridge::read_service_logs,
-        crate::bridge::read_run_logs,
-        crate::bridge::clear_service_logs,
-        crate::bridge::set_language,
-        crate::bridge::toggle_sidebar,
-        crate::bridge::get_dsh_theme,
-        crate::bridge::check_desktop_update,
-        crate::bridge::is_desktop_distro_managed,
-        crate::bridge::download_desktop_update,
-        crate::bridge::open_desktop_installer,
-        crate::bridge::get_desktop_about,
-        crate::bridge::open_external_url,
-        crate::bridge::open_in_app,
-        crate::bridge::read_clipboard_text,
-        crate::bridge::write_clipboard_text,
-        crate::desktop::window::create_app_window,
-        crate::desktop::window::activate_window,
-        crate::desktop::builder::sync_view_menu,
-        crate::desktop::window::quit_app,
-        crate::desktop::window::toggle_devtools,
-        crate::bridge::log_frontend,
-        crate::bridge::get_force_xwayland,
-        crate::bridge::set_force_xwayland,
-        crate::bridge::remote::remote,
-        crate::bridge::remote::navigate_remote_harness,
-        crate::bridge::remote::get_remote_shell_state,
-        crate::bridge::remote_bridge_ping,
-        crate::bridge::remote_open_window,
-    ];
-    move |invoke| {
-        let webview = invoke.message.webview_ref();
-        let allowed = if webview.label() == webview.window().label() {
-            crate::desktop::window::require_shell(webview).is_ok()
-        } else {
-            webview.label().starts_with("harness-")
-                && guest_command_allowed(invoke.message.command())
-        };
-        if !allowed {
-            invoke.resolver.reject("HARNESS_WEBVIEW_COMMAND_DENIED");
-            return true;
-        }
-        handler(invoke)
-    }
-}
-
-fn guest_command_allowed(command: &str) -> bool {
-    matches!(
-        command,
-        "is_dev_build"
-            | "acquire_browser_guest"
-            | "release_browser_guest"
-            | "open_external_url"
-            | "open_in_app"
-            | "get_force_xwayland"
-            | "set_force_xwayland"
-            | "remote_bridge_ping"
-            | "remote_open_window"
-            | "create_app_window"
-            | "read_clipboard_text"
-            | "write_clipboard_text"
-            | "report_plugin_error"
-    )
-}
-
-#[cfg(test)]
-#[test]
-fn guest_command_scope_preserves_plugin_actions_and_blocks_shell_control() {
-    assert!(guest_command_allowed("create_app_window"));
-    assert!(guest_command_allowed("acquire_browser_guest"));
-    assert!(guest_command_allowed("release_browser_guest"));
-    assert!(guest_command_allowed("open_in_app"));
-    assert!(guest_command_allowed("read_clipboard_text"));
-    assert!(guest_command_allowed("write_clipboard_text"));
-    assert!(guest_command_allowed("report_plugin_error"));
-    for command in [
-        "host_harness_document",
-        "prepare_harness_webview",
-        "release_harness_webview",
-        "update_harness_webview",
-        "install_dependencies",
-        "quit_app",
-        "set_local_plugin_hmr",
-    ] {
-        assert!(!guest_command_allowed(command));
-    }
-}
-
-fn menu_action_window_label<'a>(
-    windows: impl IntoIterator<Item = (&'a str, bool)>,
-) -> Option<&'a str> {
-    let mut main = None;
-    for (label, focused) in windows {
-        if focused {
-            return Some(label);
-        }
-        if label == MAIN_WINDOW_LABEL {
-            main = Some(label);
-        }
-    }
-    main
-}
-
-pub fn builder() -> tauri::Builder<ElectronRuntime> {
-    let builder = tauri::Builder::<tauri_runtime_electron::ElectronRuntime>::new()
-        .plugin(tauri_runtime_electron::init())
-        .plugin(tauri_runtime_electron::window::init());
-
-    let builder = builder
-        .setup(|app| {
-            let app_handle = app.handle().clone();
-            crate::desktop::autostart::init(&app_handle)?;
-            crate::config::detect_first_install(&app_handle);
-            build_main_window(&app_handle)?;
-            let language = crate::config::get_store_dat_setting(&app_handle).language;
-            crate::config::i18n::set_language(crate::config::i18n::lang_from_setting(&language));
-            #[cfg(target_os = "macos")]
-            install_macos_menu(&app_handle)?;
-            tray(&app_handle)?;
-            setup(app_handle.clone());
-            Ok(())
-        })
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "desktop-toggle-sidebar"
-            | "desktop-toggle-right-panel"
-            | "desktop-open-terminal"
-            | "desktop-search-chats"
-            | "desktop-zoom-in"
-            | "desktop-zoom-out"
-            | "desktop-zoom-reset"
-            | "desktop-reload-page"
-            | "desktop-task-manager" => {
-                if let Some(window) = app
-                    .windows()
-                    .into_values()
-                    .find(|window| window.is_focused().unwrap_or(false))
-                    && let Err(error) =
-                        app.emit_to(window.label(), "macos-menu-action", event.id().as_ref())
-                {
-                    log::warn!("[menu] failed to emit View action: {error}");
-                }
-            }
-            "desktop-documentation" | "desktop-feedback" | "desktop-harness-feedback" => {
-                let windows = app.windows();
-                let target = help_menu_window_label(
-                    windows
-                        .values()
-                        .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
-                );
-                if let Some(label) = target {
-                    if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref())
-                    {
-                        log::warn!("[menu] failed to emit Help action: {error}");
-                    }
-                } else {
-                    log::warn!("[menu] HELP_WINDOW_NOT_FOUND");
-                }
-            }
-            #[cfg(target_os = "macos")]
-            "desktop-fullscreen" => {
-                if let Some(window) = app
-                    .windows()
-                    .into_values()
-                    .find(|window| window.is_focused().unwrap_or(false))
-                {
-                    if let Err(error) = window
-                        .is_fullscreen()
-                        .and_then(|is_fullscreen| window.set_fullscreen(!is_fullscreen))
-                    {
-                        log::warn!("[menu] FULLSCREEN_TOGGLE_FAILED: {error}");
-                    }
-                }
-            }
-            "desktop-config"
-            | "desktop-profiles"
-            | "desktop-plugins"
-            | "desktop-harness"
-            | "desktop-remote-machines"
-            | "desktop-remote-access"
-            | "desktop-remote-sync"
-            | "desktop-about"
-            | "desktop-copy-run-logs"
-            | "desktop-toggle-devtools"
-            | "desktop-check-update"
-            | "desktop-restart"
-            | "desktop-keyboard-shortcuts"
-            | "desktop-new-window"
-            | "desktop-new-chat"
-            | "desktop-open-folder" => {
-                let windows = app.windows();
-                let target = menu_action_window_label(
-                    windows
-                        .values()
-                        .map(|window| (window.label(), window.is_focused().unwrap_or(false))),
-                );
-                if let Some(label) = target {
-                    if let Err(error) = app.emit_to(label, "macos-menu-action", event.id().as_ref())
-                    {
-                        log::warn!("[menu] failed to emit macOS menu action: {error}");
-                    }
-                } else {
-                    log::warn!("[menu] MENU_WINDOW_NOT_FOUND: {}", event.id().as_ref());
-                }
-            }
-            _ => {}
-        })
-        .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { api, .. } => {
-                if window.label() != MAIN_WINDOW_LABEL {
-                    return;
-                }
-                let close_action =
-                    crate::config::get_store_dat_setting(window.app_handle()).close_action;
-                if close_action == crate::config::CLOSE_ACTION_QUIT {
-                    window.app_handle().exit(0);
-                    return;
-                }
-                api.prevent_close();
-                #[cfg(target_os = "macos")]
-                {
-                    crate::desktop::activation::on_window_hidden(window, &close_action);
-                    if let Err(error) = window.app_handle().hide() {
-                        crate::desktop::activation::set_regular_policy(window.app_handle());
-                        log::error!("[activation] APP_HIDE_FAILED: {error}");
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                let _ = window.hide();
-            }
-            tauri::WindowEvent::Destroyed => {
-                crate::desktop::window::forget_harness_documents(
-                    window.app_handle(),
-                    window.label(),
-                );
-                if let Some(profile) =
-                    crate::service::workflow::instances::release_window(window.label())
-                {
-                    let app = window.app_handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Ok(_transition) =
-                            crate::service::workflow::acquire_core_transition().await
-                            && !crate::service::workflow::instances::is_attached(&profile)
-                        {
-                            let _ = crate::service::workflow::instances::scope(
-                                profile,
-                                crate::service::workflow::stop(app),
-                            )
-                            .await;
-                        }
-                    });
-                }
-            }
-            tauri::WindowEvent::Resized(_) => {
-                #[cfg(target_os = "macos")]
-                {
-                    sync_macos_fullscreen_menu(window);
-                    if window.label() == MAIN_WINDOW_LABEL {
-                        crate::desktop::activation::on_window_resized(window);
-                    }
-                }
-            }
-            #[cfg(target_os = "macos")]
-            tauri::WindowEvent::Focused(true) => sync_macos_fullscreen_menu(window),
-            _ => {}
-        });
-
-    #[cfg(all(not(windows), not(debug_assertions)))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-        crate::utils::show_main_window(app);
-    }));
-
-    let builder = builder
-        .plugin(
-            tauri_plugin_window_state::Builder::new()
-                .with_state_flags(WINDOW_STATE_FLAGS)
-                .with_filter(|label| label == MAIN_WINDOW_LABEL)
-                .skip_initial_state(MAIN_WINDOW_LABEL)
-                .with_legacy_store(
-                    crate::config::store_dat_file_name(),
-                    crate::config::STORE_WINDOW_STATE_KEY,
-                    MAIN_WINDOW_LABEL,
-                )
-                .build(),
-        )
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_store::Builder::new().build())
-        .plugin(tauri_plugin_os::init());
-
-    #[cfg(target_os = "macos")]
-    let in_app_bundle = std::env::current_exe()
-        .map(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"))
-        .unwrap_or(false);
-    #[cfg(not(target_os = "macos"))]
-    let in_app_bundle = true;
-    let builder = builder.manage(NativeNotificationsAvailable(in_app_bundle));
-    let builder = if in_app_bundle {
-        builder.plugin(tauri_plugin_notifications::init())
-    } else {
-        log::info!(
-            "未运行在 .app 包内，跳过 tauri-plugin-notifications：macOS 的系统通知需要 .app 包，\
-             打包后自动生效"
-        );
-        builder
-    };
-
-    #[cfg(not(debug_assertions))]
-    let builder = builder.plugin(tauri_plugin_deep_link::init());
-
-    builder
-}

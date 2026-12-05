@@ -114,15 +114,17 @@ in `src-tauri` has to move.
 | Directory | Bundled contents |
 | --------- | ---------------- |
 | `resources/pnpm` | pnpm distribution (`bin/pnpm.cjs`) |
-| `resources/dsh` | `deepseek-harness-pkg-<platform>.asar` and any accompanying unpacked files |
+| `resources/dsh` | `core.asar` (the unpacked archive renamed) and any accompanying unpacked files |
 | `resources/git` | MinGit, only with the `bundle_git` opt-in |
 
 The action downloads `.asar.zip` assets, verifies the GitHub release SHA-256
-digest, and unpacks them without extracting the asar itself. Names match
-`config::runtime::dsh_core_asar_filename`: Windows x64 uses `windows`,
-Windows ARM64 uses `windows-arm64`, Linux uses `linux` or `linux-arm64`,
-and macOS uses `macos-x64` or `macos-arm64`. Windows ARM64 uses native
-Electron and a matching core; the current Windows release workflow builds x64 only.
+digest, and unpacks them without extracting the asar itself. The download asset
+name keeps its platform suffix (`deepseek-harness-pkg-<platform>.asar.zip`), but
+the unpacked archive is always renamed to `core.asar`
+(`config::runtime::dsh_core_asar_filename`) before it is bundled: the entry path
+under the managed root is already close to the Windows 260-character limit.
+Windows ARM64 uses native Electron and a matching core; the current Windows
+release workflow builds x64 only.
 
 pnpm and optional MinGit use the SHA-256 pins in
 `src-tauri/src/config/constants.rs`. The core tag is resolved from published

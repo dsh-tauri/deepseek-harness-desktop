@@ -5,8 +5,6 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { applyBundleManifest, bundleAssets, dshArchiveName, dshAssetName, readBuildConstants, readManifest, resolveLatestStableDshTag, toAssetTable } from './bundle-metadata.mjs'
 
-vi.mock('../packages/builtin-plugin-remote/src/host/service/gateway.auth.ts', () => ({ gatewayAuthHtml: async () => '' }))
-
 it('loads remote build engine definitions from the repository manifest without building plugins', async () => {
   const { default: configure } = await import('../packages/builtin-plugin-remote/tsdown.config.ts')
   const [server] = await configure()
@@ -89,9 +87,9 @@ it.each([
   ['linux', 'arm64', 'deepseek-harness-pkg-linux-arm64'],
   ['macos', 'x64', 'deepseek-harness-pkg-macos-x64'],
   ['macos', 'arm64', 'deepseek-harness-pkg-macos-arm64'],
-])('generates matching download and archive names for %s %s', (platform, arch, stem) => {
+])('generates matching download assets and the fixed archive name for %s %s', (platform, arch, stem) => {
   expect(dshAssetName(platform, arch)).toBe(`${stem}.asar.zip`)
-  expect(dshArchiveName(platform, arch)).toBe(`${stem}.asar`)
+  expect(dshArchiveName()).toBe('core.asar')
 })
 
 it('generates offline assets from current Electron build constants without standalone Node', () => {

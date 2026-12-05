@@ -87,8 +87,8 @@ pub(crate) fn build_plugin_envs(
     // （典型场景：用户在另一个分区的工程里跑过 pnpm，pnpm 就把那份 store 写进了全局配置），
     // 此时档案安装必然失败且无法自愈。这里显式下传档案记录的 store：
     // pnpm 的优先级是 CLI > 环境变量 > 项目 .npmrc > 用户/全局配置，
-    // 因此该值压过用户配置；传的是去掉版本段的基目录，由 pnpm 追加自身主版本的
-    // 版本段（主版本与档案一致时即等于 `.modules.yaml` 里的记录，见
+    // 因此该值压过用户配置；传的是去掉版本段的基目录，由 pnpm 追加自身的 store
+    // 版本段（一致时即等于 `.modules.yaml` 里的记录，见
     // [`super::pnpm::profile_store_base_dir`]）。
     // 全新档案（没有 node_modules）不注入：让 pnpm 按用户配置自行决定并写回记录。
     if let Some(store_dir) = super::pnpm::profile_store_base_dir(app_handle) {
@@ -123,8 +123,10 @@ pub(crate) fn build_plugin_envs(
     // 桌面端代理设置（issue #110）：核心只在启动时读 `http_proxy` 系环境变量，
     // 桌面端直接 spawn 的 `dsh plugin` 子进程拿不到配置页里的代理，内网机拉取
     // 元数据与仓库会直连失败。空值时返回空 map，用户没配代理则零影响。
+    let proxy_setting = config::get_store_dat_setting(app_handle);
     envs.extend(config::proxy::proxy_child_env(
-        &config::get_store_dat_setting(app_handle).proxy_url,
+        &proxy_setting.proxy_url,
+        proxy_setting.service_host(),
     ));
     // `dsh plugin` 子进程跑在随包 Electron 的 Node 模式里，TLS 信任库默认只有 Node
     // 自带的 CA 列表：桌面端 Rust 侧读系统信任库、核心侧不读，走 TLS 中间人的企业

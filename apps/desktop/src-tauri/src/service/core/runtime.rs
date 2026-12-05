@@ -450,7 +450,7 @@ mod tests {
                 .starts_with("CORE_RUNTIME_ENTRY_NOT_FOUND:")
         );
 
-        let archive = core.join(crate::config::dsh_core_asar_filename().unwrap());
+        let archive = core.join(crate::config::dsh_core_asar_filename());
         let archived_binary = archive.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
         std::fs::write(&archive, "not an archive").unwrap();
         let archived_paths = RuntimePreparationPaths {
@@ -847,7 +847,7 @@ mod tests {
         bytes.resize(8 + header_size, 0);
         bytes.push(b' ');
         bytes.extend_from_slice(version);
-        let archive = core.join(crate::config::dsh_core_asar_filename().unwrap());
+        let archive = core.join(crate::config::dsh_core_asar_filename());
         std::fs::write(&archive, bytes).unwrap();
         archive.join("node_modules/@deepseek-ai/dsh/lib/bin.js")
     }

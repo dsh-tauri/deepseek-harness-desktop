@@ -27,10 +27,6 @@ const REMOTE_ENDPOINTS: &[&str] = &[
     "POST /api/tauri/remote/settings",
     "POST /api/tauri/remote/sync/apply",
     "GET /api/tauri/remote/sync/preview",
-    "GET /api/tauri/remote/access",
-    "POST /api/tauri/remote/access",
-    "POST /api/tauri/remote/access/tunnel",
-    "DELETE /api/tauri/remote/access/tunnel",
 ];
 
 fn remote_method(method: &str) -> Result<(reqwest::Method, &str), String> {
@@ -88,11 +84,16 @@ async fn remote_request(
     path: &str,
     payload: Option<Value>,
 ) -> Result<Value, String> {
-    remote_request_authenticated(port, method, path, payload, None).await
+    remote_request_authenticated(None, port, method, path, payload, None).await
 }
 
 async fn remote_request_authenticated(
-    port: u16, method: reqwest::Method, path: &str, payload: Option<Value>, cookie: Option<&str>,
+    host: Option<std::net::IpAddr>,
+    port: u16,
+    method: reqwest::Method,
+    path: &str,
+    payload: Option<Value>,
+    cookie: Option<&str>,
 ) -> Result<Value, String> {
     let is_get = method == reqwest::Method::GET;
     let timeout = remote_timeout(&method, path);
@@ -104,7 +105,7 @@ async fn remote_request_authenticated(
         .map_err(|error| format!("REMOTE_REQUEST_FAILED: {error}"))?;
     let mut request = client.request(
         method,
-        format!("{}{path}", crate::config::get_dsh_service_url(port)),
+        format!("{}{path}", crate::config::get_dsh_service_url(host, port)),
     );
     if let Some(cookie) = cookie {
         request = request.header(reqwest::header::COOKIE, cookie);
@@ -167,15 +168,19 @@ pub async fn remote(
 ) -> Result<Value, String> {
     let (method, path) = remote_method(&method)?;
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    let port = crate::service::workflow::instances::scope_sync(profile.clone(), || {
-        crate::service::workflow::instances::port(&app_handle)
-    });
+    let (service_host, port) =
+        crate::service::workflow::instances::scope_sync(profile.clone(), || {
+            (
+                crate::service::workflow::instances::host(&app_handle),
+                crate::service::workflow::instances::port(&app_handle),
+            )
+        });
     let host = crate::service::workflow::instances::scope(profile,
         crate::service::workflow::auth::authenticated_host(&app_handle, port),
     ).await?;
     let client = app_handle.state::<tauri_runtime_electron::ElectronClient>();
     let cookie = host.cookie_header(client.inner()).await.map_err(|error| format!("REMOTE_AUTH_FAILED: {error}"))?;
-    remote_request_authenticated(port, method, path, payload, Some(&cookie)).await
+    remote_request_authenticated(service_host, port, method, path, payload, Some(&cookie)).await
 }
 
 #[tauri::command]
@@ -202,8 +207,13 @@ pub async fn navigate_remote_harness(app: AppHandle, webview: crate::Webview, ma
         webview.navigate(url).map_err(|error| error.to_string())
     } else {
         let profile = crate::service::workflow::instances::window_profile(&app, &label);
-        let port = crate::service::workflow::instances::scope_sync(profile, || crate::service::workflow::instances::port(&app));
-        let url = crate::config::get_dsh_service_url(port);
+        let (host, port) = crate::service::workflow::instances::scope_sync(profile, || {
+            (
+                crate::service::workflow::instances::host(&app),
+                crate::service::workflow::instances::port(&app),
+            )
+        });
+        let url = crate::config::get_dsh_service_url(host, port);
         crate::desktop::window::host_harness_document(app.clone(), webview, url).await?;
         crate::desktop::window::set_remote_shell(&app, &label, None);
         Ok(())
@@ -484,9 +494,6 @@ mod tests {
             "GET /api/tauri/remote/machines/",
             "GET  /api/tauri/remote/machines",
             "GET /api/tauri/remote/machines\n",
-            "PUT /api/tauri/remote/access",
-            "GET /api/tauri/remote/access/tunnel",
-            "POST /api/tauri/remote/access?x=1",
             "GET http://127.0.0.1:3080/api/tauri/remote/machines",
             "GET https://example.com/api/tauri/remote/machines",
             "GET //example.com/api/tauri/remote/machines",

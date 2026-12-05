@@ -18,8 +18,11 @@ pub async fn proxy_health_check(
 ) -> Result<crate::service::workflow::HealthCheck, String> {
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     crate::service::workflow::instances::scope(profile, async move {
-        let port = crate::service::workflow::instances::port(&app_handle);
-        crate::service::workflow::proxy_health_check(port).await
+        let (host, port) = (
+            crate::service::workflow::instances::host(&app_handle),
+            crate::service::workflow::instances::port(&app_handle),
+        );
+        crate::service::workflow::proxy_health_check(host, port).await
     })
     .await
 }
@@ -47,8 +50,11 @@ pub async fn get_runtime_info(
 ) -> Result<config::RuntimeInfo, String> {
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     crate::service::workflow::instances::scope(profile, async move {
-        let port = crate::service::workflow::instances::port(&app_handle);
-        let mut info = config::runtime_info(&app_handle, port);
+        let (host, port) = (
+            crate::service::workflow::instances::host(&app_handle),
+            crate::service::workflow::instances::port(&app_handle),
+        );
+        let mut info = config::runtime_info(&app_handle, host, port);
         info.dsh_version = core::active_version(&app_handle).or(info.dsh_version);
         Ok(info)
     })
@@ -63,8 +69,10 @@ pub async fn open_in_browser(
 ) -> Result<(), String> {
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     crate::service::workflow::instances::scope(profile, async move {
-        let url =
-            config::get_dsh_service_url(crate::service::workflow::instances::port(&app_handle));
+        let url = config::get_dsh_service_url(
+            crate::service::workflow::instances::host(&app_handle),
+            crate::service::workflow::instances::port(&app_handle),
+        );
         let client = app_handle.state::<tauri_runtime_electron::ElectronClient>();
         tauri_runtime_electron::open_external(client.inner(), &url).await
     })
@@ -83,8 +91,10 @@ pub async fn copy_service_url(
 ) -> Result<(), String> {
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     crate::service::workflow::instances::scope(profile, async move {
-        let url =
-            config::get_dsh_service_url(crate::service::workflow::instances::port(&app_handle));
+        let url = config::get_dsh_service_url(
+            crate::service::workflow::instances::host(&app_handle),
+            crate::service::workflow::instances::port(&app_handle),
+        );
         crate::bridge::write_clipboard_text(url).await
     })
     .await

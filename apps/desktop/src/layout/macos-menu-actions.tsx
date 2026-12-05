@@ -16,7 +16,6 @@ export interface MacOSMenuActionsProps {
   onOpenConfig: (tab?: ConfigTab) => void
   onOpenUpdateDialog: () => void
   onOpenRemoteMachines?: () => void
-  onOpenRemoteAccess?: () => void
   onOpenSyncToRemote?: () => void
 }
 
@@ -29,7 +28,6 @@ export function MacOSMenuActions({
   onOpenConfig,
   onOpenUpdateDialog,
   onOpenRemoteMachines,
-  onOpenRemoteAccess,
   onOpenSyncToRemote,
 }: MacOSMenuActionsProps) {
   const { t } = useTranslation()
@@ -117,9 +115,6 @@ export function MacOSMenuActions({
         break
       case 'desktop-remote-machines':
         onOpenRemoteMachines?.()
-        break
-      case 'desktop-remote-access':
-        onOpenRemoteAccess?.()
         break
       case 'desktop-remote-sync':
         onOpenSyncToRemote?.()

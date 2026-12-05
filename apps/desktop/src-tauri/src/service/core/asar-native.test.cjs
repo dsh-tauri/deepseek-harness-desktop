@@ -770,7 +770,7 @@ test('promisified execFile redirects archived Node children through the bridge',
 })
 
 if (process.env.DSH_ASAR_NATIVE_INTEGRATION === '1') {
-  const archive = path.resolve(process.env.DSH_ASAR_TEST_ARCHIVE || '.temp/pkg/deepseek-harness-pkg-windows.asar')
+  const archive = path.resolve(process.env.DSH_ASAR_TEST_ARCHIVE || '.temp/pkg/core.asar')
   const cache = fs.mkdtempSync(path.join(scratch, 'integration-'))
   const load = createRequire(path.join(archive, 'native-test.cjs'))
   const hook = register(archive, cache)

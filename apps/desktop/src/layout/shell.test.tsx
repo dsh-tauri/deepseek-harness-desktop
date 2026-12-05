@@ -70,10 +70,8 @@ vi.mock('./navbar/navbar', () => ({
 }))
 vi.mock('@/layout/macos-menu-actions', () => ({ MacOSMenuActions: () => null }))
 vi.mock('@/layout/remote/view-bridge', () => ({ RemoteViewBridge: () => null }))
-vi.mock('./harness/content', () => ({
-  HarnessContent: ({ srcOverride }: { srcOverride?: string | null }) => (
-    <div data-src={srcOverride ?? 'http://127.0.0.1:3081'} title="Harness" />
-  ),
+vi.mock('./harness/hosted-content', () => ({
+  HostedContent: () => <div title="Harness" />,
 }))
 
 function installLocalStorage() {
@@ -167,11 +165,9 @@ it('sends sidebar and settings actions through the registered Tauri event contra
   act(() => {
     navbar().onToggleSidebar?.()
     navbar().onOpenMachineManager?.()
-    navbar().onOpenRemoteAccess?.()
   })
   expect(mocks.emit).toHaveBeenCalledWith('dsh://sidebar:toggle', undefined)
   expect(mocks.emit).toHaveBeenCalledWith('dsh://settings:open', { section: 'dsh-tauri-remote', tab: 'machines' })
-  expect(mocks.emit).toHaveBeenCalledWith('dsh://settings:open', { section: 'dsh-tauri-remote', tab: 'access' })
 })
 
 it.each(['increase', 'decrease', 'reset'] as const)('applies the %s zoom action once when the document forwards a shortcut', (action) => {

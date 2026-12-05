@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::time::Duration;
 
 /// 旧版独立 Node 运行时的托管目录名（`$AppData/runtime`）。
@@ -46,11 +47,91 @@ pub const MINGIT_BASE_URL: &str =
 /// pnpm 镜像下载地址前缀（npmmirror registry，302 重定向至 cdn.npmmirror.com）
 pub const PNPM_MIRROR_BASE_URL: &str = "https://registry.npmmirror.com/pnpm/-/";
 
-/// Harness 服务地址与默认端口
-pub const DSH_HOST: &str = "http://127.0.0.1";
+/// Harness 服务默认监听地址
+pub const DSH_HOST: &str = "127.0.0.1";
 
-pub fn get_dsh_service_url(port: u16) -> String {
-    format!("{DSH_HOST}:{port}")
+/// 把 IPv4-mapped IPv6（`::ffff:127.0.0.1`）归一成 IPv4。
+///
+/// 核心打印启动 URL 前会把这类地址规范化成点分四段，比较与拼 URL 都必须用同一形态。
+pub fn canonical_service_host(host: IpAddr) -> IpAddr {
+    match host {
+        IpAddr::V6(ip) => ip.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(host),
+        IpAddr::V4(_) => host,
+    }
+}
+
+/// 未指定地址（`0.0.0.0` / `::` / mapped 形式）会监听全部网卡，核心与桌面端都拒绝。
+fn is_wildcard_host(host: IpAddr) -> bool {
+    match host {
+        IpAddr::V4(ip) => ip.is_unspecified(),
+        IpAddr::V6(ip) => ip.is_unspecified(),
+    }
+}
+
+/// 校验用户填写的监听地址：留空 = 默认回环，其余只接受具体的 IPv4/IPv6 字面量。
+pub fn parse_service_host(value: &str) -> Result<Option<IpAddr>, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    let host: IpAddr = value.parse().map_err(|_| {
+        "HOST_INVALID: enter one concrete IPv4 or IPv6 address literal, or leave it empty for 127.0.0.1"
+            .to_string()
+    })?;
+    let host = canonical_service_host(host);
+    if is_wildcard_host(host) {
+        return Err(
+            "HOST_INVALID: wildcard addresses are not supported; bind one concrete interface address"
+                .to_string(),
+        );
+    }
+    Ok(Some(host))
+}
+
+/// 监听地址的持久化/展示形态：空字符串表示默认回环。
+pub fn service_host_value(host: Option<IpAddr>) -> String {
+    host.map(|host| host.to_string()).unwrap_or_default()
+}
+
+/// 解析 URL 里的 host 字面量：`host_str()` 对 IPv6 带方括号，直接 `parse::<IpAddr>()`
+/// 会失败，这里先剥掉方括号再按 IP 解析。
+pub fn url_ip_host(url: &tauri::Url) -> Option<IpAddr> {
+    let host = url.host_str()?;
+    host.strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host)
+        .parse()
+        .ok()
+        .map(canonical_service_host)
+}
+
+/// 服务地址（IPv6 字面量必须加方括号才能拼进 URL）。
+pub fn get_dsh_service_url(host: Option<IpAddr>, port: u16) -> String {
+    match host {
+        Some(IpAddr::V6(addr)) => format!("http://[{addr}]:{port}"),
+        Some(addr) => format!("http://{addr}:{port}"),
+        None => format!("http://{DSH_HOST}:{port}"),
+    }
+}
+
+/// 服务 origin 的 Tauri capability remote URL pattern。
+///
+/// URLPattern 的 hostname 组件里 `:` 是命名分组前缀，IPv6 字面量必须逐字符转义
+/// （`[\:\:1]`），否则 `add_capability` 会 panic；IPv4 原样拼接即可。
+pub fn service_origin_pattern(origin: &str) -> String {
+    let Some(start) = origin.find('[') else {
+        return format!("{origin}/*");
+    };
+    let Some(end) = origin[start..].find(']').map(|offset| start + offset) else {
+        return format!("{origin}/*");
+    };
+    let host = &origin[start + 1..end];
+    format!(
+        "{}[{}]{}/*",
+        &origin[..start],
+        host.replace(':', "\\:"),
+        &origin[end + 1..]
+    )
 }
 
 /// 生产（release）默认端口
@@ -79,6 +160,13 @@ pub const APP_DATA_DEV_DIR_NAME: &str = "dev";
 /// Harness 发行版清单文件名（相对安装根）。安装根、入口相对路径由
 /// `resources/manifest.jsonc` 的 `dependencies.dsh` 与 AppData 依赖映射表决定。
 pub const DSH_MANIFEST_RELATIVE: &str = "package.json";
+
+/// 解压后落在依赖根里的核心归档文件名。
+///
+/// 下载与完整性校验用的发行版资产名仍带平台后缀（见 `dsh_pkg_asset_name`），
+/// 但落盘一律用这个短名：`dependencies/dsh/<核心>.asar` 下的入口路径已逼近
+/// Windows 260 字符上限（issue #1683）。
+pub const CORE_ASAR_FILENAME: &str = "core.asar";
 
 /// 开发构建的用户级 shim 根目录名，不与 release 的 CLI 集成目录冲突。
 #[cfg_attr(not(windows), allow(dead_code))] // 仅 Windows 的 bin 目录计算使用
@@ -127,7 +215,11 @@ pub const PROXY_TEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[cfg(test)]
 mod tests {
-    use super::get_dsh_service_url;
+    use super::{
+        DSH_HOST, get_dsh_service_url, parse_service_host, service_host_value,
+        service_origin_pattern,
+    };
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     #[test]
     fn service_url_preserves_loopback_origin_and_entire_port_range() {
@@ -137,7 +229,70 @@ mod tests {
             (3081, "http://127.0.0.1:3081"),
             (65535, "http://127.0.0.1:65535"),
         ] {
-            assert_eq!(get_dsh_service_url(port), expected);
+            assert_eq!(get_dsh_service_url(None, port), expected);
         }
+    }
+
+    #[test]
+    fn service_url_brackets_ipv6_literals() {
+        assert_eq!(
+            get_dsh_service_url(Some(IpAddr::V6(Ipv6Addr::LOCALHOST)), 3080),
+            "http://[::1]:3080"
+        );
+        assert_eq!(
+            get_dsh_service_url(Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20))), 4000),
+            "http://192.168.1.20:4000"
+        );
+    }
+
+    #[test]
+    fn capability_patterns_escape_ipv6_colons() {
+        assert_eq!(
+            service_origin_pattern("http://127.0.0.1:3080"),
+            "http://127.0.0.1:3080/*"
+        );
+        assert_eq!(
+            service_origin_pattern("http://192.168.1.20:4000"),
+            "http://192.168.1.20:4000/*"
+        );
+        // URLPattern 把未转义的 `:` 当命名分组；IPv6 主机必须写成 `[\:\:1]`。
+        assert_eq!(
+            service_origin_pattern("http://[::1]:3080"),
+            "http://[\\:\\:1]:3080/*"
+        );
+    }
+
+    #[test]
+    fn host_validation_accepts_concrete_literals_and_rejects_wildcards() {
+        assert_eq!(parse_service_host(""), Ok(None));
+        assert_eq!(parse_service_host("   "), Ok(None));
+        assert_eq!(
+            parse_service_host(" 127.0.0.1 "),
+            Ok(Some(IpAddr::V4(Ipv4Addr::LOCALHOST)))
+        );
+        assert_eq!(
+            parse_service_host("192.168.1.20"),
+            Ok(Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20))))
+        );
+        assert_eq!(
+            parse_service_host("::1"),
+            Ok(Some(IpAddr::V6(Ipv6Addr::LOCALHOST)))
+        );
+        // 核心会把 IPv4-mapped IPv6 归一成点分四段，桌面端必须与打印出的 URL 同形态。
+        assert_eq!(
+            parse_service_host("::ffff:127.0.0.1"),
+            Ok(Some(IpAddr::V4(Ipv4Addr::LOCALHOST)))
+        );
+        for invalid in ["0.0.0.0", "::", "::ffff:0.0.0.0", "localhost", "example.com", "1.2.3", "[::1]"] {
+            assert!(parse_service_host(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn host_values_round_trip_between_store_and_url() {
+        let host = parse_service_host("192.168.1.20").unwrap();
+        assert_eq!(service_host_value(host), "192.168.1.20");
+        assert_eq!(service_host_value(None), "");
+        assert_eq!(DSH_HOST, "127.0.0.1");
     }
 }

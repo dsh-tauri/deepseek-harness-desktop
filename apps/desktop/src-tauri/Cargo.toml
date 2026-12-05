@@ -5,9 +5,6 @@ description = "Desktop application for DeepSeek Harness (dsh)"
 authors = [ "deepseek-harness-desktop contributors" ]
 edition = "2024"
 
-[features]
-dsh-shell-dev = []
-
 [lib]
 name = "main"
 crate-type = [
@@ -36,7 +33,7 @@ tauri-runtime-electron = { version = "0.1.0", path = "../../../crates/tauri-runt
   "tauri",
   "devtools"
 ] }
-electron-rs = { git = "https://github.com/hairyf/electron-rs.git", rev = "025fe1a3fdb6bf5214bf2698815e23db2cc08a89" }
+electron-rs = { git = "https://github.com/hairyf/electron-rs.git", rev = "59c7a19191c4a177ec74fc2f4a7d0e5aa8993b66" }
 tauri-plugin-single-instance = { version = "2", features = [ "deep-link" ] }
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
@@ -126,6 +123,15 @@ objc2-application-services = { version = "0.3", default-features = false, featur
   "AXUIElement",
   "HIServices",
 ] }
+
+# Linux 托盘需要 tray-icon 的 KSNI 后端：tauri 2.12 固定只开 libappindicator，
+# 该后端在 Linux 不上报托盘事件，左键无法唤起主窗口。启用 ksni 后 tray-icon
+# 优先选 KSNI，SNI 的 Activate 会映射为 Click { Left, Up }。tauri 2.13 起自带
+# `linux-ksni` 特性，升级后应改用它并删除本条，否则 tauri 换用 tray-icon 0.27
+# 后两者不再合并，ksni 会静默失效。
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { version = "0.25", default-features = false, features = [ "ksni" ] }
+zbus = { version = "5", default-features = false, features = [ "async-io", "blocking-api" ] }
 
 [target.'cfg(unix)'.dependencies]
 fix-path-env = { git = "https://github.com/tauri-apps/fix-path-env-rs", rev = "c4c45d503ea115a839aae718d02f79e7c7f0f673" }

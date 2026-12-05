@@ -144,6 +144,16 @@
         "version": "latest"
       },
       {
+        "id": "ds-harness-remote",
+        "spec": "ds-harness-remote",
+        "name": "DSH Harness Remote",
+        "description": "把本机 Harness 通过端到端加密的 P2P / 中继开放给网页与手机客户端，不需要公网端口 · End-to-end encrypted remote access to your local Harness from web and mobile clients, no public port needed.",
+        "repo": "https://github.com/liguobao/ds-harness-remote",
+        "recommended": true,
+        "checked": false,
+        "version": "latest"
+      },
+      {
         "id": "dsh-rewind-plugin",
         "spec": "dsh-rewind-plugin",
         "name": "DSH Rewind",
