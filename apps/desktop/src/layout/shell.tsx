@@ -43,9 +43,22 @@ export function Shell() {
   const { recovery } = useStore(store.recovery)
   const [dshStyle, setDshStyle] = useDshStyle()
   const [{ rows: shortcutRows }, setDshShortcuts] = useDshShortcuts()
-  // 启动期（恢复页 / 预装引导 / 启动页）先保持不透明：那时内容区还没铺满，
-  // 只有顶部透出材质会显得上透下不透。
-  const appearanceCss = useAppearance(status !== 'ready')
+  // 内嵌页自己启动期间（加载内核、加载插件）内容区是实心的，导航栏这时不能先透出去，
+  // 否则又是「上透下不透」。以内嵌页写入 data-theme 作为它已经画出来的信号。
+  const [pageBooted, setPageBooted] = useState(() => document.documentElement.dataset.theme !== undefined)
+  useEffect(() => {
+    if (pageBooted)
+      return
+    const observer = new MutationObserver(() => {
+      if (document.documentElement.dataset.theme === undefined)
+        return
+      setPageBooted(true)
+      observer.disconnect()
+    })
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => observer.disconnect()
+  }, [pageBooted])
+  const appearanceCss = useAppearance(status !== 'ready' || !pageBooted)
   const openConfigDialog = useOverlay(ConfigDialog)
   const openUpdateDialog = useOverlay(DesktopUpdateDialog)
 
