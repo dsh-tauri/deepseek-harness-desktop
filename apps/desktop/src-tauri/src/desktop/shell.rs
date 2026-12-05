@@ -208,13 +208,15 @@ window.MutationObserver = class extends Original {{
   disconnect() {{ disconnected++; super.disconnect(); }}
 }};
 window.document.body.style.setProperty('--dsh-boot-bg', '#151517');
-await new Promise(resolve => setImmediate(resolve));
-window.eval({script});
-window.document.body.append(window.document.createElement('span'));
-await new Promise(resolve => setImmediate(resolve));
-assert.equal(window.document.body.style.backgroundColor, 'red', 'boot background must not be hydrated onto a translucent shell');
-assert.ok(disconnected >= 1, 'hydration observer must be released instead of waiting for a theme presenter');
-assert.equal(window.document.documentElement.dataset.theme, 'dark');"#,
+(async () => {{
+  await new Promise(resolve => setImmediate(resolve));
+  window.eval({script});
+  window.document.body.append(window.document.createElement('span'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(window.document.body.style.backgroundColor, 'red', 'boot background must not be hydrated onto a translucent shell');
+  assert.ok(disconnected >= 1, 'hydration observer must be released instead of waiting for a theme presenter');
+  assert.equal(window.document.documentElement.dataset.theme, 'dark');
+}})().catch(error => {{ console.error(error); process.exitCode = 1; }});"#,
             jsdom = serde_json::json!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../node_modules/jsdom")),
             script = serde_json::json!(script),
         );
