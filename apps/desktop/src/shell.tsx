@@ -17,6 +17,8 @@ import './styles/main.css'
 interface ShellEnv {
   /** 注入脚本提供的样式；缺省时用构建期注入到本模块的 `SHELL_CSS`（dev / 页面内加载）。 */
   __DSH_SHELL_CSS__?: string
+  /** 与 `__DSH_SHELL_CSS__` 配套的 `@property` 规则；缺省时用构建期的 `SHELL_PROPERTY_CSS`。 */
+  __DSH_SHELL_PROPERTY_CSS__?: string
   __DSH_SHELL_THEME__?: string
   __DSH_SHELL_LOADED__?: boolean
 }
@@ -30,7 +32,16 @@ interface ShellEnv {
  */
 const SHELL_CSS = '__DSH_SHELL_CSS_PLACEHOLDER__'
 
+/**
+ * Tailwind 的注册变量规则（`@property`），构建期从 `SHELL_CSS` 中拆出。
+ *
+ * Chromium 不认 Shadow root 内的 `@property` 声明：注册值读不到，`var(--tw-border-style)`
+ * 为空串，边框工具类整片消失（issue #1695）。这部分只能注入 light DOM。
+ */
+const SHELL_PROPERTY_CSS = '__DSH_SHELL_PROPERTY_CSS_PLACEHOLDER__'
+
 const HOST_ATTRIBUTE = 'data-dsh-shell-host'
+const PROPERTY_STYLE_ATTRIBUTE = 'data-dsh-shell-property-style'
 const NEUTRALIZER_ATTRIBUTE = 'data-dsh-shell-drag-neutralizer'
 const FRAME_STYLE_ATTRIBUTE = 'data-dsh-frame-style'
 const MOUNT_ID = 'dsh-shell-root'
@@ -118,6 +129,16 @@ function createOverlayInset(): HTMLStyleElement {
   return element
 }
 
+/** 把 `@property` 注册规则装进 light DOM；Shadow root 内的声明在 Chromium 里不生效。 */
+function ensurePropertyStyle(css: string): void {
+  if (document.querySelector(`[${PROPERTY_STYLE_ATTRIBUTE}]`) !== null)
+    return
+  const style = document.createElement('style')
+  style.setAttribute(PROPERTY_STYLE_ATTRIBUTE, '')
+  style.textContent = css
+  document.head.append(style)
+}
+
 /** 把自绘窗沿样式装进 light DOM；与 Shadow host 同一生命周期，重复调用无副作用。 */
 function ensureFrameStyle(): void {
   if (document.querySelector(`[${FRAME_STYLE_ATTRIBUTE}]`) !== null)
@@ -135,6 +156,7 @@ function ensureHostRoot(): void {
   ensureFrameStyle()
   const env = globalThis as ShellEnv
   const css = env.__DSH_SHELL_CSS__ ?? SHELL_CSS
+  ensurePropertyStyle(env.__DSH_SHELL_PROPERTY_CSS__ ?? SHELL_PROPERTY_CSS)
   const root = document.documentElement
   if (root === null)
     return

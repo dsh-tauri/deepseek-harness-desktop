@@ -11,12 +11,14 @@ import { defineConfig } from 'vite'
  *
  * 样式直接内联进 `shell.mjs`：注入脚本只需要传一份 JS，不必再传 CSS。做法是让 Rollup
  * 照常产出 css asset，在这里把 `:root` 改写为 `:host`、把 `html[data-theme=x]` 改写为
- * `:host([data-theme=x])`，再把结果替换进 `shell.tsx` 的 `SHELL_CSS` 占位符并删除该
- * asset。相比 `?inline`，这条路能精确区分「样式表」与「运行时拼出来的样式字符串」。
+ * `:host([data-theme=x])`，把 `@property` 注册规则拆到单独占位符，再把结果替换进
+ * `shell.tsx` 的 `SHELL_CSS` / `SHELL_PROPERTY_CSS` 并删除该 asset。相比 `?inline`，
+ * 这条路能精确区分「样式表」与「运行时拼出来的样式字符串」。
  */
 function shadowScopedCss(): Plugin {
   const themes = ['light', 'dark']
   const placeholder = '__DSH_SHELL_CSS_PLACEHOLDER__'
+  const registeredPropertiesPlaceholder = '__DSH_SHELL_PROPERTY_CSS_PLACEHOLDER__'
   return {
     name: 'dsh-shell-shadow-css',
     enforce: 'post',
@@ -31,6 +33,13 @@ function shadowScopedCss(): Plugin {
           css += String(asset.source)
           delete bundle[asset.fileName]
         }
+        // Chromium 不认 Shadow root 里声明的 `@property`：注册值读不到，Tailwind 的
+        // `var(--tw-border-style)` 为空串，边框全灭（issue #1695）。把注册规则拆出来单独
+        // 注入 light DOM，其余样式仍留给 Shadow root。
+        const registeredProperties = css.match(/@property[^{}]+\{[^{}]*\}/g) ?? []
+        css = css.replace(/@property[^{}]+\{[^{}]*\}/g, '')
+        if (css.includes('@property'))
+          throw new Error('DSH_SHELL_PROPERTY_SPLIT_FAILED: @property survived the split')
         css = css.replaceAll(':root,:host', ':host')
         for (const theme of themes) {
           css = css
@@ -39,16 +48,23 @@ function shadowScopedCss(): Plugin {
         }
         css = css.replaceAll(':root', ':host')
         for (const chunk of Object.values(bundle)) {
-          if (chunk.type !== 'chunk' || !chunk.code.includes(placeholder))
+          if (chunk.type !== 'chunk')
+            continue
+          if (!chunk.code.includes(placeholder) && !chunk.code.includes(registeredPropertiesPlaceholder))
             continue
           // 占位符本身是一个字符串字面量（`'<placeholder>'`），必须连同引号一起替换成
           // `JSON.stringify(css)`；只换内部文本会得到 `'"<css>"'`，CSS 里的引号与换行
           // 会让整个模块语法失效（`bootstrap failed SyntaxError`）。压缩器可能把单引号
           // 换成双引号，两种都要命中。
-          chunk.code = chunk.code.replace(
-            new RegExp(`(['"])${placeholder}\\1`, 'g'),
-            () => JSON.stringify(css),
-          )
+          chunk.code = chunk.code
+            .replace(
+              new RegExp(`(['"])${placeholder}\\1`, 'g'),
+              () => JSON.stringify(css),
+            )
+            .replace(
+              new RegExp(`(['"])${registeredPropertiesPlaceholder}\\1`, 'g'),
+              () => JSON.stringify(registeredProperties.join('\n')),
+            )
         }
       },
     },
