@@ -34,8 +34,11 @@
 
   // 上游 desktop 运行时的两座原生桥：键盘输入经 electron-rs 主进程捕获验证，
   // 偏好读写走同一个单写者协调器；未标记 data-platform 的文档停留在 web 运行时。
+  function platformMarked() {
+    return typeof document !== 'undefined' && Boolean(document.documentElement.dataset.platform)
+  }
+
   function shortcutsBridge(ipc) {
-    if (typeof document === 'undefined' || !document.documentElement.dataset.platform) return {}
     const webviewLabel = () => ipc.metadata.currentWebview.label
     function listen(event, dispatch) {
       const handler = ipc.transformCallback(({ payload }) => dispatch(payload))
@@ -106,6 +109,19 @@
     }
   }
 
+  // 文档未标记平台（Web / Windows / Linux 视图）时不暴露两个 namespace，
+  // 让上游客户端继续走 web 运行时；判定发生在读取时，与初始化脚本顺序无关。
+  function installShortcutNamespaces(target, ipc) {
+    const api = shortcutsBridge(ipc)
+    for (const name of ['keyboard', 'shortcuts']) {
+      Object.defineProperty(target, name, {
+        enumerable: true,
+        configurable: true,
+        get: () => (platformMarked() ? api[name] : undefined),
+      })
+    }
+  }
+
   window.dshDesktop = {
     ...window.dshDesktop,
     protocolVersion: 1,
@@ -133,6 +149,7 @@
         }
       },
     },
-    ...shortcutsBridge(ipc),
   }
+
+  installShortcutNamespaces(window.dshDesktop, ipc)
 })()

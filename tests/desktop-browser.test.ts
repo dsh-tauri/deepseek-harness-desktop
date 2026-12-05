@@ -130,4 +130,18 @@ describe('desktop shortcuts bridge', () => {
       expect(listened).toBe(true)
     })
   })
+
+  it('keeps both namespaces absent until the document is marked as a desktop view', () => {
+    const { window, document } = setup() as never as {
+      window: { dshDesktop: { keyboard?: unknown, shortcuts?: unknown } }
+      document: { documentElement: { dataset: { platform?: string } } }
+    }
+    expect(window.dshDesktop.keyboard).toBeDefined()
+    delete document.documentElement.dataset.platform
+    expect(window.dshDesktop.keyboard).toBeUndefined()
+    expect(window.dshDesktop.shortcuts).toBeUndefined()
+    document.documentElement.dataset.platform = 'darwin'
+    expect(window.dshDesktop.keyboard).toBeDefined()
+    expect(window.dshDesktop.shortcuts).toBeDefined()
+  })
 })
