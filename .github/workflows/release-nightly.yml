@@ -158,7 +158,6 @@ jobs:
           printf '%s\n' "$NIGHTLY_DESCRIPTION" > draft_notes.md
           gh release create "$NIGHTLY_TAG" --draft --target "$NIGHTLY_SHA" \
             --title "$title" --prerelease --notes-file draft_notes.md
-          gh release edit "$NIGHTLY_TAG" --title "$title" --notes-file draft_notes.md
 
   build-macos:
     name: Build macOS Artifacts

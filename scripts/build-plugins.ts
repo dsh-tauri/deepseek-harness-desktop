@@ -199,10 +199,6 @@ export function verifyRemoteNativeBindings(root: string): void {
   }
 }
 
-export function relativeSpecifiers(source: string): string[] {
-  return moduleSpecifiers(source).filter(specifier => specifier.startsWith('.'))
-}
-
 function moduleSpecifiers(source: string, optionalRequire?: string): string[] {
   const specifiers: string[] = []
   const file = ts.createSourceFile('runtime.js', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
@@ -378,7 +374,7 @@ function collectFiles(dir: string, out: string[] = []): string[] {
 }
 
 /** 版权与许可声明必须随包分发，技能子树同样整棵保留，其余说明性文档与 sourcemap、类型声明一律可裁。 */
-export function isNonRuntimeFile(rel: string): boolean {
+function isNonRuntimeFile(rel: string): boolean {
   const name = basename(rel)
   if (ATTRIBUTION_BASENAMES.test(name)) {
     return false
@@ -429,8 +425,12 @@ function relativeTarget(fromDir: string, specifier: string): string | null {
  * import/require 的落点——`debug@4` 的 main 就在 `src/` 下，`@kwsites/file-exists`
  * 的 `dist/index.js` 又 `require('./src')`，只看入口清单会把这些目录整片删掉。
  */
-function pruneNonRuntimeFiles(root: string): number {
+function pruneNonRuntimeFiles(root: string, specifierCache: Map<string, string[]>): number {
   const index = deploymentIndex(root)
+  const dirFiles = new Map<string, string[]>()
+  for (const dir of index.dirs) {
+    dirFiles.set(dir, collectFiles(dir))
+  }
   const inPruneSegment = (rel: string): boolean => {
     const segments = rel.split(sep)
     return segments.some((segment, i) => i < segments.length - 1 && PRUNE_SEGMENTS.has(segment))
@@ -452,59 +452,60 @@ function pruneNonRuntimeFiles(root: string): number {
       files.add(relative(root, path))
     }
   }
-  const entryFiles = new Set<string>()
-  const entryDirs = new Set<string>()
+  const guardedFiles = new Set<string>()
+  const guardedDirs = new Set<string>()
   for (const dir of index.dirs) {
-    guardInto(entryFiles, entryDirs, join(dir, 'package.json'))
+    guardInto(guardedFiles, guardedDirs, join(dir, 'package.json'))
     for (const target of entryTargets(index.manifests.get(dir) as PackageManifest)) {
-      guardInto(entryFiles, entryDirs, relativeTarget(dir, `./${target}`) ?? join(dir, target))
+      guardInto(guardedFiles, guardedDirs, relativeTarget(dir, `./${target}`) ?? join(dir, target))
     }
   }
-  let guardedFiles = entryFiles
-  let guardedDirs = entryDirs
-  // 收敛到不动点：守护集只能由「自身会存活」的文件贡献。否则被裁目录内的文件会互相
-  // 引用而自我豁免（yaml 的 browser 构建整棵保留）。
+  const runtimeFiles: Array<{ file: string, rel: string }> = []
+  for (const files of dirFiles.values()) {
+    for (const file of files) {
+      if (RUNTIME_FILE_PATTERN.test(file)) {
+        runtimeFiles.push({ file, rel: relative(root, file) })
+      }
+    }
+  }
+  const scanned = new Set<string>()
   for (;;) {
-    const survivors: string[] = []
-    for (const dir of index.dirs) {
-      for (const file of collectFiles(dir)) {
-        if (!RUNTIME_FILE_PATTERN.test(file)) {
+    const prevFiles = guardedFiles.size
+    const prevDirs = guardedDirs.size
+    for (const { file, rel } of runtimeFiles) {
+      if (scanned.has(file)) {
+        continue
+      }
+      if (!(guardedFiles.has(rel) || insideGuardedDir(guardedDirs, rel) || !inPruneSegment(rel))) {
+        continue
+      }
+      scanned.add(file)
+      let specifiers = specifierCache.get(file)
+      if (!specifiers) {
+        specifiers = moduleSpecifiers(readFileSync(file, 'utf8'))
+        specifierCache.set(file, specifiers)
+      }
+      for (const specifier of specifiers) {
+        if (!specifier.startsWith('.')) {
           continue
         }
-        const rel = relative(root, file)
-        if (guardedFiles.has(rel) || insideGuardedDir(guardedDirs, rel) || !inPruneSegment(rel)) {
-          survivors.push(file)
-        }
-      }
-    }
-    const nextFiles = new Set(entryFiles)
-    const nextDirs = new Set(entryDirs)
-    for (const file of survivors) {
-      for (const specifier of relativeSpecifiers(readFileSync(file, 'utf8'))) {
         const target = relativeTarget(dirname(file), specifier)
         if (target !== null) {
-          guardInto(nextFiles, nextDirs, target)
+          guardInto(guardedFiles, guardedDirs, target)
         }
       }
     }
-    const stable = nextFiles.size === guardedFiles.size && nextDirs.size === guardedDirs.size
-    guardedFiles = nextFiles
-    guardedDirs = nextDirs
-    if (stable) {
+    if (guardedFiles.size === prevFiles && guardedDirs.size === prevDirs) {
       break
     }
   }
   const removable: string[] = []
-  for (const dir of index.dirs) {
-    for (const file of collectFiles(dir)) {
+  for (const files of dirFiles.values()) {
+    for (const file of files) {
       const rel = relative(root, file)
-      // 技能子树是运行期资源（技能提供者在装载时扫描）：整棵保留，既不看扩展名，
-      // 也不按 src/test/browser 目录段裁剪。
       if (inSkillDirectory(rel)) {
         continue
       }
-      // 非运行期文件无条件裁剪：即便紧邻被守护的代码（如 require('.') 命中的包根），
-      // Node 也不会去加载它们。
       if (isNonRuntimeFile(rel)) {
         removable.push(file)
         continue
@@ -516,8 +517,8 @@ function pruneNonRuntimeFiles(root: string): number {
   }
   for (const file of removable) {
     rmSync(file, { force: true })
+    specifierCache.delete(file)
   }
-  removeEmptyDirectories(root)
   return removable.length
 }
 
@@ -560,8 +561,7 @@ function pruneOrphanPackages(root: string, pluginNames: readonly string[]): stri
 }
 
 /** 裁剪可能删掉入口之外的内部模块（如 `require('./common')`），逐条验证相对说明符仍可解析。 */
-function verifyRelativeSpecifiers(root: string): number {
-  const index = deploymentIndex(root)
+function verifyRelativeSpecifiers(root: string, index: DeploymentIndex, specifierCache: Map<string, string[]>): number {
   const missing: string[] = []
   let checked = 0
   for (const dir of index.dirs) {
@@ -576,7 +576,10 @@ function verifyRelativeSpecifiers(root: string): number {
       const optionalRequire = index.manifests.get(dir)?.name === '@tailwindcss/oxide' && file === join(dir, 'index.js')
         ? './tailwindcss-oxide.wasi.cjs'
         : undefined
-      for (const specifier of moduleSpecifiers(readFileSync(file, 'utf8'), optionalRequire)) {
+      const specifiers = optionalRequire
+        ? moduleSpecifiers(readFileSync(file, 'utf8'), optionalRequire)
+        : (specifierCache.get(file) ?? moduleSpecifiers(readFileSync(file, 'utf8')))
+      for (const specifier of specifiers) {
         if (specifier === 'dsh-h3/genapi' || specifier.startsWith('dsh-h3/genapi/')) {
           throw new Error(`PLUGIN_DEPLOY_BUILD_TOOL_REQUIRED: ${relative(root, file)} -> ${specifier}`)
         }
@@ -604,8 +607,7 @@ function verifyRelativeSpecifiers(root: string): number {
   return checked
 }
 
-function verifyDeployedClosure(root: string): void {
-  const index = deploymentIndex(root)
+function verifyDeployedClosure(root: string, index: DeploymentIndex): void {
   for (const dir of index.dirs) {
     const manifest = index.manifests.get(dir) as PackageManifest
     for (const name of requiredDependencies(manifest)) {
@@ -670,14 +672,16 @@ export function pruneDeployment(root: string, pluginNames: readonly string[]): v
   }
   pruneForeignLibcBindings(root)
   pruneBuildTools(root)
+  const specifierCache = new Map<string, string[]>()
   const orphans = pruneOrphanPackages(root, pluginNames)
-  const files = pruneNonRuntimeFiles(root)
+  const files = pruneNonRuntimeFiles(root, specifierCache)
   for (const name of DEPLOY_METADATA) {
     rmSync(join(root, name), { recursive: true, force: true })
   }
   removeEmptyDirectories(root)
-  verifyDeployedClosure(root)
-  const specifiers = verifyRelativeSpecifiers(root)
+  const finalIndex = deploymentIndex(root)
+  verifyDeployedClosure(root, finalIndex)
+  const specifiers = verifyRelativeSpecifiers(root, finalIndex, specifierCache)
   console.log(`[build:plugins] pruned ${orphans.length} orphan packages and ${files} non-runtime files (${specifiers} relative specifiers verified)`)
 }
 

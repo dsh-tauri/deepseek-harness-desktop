@@ -259,5 +259,4 @@ catalogs:
     smol-toml: ^1.3.1
     ssh2: ^1.17.0
     unstorage: ^1.17.5
-
     zod: ^4.4.3

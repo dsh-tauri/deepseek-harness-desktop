@@ -9,6 +9,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { tv } from 'tailwind-variants'
+import { useStore } from 'valtio-define'
 import { Ellipsis as TextEllipsis } from '@/components/ellipsis'
 import { Empty } from '@/components/empty'
 import { Item } from '@/components/item'
@@ -98,6 +99,9 @@ export function ConfigPlugin() {
   const [searchResults, setSearchResults] = useState<PluginSearchResult[] | null>(null)
   const [upgradingAll, toggleUpgradingAll] = useToggle()
   const upgradable = managedPlugins.filter(plugin => (plugin.updateAvailable || plugin.error != null) && !rowBusy(plugin.id))
+  const { plugin_registry: savedRegistry } = useStore(store.setting)
+  const [registryInput, setRegistryInput] = useState<string>()
+  const registry = registryInput ?? savedRegistry ?? ''
 
   const openDialog = useOverlay(Modal)
 
@@ -125,6 +129,33 @@ export function ConfigPlugin() {
     onError: (error: unknown) => {
       console.error('[ConfigPlugin] local plugin hot reload update failed:', error)
       toast(t('plugins.hmr_save_failed'), { variant: 'danger' })
+    },
+  })
+
+  const saveRegistry = useMutation({
+    mutationFn: async (value: string) => {
+      const next = value.trim()
+      if (next) {
+        let url: URL
+        try {
+          url = new URL(next)
+        }
+        catch {
+          throw new Error('PLUGIN_REGISTRY_INVALID')
+        }
+        if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.search || url.hash)
+          throw new Error('PLUGIN_REGISTRY_INVALID')
+      }
+      await store.setting.update({ pluginRegistry: next })
+      return next
+    },
+    onSuccess: (submitted) => {
+      // 保存期间用户可能又改了输入：只在输入仍等于本次提交值时才收拢编辑态。
+      setRegistryInput(current => (current !== undefined && current.trim() !== submitted ? current : undefined))
+      toast(t('plugins.registry_saved'))
+    },
+    onError: (error: unknown) => {
+      toast(t(String(error).includes('PLUGIN_REGISTRY_INVALID') ? 'plugins.registry_invalid' : 'plugins.registry_save_failed'), { variant: 'danger' })
     },
   })
 
@@ -591,6 +622,36 @@ export function ConfigPlugin() {
               <If cond={hmr.data != null && !hmr.data.watching}>
                 <Description className="text-[10px] text-warning">{t('plugins.hmr_idle')}</Description>
               </If>
+            </div>
+            <div className="flex items-start justify-between gap-3 px-1 pt-3">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-xs font-medium text-ink">{t('plugins.registry')}</span>
+                <Description className="text-[10px] text-muted/70">{t('plugins.registry_hint')}</Description>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Input
+                  variant="secondary"
+                  className="h-8 w-56 font-mono text-xs"
+                  placeholder={t('plugins.registry_placeholder')}
+                  aria-label={t('plugins.registry')}
+                  value={registry}
+                  onChange={e => setRegistryInput(e.target.value)}
+                  data-testid="dsh-plugin-registry"
+                />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  className="h-8 shrink-0"
+                  isDisabled={saveRegistry.isPending || registry.trim() === (savedRegistry ?? '')}
+                  onPress={() => saveRegistry.mutate(registry)}
+                  data-testid="dsh-plugin-registry-save"
+                >
+                  <span className="flex items-center gap-1">
+                    <If cond={saveRegistry.isPending} then={<Spinner size="sm" color="current" />} />
+                    {t('buttons.save')}
+                  </span>
+                </Button>
+              </div>
             </div>
           </If>
 

@@ -93,8 +93,6 @@
   --color-line: rgba(255, 255, 255, 0.12);
   --color-line-strong: rgba(255, 255, 255, 0.2);
 
-  --frame-radius: 10px;
-  --color-frame-border: rgba(255, 255, 255, 0.14);
   --color-ink: #f9fafb;
   --color-info: #7aaaff;
   --color-info-hover: #4176e6;
@@ -128,7 +126,6 @@ html[data-theme="light"] {
   --backdrop: rgba(0, 0, 0, 0.24);
   --color-canvas: #ffffff;
   --color-startup: #ffffff;
-  --color-frame-border: rgba(0, 0, 0, 0.55);
   --color-panel: #f9fafb;
   --color-panel-2: #f5f6f7;
   --color-panel-hover: #f1f3f5;
@@ -190,33 +187,3 @@ html[data-theme="light"] {
   }
 }
 
-html[data-dsh-frame] body {
-  position: fixed;
-  inset: 0;
-  margin: 0;
-  transform: translateZ(0);
-}
-
-html[data-dsh-frame="border"] body {
-  clip-path: inset(0 round var(--frame-radius));
-}
-
-html[data-dsh-frame] #root {
-  position: fixed;
-  inset: 0;
-  width: auto;
-  height: auto;
-  min-height: 0;
-  overflow: hidden;
-}
-
-html[data-dsh-frame] [data-testid="dsh-shell-root"] {
-  height: 100%;
-  width: 100%;
-  background: var(--color-canvas);
-}
-
-html[data-dsh-frame="border"] #root {
-  border-radius: var(--frame-radius);
-  border: 1px solid var(--color-frame-border);
-}

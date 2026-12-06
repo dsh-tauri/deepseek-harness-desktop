@@ -83,7 +83,7 @@ export function defineDshConfig(options: DshConfigOptions = {}) {
     outDir: 'dist',
     format: 'esm',
     outExtensions: () => ({ js: '.js' }),
-    publint: options.publint ?? true,
+    publint: (options.publint ?? true) && !isWatchMode,
     external: dshExternal,
   }
 
@@ -114,12 +114,10 @@ export function defineDshConfig(options: DshConfigOptions = {}) {
       // publint's ESM/CJS default-export heuristic is inapplicable.
       publint: false,
       dts: false,
-      sourcemap: true,
+      sourcemap: isWatchMode,
       minify: !isWatchMode,
       clean: false,
       ...clientOptions,
     },
   ]
 }
-
-export { defineConfig } from 'tsdown'

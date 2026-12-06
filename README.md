@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-0.2.1--rc.4-4d6bfe" alt="Recommended DSH 0.2.1-rc.4"  />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-4d6bfe" alt="Minimum DSH 0.2.2-rc.1" />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
@@ -46,7 +46,7 @@
 
 - 🪶 **原生桌面** — Tauri 2(Electron Runtime) + React 19 + Hero 3，内嵌本地 Harness 界面。
 - 🔄 **运行时管理** — 安装依赖、选择内核版本，并提供桌面端与内核更新入口。
-- 🧩 **插件管理** — 12 个内置插件；支持本地路径安装、内置插件停用、社区插件安装、升级、卸载与错误查看。
+- 🧩 **插件管理** — 8 个内置插件；支持本地路径安装、内置插件停用、社区插件安装、升级、卸载与错误查看。
 - 🗂️ **档案配置** — 分别管理插件与设置，支持一键迁移档案数据、备份、克隆；
 - 💽 **数据目录** — 安装时（Windows）可选择数据存放位置；能在设置里整体迁移与回滚。
 - ⌨️ **命令行集成** — 通过托管 shim 提供 `dsh` / `pnpm` 命令行工具，不是全局 npm 内核安装。
@@ -59,7 +59,6 @@
 
 - [DSH Tauri](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri) — 核心插件，桌面端与 Harness 通信、版本适配器、插件依赖管理
 - [DSH Tauri UI](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-ui) — 桌面设置界面、原生核心组件、主题与配色
-- [DSH Tauri Worktree](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-worktree) — 会话级 Git 工作树与检出
 - [DSH Tauri Extension](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-extension) — 官方插件管理、插件市场、Skills 与 MCP
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-archive) — 聊天归档与恢复
 - [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) — 轻量桌宠预设插件，需在插件页自行安装
@@ -126,12 +125,11 @@ Windows 启动失败时会通过原生对话框显示具体错误。若出现 `S
 
 | 当前基线 | 版本 |
 | --- | --- |
-| 推荐 Harness 内核 | `0.2.1-rc.4` |
-| 支持的内核最低版本 | `0.2.1-rc.4`，不保证所有插件兼容 |
+| 支持的内核最低版本 | `0.2.2-rc.1`，不保证所有插件兼容 |
 
 更早内核不再支持；旧兼容记录仅保留历史事实，不代表当前支持范围。
 
-- 内核与预设选择遵循[资源清单](<./src-tauri/resources/manifest.jsonc>)及插件声明的版本范围；不保证任意最新上游版本都兼容。
+- 内核与预设选择遵循[资源清单](<./apps/desktop/src-tauri/resources/manifest.jsonc>)及插件声明的版本范围；不保证任意最新上游版本都兼容。
 - 正式版默认启用 CLI 集成：Windows / macOS / Linux 自动更新 PATH。需重新打开终端，其他 shell 仍需要手动配置。
 
 ## 交流

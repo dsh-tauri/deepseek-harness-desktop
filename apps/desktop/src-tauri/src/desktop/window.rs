@@ -74,10 +74,29 @@ pub fn on_download<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) ->
 /// 跳转信息全局名（与 `packages/dsh-tauri/src/client/register/navigation.ts` 逐字一致）。
 const NAVIGATION_GLOBAL: &str = "__DSH_NAVIGATION__";
 
-fn harness_guest_url(value: &str) -> Result<Url, String> {
+/// 「文档即 DSH」允许的目标地址：本机窗口只认当前服务地址，远端窗口的隧道仍只认回环。
+#[derive(Clone, Copy)]
+enum GuestUrlPolicy {
+    Loopback,
+    Service(Option<std::net::IpAddr>),
+}
+
+fn guest_policy_host(policy: GuestUrlPolicy) -> std::net::IpAddr {
+    use std::net::{IpAddr, Ipv4Addr};
+    match policy {
+        GuestUrlPolicy::Loopback | GuestUrlPolicy::Service(None) => {
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        }
+        GuestUrlPolicy::Service(Some(host)) => crate::config::canonical_service_host(host),
+    }
+}
+
+fn harness_guest_url(value: &str, policy: GuestUrlPolicy) -> Result<Url, String> {
     let url = Url::parse(value).map_err(|error| error.to_string())?;
+    let expected = guest_policy_host(policy);
+    let host_matches = crate::config::url_ip_host(&url) == Some(expected);
     if url.scheme() != "http"
-        || url.host_str() != Some("127.0.0.1")
+        || !host_matches
         || url.port().is_none()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -85,6 +104,22 @@ fn harness_guest_url(value: &str) -> Result<Url, String> {
         return Err("HARNESS_WEBVIEW_INVALID_URL".into());
     }
     Ok(url)
+}
+
+/// 为「文档即 DSH」的窗口按当前服务 origin 追加运行时能力。
+///
+/// 静态 `hosted-shell` 只覆盖回环；监听地址改成用户选的具体网卡时，主窗口文档
+/// 的 origin 也在那张网卡上。这里照远端窗口的运行时信任模型，只把能力收窄到
+/// 本次已认证服务的这一个 origin，不放开任何通配地址。
+fn hosted_shell_capability(label: &str, origin: &str) -> Result<serde_json::Value, String> {
+    let mut capability: serde_json::Value =
+        serde_json::from_str(include_str!("../../capabilities/hosted-shell.json"))
+            .map_err(|error| error.to_string())?;
+    capability["identifier"] = format!("hosted-shell-{label}").into();
+    capability["webviews"] = serde_json::json!([label]);
+    capability["remote"] =
+        serde_json::json!({ "urls": [crate::config::service_origin_pattern(origin)] });
+    Ok(capability)
 }
 
 /// 把当前窗口提到前台（通知点击激活）。
@@ -519,7 +554,11 @@ pub async fn host_harness_document(
     url: String,
 ) -> Result<(), String> {
     require_shell(&webview)?;
-    let url = harness_guest_url(&url)?;
+    let service_host = crate::service::workflow::instances::scope_sync(
+        crate::service::workflow::instances::window_profile(&app, webview.window().label()),
+        || crate::service::workflow::instances::host(&app),
+    );
+    let url = harness_guest_url(&url, GuestUrlPolicy::Service(service_host))?;
     remember_harness_bootstrap(&app, &webview)?;
     let profile =
         crate::service::workflow::instances::window_profile(&app, webview.window().label());
@@ -537,6 +576,11 @@ pub async fn host_harness_document(
         forget_harness_restart(&app, webview.window().label());
         return Err("HARNESS_DOCUMENT_PROFILE_CHANGED".into());
     }
+    let origin = url.origin().ascii_serialization();
+    app.add_capability(
+        hosted_shell_capability(webview.label(), &origin)?.to_string(),
+    )
+    .map_err(|error| format!("HARNESS_CAPABILITY_FAILED: {error}"))?;
     tauri_runtime_electron::bind_authenticated_web_host(&webview, &host)
         .map_err(|error| format!("HARNESS_AUTH_BIND_FAILED: {error}"))?;
     app.manage(HostedOrigins::default());
@@ -544,10 +588,7 @@ pub async fn host_harness_document(
         .0
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .insert(
-            webview.label().to_owned(),
-            url.origin().ascii_serialization(),
-        );
+        .insert(webview.label().to_owned(), origin);
     if let Some(operation) = restart
         && let Some(state) = app.try_state::<HarnessRestartState>()
     {
@@ -688,8 +729,16 @@ pub async fn prepare_harness_webview(
     navigation: Option<serde_json::Value>,
 ) -> Result<String, String> {
     require_shell(&webview)?;
-    let url = harness_guest_url(&url)?;
     let remote = webview.label().starts_with("remote-");
+    let policy = if remote {
+        GuestUrlPolicy::Loopback
+    } else {
+        GuestUrlPolicy::Service(crate::service::workflow::instances::scope_sync(
+            crate::service::workflow::instances::window_profile(&app, webview.window().label()),
+            || crate::service::workflow::instances::host(&app),
+        ))
+    };
+    let url = harness_guest_url(&url, policy)?;
     let host = if remote {
         None
     } else {
@@ -701,6 +750,8 @@ pub async fn prepare_harness_webview(
     let mut builder = tauri::WebviewBuilder::new(&label, tauri::WebviewUrl::External(url.clone()))
         .transparent(true)
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        // 平台标记必须先于桥接脚本：dshDesktop 的两座原生桥按它判定 desktop 运行时。
+        .initialization_script(super::builder::shell_platform_script())
         .initialization_script(include_str!("browser.js.inc"))
         .initialization_script(super::builder::native_notifications_script(&app))
         .initialization_script(super::builder::page_locale_script(
@@ -821,7 +872,7 @@ fn harness_capability(label: &str, url: &Url) -> Result<serde_json::Value, Strin
     capability["windows"] = serde_json::json!([]);
     capability["webviews"] = serde_json::json!([label]);
     capability["remote"] =
-        serde_json::json!({"urls": [format!("{}/*", url.origin().ascii_serialization())]});
+        serde_json::json!({"urls": [crate::config::service_origin_pattern(&url.origin().ascii_serialization())]});
     for permission in capability["permissions"]
         .as_array_mut()
         .ok_or("HARNESS_CAPABILITY_INVALID")?
@@ -1119,7 +1170,11 @@ fn application_capabilities_separate_shell_and_harness_commands() {
 
     let mut context = crate::application_context();
     let authority = context.runtime_authority_mut();
-    let url = harness_guest_url("http://127.0.0.1:3080/?token=x").unwrap();
+    let url = harness_guest_url(
+        "http://127.0.0.1:3080/?token=x",
+        GuestUrlPolicy::Loopback,
+    )
+    .unwrap();
     authority
         .add_capability(harness_capability("harness-1", &url).unwrap().to_string())
         .unwrap();
@@ -1140,16 +1195,86 @@ fn application_capabilities_separate_shell_and_harness_commands() {
 }
 #[cfg(test)]
 #[test]
-fn harness_guest_urls_require_an_explicit_loopback_port() {
-    assert!(harness_guest_url("http://127.0.0.1:3080/?token=x").is_ok());
+fn hosted_shell_capability_is_scoped_to_the_authenticated_origin() {
+    let capability =
+        hosted_shell_capability("main", "http://192.168.1.20:3080").unwrap();
+    assert_eq!(capability["identifier"], "hosted-shell-main");
+    assert_eq!(capability["local"], false);
+    assert_eq!(capability["webviews"], serde_json::json!(["main"]));
+    assert_eq!(
+        capability["remote"]["urls"],
+        serde_json::json!(["http://192.168.1.20:3080/*"])
+    );
+    let permissions = capability["permissions"].as_array().unwrap();
+    assert!(permissions
+        .iter()
+        .any(|value| value.as_str() == Some("allow-harness-commands")));
+}
+
+#[cfg(test)]
+#[test]
+fn hosted_shell_capability_admits_the_configured_origin_only() {
+    use tauri::ipc::Origin;
+
+    let mut context = crate::application_context();
+    let authority = context.runtime_authority_mut();
+    let allowed = |authority: &tauri::ipc::RuntimeAuthority, origin: &Origin| {
+        authority
+            .resolve_access("get_runtime_info", "main", "main", origin)
+            .is_some()
+    };
+
+    for (document, other) in [
+        ("http://192.168.1.20:3080/", "http://192.168.1.21:3080/"),
+        ("http://[::1]:3080/", "http://[::2]:3080/"),
+    ] {
+        let url = Url::parse(document).unwrap();
+        authority
+            .add_capability(
+                hosted_shell_capability("main", &url.origin().ascii_serialization())
+                    .unwrap()
+                    .to_string(),
+            )
+            .unwrap();
+        assert!(
+            allowed(authority, &Origin::Remote { url: url.clone() }),
+            "{document} must carry the shell IPC"
+        );
+        assert!(
+            !allowed(authority, &Origin::Remote { url: Url::parse(other).unwrap() }),
+            "{other} must stay outside the hosted shell capability"
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn harness_guest_urls_accept_only_the_configured_service_or_the_tunnel_loopback() {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    let lan = GuestUrlPolicy::Service(Some(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20))));
+    assert!(harness_guest_url("http://192.168.1.20:3080/?token=x", lan).is_ok());
+    assert!(harness_guest_url("http://127.0.0.1:3080/?token=x", lan).is_err());
+    assert!(harness_guest_url("http://127.0.0.1:3080/?token=x", GuestUrlPolicy::Loopback).is_ok());
+    // 远端隧道只用回环，不能跟着本机监听地址放开。
+    assert!(harness_guest_url("http://192.168.1.20:3080/", GuestUrlPolicy::Loopback).is_err());
+
+    let v6 = GuestUrlPolicy::Service(Some(IpAddr::V6(Ipv6Addr::LOCALHOST)));
+    assert!(harness_guest_url("http://[::1]:3080/", v6).is_ok());
+    assert!(harness_guest_url(
+        "http://127.0.0.1:3080/",
+        GuestUrlPolicy::Service(Some(IpAddr::V6("::ffff:127.0.0.1".parse().unwrap())))
+    )
+    .is_ok());
+
     for url in [
         "https://example.com/",
-        "http://127.0.0.1/",
+        "http://192.168.1.20/",
         "http://localhost:3080/",
-        "http://user@127.0.0.1:3080/",
+        "http://user@192.168.1.20:3080/",
         "file:///tmp/index.html",
     ] {
-        assert!(harness_guest_url(url).is_err(), "{url}");
+        assert!(harness_guest_url(url, lan).is_err(), "{url}");
     }
 }
 

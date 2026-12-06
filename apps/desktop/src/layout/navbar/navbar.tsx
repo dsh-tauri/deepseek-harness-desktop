@@ -21,8 +21,8 @@ import { queryKeys } from '@/config/query-keys'
 import { DSH_VIEW_COMMANDS, shortcutHint, useDshShortcuts } from '@/hooks/use-dsh-shortcuts'
 import { useDshStyle } from '@/hooks/use-dsh-style'
 import { useHelpActions } from '@/hooks/use-help-menu'
-import { useListen } from '@/hooks/use-listen'
 import { onDragRegionPointerDown, useMacOSFullscreen } from '@/hooks/use-window-chrome'
+import { MacOSMenuActions } from '@/layout/macos-menu-actions'
 import { RemoteSwitcher } from '@/layout/remote/switcher'
 import { store } from '@/store'
 import { ConfigDialog } from '@/ui/dialog/config'
@@ -50,6 +50,7 @@ const CONFIG_TABS = [
   { id: 'plugins', labelKey: 'config.plugins' },
   { id: 'harness', labelKey: 'config.harness' },
   { id: 'dataDir', labelKey: 'config.dataDir' },
+  { id: 'environment', labelKey: 'config.environment' },
 ] as const
 
 export interface NavbarProps {
@@ -150,81 +151,6 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
     }
   }
 
-  useListen<string>('macos-menu-action', (event) => {
-    if (!IS_MACOS)
-      return
-    const viewCommand = DSH_VIEW_COMMANDS.find(item => item.action === event.payload)
-    if (viewCommand) {
-      onViewCommand?.(viewCommand.command)
-      return
-    }
-    switch (event.payload) {
-      case 'desktop-zoom-in':
-        store.setting.zoom('increase')
-        break
-      case 'desktop-zoom-out':
-        store.setting.zoom('decrease')
-        break
-      case 'desktop-zoom-reset':
-        store.setting.zoom('reset')
-        break
-      case 'desktop-reload-page':
-        store.harness.reloadWebview()
-        break
-      case 'desktop-config':
-        handleOpenConfig('application')
-        break
-      case 'desktop-profiles':
-        handleOpenConfig('profiles')
-        break
-      case 'desktop-plugins':
-        handleOpenConfig('plugins')
-        break
-      case 'desktop-harness':
-        handleOpenConfig('harness')
-        break
-      case 'desktop-about':
-        helpActions.run('about')
-        break
-      case 'desktop-toggle-devtools':
-        helpActions.run('toggle-devtools')
-        break
-      case 'desktop-task-manager':
-        helpActions.run('task-manager')
-        break
-      case 'desktop-copy-run-logs':
-        helpActions.run('copy-run-logs')
-        break
-      case 'desktop-check-update':
-        helpActions.run('check-update')
-        break
-      case 'desktop-restart':
-        void store.harness.restart()
-        break
-      case 'desktop-documentation':
-        helpActions.run('documentation')
-        break
-      case 'desktop-feedback':
-        helpActions.run('desktop-feedback')
-        break
-      case 'desktop-harness-feedback':
-        helpActions.run('harness-feedback')
-        break
-      case 'desktop-keyboard-shortcuts':
-        onOpenShortcuts?.()
-        break
-      case 'desktop-new-window':
-        void createWindow()
-        break
-      case 'desktop-new-chat':
-        onNewChat?.()
-        break
-      case 'desktop-open-folder':
-        onOpenFolder?.()
-        break
-    }
-  }, { target: { kind: 'Window', label: windowLabel } })
-
   return (
     <div
       className={cn(
@@ -237,6 +163,18 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
       style={{ background: dshStyle.sidebar?.background }}
       data-testid="dsh-navbar-root"
     >
+      <If cond={IS_MACOS}>
+        <MacOSMenuActions
+          onNewChat={onNewChat}
+          onOpenFolder={onOpenFolder}
+          onOpenShortcuts={onOpenShortcuts}
+          onViewCommand={onViewCommand}
+          onOpenConfig={handleOpenConfig}
+          onOpenUpdateDialog={handleOpenUpdateDialog}
+          onOpenRemoteMachines={onOpenMachineManager}
+          onOpenSyncToRemote={onOpenSyncToRemote}
+        />
+      </If>
       <If cond={onToggleSidebar != null && tauriEnabled}>
         <Button
           className="size-7"

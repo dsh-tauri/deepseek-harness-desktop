@@ -539,6 +539,34 @@ pub async fn ensure_extract<'a, R: Runtime>(
     result
 }
 
+/// 把核心 asar 资产（`*.asar.zip`）解压出的平台名归档改名成 [`CORE_ASAR_FILENAME`]。
+///
+/// 下载与完整性校验仍按发行版资产名（`deepseek-harness-pkg-<平台>.asar.zip`）进行，
+/// 只有落盘名变短；其它 zip（MinGit、目录核心）与 tgz 保持原样。
+fn rename_extracted_core_archive(staging: &Path, asset: &str) -> Result<(), String> {
+    let Some(stem) = asset.strip_suffix(".asar.zip") else {
+        return Ok(());
+    };
+    let target = staging.join(crate::config::CORE_ASAR_FILENAME);
+    if target.is_file() {
+        return Ok(());
+    }
+    let source = staging.join(format!("{stem}.asar"));
+    if !source.is_file() {
+        return Err(format!(
+            "INSTALL_CORE_ARCHIVE_MISSING: {}",
+            source.display()
+        ));
+    }
+    fs::rename(&source, &target).map_err(|error| {
+        format!(
+            "INSTALL_CORE_ARCHIVE_RENAME_FAILED: {} -> {}: {error}",
+            source.display(),
+            target.display()
+        )
+    })
+}
+
 /// 把归档解压到 `staging`，全部成功后才切换到 `dest`：任何一步失败都直接返回
 /// 错误，绝不进入 publish 分支（issue #1610）。
 async fn stage_and_publish<'a, R: Runtime>(
@@ -608,6 +636,10 @@ async fn stage_and_publish<'a, R: Runtime>(
         e.to_string()
     })?;
 
+    // 核心归档统一落盘为 core.asar（issue #1683）：下载/校验用的资产名仍带平台
+    // 后缀，依赖根下拼出的入口路径则必须短，否则会撞上 Windows 260 字符上限。
+    rename_extracted_core_archive(staging, &pure_name)?;
+
     // 权限修复与隔离属性移除 (仅限 Unix/macOS)
     #[cfg(unix)]
     {
@@ -637,6 +669,60 @@ async fn stage_and_publish<'a, R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extracted_core_archives_are_renamed_to_the_short_name() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path().join("staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(
+            staging.join("deepseek-harness-pkg-windows.asar"),
+            b"asar",
+        )
+        .unwrap();
+
+        rename_extracted_core_archive(&staging, "deepseek-harness-pkg-windows.asar.zip")
+            .unwrap();
+
+        assert!(staging.join(crate::config::CORE_ASAR_FILENAME).is_file());
+        assert!(!staging.join("deepseek-harness-pkg-windows.asar").exists());
+    }
+
+    #[test]
+    fn non_core_archives_keep_their_extracted_layout() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path().join("staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("MinGit-2.53.0.2-64-bit"), b"git").unwrap();
+
+        rename_extracted_core_archive(&staging, "MinGit-2.53.0.2-64-bit.zip").unwrap();
+        rename_extracted_core_archive(&staging, "pnpm-11.7.0").unwrap();
+
+        assert!(staging.join("MinGit-2.53.0.2-64-bit").is_file());
+        assert!(!staging.join(crate::config::CORE_ASAR_FILENAME).exists());
+    }
+
+    #[test]
+    fn a_core_asset_without_its_archive_is_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let error =
+            rename_extracted_core_archive(root.path(), "deepseek-harness-pkg-windows.asar.zip")
+                .unwrap_err();
+        assert!(error.starts_with("INSTALL_CORE_ARCHIVE_MISSING:"), "{error}");
+    }
+
+    #[test]
+    fn an_already_short_named_core_archive_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path().join("staging");
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join(crate::config::CORE_ASAR_FILENAME), b"asar").unwrap();
+
+        rename_extracted_core_archive(&staging, "deepseek-harness-pkg-windows.asar.zip")
+            .unwrap();
+
+        assert!(staging.join(crate::config::CORE_ASAR_FILENAME).is_file());
+    }
 
     #[test]
     fn progress_percent_never_emits_nan_or_inf() {

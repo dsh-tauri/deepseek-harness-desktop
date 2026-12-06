@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "DSH Tauri",
-  "version": "0.34.2",
+  "version": "0.35.0-beta.3",
   "identifier": "dsh-tauri",
   "build": {
     "beforeBuildCommand": "pnpm -w build:plugins && pnpm build",
-    "beforeBundleCommand": "node ../../crates/tauri-runtime-electron/tools/macos-sign/sign.mjs",
+    "beforeBundleCommand": "node scripts/macos-sign.mjs",
     "frontendDist": "../dist"
   },
   "app": {

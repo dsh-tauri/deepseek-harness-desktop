@@ -17,6 +17,8 @@ import './styles/main.css'
 interface ShellEnv {
   /** 注入脚本提供的样式；缺省时用构建期注入到本模块的 `SHELL_CSS`（dev / 页面内加载）。 */
   __DSH_SHELL_CSS__?: string
+  /** 与 `__DSH_SHELL_CSS__` 配套的 `@property` 规则；缺省时用构建期的 `SHELL_PROPERTY_CSS`。 */
+  __DSH_SHELL_PROPERTY_CSS__?: string
   __DSH_SHELL_THEME__?: string
   __DSH_SHELL_LOADED__?: boolean
 }
@@ -30,10 +32,31 @@ interface ShellEnv {
  */
 const SHELL_CSS = '__DSH_SHELL_CSS_PLACEHOLDER__'
 
+/**
+ * Tailwind 的注册变量规则（`@property`），构建期从 `SHELL_CSS` 中拆出。
+ *
+ * Chromium 不认 Shadow root 内的 `@property` 声明：注册值读不到，`var(--tw-border-style)`
+ * 为空串，边框工具类整片消失（issue #1695）。这部分只能注入 light DOM。
+ */
+const SHELL_PROPERTY_CSS = '__DSH_SHELL_PROPERTY_CSS_PLACEHOLDER__'
+
 const HOST_ATTRIBUTE = 'data-dsh-shell-host'
+const PROPERTY_STYLE_ATTRIBUTE = 'data-dsh-shell-property-style'
 const NEUTRALIZER_ATTRIBUTE = 'data-dsh-shell-drag-neutralizer'
+const FRAME_STYLE_ATTRIBUTE = 'data-dsh-frame-style'
 const MOUNT_ID = 'dsh-shell-root'
 const PORTAL_ID = 'dsh-shell-portal'
+
+// 自绘窗沿只能落在 light DOM：壳层样式表在 Shadow root 内，`html` / `body` / `#root`
+// 这类外层文档选择器在里面永远匹配不到。透明窗（Windows 未走材质、Linux）没有
+// DWM 圆角与边框，只能由页面自身裁出圆角并在边缘补一条 1px 线。
+const FRAME_CSS = `
+:root { --dsh-frame-radius: 10px; --dsh-frame-border: rgba(255,255,255,.14); }
+html[data-theme="light"] { --dsh-frame-border: rgba(0,0,0,.55); }
+html[data-dsh-frame="border"] #root { border-radius: var(--dsh-frame-radius); clip-path: inset(0 round var(--dsh-frame-radius)); box-shadow: inset 0 0 0 1px var(--dsh-frame-border), inset 0 0 18px rgba(0,0,0,.32); }
+html[data-dsh-frame="border"] [data-dsh-shell-host] { border-radius: var(--dsh-frame-radius); overflow: hidden; }
+html[data-dsh-frame="flat"] [data-dsh-shell-host] { border-radius: 0; overflow: visible; }
+`
 
 // 壳层整棵树渲染在 Shadow DOM 里，必须先打开 react-aria 的 Shadow DOM 支持。
 // 该开关默认关闭，关闭时 `usePress` 判定「事件目标是否在按下元素内」用的是普通
@@ -97,6 +120,23 @@ function createDragNeutralizer(): HTMLStyleElement {
   return element
 }
 
+/**
+ * macOS 把主面板的 Windows 圆角还原成直角。
+ *
+ * 上游把 `16px` 的内容圆角写在 `[data-windows-titlebar] .centerCol` 上，但当前内核里
+ * 这条规则会无条件命中，macOS 上就在侧栏和内容之间切出一个三角缺口（官方窗口没有）。
+ * 样式落在 light DOM 且排在 DSH 之后，直接按 darwin 平台把圆角钳回 0。
+ */
+function createDarwinContentEdges(): HTMLStyleElement {
+  const element = document.createElement('style')
+  element.setAttribute(NEUTRALIZER_ATTRIBUTE, '')
+  element.textContent
+    = 'html[data-platform="darwin"] [class$="centerCol"],'
+      + 'html[data-platform="darwin"] [class$="mainPanel"]{border-radius:0 !important}'
+      + 'html[data-platform="darwin"] [class*="frame"]{--dsh-windows-content-radius:0px}'
+  return element
+}
+
 function createOverlayInset(): HTMLStyleElement {
   const element = document.createElement('style')
   element.setAttribute(NEUTRALIZER_ATTRIBUTE, '')
@@ -106,12 +146,34 @@ function createOverlayInset(): HTMLStyleElement {
   return element
 }
 
+/** 把 `@property` 注册规则装进 light DOM；Shadow root 内的声明在 Chromium 里不生效。 */
+function ensurePropertyStyle(css: string): void {
+  if (document.querySelector(`[${PROPERTY_STYLE_ATTRIBUTE}]`) !== null)
+    return
+  const style = document.createElement('style')
+  style.setAttribute(PROPERTY_STYLE_ATTRIBUTE, '')
+  style.textContent = css
+  document.head.append(style)
+}
+
+/** 把自绘窗沿样式装进 light DOM；与 Shadow host 同一生命周期，重复调用无副作用。 */
+function ensureFrameStyle(): void {
+  if (document.querySelector(`[${FRAME_STYLE_ATTRIBUTE}]`) !== null)
+    return
+  const style = document.createElement('style')
+  style.setAttribute(FRAME_STYLE_ATTRIBUTE, '')
+  style.textContent = FRAME_CSS
+  document.head.append(style)
+}
+
 /** 确保 Shadow host 与挂载点已就绪；主世界注入脚本与 dev 自举都走这里。 */
 function ensureHostRoot(): void {
   if (document.querySelector(`[${HOST_ATTRIBUTE}]`) !== null)
     return
+  ensureFrameStyle()
   const env = globalThis as ShellEnv
   const css = env.__DSH_SHELL_CSS__ ?? SHELL_CSS
+  ensurePropertyStyle(env.__DSH_SHELL_PROPERTY_CSS__ ?? SHELL_PROPERTY_CSS)
   const root = document.documentElement
   if (root === null)
     return
@@ -141,6 +203,7 @@ function ensureHostRoot(): void {
   document.body.append(host)
   root.append(createDragNeutralizer())
   root.append(createOverlayInset())
+  root.append(createDarwinContentEdges())
   new MutationObserver(() => {
     host.setAttribute('data-theme', root.dataset.theme === 'dark' ? 'dark' : 'light')
   }).observe(root, { attributes: true, attributeFilter: ['data-theme'] })

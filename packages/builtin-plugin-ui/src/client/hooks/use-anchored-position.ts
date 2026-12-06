@@ -15,13 +15,6 @@ export interface AnchoredPositionOptions {
   minWidthFromAnchor?: boolean
 }
 
-interface PanelRect {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
 const FRAME_TOP_CLEARANCE = '--dsh-frame-top-clearance'
 
 const MAX_WIDTH_PROPERTY = '--dsh-anchored-max-width'
@@ -64,12 +57,10 @@ export function useAnchoredPosition(options: AnchoredPositionOptions): CSSProper
       ...(minWidthFromAnchor ? ['min-width'] : []),
     ].map(name => [name, panel.style.getPropertyValue(name), panel.style.getPropertyPriority(name)] as const)
     let active = true
-    let lastRect: PanelRect | null = null
 
     const readRect = (): DOMRect | null => getAnchorRect === undefined ? anchor.getBoundingClientRect() : getAnchorRect()
 
     const place = (rect: DOMRect | null): void => {
-      lastRect = rect === null ? null : { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
       let next: CSSProperties | null = null
       if (rect !== null) {
         const x = viewport?.offsetLeft ?? 0
@@ -96,40 +87,39 @@ export function useAnchoredPosition(options: AnchoredPositionOptions): CSSProper
       setPosition(current => current?.left === next?.left && current?.top === next?.top ? current : next)
     }
 
+    let frame = 0
     const update = (): void => {
       if (!active)
         return
       place(readRect())
     }
+    const schedule = (): void => {
+      if (!active || frame !== 0)
+        return
+      frame = win.requestAnimationFrame(() => {
+        frame = 0
+        update()
+      })
+    }
 
     update()
-    win.addEventListener('scroll', update, true)
-    win.addEventListener('resize', update)
-    viewport?.addEventListener('scroll', update)
-    viewport?.addEventListener('resize', update)
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update)
+    win.addEventListener('scroll', schedule, true)
+    win.addEventListener('resize', schedule)
+    viewport?.addEventListener('scroll', schedule)
+    viewport?.addEventListener('resize', schedule)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
     observer?.observe(anchor)
     observer?.observe(panel)
 
-    let frame = 0
-    const track = (): void => {
-      if (!active)
-        return
-      const rect = readRect()
-      if (rect?.x !== lastRect?.x || rect?.y !== lastRect?.y || rect?.width !== lastRect?.width || rect?.height !== lastRect?.height)
-        place(rect)
-      frame = win.requestAnimationFrame(track)
-    }
-    frame = win.requestAnimationFrame(track)
-
     return () => {
       active = false
-      win.cancelAnimationFrame(frame)
+      if (frame !== 0)
+        win.cancelAnimationFrame(frame)
       observer?.disconnect()
-      win.removeEventListener('scroll', update, true)
-      win.removeEventListener('resize', update)
-      viewport?.removeEventListener('scroll', update)
-      viewport?.removeEventListener('resize', update)
+      win.removeEventListener('scroll', schedule, true)
+      win.removeEventListener('resize', schedule)
+      viewport?.removeEventListener('scroll', schedule)
+      viewport?.removeEventListener('resize', schedule)
       for (const [name, value, priority] of previous)
         panel.style.setProperty(name, value, priority)
     }

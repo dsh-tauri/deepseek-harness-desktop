@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-0.2.1--rc.4-4d6bfe" alt="Recommended DSH 0.2.1-rc.4"  />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-4d6bfe" alt="Recommended DSH 0.2.2-rc.1"  />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
@@ -127,12 +127,12 @@ Windows startup failures show a native dialog with the underlying error. For `ST
 
 | Current baseline | Version |
 | --- | --- |
-| Recommended Harness core | `0.2.1-rc.4` |
-| Minimum supported core | `0.2.1-rc.4`; not a compatibility guarantee for every plugin |
+| Recommended Harness core | `0.2.2-rc.1` |
+| Minimum supported core | `0.2.2-rc.1`; not a compatibility guarantee for every plugin |
 
 Older cores are no longer supported. Earlier compatibility records describe history, not the current support range.
 
-- Core and preset selection follow the [resource manifest](<./src-tauri/resources/manifest.jsonc>) and declared plugin version ranges, not a promise of compatibility with arbitrary latest upstream releases.
+- Core and preset selection follow the [resource manifest](<./apps/desktop/src-tauri/resources/manifest.jsonc>) and declared plugin version ranges, not a promise of compatibility with arbitrary latest upstream releases.
 - CLI integration is enabled by default in release: Windows / macOS / Linux update PATH automatically. Reopen your terminal; other shells may still need manual setup.
 
 ## Community

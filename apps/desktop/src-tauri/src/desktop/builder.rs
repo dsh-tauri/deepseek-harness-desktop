@@ -34,13 +34,17 @@ const MACOS_VIEW_COMMANDS: [(&str, &str); 4] = [
 
 use crate::utils::show_main_window;
 
-pub const SHELL_NAV_HEIGHT: u32 = 44;
+#[cfg(any(target_os = "macos", test))]
+const TRAFFIC_LIGHT_INSET_X: f64 = 16.0;
+
+#[cfg(any(target_os = "macos", test))]
+const TRAFFIC_LIGHT_INSET_Y: f64 = 18.0;
 
 #[cfg(target_os = "macos")]
-const TRAFFIC_LIGHT_INSET_X: f64 = 18.0;
+const SHELL_PLATFORM: &str = "darwin";
 
-#[cfg(target_os = "macos")]
-const TRAFFIC_LIGHT_VISUAL_OFFSET: f64 = 2.0;
+#[cfg(not(target_os = "macos"))]
+const SHELL_PLATFORM: &str = "";
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
 
@@ -78,6 +82,11 @@ pub fn setup(app_handle: crate::AppHandle) {
 
     if let Err(e) = crate::service::core::retire_directory_core(&app_handle) {
         log::warn!("legacy directory core retirement skipped: {e}");
+    }
+    // 必须在启动 Harness 之前同步迁移：入口路径可能在 setup 返回后立刻被解析，
+    // 一边启动一边改名会让刚解析出的旧路径失效。
+    if let Err(e) = crate::service::migrate::rename_legacy_core_archives(&app_handle) {
+        log::warn!("core archive migration skipped: {e}");
     }
 
     crate::service::profile::ensure_desktop_profile(&app_handle);
@@ -308,6 +317,42 @@ pub fn install_macos_menu(app: &crate::AppHandle<ElectronRuntime>) -> tauri::Res
         true,
         None::<&str>,
     )?;
+    let remote_switch = MenuItem::with_id(
+        app,
+        "desktop-remote-switch",
+        crate::config::i18n::t("menu.remote_switch"),
+        true,
+        None::<&str>,
+    )?;
+    let remote_local = MenuItem::with_id(
+        app,
+        "desktop-remote-local",
+        crate::config::i18n::t("menu.remote_local"),
+        true,
+        None::<&str>,
+    )?;
+    let remote_machines = MenuItem::with_id(
+        app,
+        "desktop-remote-machines",
+        crate::config::i18n::t("menu.remote_machines"),
+        true,
+        None::<&str>,
+    )?;
+    let remote_sync = MenuItem::with_id(
+        app,
+        "desktop-remote-sync",
+        crate::config::i18n::t("menu.remote_sync"),
+        true,
+        None::<&str>,
+    )?;
+    let remote_separator = PredefinedMenuItem::separator(app)?;
+    let remote_menu = Submenu::with_id_and_items(
+        app,
+        "desktop-remote-menu",
+        crate::config::i18n::t("menu.remote"),
+        true,
+        &[&remote_switch, &remote_local, &remote_separator, &remote_machines, &remote_sync],
+    )?;
     let run_separator = PredefinedMenuItem::separator(app)?;
     let is_fullscreen = app
         .get_window("main")
@@ -326,7 +371,7 @@ pub fn install_macos_menu(app: &crate::AppHandle<ElectronRuntime>) -> tauri::Res
         "desktop-run-menu",
         crate::config::i18n::t("menu.run"),
         true,
-        &[&profiles, &plugins, &harness, &run_separator, &restart],
+        &[&profiles, &plugins, &harness, &remote_menu, &run_separator, &restart],
     )?;
     let view_commands = MACOS_VIEW_COMMANDS
         .iter()
@@ -822,10 +867,81 @@ fn shell_window_transparent(appearance: &crate::config::Appearance) -> bool {
         let _ = appearance;
         !crate::shell_window_opaque()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = appearance;
+        true
+    }
+    #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
     {
         appearance.transparency
     }
+}
+
+/// Windows 11 22H2 起 DWM 才提供 Acrylic/Mica 背景材质。
+///
+/// 透明窗会强制关掉 thick frame，DWM 因此既不给圆角也不给阴影；改用不透明窗加
+/// `backgroundMaterial` 能把系统外框、圆角和阴影一起拿回来，只有系统材质可用时才走这条路。
+#[cfg(windows)]
+fn windows_supports_backdrop_material() -> bool {
+    use std::sync::OnceLock;
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    use winreg::RegKey;
+
+    static SUPPORTED: OnceLock<bool> = OnceLock::new();
+    *SUPPORTED.get_or_init(|| {
+        RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+            .and_then(|key| key.get_value::<String, _>("CurrentBuildNumber"))
+            .ok()
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .is_some_and(|build| build >= 22621)
+    })
+}
+
+fn shell_window_material_for(transparent: bool, blur: bool, material_supported: bool) -> bool {
+    transparent && blur && material_supported
+}
+
+fn shell_window_material(appearance: &crate::config::Appearance) -> bool {
+    #[cfg(windows)]
+    {
+        shell_window_material_for(
+            appearance.transparency,
+            appearance.blur,
+            windows_supports_backdrop_material(),
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = appearance;
+        false
+    }
+}
+
+fn shell_window_native_transparent(appearance: &crate::config::Appearance) -> bool {
+    shell_window_transparent(appearance) && !shell_window_material(appearance)
+}
+
+pub(super) fn shell_platform_script() -> String {
+    platform_script(SHELL_PLATFORM)
+}
+
+fn platform_script(platform: &str) -> String {
+    if platform.is_empty() {
+        return String::new();
+    }
+    format!(
+        r#"(() => {{
+  const platform = {};
+  const mark = () => {{
+    if (document.documentElement) document.documentElement.dataset.platform = platform;
+  }};
+  if (document.documentElement) mark();
+  else document.addEventListener('DOMContentLoaded', mark, {{ once: true }});
+}})();"#,
+        serde_json::json!(platform)
+    )
 }
 
 fn shell_frame_for(transparent: bool) -> bool {
@@ -870,42 +986,68 @@ pub(super) fn page_locale_script(setting: &crate::config::Setting) -> String {
     )
 }
 
+/// 系统「双击标题栏」偏好（缩放 / 最小化 / 无操作）。官方客户端靠原生标题栏接管，
+/// 这里把同一个动作注入给壳层，让它复刻到文档的拖拽区域上。
+#[cfg(target_os = "macos")]
+fn macos_double_click_script() -> String {
+    let action = std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "-g", "AppleActionOnDoubleClick"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_lowercase())
+        .unwrap_or_default();
+    let action = match action.as_str() {
+        "minimize" => "minimize",
+        "none" => "none",
+        _ => "maximize",
+    };
+    format!("window.__DSH_DOUBLE_CLICK_ACTION__ = \"{action}\";")
+}
+
 fn with_shell_chrome<'a>(
     app: &'a crate::AppHandle<ElectronRuntime>,
     builder: WebviewWindowBuilder<'a, ElectronRuntime, crate::AppHandle<ElectronRuntime>>,
 ) -> tauri::Result<WebviewWindowBuilder<'a, ElectronRuntime, crate::AppHandle<ElectronRuntime>>> {
     let appearance = crate::config::get_store_dat_setting(app).appearance;
     let transparent = shell_window_transparent(&appearance);
-    let frame = shell_frame_for(transparent);
-    // Linux 的窗口恒为透明窗，透明度只是前端渲染参数，改设置无需重开；
-    // Windows / macOS 的透明窗在创建时定型，改动必须重启才生效。
-    let live_transparency = cfg!(target_os = "linux");
+    let material = shell_window_material(&appearance);
+    let native_transparent = shell_window_native_transparent(&appearance);
+    let frame = shell_frame_for(native_transparent);
+    // Linux 与 macOS 的窗口恒为透明形态，透明度只是前端渲染参数，改设置无需重开；
+    // Windows 的透明窗在创建时定型，改动必须重启才生效。
+    let live_transparency = cfg!(any(target_os = "linux", target_os = "macos"));
+    // 材质窗的模糊在建窗时选定，改动必须重启；没有材质的透明窗只靠 CSS 模糊，可以实时切换。
+    let live_blur = cfg!(target_os = "macos") || !material;
+    // 材质窗必须以不透明窗创建（保住 thick frame → DWM 圆角/边框/阴影），但 Electron 的
+    // backgroundColor 得在建窗时就透明：运行时 set_background_color 在不透明窗上会被钳回不透明，
+    // 建窗参数是唯一能把透明底色带到 Electron 的通道。macOS 的材质在 webContents 之下，
+    // 底色必须透明，否则那层不透明底色会把材质盖住。
+    #[cfg(target_os = "macos")]
+    let clear = Some(tauri::webview::Color(0, 0, 0, 0));
+    #[cfg(not(target_os = "macos"))]
+    let clear = material.then_some(tauri::webview::Color(0, 0, 0, 0));
     let builder = builder
-        .transparent(transparent)
+        .transparent(native_transparent)
         .initialization_script(native_notifications_script(app))
+        .initialization_script(shell_platform_script())
         .initialization_script(format!(
             "window.__DSH_TRANSPARENT__ = {transparent}; window.__DSH_FRAME__ = {frame}; \
-             window.__DSH_LIVE_TRANSPARENCY__ = {live_transparency}; window.__DSH_STORE_FILE__ = {};",
+             window.__DSH_MATERIAL_WINDOW__ = {material}; window.__DSH_STARTUP_BLUR__ = {}; \
+             window.__DSH_LIVE_TRANSPARENCY__ = {live_transparency}; window.__DSH_LIVE_BLUR__ = {live_blur}; \
+             window.__DSH_STORE_FILE__ = {};",
+            serde_json::json!(appearance.blur),
             serde_json::json!(crate::config::store_dat_file_name())
         ))
         .inner_size(1280.0, 840.0)
         .min_inner_size(860.0, 620.0)
         .resizable(true);
 
-    #[cfg(any(windows, target_os = "macos"))]
-    let builder = if appearance.native_blur_enabled() {
-        builder.effects(
-            tauri::window::EffectsBuilder::new()
-                .effects([
-                    tauri::window::Effect::Acrylic,
-                    tauri::window::Effect::Mica,
-                    tauri::window::Effect::UnderWindowBackground,
-                ])
-                .state(tauri::window::EffectState::FollowsWindowActiveState)
-                .build(),
-        )
-    } else {
-        builder
+    // `WebviewWindowBuilder::effects` 在 tauri-runtime-electron 里没有落到建窗参数上，
+    // 材质只能在建窗后由 apply_shell_window_material 通过 set_effects 补上。
+    let builder = match clear {
+        Some(color) => builder.background_color(color),
+        None => builder,
     };
 
     #[cfg(windows)]
@@ -922,9 +1064,10 @@ fn with_shell_chrome<'a>(
         .decorations(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
+        .initialization_script(macos_double_click_script())
         .traffic_light_position(tauri::LogicalPosition::new(
             TRAFFIC_LIGHT_INSET_X,
-            f64::from(SHELL_NAV_HEIGHT) / 2.0 + TRAFFIC_LIGHT_VISUAL_OFFSET,
+            TRAFFIC_LIGHT_INSET_Y,
         ))
         .theme(match crate::config::get_dsh_theme(app) {
             crate::config::DshTheme::System => None,
@@ -941,17 +1084,16 @@ fn with_shell_chrome<'a>(
     Ok(builder)
 }
 
-/// 主窗口壳层注入的初始主题：显式偏好直接取；跟随系统时按窗口拿到的系统外观折算。
-fn main_shell_theme(
-    app: &crate::AppHandle<ElectronRuntime>,
-    system: Option<tauri::Theme>,
-) -> crate::desktop::shell::Theme {
+/// 主窗口壳层注入的初始主题：偏好原样下发，`system` 留给渲染进程在首帧前解析。
+///
+/// 建窗阶段拿不到窗口外观，这里若把 `system` 折成亮色，深色系统上整块引导页会先按
+/// 亮色画出来（issue #1696）。
+fn main_shell_theme(app: &crate::AppHandle<ElectronRuntime>) -> crate::desktop::shell::Theme {
     use crate::desktop::shell::Theme;
     match crate::config::get_dsh_theme(app) {
         crate::config::DshTheme::Light => Theme::Light,
         crate::config::DshTheme::Dark => Theme::Dark,
-        crate::config::DshTheme::System if system == Some(tauri::Theme::Dark) => Theme::Dark,
-        crate::config::DshTheme::System => Theme::Light,
+        crate::config::DshTheme::System => Theme::System,
     }
 }
 
@@ -960,7 +1102,9 @@ fn main_shell_theme(
 fn shell_injection(
     app: &crate::AppHandle<ElectronRuntime>,
 ) -> tauri::Result<crate::desktop::shell::ShellInjection> {
-    crate::desktop::shell::ShellInjection::new(main_shell_theme(app, None)).ok_or_else(|| {
+    let appearance = crate::config::get_store_dat_setting(app).appearance;
+    crate::desktop::shell::ShellInjection::new(main_shell_theme(app), appearance.translucent())
+        .ok_or_else(|| {
         tauri::Error::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
             "SHELL_MODULE_MISSING: dist.shell/shell.mjs is missing; run `pnpm --filter dsh-desktop build:shell` before starting the desktop app",
@@ -1011,6 +1155,8 @@ pub fn build_main_window(
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
+    #[cfg(any(windows, target_os = "macos"))]
+    apply_shell_window_material(app, &webview_window);
     if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &webview_window) {
         log::warn!("[zoom] document zoom hook was not registered: {error}");
     }
@@ -1037,8 +1183,63 @@ fn apply_window_background(
     let Some(color) = background else {
         return;
     };
+    // 材质窗的透明底色已在建窗时带上；不透明窗上运行时清底会被 Electron 钳回不透明。
+    if shell_window_material(&appearance) {
+        return;
+    }
     if let Err(error) = window.as_ref().set_background_color(Some(color)) {
         log::debug!("[theme] window background color not applied: {error}");
+    }
+}
+
+/// 透明窗拿不到 DWM 外框；改用不透明窗加系统材质后，圆角、边框和阴影由系统绘制。
+#[cfg(windows)]
+fn apply_shell_window_material(
+    app: &crate::AppHandle<ElectronRuntime>,
+    window: &crate::WebviewWindow<ElectronRuntime>,
+) {
+    if !shell_window_material(&crate::config::get_store_dat_setting(app).appearance) {
+        return;
+    }
+    let effects = tauri::window::EffectsBuilder::new()
+        .effects([
+            tauri::window::Effect::Acrylic,
+            tauri::window::Effect::Mica,
+            tauri::window::Effect::UnderWindowBackground,
+        ])
+        .state(tauri::window::EffectState::Active)
+        .build();
+    if let Err(error) =
+        tauri_runtime_electron::window::Window::from(window.clone()).set_effects(effects)
+    {
+        log::warn!("[material] native backdrop material not applied: {error}");
+    }
+}
+
+/// macOS 磨砂：建窗参数带不进材质（Tauri 的 `.effects()` 只走 `raw_window_handle`，
+/// 跨进程对 Electron 无效），建窗后经运行时扩展把 `sidebar` + `active` 交给 Electron，
+/// 由原生桥插 `NSVisualEffectView`，与官方客户端同一材质。
+#[cfg(target_os = "macos")]
+fn apply_shell_window_material(
+    app: &crate::AppHandle<ElectronRuntime>,
+    window: &crate::WebviewWindow<ElectronRuntime>,
+) {
+    // 材质跟随窗口外观：外观若停在系统亮色，暗色侧栏叠在亮色磨砂上会洗成一片灰。
+    // 官方客户端让 nativeTheme 跟 DSH 主题同源，这里在建窗后显式对齐一次。
+    let appearance = match crate::config::get_dsh_theme(app) {
+        crate::config::DshTheme::System => None,
+        crate::config::DshTheme::Light => Some(tauri::Theme::Light),
+        crate::config::DshTheme::Dark => Some(tauri::Theme::Dark),
+    };
+    if let Err(error) = window.set_theme(appearance) {
+        log::warn!("[material] window appearance not applied: {error}");
+    }
+    let effects = tauri::window::EffectsBuilder::new()
+        .effects([tauri::window::Effect::Sidebar])
+        .state(tauri::window::EffectState::Active)
+        .build();
+    if let Err(error) = tauri_runtime_electron::window::Window::from(window.clone()).set_effects(effects) {
+        log::warn!("[material] sidebar vibrancy not applied: {error}");
     }
 }
 
@@ -1087,6 +1288,8 @@ pub fn build_shell_window(
     #[cfg(windows)]
     apply_windows_window_icon(&window);
     apply_window_background(app, &window);
+    #[cfg(any(windows, target_os = "macos"))]
+    apply_shell_window_material(app, &window);
 
     if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &window) {
         log::warn!("[zoom] document zoom hook was not registered: {error}");
@@ -1105,10 +1308,17 @@ pub fn build_extra_window(
     let sequence = EXTRA_WINDOW_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
     let label = format!("window-{sequence}");
     crate::service::workflow::instances::bind_window(&label, profile);
+    let title = crate::desktop::product_name(app).to_owned();
+    #[cfg(target_os = "macos")]
+    let title = format!(
+        "{} · {}",
+        title,
+        crate::config::i18n::t("menu.child_window")
+    );
     let result = build_shell_window(
         app,
         label.clone(),
-        crate::desktop::product_name(app),
+        &title,
         path,
         navigation_script,
     );
@@ -1190,42 +1400,37 @@ mod page_locale_tests {
 }
 
 #[cfg(test)]
-mod shell_nav_tests {
-    use super::SHELL_NAV_HEIGHT;
-    use std::path::PathBuf;
-
-    const TAILWIND_SPACING_PX: u32 = 4;
+mod platform_tests {
+    use super::platform_script;
 
     #[test]
-    fn shell_nav_height_matches_navbar_height_class() {
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src/layout/navbar/navbar.tsx");
-        let source = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("read {} failed: {error}", path.display()));
+    fn darwin_script_marks_the_document_root_before_page_scripts() {
+        let script = platform_script("darwin");
+        assert!(script.contains("dataset.platform"));
+        assert!(script.contains("\"darwin\""));
+        assert!(script.contains("DOMContentLoaded"));
+    }
 
-        let pattern = regex::Regex::new(r"relative flex h-(\d+) w-full flex-none").unwrap();
-        let captures = pattern.captures(&source).unwrap_or_else(|| {
-            panic!(
-                "{} 里找不到导航栏根元素的 `relative flex h-N w-full flex-none` class；\
-                 若换了高度类的写法，请同步本测试",
-                path.display()
-            )
-        });
-        let steps: u32 = captures[1].parse().expect("h-N 的 N 必须是整数");
+    #[test]
+    fn other_platforms_inject_no_platform_script() {
+        assert!(platform_script("").is_empty());
+    }
+}
 
-        assert_eq!(
-            steps * TAILWIND_SPACING_PX,
-            SHELL_NAV_HEIGHT,
-            "navbar.tsx 的 h-{steps}（{}px）与 SHELL_NAV_HEIGHT（{SHELL_NAV_HEIGHT}px）不一致：\
-             macOS 交通灯纵向位置由 SHELL_NAV_HEIGHT 推导，改栏高必须两处同步（issue #524）",
-            steps * TAILWIND_SPACING_PX,
-        );
+#[cfg(test)]
+mod traffic_light_tests {
+    use super::{TRAFFIC_LIGHT_INSET_X, TRAFFIC_LIGHT_INSET_Y};
+
+    #[test]
+    fn macos_traffic_lights_use_the_official_hidden_inset_position() {
+        assert_eq!(TRAFFIC_LIGHT_INSET_X, 16.0);
+        assert_eq!(TRAFFIC_LIGHT_INSET_Y, 18.0);
     }
 }
 
 #[cfg(test)]
 mod shell_frame_tests {
-    use super::shell_frame_for;
+    use super::{shell_frame_for, shell_window_material_for};
 
     #[test]
     fn transparent_shells_draw_their_own_frame_where_the_os_stops_rounding() {
@@ -1235,6 +1440,14 @@ mod shell_frame_tests {
             cfg!(target_os = "linux") || cfg!(windows),
             "Windows 透明窗拿不到 DWM 圆角，Linux 没有装饰边框，两边都要壳层自绘"
         );
+    }
+
+    #[test]
+    fn material_backdrop_only_replaces_the_transparent_window_when_supported() {
+        assert!(shell_window_material_for(true, true, true));
+        assert!(!shell_window_material_for(true, false, true), "关闭模糊后必须保留真正的透明窗");
+        assert!(!shell_window_material_for(false, true, true), "不透明窗不需要系统材质");
+        assert!(!shell_window_material_for(true, true, false), "Win10 没有 DWM 材质可用");
     }
 }
 
@@ -1446,6 +1659,10 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::desktop::window::update_harness_webview,
         crate::desktop::window::acquire_browser_guest,
         crate::desktop::window::release_browser_guest,
+        crate::bridge::shortcuts_get,
+        crate::bridge::shortcuts_edit,
+        crate::bridge::shortcuts_recording,
+        crate::bridge::shortcuts_close_window,
         crate::bridge::install_dependencies,
         crate::bridge::check_dsh_update,
         crate::bridge::launch_harness,
@@ -1506,6 +1723,8 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::bridge::get_runtime_info,
         crate::bridge::runtime_ready,
         crate::bridge::get_app_config,
+        crate::bridge::get_dsh_theme,
+        crate::bridge::set_dsh_theme,
         crate::bridge::update_app_config,
         crate::bridge::get_heap_limit_info,
         crate::bridge::test_proxy,
@@ -1646,6 +1865,7 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
             install_macos_menu(&app_handle)?;
             tray(&app_handle)?;
             setup(app_handle.clone());
+            crate::bridge::shortcuts::setup(&app_handle);
             Ok(())
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -1703,6 +1923,10 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
             | "desktop-profiles"
             | "desktop-plugins"
             | "desktop-harness"
+            | "desktop-remote-switch"
+            | "desktop-remote-local"
+            | "desktop-remote-machines"
+            | "desktop-remote-sync"
             | "desktop-about"
             | "desktop-copy-run-logs"
             | "desktop-toggle-devtools"

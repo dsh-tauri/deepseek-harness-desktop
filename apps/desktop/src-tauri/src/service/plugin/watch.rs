@@ -164,6 +164,8 @@ pub(crate) fn parse_plugins(profile: &Path, presets: &[PreinstallPluginInfo]) ->
     // 稳定排序：启动加载（bundles）的插件在前，其余按 id 字典序
     dep_ids.sort_by_key(|id| (!bundled.contains(id.as_str()), id.as_str()));
 
+    let patch_disable = crate::service::plugin::disable::PatchDisableState::load(profile);
+
     dep_ids
         .into_iter()
         .map(|id| {
@@ -201,8 +203,11 @@ pub(crate) fn parse_plugins(profile: &Path, presets: &[PreinstallPluginInfo]) ->
                     .unwrap_or_default(),
                 repo_url,
                 bundled: bundled.contains(id.as_str()),
-                disabled: crate::service::plugin::disable::has_patch_disable(profile, id)
-                    || (installed_bundle && !bundled.contains(id.as_str())),
+                disabled: patch_disable.is_disabled(
+                    profile,
+                    id,
+                    meta.as_ref().and_then(|m| m.name.as_deref()),
+                ) || (installed_bundle && !bundled.contains(id.as_str())),
                 recommended: preset.map(|p| p.recommended).unwrap_or(false),
                 fix: preset.map(|p| p.fix).unwrap_or(false),
                 internal: internal_names.contains(id.as_str()),
@@ -254,42 +259,37 @@ pub fn force_emit(app_handle: &AppHandle) {
     emit(app_handle);
 }
 
-/// 变化指纹：profile package.json、各直接依赖插件 package.json，以及
-/// `cordis.patch.yml` 的内容拼接。
-///
-/// pnpm add/remove/install 会重写 profile 清单（依赖与 bundles）并落盘插件包，
-/// 任一变化都会改变指纹；插件开关写在 patch 里，被官方插件页 / 手工编辑改动时也要
-/// 触发插件列表刷新（issue #399）。profile 未初始化（首次运行）时返回 None。
-fn fingerprint(app_handle: &AppHandle) -> Option<String> {
+fn fingerprint(app_handle: &AppHandle) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+
     let dir = profile_dir(app_handle);
     let manifest = std::fs::read_to_string(dir.join("package.json")).ok()?;
     let parsed = serde_json::from_str::<ProfilePackageJson>(&manifest).ok()?;
     let mut dep_ids: Vec<&String> = parsed.dependencies.keys().collect();
     dep_ids.sort();
 
-    let mut parts = vec![manifest];
+    let mut hasher = Sha256::new();
+    hasher.update(manifest.as_bytes());
     for id in dep_ids {
-        if let Ok(content) = std::fs::read_to_string(plugin_dir(&dir, id).join("package.json")) {
-            parts.push(content);
+        hasher.update(b"\n---\n");
+        hasher.update(id.as_bytes());
+        hasher.update(b"\0");
+        if let Ok(content) = std::fs::read(plugin_dir(&dir, id).join("package.json")) {
+            hasher.update(&content);
         }
     }
-    // patch 不在依赖文件里，但直接决定插件列表的开关状态：一并纳入指纹，
-    // 外部直接编辑该文件时也能实时刷新。
-    if let Ok(content) = std::fs::read_to_string(dir.join("cordis.patch.yml")) {
-        parts.push(content);
+    hasher.update(b"\n---patch---\n");
+    if let Ok(content) = std::fs::read(dir.join("cordis.patch.yml")) {
+        hasher.update(&content);
     }
-    Some(parts.join("\n---\n"))
+    Some(hasher.finalize().into())
 }
 
-/// 监控状态：指纹 + 防抖窗口（仅 check_and_emit 单线程轮询访问）
 #[derive(Default)]
 struct WatchState {
-    /// 上次已推送的指纹（内容一致则跳过）
-    last_fp: Option<String>,
-    /// 上次推送时间（用于防抖合并）
+    last_fp: Option<[u8; 32]>,
     last_emit: Option<Instant>,
-    /// 防抖窗口内待推送的最新指纹
-    pending_fp: Option<String>,
+    pending_fp: Option<[u8; 32]>,
 }
 
 static STATE: OnceLock<Mutex<HashMap<String, WatchState>>> = OnceLock::new();
@@ -308,7 +308,7 @@ pub fn check_and_emit(app_handle: &AppHandle) {
     let mut states = STATE.get_or_init(Mutex::default).lock().unwrap();
     let state = states.entry(profile).or_default();
 
-    if state.last_fp.as_deref() == fp.as_deref() {
+    if state.last_fp == fp {
         return;
     }
     // 指纹变化：先记下待推送值，再判断是否已过防抖窗口（安装过程中连续

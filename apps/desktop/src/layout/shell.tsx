@@ -1,4 +1,5 @@
 import type { DshShortcutRow, DshViewCommand } from '@/hooks/use-dsh-shortcuts'
+import type { ConfigTab } from '@/ui/dialog/config'
 import { useOverlay } from '@overlastic/react'
 import { deepEqual, useEventListener, useMount, useWatch } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
@@ -9,6 +10,7 @@ import { useEffect, useRef, useState } from 'react'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
 import { useAppearance } from '@/hooks/use-appearance'
+import { useDarwinWindow } from '@/hooks/use-darwin-window'
 import { DSH_VIEW_COMMANDS, shortcutHint, useDshShortcuts } from '@/hooks/use-dsh-shortcuts'
 import { useDshStyle } from '@/hooks/use-dsh-style'
 import { useListen } from '@/hooks/use-listen'
@@ -17,11 +19,15 @@ import { useNotificationAction } from '@/hooks/use-notification-action'
 import { useNotificationClicked } from '@/hooks/use-notification-clicked'
 import { store } from '@/store'
 import { ConfigDialog } from '@/ui/dialog/config'
+import { DesktopUpdateDialog } from '@/ui/dialog/update'
 import { Recovery } from '@/ui/plugin/recovery'
+import { isDarwinDesktop } from '@/utils/window-frame'
 import { isFullSidebarWindow, isHostedDocument, isHostedServiceDocument } from '@/utils/window-presentation'
 import { HostedContent } from './harness/hosted-content'
+import { MacOSMenuActions } from './macos-menu-actions'
 import { FullSidebarNavbar } from './navbar/full-sidebar-navbar'
 import { Navbar } from './navbar/navbar'
+import { RemoteViewBridge } from './remote/view-bridge'
 import { PreinstallSetup } from './startup/preinstall'
 import { Setup } from './startup/setup'
 
@@ -38,14 +44,44 @@ export function Shell() {
   const { recovery } = useStore(store.recovery)
   const [dshStyle, setDshStyle] = useDshStyle()
   const [{ rows: shortcutRows }, setDshShortcuts] = useDshShortcuts()
-  const appearanceCss = useAppearance()
+  const { appearance } = useStore(store.setting)
+  const sidebarOnly = Boolean(appearance?.sidebarOnly)
+  const [hostedSidebar, setHostedSidebar] = useState(() => document.querySelector('[data-slot="sidebar"]') !== null)
+  // keep:effect 仅在 sidebarOnly 模式下订阅宿主侧栏挂载状态
+  useEffect(() => {
+    if (!sidebarOnly)
+      return
+    let frame = 0
+    const sync = () => setHostedSidebar(document.querySelector('[data-slot="sidebar"]') !== null)
+    const schedule = () => {
+      if (frame !== 0)
+        return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        sync()
+      })
+    }
+    schedule()
+    const observer = new MutationObserver(schedule)
+    observer.observe(document.documentElement, { childList: true, subtree: true })
+    return () => {
+      if (frame !== 0)
+        cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [sidebarOnly])
   const openConfigDialog = useOverlay(ConfigDialog)
+  const openUpdateDialog = useOverlay(DesktopUpdateDialog)
 
   // 2. 本地用户选择状态
   const [fullSidebarRevealed, setFullSidebarRevealed] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [activeTunnelUrl, setActiveTunnelUrl] = useState('')
+  const [remoteSwitchOpen, setRemoteSwitchOpen] = useState(false)
   const pendingSettingsTabRef = useRef<string | null>(null)
+  const navbarOpaque = sidebarOnly ? (!hostedSidebar || sidebarCollapsed) : false
+  // 只让导航栏不透明；画布变量必须照常输出，否则启动期首屏拿不到 --color-canvas。
+  const appearanceCss = useAppearance(false, navbarOpaque)
 
   // 3. 远程视图数据 Query
   const remoteMode = activeTunnelUrl !== ''
@@ -159,6 +195,19 @@ export function Shell() {
     setActiveTunnelUrl(url)
   }
 
+  function handleRemoteLocal() {
+    setRemoteSwitchOpen(false)
+    void invoke('navigate_remote_harness', { machineId: null }).catch(error => console.error('[remote] local navigation failed:', error))
+  }
+
+  function openConfig(tab?: ConfigTab) {
+    void openConfigDialog({ tab }).catch(() => {})
+  }
+
+  function openUpdate() {
+    void openUpdateDialog().catch(() => {})
+  }
+
   function openSettingsTab(tab: string) {
     void emitTo({ kind: 'Window', label: getCurrentWindow().label }, 'dsh://settings:open', { section: REMOTE_SECTION, tab })
   }
@@ -174,7 +223,9 @@ export function Shell() {
   }
 
   // 4. 派生数据提取
+  const darwin = isDarwinDesktop()
   const fullSidebar = isFullSidebarWindow()
+  useDarwinWindow()
   // IPC 失败此前完全静默（`void emitTo(...)` 丢弃了拒绝），界面上只剩「点了没反应」。
   // 统一走这里，失败时把事件名与原因打到控制台/日志，便于定位权限或目标错误。
   function broadcast(event: string, payload?: unknown) {
@@ -215,11 +266,42 @@ export function Shell() {
     >
       {/* 启动页、预装引导与恢复页共用外观变量 */}
       <style>{appearanceCss}</style>
-      <If
-        cond={fullSidebar}
-        then={<FullSidebarNavbar />}
-        else={<Navbar onRemoteChange={handleRemoteChange} sidebarCollapsed={sidebarCollapsed} {...controls} />}
-      />
+      <If cond={darwin}>
+        <MacOSMenuActions
+          onNewChat={live ? () => { broadcast('dsh://session:new') } : undefined}
+          onOpenFolder={live ? () => { broadcast('dsh://workspace:add') } : undefined}
+          onOpenShortcuts={live ? () => { broadcast('dsh://shortcuts:open') } : undefined}
+          onViewCommand={live ? (command) => { broadcast('dsh://view:command', { command }) } : undefined}
+          onOpenConfig={openConfig}
+          onOpenUpdateDialog={openUpdate}
+          onOpenRemoteSwitch={() => setRemoteSwitchOpen(true)}
+          onRemoteLocal={handleRemoteLocal}
+          onOpenRemoteMachines={() => openLocalSettingsTab(REMOTE_TAB_MACHINES)}
+          onOpenSyncToRemote={() => openLocalSettingsTab(REMOTE_TAB_SYNC)}
+        />
+      </If>
+      <If cond={darwin}>
+        <RemoteViewBridge
+          onChange={handleRemoteChange}
+          open={remoteSwitchOpen}
+          onClose={() => setRemoteSwitchOpen(false)}
+          onManage={() => {
+            setRemoteSwitchOpen(false)
+            openLocalSettingsTab(REMOTE_TAB_MACHINES)
+          }}
+          onSync={() => {
+            setRemoteSwitchOpen(false)
+            openLocalSettingsTab(REMOTE_TAB_SYNC)
+          }}
+        />
+      </If>
+      <If cond={!darwin}>
+        <If
+          cond={fullSidebar}
+          then={<FullSidebarNavbar />}
+          else={<Navbar onRemoteChange={handleRemoteChange} sidebarCollapsed={sidebarCollapsed} {...controls} />}
+        />
+      </If>
       <div className="relative flex min-h-0 flex-1">
         {/* 内容分支：恢复页 / 预装 / Harness */}
         <If

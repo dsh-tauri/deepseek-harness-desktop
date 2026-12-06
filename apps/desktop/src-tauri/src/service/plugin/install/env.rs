@@ -123,8 +123,10 @@ pub(crate) fn build_plugin_envs(
     // 桌面端代理设置（issue #110）：核心只在启动时读 `http_proxy` 系环境变量，
     // 桌面端直接 spawn 的 `dsh plugin` 子进程拿不到配置页里的代理，内网机拉取
     // 元数据与仓库会直连失败。空值时返回空 map，用户没配代理则零影响。
+    let proxy_setting = config::get_store_dat_setting(app_handle);
     envs.extend(config::proxy::proxy_child_env(
-        &config::get_store_dat_setting(app_handle).proxy_url,
+        &proxy_setting.proxy_url,
+        proxy_setting.service_host(),
     ));
     // `dsh plugin` 子进程跑在随包 Electron 的 Node 模式里，TLS 信任库默认只有 Node
     // 自带的 CA 列表：桌面端 Rust 侧读系统信任库、核心侧不读，走 TLS 中间人的企业

@@ -56,6 +56,12 @@ jobs:
           toolchain: 1.98.1
           targets: ${{ matrix.target }}
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: release-windows-${{ matrix.target }}
+
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 

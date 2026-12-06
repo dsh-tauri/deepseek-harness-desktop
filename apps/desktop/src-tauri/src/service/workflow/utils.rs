@@ -1,5 +1,5 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::thread;
@@ -21,10 +21,10 @@ pub async fn is_dsh_running(port: u16) -> bool {
 /// 有界等待端口回落为空闲；端口本来就空闲时立即返回。
 ///
 /// 结束进程后端口释放有滞后，但实测是毫秒级，固定睡眠只会把这段滞后放大成白等。
-pub fn wait_for_port_release(port: u16, budget: Duration) -> bool {
+pub fn wait_for_port_release(host: Option<IpAddr>, port: u16, budget: Duration) -> bool {
     let deadline = std::time::Instant::now() + budget;
     loop {
-        if !is_port_in_use(port) {
+        if !is_port_in_use(host, port) {
             return true;
         }
         if std::time::Instant::now() >= deadline {
@@ -34,17 +34,35 @@ pub fn wait_for_port_release(port: u16, budget: Duration) -> bool {
     }
 }
 
-/// 检查指定端口是否被占用。
+/// 检查指定地址上的端口是否被占用。
 ///
 /// 以实际绑定结果判断，能够识别“已绑定但尚未 listen”的占用状态。Windows 上
 /// 具体地址与通配地址的绑定互不冲突（`0.0.0.0:3080` 与 `127.0.0.1:3080` 可
 /// 同时绑定成功），只探一个地址会在另一种绑定下误判为空闲：harness 绑
 /// `0.0.0.0`（局域网访问开关，issue #1021）时桌面端永远判定“未监听”，启动
-/// 必然超时失败。两个地址都绑得上才算空闲。
-pub fn is_port_in_use(port: u16) -> bool {
-    [Ipv4Addr::LOCALHOST, Ipv4Addr::UNSPECIFIED]
-        .iter()
-        .any(|ip| TcpListener::bind(SocketAddr::new(IpAddr::V4(*ip), port)).is_err())
+/// 必然超时失败。指定了监听地址时同时探该地址与同族通配地址：前者是核心真实
+/// 要绑的地址，后者挡住已存在的通配监听。
+pub fn is_port_in_use(host: Option<IpAddr>, port: u16) -> bool {
+    let probe = host.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let addresses: [IpAddr; 2] = match host {
+        Some(IpAddr::V6(_)) => [probe, IpAddr::V6(Ipv6Addr::UNSPECIFIED)],
+        None | Some(IpAddr::V4(_)) => [probe, IpAddr::V4(Ipv4Addr::UNSPECIFIED)],
+    };
+    addresses.iter().any(|ip| {
+        TcpListener::bind(SocketAddr::new(*ip, port))
+            .is_err_and(|error| bind_error_means_in_use(error.kind()))
+    })
+}
+
+/// 绑定失败是否说明端口被占。
+///
+/// `AddrInUse` 是标准信号；Windows 上已有独占监听时后续绑定可能返回
+/// `WSAEACCES`（映射为 `PermissionDenied`），同样必须按占用处理，否则端口
+/// 选择器不会避让、核心拿到一个仍绑不上的端口。用户填了本机不存在的网卡
+/// 地址时会得到 `AddrNotAvailable`，这不是端口被占，否则启动会沿端口表一路
+/// 递增到耗尽。其余失败保持旧行为的保守判定（视为占用）。
+fn bind_error_means_in_use(kind: std::io::ErrorKind) -> bool {
+    kind != std::io::ErrorKind::AddrNotAvailable
 }
 
 #[cfg(test)]
@@ -97,12 +115,17 @@ where
             .port
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        let host = instance
+            .host
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .flatten();
         #[cfg(test)]
         check_output_reader_spawn()?;
         thread::Builder::new().spawn(move || {
             drain_subprocess_output(BufReader::new(stdout), log_path, log::Level::Info, |line| {
                 if let Some((port, url)) = port
-                    .and_then(|port| super::auth::launch_url_in(line, port).map(|url| (port, url)))
+                    .and_then(|port| super::auth::launch_url_in(line, host, port).map(|url| (port, url)))
                 {
                     let mut output = generation.lock().unwrap_or_else(|error| error.into_inner());
                     if output.is_none() {
@@ -426,14 +449,14 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let started = std::time::Instant::now();
-        assert!(!wait_for_port_release(port, Duration::from_millis(200)));
+        assert!(!wait_for_port_release(None, port, Duration::from_millis(200)));
         assert!(
             started.elapsed() >= Duration::from_millis(200),
             "an occupied port must be waited on until the budget runs out"
         );
         drop(listener);
         let started = std::time::Instant::now();
-        assert!(wait_for_port_release(port, Duration::from_millis(200)));
+        assert!(wait_for_port_release(None, port, Duration::from_millis(200)));
         assert!(
             started.elapsed() < Duration::from_millis(100),
             "a released port must not be waited on"
@@ -450,7 +473,7 @@ mod tests {
             let listener = TcpListener::bind(bind_addr).unwrap();
             let port = listener.local_addr().unwrap().port();
             assert!(
-                is_port_in_use(port),
+                is_port_in_use(None, port),
                 "a listener on {bind_addr} must read as occupying port {port}"
             );
         }
@@ -458,7 +481,37 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        assert!(!is_port_in_use(port), "a released port must read as free");
+        assert!(!is_port_in_use(None, port), "a released port must read as free");
+    }
+
+    /// 绑定到指定网卡后，占用判定必须以该地址为准：核心真实要绑的地址上
+    /// 已有监听时必须读作占用。
+    #[test]
+    fn is_port_in_use_probes_the_configured_bind_address() {
+        // macOS 的 lo0 默认只有 127.0.0.1，没有 127.0.0.2 别名；拿不到第二个
+        // 回环地址的平台上跳过这条更强的断言，其余平台仍验证「按指定地址判定」。
+        let Ok(listener) = TcpListener::bind("127.0.0.2:0") else {
+            return;
+        };
+        let port = listener.local_addr().unwrap().port();
+        assert!(
+            is_port_in_use(Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2))), port),
+            "a listener on 127.0.0.2 must occupy the same bind address"
+        );
+        drop(listener);
+        assert!(!is_port_in_use(Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2))), port));
+    }
+
+    /// Windows 的独占监听会返回 `WSAEACCES`（`PermissionDenied`），必须按占用
+    /// 处理；只有「本机没有这个地址」的 `AddrNotAvailable` 才算空闲。
+    #[test]
+    fn bind_errors_classify_occupancy_without_swallowing_permission_denied() {
+        use std::io::ErrorKind::{AddrInUse, AddrNotAvailable, Other, PermissionDenied, TimedOut};
+        assert!(bind_error_means_in_use(AddrInUse));
+        assert!(bind_error_means_in_use(PermissionDenied));
+        assert!(bind_error_means_in_use(Other));
+        assert!(bind_error_means_in_use(TimedOut));
+        assert!(!bind_error_means_in_use(AddrNotAvailable));
     }
 
     /// keep=0 时把当前日志也删掉。

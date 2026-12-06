@@ -24,7 +24,6 @@ const BINARIES = [
 ]
 
 export const MAIN_LABEL = 'main'
-export const APP_TITLE = 'DeepSeek Harness'
 
 export const SHELL_ROOT = '[data-testid="dsh-shell-root"]'
 /**
@@ -38,15 +37,9 @@ export const HARNESS_READY = 'div[class$="_frame"]'
 export const SHELL_HOST = '[data-dsh-shell-host]'
 export const NAVBAR_MENU_CONFIG = `${SHELL_HOST} >> [data-testid="dsh-navbar-menu-config"]`
 export const NAVBAR_MENU_POPOVER = `${SHELL_HOST} >> [data-testid="dsh-navbar-menu-popover"]`
-export const NAVBAR_ITEM_PROFILES = '[data-testid="dsh-navbar-item-profiles"]'
 export const CONFIG_DIALOG = '[data-testid="dsh-config-dialog"]'
-export const CONFIG_DIALOG_TITLE = '[data-testid="dsh-config-dialog-title"]'
 export const CONFIG_DIALOG_CLOSE = '[data-testid="dsh-config-dialog-close"]'
-export const CONFIG_NAV_APPLICATION = '[data-testid="dsh-config-nav-application"]'
 export const CONFIG_RELOAD_PAGE = '[data-testid="dsh-config-reload-page"]'
-export const PROFILE_MIGRATE_OPEN = '[data-testid="dsh-profile-migrate-open"]'
-export const PROFILE_MIGRATE_DIALOG = '[data-testid="dsh-profile-migrate-dialog"]'
-export const PROFILE_MIGRATE_CANCEL = '[data-testid="dsh-profile-migrate-cancel"]'
 export const SETUP_ERROR = '[data-testid="dsh-setup-error"]'
 export const SETUP_PREINSTALL_SKIP = '[data-testid="dsh-setup-preinstall-skip"]'
 
@@ -64,7 +57,6 @@ export const ASSEMBLY_TIMEOUT_MS = 900_000
  * 它只是等待上限，不做性能断言：产品真坏会由断言而不是超时暴露。
  */
 export const WINDOW_TIMEOUT_MS = 120_000
-export const SETTLE_MS = 3_000
 
 export interface ShellWindow {
   label: string
@@ -286,6 +278,9 @@ export async function startShellApp(options: { downloadCacheDir?: string, prepar
     }
     expect(host, 'CDP 页面必须暴露主 Electron 窗口元数据').toBeTruthy()
     const shellWindow: ShellWindow = { label: MAIN_LABEL, page: host!.page }
+    // 装配阶段的页面异常是定位 macOS 首启挂起的唯一证据；装得早才能覆盖整段装配。
+    await context.addInitScript(collectPageErrors)
+    await installErrorCollector(shellWindow.page).catch(() => undefined)
 
     return {
       binary: binary!,
@@ -383,10 +378,29 @@ async function pageText(page: Page): Promise<string> {
   return await page.evaluate(() => (document.body.textContent ?? '').slice(0, 1500)).catch(() => '')
 }
 
+/** 装配等待期间的页面快照：只读 DOM/导航状态，用来解释「为什么既没有预装也没有内嵌页」。 */
+async function assemblySnapshot(page: Page): Promise<string> {
+  const state = await page.evaluate(() => ({
+    url: location.href,
+    readyState: document.readyState,
+    platform: document.documentElement.dataset.platform ?? null,
+    fullscreen: document.documentElement.dataset.fullscreen ?? null,
+    shellRoot: document.querySelectorAll('[data-testid="dsh-shell-root"]').length,
+    frame: document.querySelectorAll('div[class$="_frame"]').length,
+    preinstall: document.querySelectorAll('[data-testid="dsh-setup-preinstall-skip"]').length,
+    setupError: document.querySelectorAll('[data-testid="dsh-setup-error"]').length,
+    hostedLoading: document.querySelectorAll('[data-testid="dsh-hosted-loading"]').length,
+    bodyTextLength: (document.body?.textContent ?? '').trim().length,
+  })).catch(error => ({ evaluateError: String(error) }))
+  const errors = await pageErrors(page).catch(() => [] as string[])
+  return JSON.stringify({ state, pageErrors: errors.slice(0, 10) })
+}
+
 /** 若出现预装引导则跳过，直到壳层承载起内部页面。 */
 export async function completePreinstall(page: Page, timeoutMs = ASSEMBLY_TIMEOUT_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs
   let dismissed = false
+  let lastProgressLog = Date.now()
   while (Date.now() < deadline) {
     if (page.isClosed() || page.url().startsWith('chrome-error:'))
       throw new Error(`首次装配页面加载失败：${page.url()}`)
@@ -405,11 +419,16 @@ export async function completePreinstall(page: Page, timeoutMs = ASSEMBLY_TIMEOU
       if (text !== '')
         throw new Error(`首次装配失败：${text}`)
     }
+    if (Date.now() - lastProgressLog >= 60_000) {
+      lastProgressLog = Date.now()
+      console.error(`[e2e-assembly] waiting ${await assemblySnapshot(page)}`)
+    }
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
-  throw new Error(`首次装配未完成：既没有出现预装引导，也没有拉起内嵌页面；当前页面：${await pageText(page)}`)
+  const snapshot = await assemblySnapshot(page)
+  console.error(`[e2e-assembly] timeout snapshot ${snapshot}`)
+  throw new Error(`首次装配未完成：既没有出现预装引导，也没有拉起内嵌页面；${snapshot}；当前页面：${await pageText(page)}`)
 }
-
 /** Registers the shared app for `beforeAll`/`afterAll`; not a React hook. */
 export function shellAppScope(options: { downloadCacheDir?: string } = {}): { get: () => ShellApp } {
   let current: ShellApp | undefined

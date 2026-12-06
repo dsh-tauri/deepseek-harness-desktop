@@ -272,6 +272,15 @@ export function useRemote() {
 
 export type Remote = ReturnType<typeof useRemote>
 
+/** 当前远端视图的地址与边框色调；没有活动机器时两者都为空。 */
+export function remoteViewOf(remote: Pick<Remote, 'machines' | 'activeId' | 'activeTunnelUrl'>): { url: string, tint: string | null } {
+  const activeMachine = remote.machines.find(machine => machine.id === remote.activeId)
+  return {
+    url: remote.activeTunnelUrl,
+    tint: remote.activeTunnelUrl !== '' && activeMachine?.tintBorder ? activeMachine.color ?? null : null,
+  }
+}
+
 export function dotClassOf(machine: Pick<RemoteMachineRow, 'color' | 'state'>): string {
   if (machine.color !== undefined)
     return ''

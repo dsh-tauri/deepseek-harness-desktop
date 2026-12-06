@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { applyBundleManifest, bundleAssets, dshArchiveName, dshAssetName, readBuildConstants, readManifest, resolveLatestStableDshTag, toAssetTable } from './bundle-metadata.mjs'
 
 it('loads remote build engine definitions from the repository manifest without building plugins', async () => {
@@ -31,8 +31,6 @@ function release(tag_name, overrides = {}) {
     ...overrides,
   }
 }
-
-afterEach(() => vi.restoreAllMocks())
 
 it('selects a supported 0.2.3 release with every supported asar asset instead of newer incompatible releases', async () => {
   const tag = await resolveLatestStableDshTag(async () => [
@@ -94,9 +92,9 @@ it.each([
   ['linux', 'arm64', 'deepseek-harness-pkg-linux-arm64'],
   ['macos', 'x64', 'deepseek-harness-pkg-macos-x64'],
   ['macos', 'arm64', 'deepseek-harness-pkg-macos-arm64'],
-])('generates matching download and archive names for %s %s', (platform, arch, stem) => {
+])('generates matching download assets and the fixed archive name for %s %s', (platform, arch, stem) => {
   expect(dshAssetName(platform, arch)).toBe(`${stem}.asar.zip`)
-  expect(dshArchiveName(platform, arch)).toBe(`${stem}.asar`)
+  expect(dshArchiveName()).toBe('core.asar')
 })
 
 it('generates offline assets from current Electron build constants without standalone Node', () => {

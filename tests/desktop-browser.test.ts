@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 const script = readFileSync(new URL('../apps/desktop/src-tauri/src/desktop/browser.js.inc', import.meta.url), 'utf8')
 
 function setup() {
-  let callback: ((event: { payload: { lease: string, url: string } }) => void) | undefined
+  let callback: ((event: { payload: unknown }) => void) | undefined
   const invoke = vi.fn(async (command: string, _args?: unknown): Promise<unknown> => {
     if (command === 'plugin:event|listen')
       return 7
@@ -22,6 +22,7 @@ function setup() {
     metadata: { currentWebview: { label: 'harness-1' } },
   }
   const window = { __TAURI_INTERNALS__: ipc, dshDesktop: { existing: true } } as {
+    [key: string]: unknown
     __TAURI_INTERNALS__: typeof ipc
     dshDesktop: {
       existing: boolean
@@ -35,8 +36,18 @@ function setup() {
     }
     dshDesktopBoot?: unknown
   }
-  runInNewContext(script, { window, navigator: { userAgent: 'desktop-test' }, location: { hostname: '127.0.0.1' }, console })
-  return { window, ipc, dispatch: (lease: string, url: string) => callback?.({ payload: { lease, url } }) }
+  const document = {
+    documentElement: { dataset: { platform: 'darwin' } },
+    hasFocus: () => true,
+  }
+  runInNewContext(script, { window, navigator: { userAgent: 'desktop-test' }, console, document })
+  return {
+    window,
+    ipc,
+    document,
+    dispatch: (lease: string, url: string) => callback?.({ payload: { lease, url } }),
+    dispatchRaw: (payload: unknown) => callback?.({ payload }),
+  }
 }
 
 describe('official desktop browser bridge', () => {
@@ -86,5 +97,54 @@ describe('official desktop browser bridge', () => {
     expect(ipc.unregisterCallback).toHaveBeenCalledWith(42)
     await window.dshDesktop.browser.acquire('workspace-a')
     expect(ipc.invoke).toHaveBeenLastCalledWith('acquire_browser_guest', { workspace: 'workspace-a' })
+  })
+})
+
+describe('desktop shortcuts bridge', () => {
+  it('forwards get/edit/recording/closeWindow to the native commands', async () => {
+    const { window, ipc } = setup() as never as { window: { dshDesktop: { shortcuts: any, keyboard: any } }, ipc: { invoke: ReturnType<typeof vi.fn> } }
+    await window.dshDesktop.shortcuts.get([{ id: 'page.close' }])
+    await window.dshDesktop.shortcuts.edit({ type: 'reset-all' }, 'rev-1')
+    await window.dshDesktop.shortcuts.recording(true)
+    await window.dshDesktop.keyboard.closeWindow('rev-1')
+    expect(ipc.invoke).toHaveBeenCalledWith('shortcuts_get', { definitions: [{ id: 'page.close' }] })
+    expect(ipc.invoke).toHaveBeenCalledWith('shortcuts_edit', { edit: { type: 'reset-all' }, revision: 'rev-1' })
+    expect(ipc.invoke).toHaveBeenCalledWith('shortcuts_recording', { active: true })
+    expect(ipc.invoke).toHaveBeenCalledWith('shortcuts_close_window', { revision: 'rev-1' })
+  })
+
+  it('subscribes native input through the webview event channel and dispatches payloads', async () => {
+    const { window, ipc, dispatchRaw } = setup() as never as {
+      window: { dshDesktop: { keyboard: any } }
+      ipc: { invoke: ReturnType<typeof vi.fn> }
+      dispatchRaw: (payload: unknown) => void
+    }
+    const listener = vi.fn()
+    const off = window.dshDesktop.keyboard.subscribe(listener)
+    await vi.waitFor(() => {
+      const listened = ipc.invoke.mock.calls.some(([command, args]) => command === 'plugin:event|listen'
+        && (args as { event?: string }).event === 'dsh-shortcuts-input')
+      expect(listened).toBe(true)
+    })
+    const event = { key: 'k', modifiers: ['Meta'] }
+    dispatchRaw(event)
+    expect(listener).toHaveBeenCalledExactlyOnceWith(event)
+    off()
+    dispatchRaw(event)
+    expect(listener).toHaveBeenCalledOnce()
+  })
+
+  it('keeps both namespaces absent until the document is marked as a desktop view', () => {
+    const { window, document } = setup() as never as {
+      window: { dshDesktop: { keyboard?: unknown, shortcuts?: unknown } }
+      document: { documentElement: { dataset: { platform?: string } } }
+    }
+    expect(window.dshDesktop.keyboard).toBeDefined()
+    delete document.documentElement.dataset.platform
+    expect(window.dshDesktop.keyboard).toBeUndefined()
+    expect(window.dshDesktop.shortcuts).toBeUndefined()
+    document.documentElement.dataset.platform = 'darwin'
+    expect(window.dshDesktop.keyboard).toBeDefined()
+    expect(window.dshDesktop.shortcuts).toBeDefined()
   })
 })

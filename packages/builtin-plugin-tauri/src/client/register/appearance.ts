@@ -12,6 +12,13 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
     console.warn('[appearance] the core theme API is unavailable')
     return
   }
+  // 主题是核心 ui-theme 插件管的：桌面端改档案文件要等核心重载才生效，
+  // 这里直接调它的 setTheme，切换即时可见；持久化仍由桌面端写回档案。
+  const themePreference = (preference: string) => {
+    const setter = (theme as unknown as { setTheme?: (value: string) => void }).setTheme
+    if (typeof setter === 'function')
+      setter.call(theme, preference)
+  }
   const style = document.createElement('style')
   style.id = 'dsh-tauri:appearance'
   style.dataset.plugin = PLUGIN_ID
@@ -29,8 +36,17 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
       return
     const { canvas, panel } = appearanceColors(current, theme!.getTheme().active.colorScheme)
     const translucent = appearanceTranslucent(current)
+    const framed = (window as Window & { __DSH_FRAME__?: boolean }).__DSH_FRAME__ === true
+    const fill = appearanceSidebarFill(canvas, panel, translucent, current.opacity)
+    // 自绘窗沿只需要 `#root` 承载圆角；`body` 必须继续铺主题画布，否则 Linux 这类恒透明窗
+    // 的整页都会漏成桌面，启动首帧也会是一块 rgba(0,0,0,0)。
+    const frame = framed
+      ? `html[data-dsh-frame="border"],html[data-dsh-frame="border"] body{border-radius:var(--dsh-frame-radius,10px);clip-path:inset(0 round var(--dsh-frame-radius,10px));overflow:hidden}`
+      : ''
     style.textContent = [
-      translucent ? `html{background:transparent!important}body{background:${appearanceSidebarFill(canvas, panel, translucent, current.opacity)}!important}` : '',
+      translucent ? 'html,body{background:transparent!important}' : '',
+      translucent || framed ? `#root{background:${translucent ? fill : canvas}!important}` : '',
+      frame,
       translucent && current.sidebarOnly
         ? `body :has(>[data-slot="main"]),body [data-rightbar-col]{--dsw-alias-bg-base:${canvas};background:${canvas}!important} `
         + `[data-slot="settings.content"]{--dsw-alias-bg-base:${canvas};background:${canvas}!important}`
@@ -74,6 +90,11 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
     restoreSidebar = false
     frame = null
   }
+
+  controller.listenEvent<{ preference?: string }>('dsh://theme', ({ payload }) => {
+    if (typeof payload?.preference === 'string')
+      themePreference(payload.preference)
+  })
 
   controller.listenEvent<{ appearance?: unknown }>('dsh://appearance', ({ payload }) => {
     const next = normalizeAppearance(payload?.appearance)

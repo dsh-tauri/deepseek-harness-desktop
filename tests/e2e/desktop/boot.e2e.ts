@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import process from 'node:process'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { waitHealthy } from '../setup/harness'
-import { ASSEMBLY_TIMEOUT_MS, collectPageErrors, completePreinstall, CONFIG_DIALOG, CONFIG_RELOAD_PAGE, diagnose, installErrorCollector, invoke, MAIN_LABEL, NAVBAR_MENU_CONFIG, NAVBAR_MENU_POPOVER, pageErrors, SHELL_ROOT, shellAppScope, WINDOW_TIMEOUT_MS } from '../setup/shell'
+import { ASSEMBLY_TIMEOUT_MS, completePreinstall, CONFIG_DIALOG, CONFIG_DIALOG_CLOSE, CONFIG_RELOAD_PAGE, diagnose, invoke, MAIN_LABEL, NAVBAR_MENU_CONFIG, NAVBAR_MENU_POPOVER, pageErrors, SHELL_ROOT, shellAppScope, WINDOW_TIMEOUT_MS } from '../setup/shell'
 
 interface BrowserReservation {
   lease: string
@@ -27,13 +27,12 @@ beforeAll(async () => {
     }
     throw error
   }
-}, ASSEMBLY_TIMEOUT_MS)
+  // 钩子预算必须大于装配预算：completePreinstall 超时抛出后，catch 还要时间打印诊断。
+}, ASSEMBLY_TIMEOUT_MS + 120_000)
 
 describe('desktop boot and profile lifecycle', () => {
   it('boots an isolated Electron shell with a ready Harness runtime', async () => {
     const shell = app.get()
-    await shell.window.page.context().addInitScript(collectPageErrors)
-    await installErrorCollector(shell.window.page)
     await expect.poll(() => shell.window.page.locator(SHELL_ROOT).isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: 'Electron 壳层必须完成首屏渲染' }).toBe(true)
 
     const health = await waitHealthy(shell.window.page)
@@ -95,7 +94,6 @@ describe('desktop boot and profile lifecycle', () => {
   it.runIf(process.platform !== 'darwin')('keeps the hosted DSH document intact while shell popovers open and close', async () => {
     const shell = app.get()
     const main = shell.window.page
-    await installErrorCollector(main)
     const health = await waitHealthy(main)
     const origin = new URL(health.service_url).origin
     let guest: Page | undefined
@@ -120,10 +118,10 @@ describe('desktop boot and profile lifecycle', () => {
       await main.locator(NAVBAR_MENU_CONFIG).click({ timeout: WINDOW_TIMEOUT_MS })
       await expect.poll(() => main.locator(NAVBAR_MENU_POPOVER).isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '必须打开真实的壳层菜单' }).toBe(true)
       await main.locator('[data-testid="dsh-navbar-item-application"]').click()
-      await expect.poll(() => main.locator('[data-testid="dsh-config-dialog"]').isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '点击 Application 菜单项必须打开设置对话框' }).toBe(true)
+      await expect.poll(() => main.locator(CONFIG_DIALOG).isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '点击 Application 菜单项必须打开设置对话框' }).toBe(true)
       expect(main.url().startsWith(origin), '打开壳层菜单不得把主窗口导航走').toBe(true)
-      await main.locator('[data-testid="dsh-config-dialog-close"]').click()
-      await expect.poll(() => main.locator('[data-testid="dsh-config-dialog"]').isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '关闭设置对话框必须执行实际关闭动作' }).toBe(false)
+      await main.locator(CONFIG_DIALOG_CLOSE).click()
+      await expect.poll(() => main.locator(CONFIG_DIALOG).isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: '关闭设置对话框必须执行实际关闭动作' }).toBe(false)
     }
     finally {
       await main.keyboard.press('Escape')
@@ -140,29 +138,17 @@ describe('desktop boot and profile lifecycle', () => {
     expect(await pageErrors(main), '菜单开关不应产生壳层页面异常').toEqual([])
   })
 
-  it('reloads the hosted page from the config panel without restarting the core service', async () => {
-    const shell = app.get()
-    const main = shell.window.page
-    await main.context().addInitScript(collectPageErrors)
+  async function assertReloadPreservesCore(label: string, trigger: (main: Page) => Promise<void>) {
+    const main = app.get().window.page
     const health = await waitHealthy(main)
     const corePid = (await invoke<{ pid: number, kind: string }[]>(main, 'get_task_manager_processes')).find(process => process.kind === 'harness')?.pid
     expect(corePid, '刷新前必须能读到本应用托管的核心进程').toBeTruthy()
 
-    if (process.platform === 'darwin') {
-      await invoke(main, 'plugin:event|emit_to', { target: { kind: 'Window', label: MAIN_LABEL }, event: 'macos-menu-action', payload: 'desktop-config' })
-    }
-    else {
-      await main.locator(NAVBAR_MENU_CONFIG).click({ timeout: WINDOW_TIMEOUT_MS })
-      await main.locator('[data-testid="dsh-navbar-item-application"]').click({ timeout: WINDOW_TIMEOUT_MS })
-    }
-    await main.locator(CONFIG_DIALOG).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
-
     await main.evaluate((value) => {
       (window as Window & { __dshE2eReloadNonce?: string }).__dshE2eReloadNonce = value
     }, randomUUID())
-    await main.locator(CONFIG_RELOAD_PAGE).click({ noWaitAfter: true, timeout: WINDOW_TIMEOUT_MS })
+    await trigger(main)
 
-    // 旧窗口文档被整个换掉时它的全局变量随之消失；只推进 webviewKey 的重挂不会走到这里。
     await expect.poll(async () => {
       try {
         return await main.evaluate(() => Boolean((window as Window & { __dshE2eReloadNonce?: string }).__dshE2eReloadNonce))
@@ -170,42 +156,33 @@ describe('desktop boot and profile lifecycle', () => {
       catch {
         return false
       }
-    }, { timeout: WINDOW_TIMEOUT_MS, message: '刷新页面必须真正重新加载当前文档，而不是只切换壳层状态' }).toBe(false)
+    }, { timeout: WINDOW_TIMEOUT_MS, message: `${label}必须真正重新加载当前文档，而不是只切换壳层状态` }).toBe(false)
 
     const reloaded = await waitHealthy(main)
-    expect(reloaded.service_url, '刷新页面不得更换核心服务地址').toBe(health.service_url)
-    expect((await invoke<{ pid: number, kind: string }[]>(main, 'get_task_manager_processes')).find(process => process.kind === 'harness')?.pid, '刷新页面不得重启核心进程').toBe(corePid)
-    expect(await pageErrors(main), '刷新页面不应产生页面异常').toEqual([])
+    expect(reloaded.service_url, `${label}不得更换核心服务地址`).toBe(health.service_url)
+    expect((await invoke<{ pid: number, kind: string }[]>(main, 'get_task_manager_processes')).find(process => process.kind === 'harness')?.pid, `${label}不得重启核心进程`).toBe(corePid)
+    expect(await pageErrors(main), `${label}不应产生页面异常`).toEqual([])
+  }
+
+  it('reloads the hosted page from the config panel without restarting the core service', async () => {
+    await assertReloadPreservesCore('刷新页面', async (main) => {
+      if (process.platform === 'darwin') {
+        await invoke(main, 'plugin:event|emit_to', { target: { kind: 'Window', label: MAIN_LABEL }, event: 'macos-menu-action', payload: 'desktop-config' })
+      }
+      else {
+        await main.locator(NAVBAR_MENU_CONFIG).click({ timeout: WINDOW_TIMEOUT_MS })
+        await main.locator('[data-testid="dsh-navbar-item-application"]').click({ timeout: WINDOW_TIMEOUT_MS })
+      }
+      await main.locator(CONFIG_DIALOG).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
+      await main.locator(CONFIG_RELOAD_PAGE).click({ noWaitAfter: true, timeout: WINDOW_TIMEOUT_MS })
+    })
   })
 
   it('reloads the hosted page on F5 without restarting the core service', async () => {
-    const shell = app.get()
-    const main = shell.window.page
-    await main.context().addInitScript(collectPageErrors)
-    const health = await waitHealthy(main)
-    const corePid = (await invoke<{ pid: number, kind: string }[]>(main, 'get_task_manager_processes')).find(process => process.kind === 'harness')?.pid
-    expect(corePid, '刷新前必须能读到本应用托管的核心进程').toBeTruthy()
-    await expect.poll(() => main.locator(SHELL_ROOT).isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: 'F5 必须由壳层接管，先等首屏渲染完成' }).toBe(true)
-
-    await main.evaluate((value) => {
-      (window as Window & { __dshE2eReloadNonce?: string }).__dshE2eReloadNonce = value
-    }, randomUUID())
-    await main.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-    await main.keyboard.press('F5')
-
-    // 与配置面板按钮同一条路径：文档被整个换掉，只推进 webviewKey 的重挂不会走到这里。
-    await expect.poll(async () => {
-      try {
-        return await main.evaluate(() => Boolean((window as Window & { __dshE2eReloadNonce?: string }).__dshE2eReloadNonce))
-      }
-      catch {
-        return false
-      }
-    }, { timeout: WINDOW_TIMEOUT_MS, message: 'F5 必须真正重新加载当前文档，而不是只切换壳层状态' }).toBe(false)
-
-    const reloaded = await waitHealthy(main)
-    expect(reloaded.service_url, 'F5 刷新不得更换核心服务地址').toBe(health.service_url)
-    expect((await invoke<{ pid: number, kind: string }[]>(main, 'get_task_manager_processes')).find(process => process.kind === 'harness')?.pid, 'F5 刷新不得重启核心进程').toBe(corePid)
-    expect(await pageErrors(main), 'F5 刷新不应产生页面异常').toEqual([])
+    await assertReloadPreservesCore('F5 刷新', async (main) => {
+      await expect.poll(() => main.locator(SHELL_ROOT).isVisible(), { timeout: WINDOW_TIMEOUT_MS, message: 'F5 必须由壳层接管，先等首屏渲染完成' }).toBe(true)
+      await main.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await main.keyboard.press('F5')
+    })
   })
 })

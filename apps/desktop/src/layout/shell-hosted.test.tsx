@@ -19,11 +19,20 @@ vi.mock('@/store/modules/recovery', async () => {
   const { defineStore } = await import('valtio-define')
   return { recovery: defineStore({ state: () => ({ recovery: { required: false } }), actions: { clear: vi.fn(), reset: vi.fn(), reviewStartupRecovery: vi.fn() } }) }
 })
-vi.mock('@/store/modules/setting', () => ({ setting: { $state: { installed: true }, refresh: vi.fn() } }))
+vi.mock('@/store/modules/setting', async () => {
+  const { defineStore } = await import('valtio-define')
+  return {
+    setting: defineStore({
+      state: () => ({ installed: true, appearance: { sidebarOnly: false, blur: true, opacity: 80, palette: 'default', terminal: false, transparency: true }, zoom_factor: 100 }),
+      actions: { refresh: vi.fn(), update: vi.fn(), zoom: vi.fn() },
+    }),
+  }
+})
 vi.mock('@/store', async () => {
   const { harness } = await import('@/store/modules/harness/store')
   const { recovery } = await import('@/store/modules/recovery')
-  return { store: { harness, recovery } }
+  const { setting } = await import('@/store/modules/setting')
+  return { store: { harness, recovery, setting } }
 })
 vi.mock('@/hooks/use-appearance', () => ({ useAppearance: () => '' }))
 vi.mock('@/hooks/use-dsh-style', () => ({ useDshStyle: () => [{}, vi.fn()] }))

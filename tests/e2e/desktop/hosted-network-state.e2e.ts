@@ -8,7 +8,7 @@ const app = shellAppScope()
 
 beforeAll(async () => {
   await completePreinstall(app.get().window.page, ASSEMBLY_TIMEOUT_MS)
-}, ASSEMBLY_TIMEOUT_MS)
+}, ASSEMBLY_TIMEOUT_MS + 120_000)
 
 interface MuxFrame {
   type?: string

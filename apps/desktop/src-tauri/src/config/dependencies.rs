@@ -599,7 +599,7 @@ mod tests {
         let entry = Path::new("node_modules/@deepseek-ai/dsh/lib/bin.js");
         assert_eq!(binary_path_in(&dir, entry, DEP_DSH), dir.join(entry));
 
-        let archive = dir.join(super::super::runtime::dsh_core_asar_filename().unwrap());
+        let archive = dir.join(super::super::runtime::dsh_core_asar_filename());
         std::fs::write(&archive, b"asar").unwrap();
         assert_eq!(binary_path_in(&dir, entry, DEP_DSH), archive.join(entry));
         assert_eq!(binary_path_in(&dir, entry, DEP_PNPM), dir.join(entry));

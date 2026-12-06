@@ -20,6 +20,8 @@ pub async fn get_app_config(
         let mut setting = config::get_store_dat_setting(&app_handle);
         setting.active_profile = crate::service::profile::active_profile(&app_handle);
         setting.port = crate::service::workflow::instances::port(&app_handle);
+        setting.host =
+            config::service_host_value(crate::service::workflow::instances::host(&app_handle));
         Ok(setting)
     })
     .await
@@ -38,6 +40,18 @@ pub async fn get_heap_limit_info(app_handle: AppHandle) -> Result<crate::service
         config::get_store_dat_setting(&app_handle).harness_max_heap_mb,
         cap,
     ))
+}
+
+/// 当前 dsh 主题偏好（跟随系统 / 亮色 / 暗色）。
+#[tauri::command]
+pub fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
+    config::get_dsh_theme(&app_handle)
+}
+
+/// 写入 dsh 主题偏好；写回当前档案补丁层的 `ui-theme` 条目。
+#[tauri::command]
+pub fn set_dsh_theme(app_handle: AppHandle, theme: config::DshTheme) -> Result<config::DshTheme, String> {
+    config::set_dsh_theme(&app_handle, theme).map_err(|error| error.to_string())
 }
 
 /// 当前桌面端是否为 dev 构建（`tauri dev` / `pnpm dev:desktop`）。
@@ -67,6 +81,7 @@ pub async fn update_app_config(
     proxy_url: Option<String>,
     appearance: Option<config::Appearance>,
     port: Option<u16>,
+    host: Option<String>,
     zoom_factor: Option<f64>,
     harness_max_heap_mb: Option<u32>,
     auto_start: Option<bool>,
@@ -75,16 +90,37 @@ pub async fn update_app_config(
     close_action: Option<String>,
     backup_retention_count: Option<u32>,
     backup_include_credentials: Option<bool>,
+    plugin_registry: Option<String>,
 ) -> Result<config::Setting, String> {
     let proxy_url = proxy_url
         .as_deref()
         .map(config::proxy::normalize_proxy_url)
+        .transpose()?;
+    // 空串 = 交回 pnpm 自身配置；非空必须是可用的 http(s) registry 根。
+    let plugin_registry = plugin_registry
+        .map(|value| {
+            let value = value.trim();
+            if value.is_empty() {
+                Ok(None)
+            } else {
+                config::normalize_plugin_registry(value)
+                    .map(Some)
+                    .ok_or_else(|| {
+                        "PLUGIN_REGISTRY_INVALID: expected an http(s) registry URL".to_string()
+                    })
+            }
+        })
         .transpose()?;
     if let Some(port) = port
         && port == 0
     {
         return Err("port must be a positive number".to_string());
     }
+    let host = host
+        .as_deref()
+        .map(config::parse_service_host)
+        .transpose()?
+        .map(|host| config::service_host_value(host));
     // 命令行集成：先执行文件系统/PATH 操作，成功后再持久化开关，
     // 失败时配置保持不变，避免"开关已开但 shim 未生成"的不一致状态。
     if let Some(enabled) = cli_link_enabled {
@@ -106,6 +142,9 @@ pub async fn update_app_config(
             // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
             // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
             setting.manual_port = Some(port);
+        }
+        if let Some(host) = host {
+            setting.host = host;
         }
         if let Some(zoom_factor) = zoom_factor {
             setting.zoom_factor = zoom_factor;
@@ -131,6 +170,9 @@ pub async fn update_app_config(
         if let Some(include) = backup_include_credentials {
             setting.backup_include_credentials = include;
         }
+        if let Some(registry) = plugin_registry {
+            setting.plugin_registry = registry;
+        }
     });
     if zoom_factor.is_some() {
         for (label, window) in app_handle.webview_windows() {
@@ -147,9 +189,14 @@ pub async fn update_app_config(
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     let mut setting = setting;
     setting.active_profile = profile.clone();
-    setting.port = crate::service::workflow::instances::scope_sync(profile, || {
-        crate::service::workflow::instances::port(&app_handle)
+    let (port, host) = crate::service::workflow::instances::scope_sync(profile, || {
+        (
+            crate::service::workflow::instances::port(&app_handle),
+            crate::service::workflow::instances::host(&app_handle),
+        )
     });
+    setting.port = port;
+    setting.host = config::service_host_value(host);
     Ok(setting)
 }
 
@@ -210,12 +257,6 @@ pub async fn test_proxy(app_handle: AppHandle) -> Result<config::proxy::ProxyTes
         config::PROXY_TEST_TIMEOUT,
     )
     .await)
-}
-
-/// 当前 dsh 主题偏好（light/dark/system），用于让桌面外壳跟随内嵌页面主题
-#[tauri::command]
-pub fn get_dsh_theme(app_handle: AppHandle) -> config::DshTheme {
-    config::get_dsh_theme(&app_handle)
 }
 
 /// Linux 下是否强制 Electron 走 X11（Wayland 下透明置顶窗口不可用）
