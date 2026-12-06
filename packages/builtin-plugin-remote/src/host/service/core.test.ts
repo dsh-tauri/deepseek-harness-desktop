@@ -222,25 +222,25 @@ describe('remote core contract', () => {
       { tag: 'dsh-0.2.1-1', prerelease: false },
       { tag: 'dsh-0.2.2-rc.1-43078653398', prerelease: true },
       { tag: 'dsh-0.2.2-43000000000', prerelease: false },
-      { tag: 'dsh-0.2.3-alpha.3-46155976809', prerelease: false },
+      { tag: 'dsh-0.2.3-alpha.4-47535103983', prerelease: false },
       { tag: 'v0.2.3-1', prerelease: false },
       { tag: 'dsh-0.2.3-beta.1-42', prerelease: false },
     ])
 
     await expect(core.listVersions()).resolves.toEqual([
       { version: '0.2.3-beta.1', tag: 'dsh-0.2.3-beta.1-42', preview: true },
-      { version: '0.2.3-alpha.3', tag: 'dsh-0.2.3-alpha.3-46155976809', preview: false },
+      { version: '0.2.3-alpha.4', tag: 'dsh-0.2.3-alpha.4-47535103983', preview: false },
     ])
   })
 
   it('keeps one row per version when several tags share it', async () => {
     listGithubReleases.mockResolvedValue([
-      { tag: 'dsh-0.2.3-alpha.3-46155976809', prerelease: false },
-      { tag: 'dsh-0.2.3-alpha.3-45029022450', prerelease: false },
+      { tag: 'dsh-0.2.3-alpha.4-47535103983', prerelease: false },
+      { tag: 'dsh-0.2.3-alpha.4-47532824545', prerelease: false },
     ])
 
     await expect(core.listVersions()).resolves.toEqual([
-      { version: '0.2.3-alpha.3', tag: 'dsh-0.2.3-alpha.3-45029022450', preview: false },
+      { version: '0.2.3-alpha.4', tag: 'dsh-0.2.3-alpha.4-47532824545', preview: false },
     ])
   })
 
@@ -249,7 +249,7 @@ describe('remote core contract', () => {
       name: 'dsh',
       dir: '/home/remote/.dsh-desktop/dependencies/dsh',
       entry: entryPath,
-      pkg: JSON.stringify({ version: '0.2.3-alpha.3' }),
+      pkg: JSON.stringify({ version: '0.2.3-alpha.4' }),
     }])
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
@@ -264,7 +264,7 @@ describe('remote core contract', () => {
       slots: [{
         kind: 'installed',
         slotKey: 'dsh',
-        version: '0.2.3-alpha.3',
+        version: '0.2.3-alpha.4',
         path: entryPath,
         dir: '/home/remote/.dsh-desktop/dependencies/dsh',
         active: true,
@@ -281,7 +281,7 @@ describe('remote core contract', () => {
         name: 'dsh',
         dir: '/home/remote/.dsh-desktop/dependencies/dsh',
         entry: entryPath,
-        pkg: JSON.stringify({ version: '0.2.3-alpha.3' }),
+        pkg: JSON.stringify({ version: '0.2.3-alpha.4' }),
       },
       {
         name: 'dsh-0.2.3-43000000000',
@@ -295,7 +295,7 @@ describe('remote core contract', () => {
     await expect(core.resolve(machineId)).resolves.toMatchObject({
       availability: 'present',
       slots: [
-        { kind: 'installed', slotKey: 'dsh', version: '0.2.3-alpha.3', active: true, removable: false },
+        { kind: 'installed', slotKey: 'dsh', version: '0.2.3-alpha.4', active: true, removable: false },
         {
           kind: 'installed',
           slotKey: 'dsh-0.2.3-43000000000',
@@ -325,7 +325,7 @@ describe('remote core contract', () => {
         kind: 'unsupported',
         slotKey: 'dsh',
         version: '0.2.1',
-        error: 'REMOTE_DSH_VERSION_UNSUPPORTED: DSH 0.2.1 不受支持，最低版本 0.2.3-alpha.3；请先升级远端内核',
+        error: 'REMOTE_DSH_VERSION_UNSUPPORTED: DSH 0.2.1 不受支持，最低版本 0.2.3-alpha.4；请先升级远端内核',
       }],
     })
   })
