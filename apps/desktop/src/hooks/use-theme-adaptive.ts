@@ -12,7 +12,7 @@ export function resolveTheme(
 }
 
 export function getInitialTheme(): 'dark' | 'light' {
-  const initialTheme = (globalThis as { __DSH_SHELL_THEME__?: 'dark' | 'light' }).__DSH_SHELL_THEME__
+  const initialTheme = (globalThis as { __DSH_SHELL_THEME__?: 'dark' | 'light' | 'system' }).__DSH_SHELL_THEME__
   return resolveTheme(initialTheme, window.matchMedia('(prefers-color-scheme: dark)').matches)
 }
 
