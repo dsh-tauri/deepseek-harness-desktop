@@ -14,6 +14,7 @@
 - 0.2.3-alpha.4 的破坏性改动已适配：
   - 模型目录与默认模型初始化改由 `models` Remote 命名空间提供：`dsh-tauri-model` 的 `modelCatalogOf` 改调 `remote.models.catalog()`；`dsh-tauri` 的账号登录后默认模型初始化改调 `remote.models.initializeDefaultModel()`。两处 inject 由 `remote.session` 改为 `remote.models`。
   - 原生文件操作迁到 `desktopFiles` Remote：`dsh-tauri-model` 的「在应用中打开配置」改用 `remote.desktopFiles.open({ path, application })`，并把 `remote.desktopFiles` 加入 inject。
+  - `@deepseek-ai/dsh-skill-filesystem@0.2.3-alpha.4` 构造 `FileSystemSkillProvider` 时会注册 `environments` 注入；`builtin-plugin-extension` 的 skills 用例给 mock ctx 补上 `inject`，其余行为不变。
   - 其余 alpha.4 破坏性改动本地未消费：Session 数据层拆分（`ctx.sessions` 的 `get` / `list` / `flush` 与归档插件依赖的内存 `store` 摘除入口仍在；该属性未写入接口，但实现保留）、目录选择器 surface、消息反馈活跃 Session、`ctx.emit` 错误隔离、工具调用 `parent` 结构、会话面板 indicator 移除。
 - 载体契约：鉴权闸门、index 注入行、`dshDesktop` 标记与 `__DSH_BOOT__` 格式在 alpha.3 → alpha.4 区间未变（`packages/host/frontend-static/src/index.ts`、`packages/host/open-in-app/src/index.ts`、`packages/client/connection/src/{rpc-host,browser-auth}.ts` 无 diff）。区间内 `http-bridge` 的 GET/HEAD 请求体修复与 `recovery.followBrowserNetwork` 新开关属于内核内部或可选配置；官方 Electron `preload-app.ts` 新增的 `channels.unlockNightly` 是上游桌面专属渠道 API，本仓壳不实现，按 `docs/specs/upstram.sync.md` §1.2 不实施。
 - 默认/回退/打包内核已抬到 alpha.4：远端 `FALLBACK_DSH_TAGS` 只保留 `dsh-0.2.3-alpha.4-47535103983`；`scripts/bundle-metadata.mjs` 与桌面端 `is_preview_tag` 的 `PROMOTED_PREVIEW_VERSIONS` 改为 alpha.4，alpha.3 重新按预览版过滤。
@@ -21,5 +22,5 @@
 
 ## 验证范围
 
-- 本地通过：`pnpm run typecheck`、`pnpm run lint`；unit 全量 1075 通过、7 skipped，33 个失败集中在 Windows 缺少 `pkill` / 文件形态锁与 symlink 权限的 remote 安装、plugins-sync、instance 与 extension skills 用例（与此前记录的 Windows 本地限制一致，CI 在 ubuntu 执行）；版本、回退与打包解析相关用例（`version.test.ts`、`core.test.ts`、`bundle-metadata.test.mjs`）全部通过。
+- 本地通过：`pnpm run typecheck`、`pnpm run lint`；unit 全量 1089 通过、7 skipped，19 个失败集中在 Windows 缺少 `pkill` / 文件形态锁与 symlink 权限的 remote 安装、plugins-sync 与 instance 用例（与此前记录的 Windows 本地限制一致，CI 在 ubuntu 执行）；版本、回退与打包解析相关用例（`version.test.ts`、`core.test.ts`、`bundle-metadata.test.mjs`）全部通过。
 - 本机未执行：`cargo test --lib` 与桌面 CDP E2E（Windows 冷编译与真实内核链路），交由 PR 的 CI 矩阵验证。
