@@ -515,6 +515,10 @@ pub fn parse_version_from_tag(tag: &str) -> Option<String> {
     (!version.is_empty()).then(|| version.to_string())
 }
 
+/// 已被 pkg 仓库提升为正式发行的预览版本号：release 未标 Pre-release，桌面端按
+/// 稳定内核对待。否则自动更新会回退到低于内置 taiwind 引擎要求的旧内核。
+pub(crate) const PROMOTED_PREVIEW_VERSIONS: [&str; 1] = ["0.2.3-alpha.3"];
+
 /// 是否「预览版」tag：预览版不参与自动更新判定（不提示用户更新），但核心列表
 /// 仍会列出、可手动下载安装（见 [`fetch_dsh_pkg_releases`]）。
 ///
@@ -523,10 +527,14 @@ pub fn parse_version_from_tag(tag: &str) -> Option<String> {
 /// 判定规则：tag 版本解析成功（`dsh-<version>-<build-id>`）且版本号的 pre-release
 /// 段含**非 rc** 的预览标记（`preview`/`beta`/`alpha`/`canary`/`next`）→ 预览版。
 /// rc（如 `0.1.1-rc.2`）不算预览版：pkg 仓库的 rc 发布会正常推送用户更新。
+/// 已提升的版本（[`PROMOTED_PREVIEW_VERSIONS`]）即使命名含 alpha 也按稳定版处理。
 pub fn is_preview_tag(tag: &str) -> bool {
     let Some(version) = parse_version_from_tag(tag) else {
         return false;
     };
+    if PROMOTED_PREVIEW_VERSIONS.contains(&version.as_str()) {
+        return false;
+    }
     let Ok(parsed) = semver::Version::parse(&version) else {
         return false;
     };
@@ -1078,6 +1086,9 @@ mod tests {
         assert!(is_preview_tag("dsh-0.2.0-alpha.2-32490000003"));
         assert!(is_preview_tag("dsh-0.2.0-canary.1-32490000004"));
         assert!(is_preview_tag("dsh-0.2.0-next.3-32490000005"));
+        // 已提升为正式发行的预览版本号按稳定版处理
+        assert!(!is_preview_tag("dsh-0.2.3-alpha.3-46155976809"));
+        assert!(is_preview_tag("dsh-0.2.3-alpha.2-45029022450"));
         // rc 不算预览版：pkg 仓库的 rc 发布会正常推送用户更新
         assert!(!is_preview_tag("dsh-0.1.1-rc.2-32485170079"));
         assert!(!is_preview_tag("dsh-0.1.0-rc.8-32342588166"));

@@ -1,4 +1,4 @@
-import type { ApprovalDecision, PendingInteractionFace, QuestionAnswerFace, SessionStatusFace, UiSessionFace } from '../types'
+import type { ApprovalDecision, PendingInteractionFace, QuestionAnswerFace, SessionStatusFace, SessionStatusSource } from '../types'
 import { boundText } from './decision'
 
 export interface DecideResult {
@@ -6,14 +6,14 @@ export interface DecideResult {
   error?: string
 }
 
-/** 读取某会话的当前状态；没有 `uiSession` 服务或会话已不在快照里时为 `undefined`。 */
-export function readSessionStatus(uiSession: UiSessionFace | undefined, sessionId: string): SessionStatusFace | undefined {
-  return uiSession?.sessionStatus.getSnapshot().get(sessionId)
+/** 读取某会话的当前状态；没有状态服务或会话已不在快照里时为 `undefined`。 */
+export function readSessionStatus(status: SessionStatusSource | undefined, sessionId: string): SessionStatusFace | undefined {
+  return status?.getSnapshot().get(sessionId)
 }
 
 /** 读取某会话当前**最高优先级**的待处理交互（官方语义：每个会话只有一个）。 */
-export function readPendingInteraction(uiSession: UiSessionFace | undefined, sessionId: string): PendingInteractionFace | undefined {
-  return readSessionStatus(uiSession, sessionId)?.pendingInteraction
+export function readPendingInteraction(status: SessionStatusSource | undefined, sessionId: string): PendingInteractionFace | undefined {
+  return readSessionStatus(status, sessionId)?.pendingInteraction
 }
 
 /** 把官方 kind 收敛成通知类别；未知交互不弹通知。 */
@@ -81,17 +81,17 @@ function resolvedReason(pending: PendingInteractionFace): string {
  * 心里一直挂着直到用户处理它，所以一条过期的「批准」可能在原授权早已被界面处理、同一会话
  * 又冒出**新的**授权之后才被点到；身份对不上就拒绝，绝不回答「当前恰好挂着的那一个」。
  */
-export async function approveInteraction(uiSession: UiSessionFace | undefined, sessionId: string, expectedIdentity?: string): Promise<DecideResult> {
-  return decideApproval(uiSession, sessionId, 'allowed-once', expectedIdentity)
+export async function approveInteraction(status: SessionStatusSource | undefined, sessionId: string, expectedIdentity?: string): Promise<DecideResult> {
+  return decideApproval(status, sessionId, 'allowed-once', expectedIdentity)
 }
 
 /** 通知上的「拒绝」按钮走这里，语义与界面里的拒绝一致。 */
-export async function rejectInteraction(uiSession: UiSessionFace | undefined, sessionId: string, expectedIdentity?: string): Promise<DecideResult> {
-  return decideApproval(uiSession, sessionId, 'rejected', expectedIdentity)
+export async function rejectInteraction(status: SessionStatusSource | undefined, sessionId: string, expectedIdentity?: string): Promise<DecideResult> {
+  return decideApproval(status, sessionId, 'rejected', expectedIdentity)
 }
 
-async function decideApproval(uiSession: UiSessionFace | undefined, sessionId: string, decision: ApprovalDecision, expectedIdentity?: string): Promise<DecideResult> {
-  const pending = readPendingInteraction(uiSession, sessionId)
+async function decideApproval(status: SessionStatusSource | undefined, sessionId: string, decision: ApprovalDecision, expectedIdentity?: string): Promise<DecideResult> {
+  const pending = readPendingInteraction(status, sessionId)
   if (!pending || pending.kind !== 'approval')
     return { ok: false, error: 'APPROVAL_UNAVAILABLE' }
   if (expectedIdentity !== undefined && pendingIdentity(pending) !== expectedIdentity)
@@ -124,8 +124,8 @@ function answersMatchQuestions(pending: PendingInteractionFace, answers: readonl
  * （见 `dsh-user-questions` 的 `answer()`），**只收完整批次**：一题一题地交会被拒收，
  * 多问题批次由 `question-wizard.ts` 在本地攒齐后再一次交过来。
  */
-export async function answerQuestionBatch(uiSession: UiSessionFace | undefined, sessionId: string, answers: readonly QuestionAnswerFace[], expectedIdentity?: string): Promise<DecideResult> {
-  const pending = readPendingInteraction(uiSession, sessionId)
+export async function answerQuestionBatch(status: SessionStatusSource | undefined, sessionId: string, answers: readonly QuestionAnswerFace[], expectedIdentity?: string): Promise<DecideResult> {
+  const pending = readPendingInteraction(status, sessionId)
   if (!pending || (pending.kind !== 'question' && pending.kind !== 'plan-review'))
     return { ok: false, error: 'QUESTION_UNAVAILABLE' }
   if (expectedIdentity !== undefined && pendingIdentity(pending) !== expectedIdentity)
