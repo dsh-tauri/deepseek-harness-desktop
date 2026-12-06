@@ -198,7 +198,9 @@ fn read_file_tail_bytes(path: &std::path::Path, max_bytes: usize) -> Result<Stri
             .map_err(|e| e.to_string())?;
     }
     let mut buf = Vec::with_capacity(len.min(max_u64) as usize);
-    file.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    file.take(max_u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
     let mut start = 0;
     while start < buf.len() && (buf[start] & 0b1100_0000) == 0b1000_0000 {
         start += 1;

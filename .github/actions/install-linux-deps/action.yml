@@ -12,18 +12,18 @@ runs:
     - name: Install apt packages
       shell: bash
       run: |
-        apt_ok=0
+        set -euo pipefail
         for i in {1..3}; do
           if timeout 180 sudo apt-get update \
             -o Acquire::Retries=5 \
             -o Acquire::http::Timeout=60 \
             -o Acquire::https::Timeout=60 \
-            -o Acquire::ftp::Timeout=60; then
-            apt_ok=1
-            break
+            -o Acquire::ftp::Timeout=60 \
+            && sudo apt-get install -y -o Acquire::Retries=3 ${{ inputs.packages }}; then
+            exit 0
           fi
-          echo "apt-get update 失败，准备重试 ($i/3)..."
-          sleep 10
+          echo "apt-get 失败，准备重试 ($i/3)..."
+          sleep $((i * 10))
         done
-        [ "$apt_ok" = "1" ] || { echo "apt-get update 连续 3 次失败，中止"; exit 1; }
-        sudo apt-get install -y ${{ inputs.packages }}
+        echo "apt-get 连续 3 次失败，中止"
+        exit 1

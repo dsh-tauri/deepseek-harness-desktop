@@ -60,10 +60,15 @@ readonly EXCLUDED_MEDIA=(
   'libgupnp*.so*'
 )
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+host_owned_output="$(python3 -B "$SCRIPT_DIR/appimage_lib_closure.py" --host-owned)"
 EXCLUDED_HOST_OWNED=()
 while IFS= read -r pattern; do
   [ -n "$pattern" ] && EXCLUDED_HOST_OWNED+=("$pattern")
-done < <(python3 -B "$SCRIPT_DIR/appimage_lib_closure.py" --host-owned)
+done <<< "$host_owned_output"
+if [ "${#EXCLUDED_HOST_OWNED[@]}" -eq 0 ]; then
+  echo "fix-appimage-host-libs: failed to load host-owned exclusion patterns" >&2
+  exit 1
+fi
 readonly EXCLUDED_ALL=(
   "${EXCLUDED_LIBS[@]}"
   "${EXCLUDED_GLIB[@]}"
