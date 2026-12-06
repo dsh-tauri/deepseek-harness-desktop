@@ -37,7 +37,7 @@ vi.mock('react-dom/client', async (importOriginal) => {
 
 afterEach(async () => {
   await act(async () => mocks.roots.splice(0).forEach(root => root.unmount()))
-  document.querySelectorAll('[data-dsh-shell-host], [data-dsh-shell-drag-neutralizer]').forEach(element => element.remove())
+  document.querySelectorAll('[data-dsh-shell-host], [data-dsh-shell-drag-neutralizer], [data-dsh-shell-property-style], [data-dsh-frame-style]').forEach(element => element.remove())
   delete document.documentElement.dataset.theme
   delete (globalThis as { __DSH_SHELL_THEME__?: string }).__DSH_SHELL_THEME__
   vi.unstubAllGlobals()
