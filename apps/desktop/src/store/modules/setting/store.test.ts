@@ -14,12 +14,6 @@ vi.mock('@tauri-apps/api/event', () => ({
     return () => mocks.listeners.delete(callback)
   }),
 }))
-vi.mock('@/config/storage', () => ({
-  storage: {
-    getItem: async () => JSON.stringify(mocks.saved),
-    setItem: mocks.setItem,
-  },
-}))
 
 let setting: (typeof import('./store'))['setting']
 

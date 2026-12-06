@@ -389,7 +389,7 @@ def needed_sonames(root):
 
 
 USAGE = ('usage: appimage_lib_closure.py --root <tree> [--root <tree>] '
-         '[--allow-host-owned-libs] [--depends <control-Depends>] [--needed-sonames]')
+         '[--allow-host-owned-libs] [--depends <control-Depends>] [--needed-sonames] [--host-owned]')
 
 
 def main(argv):
@@ -397,6 +397,7 @@ def main(argv):
     allow_host_owned = False
     depends = None
     print_needed_sonames = False
+    print_host_owned = False
     index = 0
     while index < len(argv):
         argument = argv[index]
@@ -416,10 +417,16 @@ def main(argv):
             allow_host_owned = True
         elif argument == '--needed-sonames':
             print_needed_sonames = True
+        elif argument == '--host-owned':
+            print_host_owned = True
         else:
             print(f'appimage_lib_closure.py: unexpected argument: {argument}', file=sys.stderr)
             return 2
         index += 1
+    if print_host_owned:
+        for pattern in HOST_OWNED:
+            print(pattern)
+        return 0
     if not roots:
         print(USAGE, file=sys.stderr)
         return 2

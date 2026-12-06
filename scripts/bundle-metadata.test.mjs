@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { applyBundleManifest, bundleAssets, dshArchiveName, dshAssetName, readBuildConstants, readManifest, resolveLatestStableDshTag, toAssetTable } from './bundle-metadata.mjs'
 
 it('loads remote build engine definitions from the repository manifest without building plugins', async () => {
@@ -31,8 +31,6 @@ function release(tag_name, overrides = {}) {
     ...overrides,
   }
 }
-
-afterEach(() => vi.restoreAllMocks())
 
 it('selects a 0.2.2 release with every supported asar asset instead of newer incompatible releases', async () => {
   const tag = await resolveLatestStableDshTag(async () => [

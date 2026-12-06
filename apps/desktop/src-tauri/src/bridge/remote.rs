@@ -87,6 +87,20 @@ async fn remote_request(
     remote_request_authenticated(None, port, method, path, payload, None).await
 }
 
+fn remote_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|error| format!("REMOTE_REQUEST_FAILED: {error}"))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
 async fn remote_request_authenticated(
     host: Option<std::net::IpAddr>,
     port: u16,
@@ -97,16 +111,13 @@ async fn remote_request_authenticated(
 ) -> Result<Value, String> {
     let is_get = method == reqwest::Method::GET;
     let timeout = remote_timeout(&method, path);
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(timeout)
-        .build()
-        .map_err(|error| format!("REMOTE_REQUEST_FAILED: {error}"))?;
-    let mut request = client.request(
-        method,
-        format!("{}{path}", crate::config::get_dsh_service_url(host, port)),
-    );
+    let client = remote_http_client()?;
+    let mut request = client
+        .request(
+            method,
+            format!("{}{path}", crate::config::get_dsh_service_url(host, port)),
+        )
+        .timeout(timeout);
     if let Some(cookie) = cookie {
         request = request.header(reqwest::header::COOKIE, cookie);
     }

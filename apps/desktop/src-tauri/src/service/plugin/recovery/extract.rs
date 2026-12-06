@@ -65,22 +65,29 @@ pub(super) fn extract_plugin_refs(text: &str) -> Vec<String> {
     refs.into_iter().collect()
 }
 
-/// 抽取「重复 loader entry id」。
 pub(super) fn extract_duplicate_loader_entry(text: &str) -> Option<String> {
-    let re = Regex::new(r#"duplicate loader entry id:\s*["']?([^"'\s]+)["']?"#).ok()?;
-    re.captures(text)
+    static RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"duplicate loader entry id:\s*["']?([^"'\s]+)["']?"#).expect("static regex")
+    });
+    RE.captures(text)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().trim().to_string())
 }
 
-/// 抽取「界面槽位冲突」的槽位名。
 pub(super) fn extract_slot_conflict(text: &str) -> Option<String> {
-    let re = Regex::new(r#"single slot\s+["']([^"']+)["']\s+already has a registration"#).ok()?;
-    if let Some(c) = re.captures(text) {
+    static RE_SINGLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"single slot\s+["']([^"']+)["']\s+already has a registration"#)
+            .expect("static regex")
+    });
+    static RE_UI: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"UI slot\s+["']([^"']+)["']\s+has duplicate registrations"#)
+            .expect("static regex")
+    });
+    if let Some(c) = RE_SINGLE.captures(text) {
         return c.get(1).map(|m| m.as_str().trim().to_string());
     }
-    let re = Regex::new(r#"UI slot\s+["']([^"']+)["']\s+has duplicate registrations"#).ok()?;
-    re.captures(text)
+    RE_UI
+        .captures(text)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().trim().to_string())
 }

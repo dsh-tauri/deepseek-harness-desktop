@@ -24,7 +24,6 @@ const BINARIES = [
 ]
 
 export const MAIN_LABEL = 'main'
-export const APP_TITLE = 'DeepSeek Harness'
 
 export const SHELL_ROOT = '[data-testid="dsh-shell-root"]'
 /**
@@ -38,15 +37,9 @@ export const HARNESS_READY = 'div[class$="_frame"]'
 export const SHELL_HOST = '[data-dsh-shell-host]'
 export const NAVBAR_MENU_CONFIG = `${SHELL_HOST} >> [data-testid="dsh-navbar-menu-config"]`
 export const NAVBAR_MENU_POPOVER = `${SHELL_HOST} >> [data-testid="dsh-navbar-menu-popover"]`
-export const NAVBAR_ITEM_PROFILES = '[data-testid="dsh-navbar-item-profiles"]'
 export const CONFIG_DIALOG = '[data-testid="dsh-config-dialog"]'
-export const CONFIG_DIALOG_TITLE = '[data-testid="dsh-config-dialog-title"]'
 export const CONFIG_DIALOG_CLOSE = '[data-testid="dsh-config-dialog-close"]'
-export const CONFIG_NAV_APPLICATION = '[data-testid="dsh-config-nav-application"]'
 export const CONFIG_RELOAD_PAGE = '[data-testid="dsh-config-reload-page"]'
-export const PROFILE_MIGRATE_OPEN = '[data-testid="dsh-profile-migrate-open"]'
-export const PROFILE_MIGRATE_DIALOG = '[data-testid="dsh-profile-migrate-dialog"]'
-export const PROFILE_MIGRATE_CANCEL = '[data-testid="dsh-profile-migrate-cancel"]'
 export const SETUP_ERROR = '[data-testid="dsh-setup-error"]'
 export const SETUP_PREINSTALL_SKIP = '[data-testid="dsh-setup-preinstall-skip"]'
 
@@ -64,7 +57,6 @@ export const ASSEMBLY_TIMEOUT_MS = 900_000
  * 它只是等待上限，不做性能断言：产品真坏会由断言而不是超时暴露。
  */
 export const WINDOW_TIMEOUT_MS = 120_000
-export const SETTLE_MS = 3_000
 
 export interface ShellWindow {
   label: string

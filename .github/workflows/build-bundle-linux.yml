@@ -39,24 +39,16 @@ jobs:
         with:
           toolchain: 1.98.1
 
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          key: release-bundle-linux-x64
+
       - name: Install system dependencies
-        shell: bash
-        run: |
-          apt_ok=0
-          for i in {1..3}; do
-            if timeout 180 sudo apt-get update \
-              -o Acquire::Retries=5 \
-              -o Acquire::http::Timeout=60 \
-              -o Acquire::https::Timeout=60 \
-              -o Acquire::ftp::Timeout=60; then
-              apt_ok=1
-              break
-            fi
-            echo "apt-get update 失败，准备重试 ($i/3)..."
-            sleep 10
-          done
-          [ "$apt_ok" = "1" ] || { echo "apt-get update 连续 3 次失败，中止"; exit 1; }
-          sudo apt-get install -y libappindicator3-dev librsvg2-dev patchelf unzip
+        uses: ./.github/actions/install-linux-deps
+        with:
+          packages: libappindicator3-dev librsvg2-dev patchelf unzip
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile

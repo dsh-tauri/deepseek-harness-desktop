@@ -152,9 +152,11 @@ fn read_locked_commits(profile: &Path, specs: &HashMap<String, String>) -> HashM
     let Ok(text) = std::fs::read_to_string(profile.join("pnpm-lock.yaml")) else {
         return out;
     };
-    let re =
+    static CODELOAD_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"codeload\.github\.com/([^/\s]+)/([^/\s]+)/tar\.gz/([0-9a-fA-F]{7,40})")
-            .expect("static codeload regex");
+            .expect("static codeload regex")
+    });
+    let re = &*CODELOAD_RE;
     let mut has_project_dependencies = false;
     for document in serde_yaml::Deserializer::from_str(&text) {
         let Ok(lockfile) = serde_yaml::Value::deserialize(document) else {

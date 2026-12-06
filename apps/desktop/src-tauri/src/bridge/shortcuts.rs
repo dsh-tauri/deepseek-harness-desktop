@@ -94,21 +94,17 @@ fn forward_events(app: AppHandle, client: std::sync::Arc<electron_rs::Electron>)
             let Some(name) = event.get("event").and_then(Value::as_str) else {
                 continue;
             };
-            let params = event.get("params").cloned().unwrap_or(Value::Null);
-            match name {
-                "shortcuts.input" => {
-                    let payload = params.get("input").cloned().unwrap_or(Value::Null);
-                    if let Err(error) = app.emit("dsh-shortcuts-input", payload) {
-                        log::warn!("[shortcuts] input forward failed: {error}");
-                    }
-                }
-                "shortcuts.changed" => {
-                    let payload = params.get("snapshot").cloned().unwrap_or(Value::Null);
-                    if let Err(error) = app.emit("dsh-shortcuts-changed", payload) {
-                        log::warn!("[shortcuts] change forward failed: {error}");
-                    }
-                }
-                _ => {}
+            let (channel, field) = match name {
+                "shortcuts.input" => ("dsh-shortcuts-input", "input"),
+                "shortcuts.changed" => ("dsh-shortcuts-changed", "snapshot"),
+                _ => continue,
+            };
+            let payload = event
+                .get("params")
+                .and_then(|params| params.get(field))
+                .unwrap_or(&Value::Null);
+            if let Err(error) = app.emit(channel, payload) {
+                log::warn!("[shortcuts] {channel} forward failed: {error}");
             }
         }
         log::warn!("[shortcuts] electron event channel closed");

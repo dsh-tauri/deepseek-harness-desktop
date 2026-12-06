@@ -356,7 +356,10 @@ pub(crate) fn unwrap_json_value(
 
 pub(crate) fn setting_from_value(value: Option<&serde_json::Value>) -> Setting {
     let mut setting = value
-        .and_then(|value| serde_json::from_value(unwrap_json_value(value).into_owned()).ok())
+        .and_then(|value| {
+            let unwrapped = unwrap_json_value(value);
+            Setting::deserialize(unwrapped.as_ref()).ok()
+        })
         .unwrap_or_default();
     normalize_setting(&mut setting);
     setting

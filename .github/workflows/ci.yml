@@ -287,25 +287,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # Rust 侧 dbus / appindicator / patchelf，桌面端侧 GTK 与 headless 的 xvfb。
-      # 镜像站偶发 5xx / 半截连接：固定 3 次尝试并打印重试序号，够了就停；失败仍以
-      # 退出码失败，不静默降级（issue #1384）。
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          for attempt in 1 2 3; do
-            if sudo apt-get -o Acquire::Retries=3 update \
-              && sudo apt-get -y -o Acquire::Retries=3 install dbus libappindicator3-dev \
-                 librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb; then
-              echo "apt-get succeeded on attempt ${attempt}"
-              exit 0
-            fi
-            echo "::warning::apt-get attempt ${attempt}/3 failed; retrying in $((attempt * 10))s"
-            sleep $((attempt * 10))
-          done
-          echo "::error::apt-get failed after 3 attempts"
-          exit 1
+        uses: ./.github/actions/install-linux-deps
+        with:
+          packages: dbus libappindicator3-dev librsvg2-dev patchelf libnss3 libatk-bridge2.0-0 libgtk-3-0 libgbm1 xvfb
 
       - name: Cache Electron distribution
         uses: actions/cache@v4

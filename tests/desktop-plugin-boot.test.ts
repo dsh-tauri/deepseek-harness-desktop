@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const script = readFileSync(new URL('../apps/desktop/src-tauri/src/desktop/plugin_boot.js.inc', import.meta.url), 'utf8')
 
@@ -19,6 +19,11 @@ function setup(initial: BootNode | null, invoke: (command: string, args?: unknow
   let rerun: (() => void) | undefined
   const calls = vi.fn(invoke)
   const timers = new Set<ReturnType<typeof setInterval>>()
+  onTestFinished(() => {
+    for (const handle of timers)
+      clearInterval(handle)
+    timers.clear()
+  })
   const sandbox: Record<string, unknown> = {
     __DSH_SHELL__: { window: 'main', guest: 'harness-1' },
     document: { querySelector: (selector: string) => selector === '[data-dsh-boot]' ? boot : null },
