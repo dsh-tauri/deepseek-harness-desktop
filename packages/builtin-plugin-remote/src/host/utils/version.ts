@@ -25,12 +25,10 @@ export const MINIMUM_DSH_VERSION = __REMOTE_DSH_MINIMUM__
  * git tag 仍在，但 `/releases/download/<tag>/<asset>` 会 404，远端安装以 exit 10 收场。
  *
  * 0.2.3-alpha.3 是 pkg 仓库当前的最新正式发行版，也是内置 taiwind 0.3.8 的
- * engines.dsh 下限；alpha.2 只作为 alpha.3 资产不可用时的最后兜底（主题插件会被
- * 内核兼容检查拒绝，但其余功能仍可运行）。
+ * engines.dsh 下限；最低支持版本同步到 0.2.3-alpha.3，不再向下回退到 alpha.2。
  */
 export const FALLBACK_DSH_TAGS = [
   'dsh-0.2.3-alpha.3-46155976809',
-  'dsh-0.2.3-alpha.2-45029022450',
 ] as const
 
 export const FALLBACK_DSH_TAG = FALLBACK_DSH_TAGS[0]
