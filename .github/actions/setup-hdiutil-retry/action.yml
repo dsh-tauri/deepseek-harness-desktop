@@ -1,0 +1,11 @@
+name: Setup hdiutil Retry Wrapper
+description: Prepend scripts/hdiutil-retry to PATH to buffer macOS hdiutil flakiness
+
+runs:
+  using: composite
+  steps:
+    - name: Route hdiutil through the flake buffer
+      shell: bash
+      run: |
+        chmod +x scripts/hdiutil-retry/hdiutil
+        echo "$PWD/scripts/hdiutil-retry" >> "$GITHUB_PATH"

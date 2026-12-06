@@ -22,18 +22,12 @@ const PATCH_FILE: &str = "cordis.patch.yml";
 /// 插件开关在覆盖项里的字段名（官方插件页/dshmarket 同款）。
 const DISABLED_KEY: &str = "disabled";
 
-/// 返回 patch 中「显式禁用」条目的目标名集合。
-///
-/// 匹配口径与 `recovery::patch_entry_targets` 一致：把条目的 `id` 与任意字符串键/值
-/// 都收进集合，兼容 loader 入口 id 与 npm 包名不一致的别名场景。文件缺失或无法解析
-/// 为顶层数组时按空集处理。
-pub(crate) fn load_patch_disabled(profile: &Path) -> HashSet<String> {
-    let Ok(content) = fs::read_to_string(profile.join(PATCH_FILE)) else {
-        return HashSet::new();
-    };
-    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&content) else {
-        return HashSet::new();
-    };
+fn load_patch_doc(profile: &Path) -> Option<serde_yaml::Value> {
+    let content = fs::read_to_string(profile.join(PATCH_FILE)).ok()?;
+    serde_yaml::from_str::<serde_yaml::Value>(&content).ok()
+}
+
+fn collect_disabled_targets(doc: &serde_yaml::Value) -> HashSet<String> {
     let Some(entries) = doc.as_sequence() else {
         return HashSet::new();
     };
@@ -55,6 +49,14 @@ pub(crate) fn load_patch_disabled(profile: &Path) -> HashSet<String> {
         }
     }
     targets
+}
+
+#[cfg(test)]
+pub(crate) fn load_patch_disabled(profile: &Path) -> HashSet<String> {
+    load_patch_doc(profile)
+        .as_ref()
+        .map(collect_disabled_targets)
+        .unwrap_or_default()
 }
 
 /// 覆盖项是否带「禁用」语义：兼容布尔 `true`、非零数字、字符串 true/1/yes/on。
@@ -173,22 +175,60 @@ fn plugin_entry_ids(profile: &Path, id: &str) -> Vec<String> {
     ids
 }
 
-/// 插件是否被 profile 的 patch 覆盖完全禁用。
-///
-/// 一个包可能对应多个 loader 条目（`dsh-ops/*`）：只有全部条目都被禁用才算
-/// 「已禁用」，否则面板会给出启用入口，把仍然在跑的条目误当成整体已关闭。
+pub(crate) struct PatchDisableState {
+    disabled: HashSet<String>,
+    profile_doc: Option<serde_yaml::Value>,
+}
+
+impl PatchDisableState {
+    pub(crate) fn load(profile: &Path) -> Self {
+        let profile_doc = load_patch_doc(profile);
+        let disabled = profile_doc
+            .as_ref()
+            .map(collect_disabled_targets)
+            .unwrap_or_default();
+        Self {
+            disabled,
+            profile_doc,
+        }
+    }
+
+    pub(crate) fn is_disabled(&self, profile: &Path, id: &str, pkg_name: Option<&str>) -> bool {
+        if self.disabled.is_empty() {
+            return false;
+        }
+        let mut names = Vec::with_capacity(2);
+        names.push(id.to_string());
+        if let Some(name) = pkg_name {
+            names.push(name.to_string());
+        }
+        let mut entry_ids = Vec::new();
+        if let Some(path) = bundle_patch_file(profile, id)
+            && let Ok(content) = fs::read_to_string(path)
+            && let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&content)
+        {
+            collect_entry_ids(&doc, &names, &mut entry_ids);
+        }
+        if let Some(doc) = &self.profile_doc {
+            collect_entry_ids(doc, &names, &mut entry_ids);
+        }
+        if !entry_ids.is_empty() {
+            return entry_ids.iter().all(|entry_id| self.disabled.contains(entry_id));
+        }
+        names.iter().any(|name| self.disabled.contains(name))
+    }
+}
+
 pub(crate) fn has_patch_disable(profile: &Path, id: &str) -> bool {
-    let disabled = load_patch_disabled(profile);
-    if disabled.is_empty() {
+    let state = PatchDisableState::load(profile);
+    if state.disabled.is_empty() {
         return false;
     }
-    let entry_ids = plugin_entry_ids(profile, id);
-    if !entry_ids.is_empty() {
-        return entry_ids.iter().all(|entry_id| disabled.contains(entry_id));
-    }
-    plugin_target_names(profile, id)
-        .iter()
-        .any(|name| disabled.contains(name))
+    let pkg_name = fs::read_to_string(profile.join("node_modules").join(id).join("package.json"))
+        .ok()
+        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+        .and_then(|json| json.get("name").and_then(|n| n.as_str()).map(String::from));
+    state.is_disabled(profile, id, pkg_name.as_deref())
 }
 
 /// 在 patch 里为目标插件写入 `disabled: true`。

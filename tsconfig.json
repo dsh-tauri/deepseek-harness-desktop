@@ -40,14 +40,11 @@
   },
   "include": [
     "apps/desktop/src",
-    "apps/desktop/tests",
     "packages/builtin-plugin-*/src",
-    "packages/builtin-plugin-*/scripts",
     "tests",
     "types",
     "scripts",
-    "*.config.ts",
-    "genapi*.ts"
+    "*.config.ts"
   ],
   "exclude": [
     "node_modules",

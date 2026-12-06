@@ -173,6 +173,7 @@ pub fn log_frontend(level: String, target: String, message: String) {
 /// 日志必然包含中文/ANSI 等多字节字符，直接用
 /// `&s[s.len() - max_bytes..]` 在起点落在字符中间时会 panic
 /// （`byte index ... is not a char boundary`），此实现保证安全。
+#[cfg(test)]
 fn tail_bytes(s: &str, max_bytes: usize) -> &str {
     let start = s.len().saturating_sub(max_bytes);
     let mut i = start;
@@ -182,7 +183,31 @@ fn tail_bytes(s: &str, max_bytes: usize) -> &str {
     &s[i..]
 }
 
-/// 读取 dsh 服务日志
+fn read_file_tail_bytes(path: &std::path::Path, max_bytes: usize) -> Result<String, String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    let max_u64 = max_bytes as u64;
+    if len > max_u64 {
+        file.seek(SeekFrom::End(-(max_u64 as i64)))
+            .map_err(|e| e.to_string())?;
+    }
+    let mut buf = Vec::with_capacity(len.min(max_u64) as usize);
+    file.take(max_u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    let mut start = 0;
+    while start < buf.len() && (buf[start] & 0b1100_0000) == 0b1000_0000 {
+        start += 1;
+    }
+    Ok(String::from_utf8_lossy(&buf[start..]).into_owned())
+}
+
 #[tauri::command]
 pub async fn read_service_logs(
     window: crate::Window,
@@ -190,35 +215,31 @@ pub async fn read_service_logs(
     max_bytes: Option<usize>,
 ) -> Result<String, String> {
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let log_path = config::get_service_log_path(&app_handle);
-        if !log_path.exists() {
-            return Ok(String::new());
-        }
-
-        let content = std::fs::read_to_string(&log_path).map_err(|e| e.to_string())?;
-        let max_bytes = max_bytes.unwrap_or(64 * 1024);
-        if content.len() <= max_bytes {
-            Ok(content)
-        } else {
-            Ok(tail_bytes(&content, max_bytes).to_string())
-        }
+    let log_path = crate::service::workflow::instances::scope(profile, async {
+        config::get_service_log_path(&app_handle)
     })
-    .await
+    .await;
+    let max_bytes = max_bytes.unwrap_or(64 * 1024);
+    tauri::async_runtime::spawn_blocking(move || read_file_tail_bytes(&log_path, max_bytes))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
-/// 清空 dsh 服务日志
 #[tauri::command]
 pub async fn clear_service_logs(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<(), String> {
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let log_path = config::get_service_log_path(&app_handle);
+    let log_path = crate::service::workflow::instances::scope(profile, async {
+        config::get_service_log_path(&app_handle)
+    })
+    .await;
+    tauri::async_runtime::spawn_blocking(move || {
         std::fs::write(&log_path, "").map_err(|e| e.to_string())
     })
     .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 拼装「复制日志」的环境信息段（纯函数，便于单测锁定报障格式）。
@@ -326,11 +347,15 @@ fn read_tail(path: &std::path::Path, max_lines: usize, filter_frontend: bool) ->
 }
 
 fn is_frontend_log_line(line: &str) -> bool {
-    const LEVELS: [&str; 5] = ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"];
+    const MARKERS: [&str; 5] = [
+        "TRACE frontend:",
+        "DEBUG frontend:",
+        "INFO frontend:",
+        "WARN frontend:",
+        "ERROR frontend:",
+    ];
     let trimmed = line.trim_start();
-    LEVELS
-        .iter()
-        .any(|lvl| trimmed.contains(&format!("{lvl} frontend:")))
+    MARKERS.iter().any(|marker| trimmed.contains(marker))
 }
 
 /// 在系统浏览器中打开任意 http(s) 链接（更新说明 / 关于对话框仓库链接等）。

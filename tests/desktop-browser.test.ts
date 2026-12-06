@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 const script = readFileSync(new URL('../apps/desktop/src-tauri/src/desktop/browser.js.inc', import.meta.url), 'utf8')
 
 function setup() {
-  let callback: ((event: { payload: { lease: string, url: string } }) => void) | undefined
+  let callback: ((event: { payload: unknown }) => void) | undefined
   const invoke = vi.fn(async (command: string, _args?: unknown): Promise<unknown> => {
     if (command === 'plugin:event|listen')
       return 7
@@ -41,7 +41,13 @@ function setup() {
     hasFocus: () => true,
   }
   runInNewContext(script, { window, navigator: { userAgent: 'desktop-test' }, console, document })
-  return { window, ipc, document, dispatch: (lease: string, url: string) => callback?.({ payload: { lease, url } }) }
+  return {
+    window,
+    ipc,
+    document,
+    dispatch: (lease: string, url: string) => callback?.({ payload: { lease, url } }),
+    dispatchRaw: (payload: unknown) => callback?.({ payload }),
+  }
 }
 
 describe('official desktop browser bridge', () => {
@@ -95,16 +101,6 @@ describe('official desktop browser bridge', () => {
 })
 
 describe('desktop shortcuts bridge', () => {
-  it('exposes keyboard and shortcuts namespaces in a platform-marked document', () => {
-    const { window } = setup() as never as { window: { dshDesktop: Record<string, unknown> & { keyboard: Record<string, unknown>, shortcuts: Record<string, unknown> } } }
-    expect(typeof window.dshDesktop.keyboard.subscribe).toBe('function')
-    expect(typeof window.dshDesktop.keyboard.closeWindow).toBe('function')
-    expect(typeof window.dshDesktop.shortcuts.get).toBe('function')
-    expect(typeof window.dshDesktop.shortcuts.edit).toBe('function')
-    expect(typeof window.dshDesktop.shortcuts.subscribe).toBe('function')
-    expect(typeof window.dshDesktop.shortcuts.recording).toBe('function')
-  })
-
   it('forwards get/edit/recording/closeWindow to the native commands', async () => {
     const { window, ipc } = setup() as never as { window: { dshDesktop: { shortcuts: any, keyboard: any } }, ipc: { invoke: ReturnType<typeof vi.fn> } }
     await window.dshDesktop.shortcuts.get([{ id: 'page.close' }])
@@ -118,17 +114,24 @@ describe('desktop shortcuts bridge', () => {
   })
 
   it('subscribes native input through the webview event channel and dispatches payloads', async () => {
-    const { window, ipc } = setup() as never as {
+    const { window, ipc, dispatchRaw } = setup() as never as {
       window: { dshDesktop: { keyboard: any } }
       ipc: { invoke: ReturnType<typeof vi.fn> }
+      dispatchRaw: (payload: unknown) => void
     }
     const listener = vi.fn()
-    window.dshDesktop.keyboard.subscribe(listener)
+    const off = window.dshDesktop.keyboard.subscribe(listener)
     await vi.waitFor(() => {
       const listened = ipc.invoke.mock.calls.some(([command, args]) => command === 'plugin:event|listen'
         && (args as { event?: string }).event === 'dsh-shortcuts-input')
       expect(listened).toBe(true)
     })
+    const event = { key: 'k', modifiers: ['Meta'] }
+    dispatchRaw(event)
+    expect(listener).toHaveBeenCalledExactlyOnceWith(event)
+    off()
+    dispatchRaw(event)
+    expect(listener).toHaveBeenCalledOnce()
   })
 
   it('keeps both namespaces absent until the document is marked as a desktop view', () => {

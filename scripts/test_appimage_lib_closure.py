@@ -515,10 +515,10 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn('::error::ELF_CLOSURE_FAILED', result.stderr)
 
-    def test_fixer_excludes_every_host_owned_library(self):
-        fixer = (SCRIPT.parent / 'fix-appimage-host-libs.sh').read_text(encoding='utf-8')
-        for pattern in HOST_OWNED:
-            self.assertIn(f"'{pattern}'", fixer, pattern)
+    def test_host_owned_flag_prints_all_host_owned_patterns(self):
+        result = self.run_script('--host-owned')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(tuple(result.stdout.splitlines()), HOST_OWNED)
 
 
 if __name__ == '__main__':

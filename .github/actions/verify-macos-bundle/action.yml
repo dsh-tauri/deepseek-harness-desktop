@@ -1,0 +1,49 @@
+name: Verify macOS Bundle
+description: Verify macOS app bundle signatures, entitlements, notarization, and target native bindings
+
+inputs:
+  target:
+    description: Rust target triple (e.g. aarch64-apple-darwin or x86_64-apple-darwin)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Verify signature and notarization
+      shell: bash
+      run: |
+        app_path="$(find "apps/desktop/src-tauri/target/${{ inputs.target }}/release/bundle/macos" -type d -name '*.app' -print -quit)"
+        if [ -z "$app_path" ]; then
+          echo '::error::Built macOS app bundle was not found'
+          exit 1
+        fi
+        inner_apps=("$app_path"/Contents/Resources/runtime/darwin-*/*.app)
+        [ "${#inner_apps[@]}" -eq 1 ]
+        inner_app="${inner_apps[0]}"
+        for framework in "Electron Framework" Mantle ReactiveObjC Squirrel; do
+          for link in "$framework" Resources Versions/Current; do
+            path="$inner_app/Contents/Frameworks/$framework.framework/$link"
+            if [ ! -L "$path" ]; then
+              echo "::error::Framework symlink was not preserved: $path"
+              exit 1
+            fi
+          done
+        done
+        codesign --verify --deep --strict --verbose=2 "$inner_app"
+        codesign --display --entitlements :- "$inner_app" > "$RUNNER_TEMP/electron-entitlements.plist"
+        python3 -c 'import plistlib, sys; e = plistlib.load(open(sys.argv[1], "rb")); assert all(e.get(key) is True for key in ("com.apple.security.cs.allow-jit", "com.apple.security.cs.disable-library-validation")), e' "$RUNNER_TEMP/electron-entitlements.plist"
+        npm install --prefix "$RUNNER_TEMP/native-addon-smoke" --cache "$RUNNER_TEMP/native-addon-smoke/npm-cache" --no-audit --no-fund node-addon-require-builtin@0.1.9
+        inner_binary=("$inner_app"/Contents/MacOS/*)
+        ELECTRON_RUN_AS_NODE=1 NARB_NATIVE_CACHE_DIR="$RUNNER_TEMP/native-addon-smoke/cache" "${inner_binary[0]}" --eval 'const { createRequire } = require("node:module"); const { resolve } = require("node:path"); const addon = createRequire(resolve(process.argv[1], "package.json"))("node-addon-require-builtin"); require("node:assert/strict").equal(typeof addon.requireBuiltin("internal/modules/esm/loader").getOrInitializeCascadedLoader, "function"); console.log(addon.getBindingInfo());' "$RUNNER_TEMP/native-addon-smoke"
+        codesign --verify --deep --strict --verbose=2 "$app_path"
+        xcrun stapler validate "$app_path"
+        spctl --assess --type execute --verbose=4 "$app_path"
+        case "${{ inputs.target }}" in
+          aarch64-apple-darwin) oxide=oxide-darwin-arm64 ;;
+          *) oxide=oxide-darwin-x64 ;;
+        esac
+        binding="$(find "$app_path/Contents/Resources/resources/node_modules/@tailwindcss/$oxide" -name '*.node' -print -quit)"
+        if [ -z "$binding" ]; then
+          echo "::error::@tailwindcss/$oxide is missing for ${{ inputs.target }}; the app cannot load its native binding"
+          exit 1
+        fi

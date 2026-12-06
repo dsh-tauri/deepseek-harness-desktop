@@ -160,7 +160,9 @@ function conceal(element: Element | null | undefined): void {
 }
 
 function guardLastTab(): void {
-  const single = isFullSidebarDocument() && document.querySelectorAll(TAB_SELECTOR).length <= 1
+  if (!isFullSidebarDocument())
+    return
+  const single = document.querySelectorAll(TAB_SELECTOR).length <= 1
   document.querySelectorAll<HTMLElement>(TAB_CLOSE_SELECTOR).forEach((close) => {
     if (single)
       close.style.setProperty('display', 'none', 'important')
@@ -298,8 +300,23 @@ export const sidebarFullwindowFeature = defineRegister((controller) => {
       reportPluginError(error)
     }
   }
+  let frame = 0
+  const schedule = () => {
+    if (frame !== 0)
+      return
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      inject()
+    })
+  }
+  controller.add(() => {
+    if (frame !== 0) {
+      cancelAnimationFrame(frame)
+      frame = 0
+    }
+  })
   document.addEventListener('contextmenu', blockLastTabMenu, true)
   controller.add(() => document.removeEventListener('contextmenu', blockLastTabMenu, true))
-  controller.observe(document.body, inject)
+  controller.observe(document.body, schedule)
   inject()
 })

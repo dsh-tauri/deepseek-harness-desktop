@@ -44,15 +44,32 @@ export function Shell() {
   const { recovery } = useStore(store.recovery)
   const [dshStyle, setDshStyle] = useDshStyle()
   const [{ rows: shortcutRows }, setDshShortcuts] = useDshShortcuts()
-  // 只有 DSH 主界面（带侧栏那一层）出来之后，顶部才跟着整窗一起透。
-  // 加载内核、加载插件、官方引导页这些都还没有侧栏，那几屏顶部必须保持不透明。
+  const { appearance } = useStore(store.setting)
+  const sidebarOnly = Boolean(appearance?.sidebarOnly)
   const [hostedSidebar, setHostedSidebar] = useState(() => document.querySelector('[data-slot="sidebar"]') !== null)
+  // keep:effect 仅在 sidebarOnly 模式下订阅宿主侧栏挂载状态
   useEffect(() => {
+    if (!sidebarOnly)
+      return
+    let frame = 0
     const sync = () => setHostedSidebar(document.querySelector('[data-slot="sidebar"]') !== null)
-    const observer = new MutationObserver(sync)
+    const schedule = () => {
+      if (frame !== 0)
+        return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        sync()
+      })
+    }
+    schedule()
+    const observer = new MutationObserver(schedule)
     observer.observe(document.documentElement, { childList: true, subtree: true })
-    return () => observer.disconnect()
-  }, [])
+    return () => {
+      if (frame !== 0)
+        cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [sidebarOnly])
   const openConfigDialog = useOverlay(ConfigDialog)
   const openUpdateDialog = useOverlay(DesktopUpdateDialog)
 
@@ -62,10 +79,7 @@ export function Shell() {
   const [activeTunnelUrl, setActiveTunnelUrl] = useState('')
   const [remoteSwitchOpen, setRemoteSwitchOpen] = useState(false)
   const pendingSettingsTabRef = useRef<string | null>(null)
-  const { appearance } = useStore(store.setting)
-  // 内容区也透明时顶部跟着整窗一起透，不受主界面/侧栏状态限制；
-  // 只有「仅侧栏透明」才需要顶部去对齐侧栏——侧栏都没展开时就不透。
-  const navbarOpaque = appearance?.sidebarOnly ? (!hostedSidebar || sidebarCollapsed) : false
+  const navbarOpaque = sidebarOnly ? (!hostedSidebar || sidebarCollapsed) : false
   // 只让导航栏不透明；画布变量必须照常输出，否则启动期首屏拿不到 --color-canvas。
   const appearanceCss = useAppearance(false, navbarOpaque)
 

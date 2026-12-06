@@ -137,14 +137,13 @@ pub fn detect(app_handle: &AppHandle, log_lines: &[String]) -> PluginRecoveryInf
     }
 }
 
-/// 原始错误描述：尽量取关键错误行，供「查看技术详情」。
 fn refs_text(text: &str) -> String {
-    // 从日志里搜出带错误标记的行（最多 8 行），没有则取尾部。
-    let marker_any =
-        Regex::new(r"(?i)error|duplicate|fatal|panic|throw|failed|exception|✖").expect("literal");
+    static MARKER_ANY: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"(?i)error|duplicate|fatal|panic|throw|failed|exception|✖").expect("literal")
+    });
     let mut err_lines: Vec<&str> = text
         .lines()
-        .filter(|l| marker_any.is_match(l))
+        .filter(|l| MARKER_ANY.is_match(l))
         .map(|l| l.trim())
         .filter(|l| !l.is_empty())
         .collect();

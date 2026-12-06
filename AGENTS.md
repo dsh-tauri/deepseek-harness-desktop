@@ -22,6 +22,8 @@
 | **插件 - 宿主服务** | 宿主系统级 Service、底座 API 实现 | `docs/specs/plugin.host.service.md` |
 | **插件 - 测试套件** | 插件 Mock 测试、沙箱运行测试、集成测试 | `docs/specs/plugin.test.md` |
 | **上游同步/依赖管理** | Upstream 仓库同步、依赖重构、版本兼容 | `docs/specs/upstram.sync.md` |
+| **Rust 性能优化** | Rust 热路径、内存与并发优化 | `docs/specs/rust.optimize.md` |
+| **PR 截图规范** | 界面改动截图生成、上传与引用 | `docs/specs/screenshot.md` |
 
 ### 2. 规范叠加与优先级 (Specification Stacking Rules)
 - **通用基础**：`docs/specs/devlopment.md` 为全局必须叠加的基础规范。

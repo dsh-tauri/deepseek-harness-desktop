@@ -27,29 +27,32 @@ export function useDarwinWindow(): void {
       return ''
     }
     let origin: { x: number, y: number } | null = null
-    let dragging = false
-    const onPointerDown = (event: PointerEvent): void => {
+    const stopTracking = (): void => {
       origin = null
-      dragging = false
-      if (event.button !== 0 || regionOf(event) !== 'drag')
-        return
-      origin = { x: event.clientX, y: event.clientY }
+      document.removeEventListener('pointermove', onPointerMove, true)
+      document.removeEventListener('pointerup', stopTracking, true)
+      document.removeEventListener('pointercancel', stopTracking, true)
     }
-    const onPointerMove = (event: PointerEvent): void => {
-      if (origin === null || dragging)
+    function onPointerMove(event: PointerEvent): void {
+      if (origin === null)
         return
       if (event.buttons === 0) {
-        origin = null
+        stopTracking()
         return
       }
       if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 4)
         return
-      origin = null
-      dragging = true
+      stopTracking()
       void getCurrentWindow().startDragging().catch(() => {})
     }
-    const onPointerUp = (): void => {
-      origin = null
+    const onPointerDown = (event: PointerEvent): void => {
+      stopTracking()
+      if (event.button !== 0 || regionOf(event) !== 'drag')
+        return
+      origin = { x: event.clientX, y: event.clientY }
+      document.addEventListener('pointermove', onPointerMove, true)
+      document.addEventListener('pointerup', stopTracking, true)
+      document.addEventListener('pointercancel', stopTracking, true)
     }
     const onDoubleClick = (event: MouseEvent): void => {
       if (regionOf(event) !== 'drag')
@@ -62,13 +65,10 @@ export function useDarwinWindow(): void {
       void (action === 'minimize' ? current.minimize() : current.toggleMaximize()).catch(() => {})
     }
     document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('pointermove', onPointerMove, true)
-    document.addEventListener('pointerup', onPointerUp, true)
     document.addEventListener('dblclick', onDoubleClick, true)
     return () => {
+      stopTracking()
       document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('pointermove', onPointerMove, true)
-      document.removeEventListener('pointerup', onPointerUp, true)
       document.removeEventListener('dblclick', onDoubleClick, true)
     }
   }, [])

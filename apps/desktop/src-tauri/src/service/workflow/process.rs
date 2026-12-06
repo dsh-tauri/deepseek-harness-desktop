@@ -461,9 +461,11 @@ fn windows_harness_arguments(cmdline: &str, dsh_bin: &str) -> Option<Vec<String>
     if !pattern.is_match(&normalized) {
         return None;
     }
-    let token = regex::Regex::new(r#"(?:[^\s"]+|"[^"\r\n]*")+"#).ok()?;
+    static TOKEN_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#"(?:[^\s"]+|"[^"\r\n]*")+"#).expect("static token regex")
+    });
     Some(
-        token
+        TOKEN_RE
             .find_iter(&normalized)
             .skip(1)
             .map(|argument| argument.as_str().replace('"', ""))
@@ -1074,11 +1076,13 @@ fn windows_relay_arguments(
     if command.contains(['&', '|', '<', '>', '^', '%', '\n', '\r']) {
         return None;
     }
-    let prefix = regex::Regex::new(
-        r#"(?i)^\s*(?:"(?:[^"\r\n]*\\)?cmd(?:\.exe)?"|(?:[^\s"]*\\)?cmd(?:\.exe)?)\s+/c\s+"#,
-    )
-    .ok()?;
-    let matched = prefix.find(command)?;
+    static CMD_PREFIX_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?i)^\s*(?:"(?:[^"\r\n]*\\)?cmd(?:\.exe)?"|(?:[^\s"]*\\)?cmd(?:\.exe)?)\s+/c\s+"#,
+        )
+        .expect("static cmd prefix regex")
+    });
+    let matched = CMD_PREFIX_RE.find(command)?;
     windows_harness_arguments(&command[matched.end()..], dsh_bin)
 }
 

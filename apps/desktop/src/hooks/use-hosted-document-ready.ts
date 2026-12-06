@@ -41,6 +41,10 @@ export function useHostedDocumentReady(onBootFailure?: (detail: string) => void)
   const reportedRef = useRef(false)
 
   function checkDocument() {
+    if (!isHostedServiceDocument()) {
+      setReady(false)
+      return
+    }
     const failure = bootFailureDetail()
     if (failure !== null) {
       setReady(false)
@@ -53,11 +57,11 @@ export function useHostedDocumentReady(onBootFailure?: (detail: string) => void)
     reportedRef.current = false
     const frame = document.querySelector('div[class$="_frame"]')
     const style = frame ? getComputedStyle(frame) : null
-    setReady(isHostedServiceDocument() && frame !== null && frame.childElementCount > 0
+    setReady(frame !== null && frame.childElementCount > 0
       && style?.display !== 'none' && style?.visibility !== 'hidden')
   }
 
-  useMutationObserver(targetRef, checkDocument, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] })
+  useMutationObserver(ready ? { current: null } : targetRef, checkDocument, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] })
   useMount(checkDocument)
   return ready
 }
