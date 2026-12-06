@@ -986,6 +986,25 @@ pub(super) fn page_locale_script(setting: &crate::config::Setting) -> String {
     )
 }
 
+/// 系统「双击标题栏」偏好（缩放 / 最小化 / 无操作）。官方客户端靠原生标题栏接管，
+/// 这里把同一个动作注入给壳层，让它复刻到文档的拖拽区域上。
+#[cfg(target_os = "macos")]
+fn macos_double_click_script() -> String {
+    let action = std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "-g", "AppleActionOnDoubleClick"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_lowercase())
+        .unwrap_or_default();
+    let action = match action.as_str() {
+        "minimize" => "minimize",
+        "none" => "none",
+        _ => "maximize",
+    };
+    format!("window.__DSH_DOUBLE_CLICK_ACTION__ = \"{action}\";")
+}
+
 fn with_shell_chrome<'a>(
     app: &'a crate::AppHandle<ElectronRuntime>,
     builder: WebviewWindowBuilder<'a, ElectronRuntime, crate::AppHandle<ElectronRuntime>>,
@@ -995,14 +1014,18 @@ fn with_shell_chrome<'a>(
     let material = shell_window_material(&appearance);
     let native_transparent = shell_window_native_transparent(&appearance);
     let frame = shell_frame_for(native_transparent);
-    // Linux 与 macOS 的窗口恒为透明窗，透明度只是前端渲染参数，改设置无需重开；
+    // Linux 与 macOS 的窗口恒为透明形态，透明度只是前端渲染参数，改设置无需重开；
     // Windows 的透明窗在创建时定型，改动必须重启才生效。
     let live_transparency = cfg!(any(target_os = "linux", target_os = "macos"));
     // 材质窗的模糊在建窗时选定，改动必须重启；没有材质的透明窗只靠 CSS 模糊，可以实时切换。
     let live_blur = cfg!(target_os = "macos") || !material;
     // 材质窗必须以不透明窗创建（保住 thick frame → DWM 圆角/边框/阴影），但 Electron 的
     // backgroundColor 得在建窗时就透明：运行时 set_background_color 在不透明窗上会被钳回不透明，
-    // 建窗参数是唯一能把透明底色带到 Electron 的通道。
+    // 建窗参数是唯一能把透明底色带到 Electron 的通道。macOS 的材质在 webContents 之下，
+    // 底色必须透明，否则那层不透明底色会把材质盖住。
+    #[cfg(target_os = "macos")]
+    let clear = Some(tauri::webview::Color(0, 0, 0, 0));
+    #[cfg(not(target_os = "macos"))]
     let clear = material.then_some(tauri::webview::Color(0, 0, 0, 0));
     let builder = builder
         .transparent(native_transparent)
@@ -1041,6 +1064,7 @@ fn with_shell_chrome<'a>(
         .decorations(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
+        .initialization_script(macos_double_click_script())
         .traffic_light_position(tauri::LogicalPosition::new(
             TRAFFIC_LIGHT_INSET_X,
             TRAFFIC_LIGHT_INSET_Y,
@@ -1131,7 +1155,7 @@ pub fn build_main_window(
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     apply_shell_window_material(app, &webview_window);
     if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &webview_window) {
         log::warn!("[zoom] document zoom hook was not registered: {error}");
@@ -1192,6 +1216,33 @@ fn apply_shell_window_material(
     }
 }
 
+/// macOS 磨砂：建窗参数带不进材质（Tauri 的 `.effects()` 只走 `raw_window_handle`，
+/// 跨进程对 Electron 无效），建窗后经运行时扩展把 `sidebar` + `active` 交给 Electron，
+/// 由原生桥插 `NSVisualEffectView`，与官方客户端同一材质。
+#[cfg(target_os = "macos")]
+fn apply_shell_window_material(
+    app: &crate::AppHandle<ElectronRuntime>,
+    window: &crate::WebviewWindow<ElectronRuntime>,
+) {
+    // 材质跟随窗口外观：外观若停在系统亮色，暗色侧栏叠在亮色磨砂上会洗成一片灰。
+    // 官方客户端让 nativeTheme 跟 DSH 主题同源，这里在建窗后显式对齐一次。
+    let appearance = match crate::config::get_dsh_theme(app) {
+        crate::config::DshTheme::System => None,
+        crate::config::DshTheme::Light => Some(tauri::Theme::Light),
+        crate::config::DshTheme::Dark => Some(tauri::Theme::Dark),
+    };
+    if let Err(error) = window.set_theme(appearance) {
+        log::warn!("[material] window appearance not applied: {error}");
+    }
+    let effects = tauri::window::EffectsBuilder::new()
+        .effects([tauri::window::Effect::Sidebar])
+        .state(tauri::window::EffectState::Active)
+        .build();
+    if let Err(error) = tauri_runtime_electron::window::Window::from(window.clone()).set_effects(effects) {
+        log::warn!("[material] sidebar vibrancy not applied: {error}");
+    }
+}
+
 pub fn build_shell_window(
     app: &crate::AppHandle<ElectronRuntime>,
     label: String,
@@ -1237,7 +1288,7 @@ pub fn build_shell_window(
     #[cfg(windows)]
     apply_windows_window_icon(&window);
     apply_window_background(app, &window);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     apply_shell_window_material(app, &window);
 
     if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &window) {

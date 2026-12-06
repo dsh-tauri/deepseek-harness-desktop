@@ -120,6 +120,23 @@ function createDragNeutralizer(): HTMLStyleElement {
   return element
 }
 
+/**
+ * macOS 把主面板的 Windows 圆角还原成直角。
+ *
+ * 上游把 `16px` 的内容圆角写在 `[data-windows-titlebar] .centerCol` 上，但当前内核里
+ * 这条规则会无条件命中，macOS 上就在侧栏和内容之间切出一个三角缺口（官方窗口没有）。
+ * 样式落在 light DOM 且排在 DSH 之后，直接按 darwin 平台把圆角钳回 0。
+ */
+function createDarwinContentEdges(): HTMLStyleElement {
+  const element = document.createElement('style')
+  element.setAttribute(NEUTRALIZER_ATTRIBUTE, '')
+  element.textContent
+    = 'html[data-platform="darwin"] [class$="centerCol"],'
+      + 'html[data-platform="darwin"] [class$="mainPanel"]{border-radius:0 !important}'
+      + 'html[data-platform="darwin"] [class*="frame"]{--dsh-windows-content-radius:0px}'
+  return element
+}
+
 function createOverlayInset(): HTMLStyleElement {
   const element = document.createElement('style')
   element.setAttribute(NEUTRALIZER_ATTRIBUTE, '')
@@ -186,6 +203,7 @@ function ensureHostRoot(): void {
   document.body.append(host)
   root.append(createDragNeutralizer())
   root.append(createOverlayInset())
+  root.append(createDarwinContentEdges())
   new MutationObserver(() => {
     host.setAttribute('data-theme', root.dataset.theme === 'dark' ? 'dark' : 'light')
   }).observe(root, { attributes: true, attributeFilter: ['data-theme'] })

@@ -71,6 +71,14 @@ export function applyDarwinDocument(fullscreen: boolean): void {
  */
 export function applyHostedTitlebar(hosted: boolean): void {
   const root = document.documentElement
+  // macOS 的形态由 darwin 布局接管：`data-windows-titlebar` 会激活上游只在 Windows
+  // 生效的规则（主面板 16px 圆角、为 44px 导航栏让位、顶部拖拽带），macOS 上必须始终缺席。
+  if (isDarwinDesktop()) {
+    delete root.dataset.windowsTitlebar
+    root.style.removeProperty('--dsh-windows-titlebar-height')
+    root.style.removeProperty('--dsh-frame-chrome-top')
+    return
+  }
   if (!hosted) {
     delete root.dataset.windowsTitlebar
     root.style.removeProperty('--dsh-windows-titlebar-height')
