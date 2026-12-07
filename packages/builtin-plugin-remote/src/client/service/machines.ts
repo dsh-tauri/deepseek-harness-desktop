@@ -1,6 +1,6 @@
 import type { MachineBusyOp } from '../store/modules/machines.types'
 import type { RemoteMachineEvent, SecretValues, ServiceResult } from '../types/index'
-import type { PersistMachinesInput } from './machines.types'
+import type { SaveMachineInput } from './machines.types'
 import { uniq } from 'dsh-tauri/client'
 import * as api from '../apis/index'
 import {
@@ -23,8 +23,11 @@ const NO_SECRETS: SecretValues = {}
 export async function loadSettings(): Promise<void> {
   try {
     const settings = await api.getSettings()
+    const enabled = enabledOf(settings) === true
     store.machines.setMigrationWarning(settingsWarningOf(settings))
-    store.machines.setEnabled(enabledOf(settings) === true, null)
+    store.machines.setEnabled(enabled, null)
+    if (enabled && store.machines.status === 'idle')
+      await load()
   }
   catch (error) {
     store.machines.setEnabled(false, errorMessageOf(error))
@@ -33,10 +36,7 @@ export async function loadSettings(): Promise<void> {
 
 export async function loadRole(): Promise<ReturnType<typeof sessionRoleOf>> {
   try {
-    const role = sessionRoleOf(await api.getSessionRole())
-    if (role !== null)
-      store.machines.setRole(role)
-    return role
+    return sessionRoleOf(await api.getSessionRole())
   }
   catch {
     return null
@@ -48,8 +48,6 @@ export async function load(): Promise<void> {
     return
   store.machines.beginLoad()
   try {
-    if (store.machines.role === null)
-      await loadRole()
     store.machines.commitList(machineListOf(await api.getMachines()))
   }
   catch (error) {
@@ -85,15 +83,9 @@ export async function poll(): Promise<void> {
   }
 }
 
-export async function persist(input: PersistMachinesInput): Promise<ServiceResult> {
+export async function saveMachine(input: SaveMachineInput): Promise<ServiceResult> {
   try {
-    for (const machine of input.machines)
-      await api.postMachines(savePayloadOf(machine, input.secrets[machine.id] ?? NO_SECRETS))
-    const kept = input.machines.map(machine => machine.id)
-    for (const id of store.machines.machines.map(row => row.id)) {
-      if (!kept.includes(id))
-        await api.deleteMachines({ machineId: id })
-    }
+    await api.postMachines(savePayloadOf(input.machine, input.secrets ?? NO_SECRETS))
     store.machines.clearError()
     await load()
     return { ok: true }
@@ -156,15 +148,14 @@ export async function install(input: { machineId: string, reinstall?: boolean, a
   })
 }
 
-/**
- * 强制重装前的只读预检：端口上的实例档案与机器配置不符时返回档案名，供 UI 弹确认框（issue #1600 C 策略）。
- * 只读端点的三态发现认不出时返回 undefined，不阻断重装。
- */
 export async function profileMismatchOf(machineId: string): Promise<{ actual?: string, expected: string } | undefined> {
   const status = await api.getCoreInstance({ machineId })
   if (status.error !== undefined || status.item?.verdict !== 'mismatch')
     return undefined
-  return { actual: status.item.actual, expected: status.item.expected }
+  return {
+    expected: status.item.expected,
+    ...status.item.actual === undefined ? {} : { actual: status.item.actual },
+  }
 }
 
 async function withBusy(machineId: string, op: MachineBusyOp, action: () => Promise<void>): Promise<ServiceResult> {

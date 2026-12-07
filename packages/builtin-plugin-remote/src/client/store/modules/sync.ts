@@ -36,6 +36,10 @@ export const sync = defineStore({
     endApply(): void {
       this.applying = false
     },
+    clearResults(): void {
+      this.results = null
+      this.error = null
+    },
     mergeResults(items: SyncItemResult[]): void {
       this.results = mergeSyncResults(this.results ?? [], items)
     },

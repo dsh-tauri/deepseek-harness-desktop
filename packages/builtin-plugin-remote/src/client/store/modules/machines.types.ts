@@ -11,8 +11,8 @@ export type MachinesStatus = 'idle' | 'loading' | 'ready' | 'error'
 export type MachineBusyOp = 'test' | 'connect' | 'disconnect' | 'install'
 
 export type MachinesNotice
-  = | { kind: 'text', text: string }
-    | { kind: 'key', key: RemoteKey, params?: Record<string, string | number> }
+  = | { seq: number, ok: boolean, kind: 'text', text: string }
+    | { seq: number, ok: boolean, kind: 'key', key: RemoteKey, params?: Record<string, string | number> }
 
 export interface MachinesState {
   status: MachinesStatus
@@ -26,8 +26,8 @@ export interface MachinesState {
   trails: Record<string, ProgressPhase[]>
   busy: Record<string, MachineBusyOp>
   notice: MachinesNotice | null
+  noticeSeq: number
   installResults: Record<string, InstallResult>
-  role: { remote: boolean, origin?: string } | null
   migrationWarning: string | null
   eventCursors: Record<string, number>
   eventsSupported: boolean

@@ -4,11 +4,14 @@ import { tv } from 'dsh-tauri/client'
 
 export interface CheckboxProps {
   'checked': boolean
+  'indeterminate'?: boolean
   'disabled'?: boolean
   'onChange': (next: boolean) => void
   'children'?: ReactNode
   'aria-label'?: string
   'title'?: string
+  'className'?: string
+  'data-testid'?: string
   'size'?: NonNullable<VariantProps<typeof checkbox>['size']>
 }
 
@@ -27,11 +30,15 @@ const checkbox = tv({
   defaultVariants: { size: 'md' },
 })
 
-export function Checkbox({ checked, disabled, onChange, children, 'aria-label': ariaLabel, title, size }: CheckboxProps): ReactElement {
+export function Checkbox({ checked, indeterminate, disabled, onChange, children, 'aria-label': ariaLabel, title, className, 'data-testid': testId, size }: CheckboxProps): ReactElement {
   const styles = checkbox({ size })
   return (
-    <label className={styles.base()} title={title}>
+    <label className={styles.base({ className })} title={title} data-testid={testId}>
       <input
+        ref={(node) => {
+          if (node !== null)
+            node.indeterminate = indeterminate === true
+        }}
         className={styles.input()}
         type="checkbox"
         checked={checked}

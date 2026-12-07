@@ -1,11 +1,9 @@
-'use no memo'
-
 import type { ReactNode } from 'react'
 import type { RemoteKey } from '../locales/index'
 import type { SyncItemResult, SyncPluginItem, SyncSkillItem } from '../types/index'
-import { Button, Pill, SegmentedControl, StateDot } from 'dsh-tauri-ui/client'
-import { cn, useStore } from 'dsh-tauri/client'
-import { useEffect, useState } from 'react'
+import { Action, ArrowRotateRight, Button, Checkbox, Icon, Notice, Select, StateDot, Tag, Text } from 'dsh-tauri-ui/client'
+import { useMount, useStore, useWatchImmediate } from 'dsh-tauri/client'
+import { useState } from 'react'
 import * as machinesService from '../service/machines'
 import * as syncService from '../service/sync'
 import { store } from '../store/index'
@@ -14,6 +12,7 @@ import { errorTextOf } from '../utils/error'
 
 interface SyncPanelProps {
   t: (key: RemoteKey) => string
+  onGoConnect?: () => void
 }
 
 interface SelectableRow {
@@ -24,22 +23,195 @@ interface SelectableRow {
   reason?: string
 }
 
-export function SyncPanel({ t }: SyncPanelProps): ReactNode {
+function toggleGroupSelection(selected: ReadonlySet<string>, keys: readonly string[], checked: boolean): Set<string> {
+  const next = new Set(selected)
+  for (const key of keys) {
+    if (checked)
+      next.add(key)
+    else
+      next.delete(key)
+  }
+  return next
+}
+
+function failedRefsOf(
+  results: readonly SyncItemResult[],
+  preview: { plugins: readonly SyncPluginItem[], skills: readonly SyncSkillItem[] },
+): { keys: Set<string>, plugins: SyncPluginItem[], skills: SyncSkillItem[] } {
+  const keys = new Set(results.filter(item => !item.ok).map(syncKeyOf))
+  return {
+    keys,
+    plugins: preview.plugins.filter(plugin => keys.has(syncKeyOf({ kind: 'plugin', name: plugin.name }))),
+    skills: preview.skills.filter(skill => keys.has(syncKeyOf({ kind: 'skill', name: skill.name, root: skill.root }))),
+  }
+}
+
+function barPercentOf(attempt: number | undefined, total: number | undefined): number {
+  if (total === undefined || total <= 0)
+    return 0
+  return Math.min(100, Math.round((Math.max(0, (attempt ?? 0) - 1) / total) * 100))
+}
+
+function SyncGroupCard({
+  title,
+  empty,
+  rows,
+  selected,
+  resultsMap,
+  applying,
+  t,
+  onToggle,
+  onToggleGroup,
+}: {
+  title: string
+  empty: string
+  rows: readonly SelectableRow[]
+  selected: ReadonlySet<string>
+  resultsMap: ReadonlyMap<string, SyncItemResult>
+  applying: boolean
+  t: (key: RemoteKey) => string
+  onToggle: (key: string) => void
+  onToggleGroup: (keys: readonly string[], checked: boolean) => void
+}): ReactNode {
+  const [openLogs, setOpenLogs] = useState<ReadonlySet<string>>(() => new Set())
+  const syncableKeys = rows.filter(row => row.syncable).map(row => row.key)
+  const checkedCount = syncableKeys.filter(key => selected.has(key)).length
+  const allChecked = syncableKeys.length > 0 && checkedCount === syncableKeys.length
+  const someChecked = checkedCount > 0 && !allChecked
+
+  function toggleLog(key: string): void {
+    setOpenLogs((previous) => {
+      const next = new Set(previous)
+      if (next.has(key))
+        next.delete(key)
+      else
+        next.add(key)
+      return next
+    })
+  }
+
+  return (
+    <section className="flex flex-col gap-[8px]">
+      <div className="flex items-center justify-between gap-[12px] px-[2px]">
+        <Checkbox
+          checked={allChecked}
+          indeterminate={someChecked}
+          disabled={applying || syncableKeys.length === 0}
+          aria-label={`${t('sync.selectAll')} ${title}`}
+          onChange={checked => onToggleGroup(syncableKeys, checked)}
+        >
+          <span className="text-[13px] leading-[20px] font-medium text-primary">{title}</span>
+        </Checkbox>
+        <span className="text-[12px] leading-[18px] text-tertiary tabular-nums">
+          {checkedCount}
+          /
+          {syncableKeys.length}
+        </span>
+      </div>
+
+      {rows.length === 0
+        ? (
+            <div className="rounded-[12px] border border-border-l2 bg-layer-3 px-[16px] py-[14px]">
+              <Text size="xs" tone="tertiary">{empty}</Text>
+            </div>
+          )
+        : (
+            <ul className="m-0 flex list-none flex-col overflow-hidden rounded-[12px] border border-border-l2 bg-layer-3 p-0">
+              {rows.map((row) => {
+                const ticked = row.syncable && selected.has(row.key)
+                const result = resultsMap.get(row.key)
+                const logOpen = openLogs.has(row.key)
+                return (
+                  <li
+                    key={row.key}
+                    className="flex flex-col gap-[8px] px-[14px] py-[10px] [&+&]:border-t [&+&]:border-t-border-l2"
+                    data-testid={`sync-item-${row.name}`}
+                  >
+                    <div className="flex items-center gap-[10px]">
+                      <Checkbox
+                        className="min-w-0 flex-1"
+                        checked={ticked}
+                        disabled={!row.syncable || applying}
+                        {...row.reason === undefined ? {} : { title: row.reason }}
+                        data-testid={`sync-row-${row.name}`}
+                        onChange={() => onToggle(row.key)}
+                      >
+                        <span className="block truncate text-[13px] leading-[20px] text-primary">{row.name}</span>
+                      </Checkbox>
+                      <div className="ml-auto flex shrink-0 items-center gap-[8px]">
+                        <span className="max-w-[220px] truncate font-mono text-[11px] leading-[16px] text-tertiary" title={row.meta}>
+                          {row.meta}
+                        </span>
+                        {!row.syncable
+                          ? <Tag tone="warning">{row.reason ?? t('sync.notSyncable')}</Tag>
+                          : null}
+                        {result !== undefined
+                          ? (
+                              <Tag variant="status" tone={result.ok ? 'info' : 'danger'} data-testid={`sync-result-${row.name}`} data-ok={result.ok}>
+                                {result.ok ? t('sync.itemOk') : t('sync.itemFailed')}
+                              </Tag>
+                            )
+                          : null}
+                      </div>
+                    </div>
+
+                    {result !== undefined && !result.ok
+                      ? (
+                          <div className="flex flex-col gap-[6px] pl-[22px]">
+                            <div className="flex flex-wrap items-center gap-[8px]">
+                              {result.error !== undefined
+                                ? <Text size="xs" tone="error" role="alert">{result.error}</Text>
+                                : null}
+                              {result.log !== undefined
+                                ? (
+                                    <button
+                                      type="button"
+                                      className="cursor-pointer border-0 bg-transparent p-0 [font-family:inherit] text-[12px] leading-[18px] text-business hover:underline"
+                                      aria-expanded={logOpen}
+                                      data-testid={`sync-log-toggle-${row.name}`}
+                                      onClick={() => toggleLog(row.key)}
+                                    >
+                                      {logOpen ? t('sync.hideOutput') : t('sync.showOutput')}
+                                    </button>
+                                  )
+                                : null}
+                            </div>
+                            {logOpen && result.log !== undefined
+                              ? (
+                                  <pre className="m-0 max-h-[160px] overflow-auto rounded-[8px] border border-border-l2 bg-layer-1 p-[10px] font-mono text-[11px] leading-[16px] whitespace-pre-wrap text-secondary [overflow-wrap:anywhere]" data-testid={`sync-log-${row.name}`}>
+                                    {result.log}
+                                  </pre>
+                                )
+                              : null}
+                          </div>
+                        )
+                      : null}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+    </section>
+  )
+}
+
+export function SyncPanel({ t, onGoConnect }: SyncPanelProps): ReactNode {
   const machinesState = useStore(store.machines)
   const syncState = useStore(store.sync)
   const [touched, setTouched] = useState<ReadonlySet<string> | null>(null)
   const [targetId, setTargetId] = useState<string | null>(null)
-  const [tab, setTab] = useState<'plugins' | 'skills'>('plugins')
 
-  useEffect(() => {
-    if (syncState.status === 'idle')
+  useMount(() => {
+    if (store.sync.status === 'idle')
       void syncService.loadSyncPreview()
-  }, [syncState.status])
-
-  useEffect(() => {
-    if (machinesState.status === 'idle')
+    if (store.machines.enabled === true && store.machines.status === 'idle')
       void machinesService.load()
-  }, [machinesState.status])
+  })
+
+  useWatchImmediate(machinesState.enabled, (enabled) => {
+    if (enabled === true && store.machines.status === 'idle')
+      void machinesService.load()
+  })
 
   const preview = syncState.preview
   const applying = syncState.applying
@@ -62,9 +234,19 @@ export function SyncPanel({ t }: SyncPanelProps): ReactNode {
   const selected = touched ?? new Set(selectableKeys)
   const plugins = (preview?.plugins ?? []).filter(plugin => selected.has(syncKeyOf({ kind: 'plugin', name: plugin.name })))
   const skills = (preview?.skills ?? []).filter(skill => selected.has(syncKeyOf({ kind: 'skill', name: skill.name, root: skill.root })))
-  const canApply = target !== undefined && !applying && (plugins.length > 0 || skills.length > 0)
+  const selectedCount = plugins.length + skills.length
+  const canApply = target !== undefined && !applying && selectedCount > 0
   const progress = target === undefined ? undefined : machinesState.statuses[target.id]?.progress
   const syncing = progress?.phase === 'syncing' ? progress : undefined
+  const resultsMap = new Map((syncState.results ?? []).map(item => [syncKeyOf(item), item]))
+  const okCount = (syncState.results ?? []).filter(item => item.ok).length
+  const failedCount = (syncState.results ?? []).length - okCount
+
+  const refresh = (): void => {
+    setTouched(null)
+    store.sync.clearResults()
+    void syncService.loadSyncPreview()
+  }
 
   const apply = (): void => {
     if (target === undefined)
@@ -81,282 +263,145 @@ export function SyncPanel({ t }: SyncPanelProps): ReactNode {
   }
 
   return (
-    <section className="flex flex-col gap-[12px] max-w-[960px] text-primary" data-testid="sync-panel">
-      <div className="flex flex-wrap items-start justify-between gap-[12px]">
-        <div>
-          <h2 className="m-0 text-[18px] leading-[28px] font-semibold text-primary">{t('sync.title')}</h2>
-          <p className="m-0 text-[13px] leading-[20px] text-tertiary">{t('sync.desc')}</p>
-        </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-[8px]">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={syncState.status === 'loading' || applying}
-            onClick={() => {
-              setTouched(null)
-              void syncService.loadSyncPreview()
-            }}
-          >
-            {t('sync.refresh')}
-          </Button>
-        </div>
-      </div>
-      {machinesState.role?.remote === true
-        ? <p className="m-0 rounded-[8px] border border-dashed border-border-l3 p-[12px] text-center text-[12px] leading-[18px] text-tertiary" data-testid="sync-remote-note">{t('sync.remoteSessionHint')}</p>
-        : connected.length === 0
-          ? <p className="m-0 rounded-[8px] border border-dashed border-border-l3 p-[12px] text-center text-[12px] leading-[18px] text-tertiary" data-testid="sync-empty">{t('sync.notConnectedHint')}</p>
-          : (
-              <>
-                <div className="flex flex-wrap items-center gap-[8px]">
-                  <span className="text-[12px] leading-[18px] font-medium text-secondary">{t('sync.target')}</span>
-                  {connected.map(machine => (
-                    <Pill
-                      key={machine.id}
-                      active={machine.id === target?.id}
-                      disabled={applying}
-                      aria-pressed={machine.id === target?.id}
-                      data-testid={`sync-target-${machine.id}`}
-                      onClick={() => setTargetId(machine.id)}
-                    >
-                      <span className="inline-flex items-center gap-[6px]">
-                        <StateDot state="done" size={6} />
-                        {machine.name}
-                      </span>
-                    </Pill>
-                  ))}
-                  <span className="ml-auto text-[12px] leading-[18px] text-secondary" data-testid="sync-selected">
-                    {t('sync.selected')
-                      .replace('{plugins}', String(plugins.length))
-                      .replace('{skills}', String(skills.length))}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={applying || selected.size === selectableKeys.length}
-                    onClick={() => setTouched(new Set(selectableKeys))}
-                  >
-                    {t('sync.selectAll')}
-                  </Button>
-                  <Button variant="ghost" size="sm" disabled={applying || selected.size === 0} onClick={() => setTouched(new Set())}>
-                    {t('sync.clear')}
-                  </Button>
+    <section className="flex flex-col gap-[16px] text-primary" data-testid="sync-panel">
+      {connected.length === 0
+        ? (
+            <div className="flex flex-col items-center gap-[12px] rounded-[12px] border border-dashed border-border-l3 px-[20px] py-[28px] text-center" data-testid="sync-empty">
+              <Text size="sm" tone="tertiary">{t('sync.emptyNoConnected')}</Text>
+              {onGoConnect !== undefined
+                ? <Button variant="outline" size="sm" onClick={onGoConnect}>{t('sync.goConnect')}</Button>
+                : null}
+            </div>
+          )
+        : (
+            <>
+              <div className="flex flex-wrap items-center gap-[10px]">
+                <span className="text-[13px] leading-[20px] font-medium text-secondary">{t('sync.target')}</span>
+                <Select
+                  label={t('sync.target')}
+                  value={target?.id ?? ''}
+                  disabled={applying}
+                  options={connected.map(machine => ({
+                    value: machine.id,
+                    label: machine.name === '' ? machine.id : machine.name,
+                    icon: <StateDot state="done" size={6} />,
+                  }))}
+                  onChange={(next) => {
+                    setTargetId(next)
+                    store.sync.clearResults()
+                  }}
+                />
+                <div className="ml-auto flex items-center gap-[8px]">
+                  <Action
+                    variant="toolbar"
+                    icon={<Icon as={ArrowRotateRight} />}
+                    aria-label={t('refresh')}
+                    title={t('refresh')}
+                    disabled={syncState.status === 'loading' || applying}
+                    onClick={refresh}
+                  />
                   <Button variant="primary" size="sm" disabled={!canApply} data-testid="sync-apply" onClick={apply}>
                     {applying
                       ? t('sync.applying')
-                      : target === undefined
-                        ? t('sync.apply')
-                        : t('sync.applyTo').replace('{name}', target.name)}
+                      : selectedCount > 0
+                        ? t('sync.applyCount').replace('{count}', String(selectedCount))
+                        : t('sync.apply')}
                   </Button>
                 </div>
-                {syncing !== undefined
+              </div>
+
+              {syncing !== undefined
+                ? (
+                    <div className="flex items-center gap-[10px]" data-testid="sync-progress">
+                      <span className="block h-[4px] min-w-[120px] flex-1 overflow-hidden rounded-[2px] bg-border-l2" aria-hidden="true">
+                        <span
+                          className="block h-full rounded-[2px] bg-brand [transition:width_200ms_ease]"
+                          style={{ width: `${barPercentOf(syncing.attempt, syncing.total)}%` }}
+                        />
+                      </span>
+                      <Text size="xs" tone="secondary" className="shrink-0">
+                        {t('sync.progress')
+                          .replace('{done}', String(syncing.attempt ?? 0))
+                          .replace('{total}', String(syncing.total ?? 0))
+                          .replace('{item}', syncing.item ?? '')}
+                      </Text>
+                    </div>
+                  )
+                : null}
+
+              {syncState.status === 'error'
+                ? (
+                    <Notice kind="error" role="alert">
+                      <Text size="xs" tone="error">
+                        {t('sync.loadFailed')}
+                        {errorTextOf(syncState.error ?? '', t)}
+                      </Text>
+                    </Notice>
+                  )
+                : null}
+
+              {syncState.error !== null && syncState.status !== 'error'
+                ? (
+                    <Notice kind="error" role="alert">
+                      <Text size="xs" tone="error">
+                        {t('sync.applyFailed')}
+                        {errorTextOf(syncState.error, t)}
+                      </Text>
+                    </Notice>
+                  )
+                : null}
+
+              {syncState.results !== null
+                ? (
+                    <Notice kind={failedCount > 0 ? 'error' : 'ok'} className="items-center justify-between gap-[12px]" data-testid="sync-results">
+                      <Text size="xs" tone={failedCount > 0 ? 'error' : 'success'} className="min-w-0 flex-1">
+                        {failedCount > 0
+                          ? t('sync.summaryPartial').replace('{ok}', String(okCount)).replace('{failed}', String(failedCount))
+                          : t('sync.summaryOk').replace('{ok}', String(okCount))}
+                      </Text>
+                      {failedCount > 0
+                        ? (
+                            <Button variant="outline" size="sm" disabled={applying} data-testid="sync-retry" onClick={retryFailed}>
+                              {t('sync.retryFailed').replace('{count}', String(failedCount))}
+                            </Button>
+                          )
+                        : null}
+                    </Notice>
+                  )
+                : null}
+
+              {preview === null || syncState.status === 'loading'
+                ? <Text size="sm" tone="tertiary">{t('loading')}</Text>
+                : syncState.status === 'ready'
                   ? (
-                      <div className="flex items-center gap-[8px]" data-testid="sync-progress">
-                        <span className="block h-[4px] min-w-[120px] flex-1 overflow-hidden rounded-[2px] bg-border-l2" aria-hidden="true">
-                          <span
-                            className="block h-full rounded-[2px] bg-brand [transition:width_200ms_ease]"
-                            style={{ width: `${barPercentOf(syncing.attempt, syncing.total)}%` }}
-                          />
-                        </span>
-                        <span className="shrink-0 text-[12px] leading-[18px] text-secondary">
-                          {t('sync.progress')
-                            .replace('{done}', String(syncing.attempt ?? 0))
-                            .replace('{total}', String(syncing.total ?? 0))
-                            .replace('{item}', syncing.item ?? '')}
-                        </span>
+                      <div className="flex flex-col gap-[16px]">
+                        <SyncGroupCard
+                          title={t('sync.plugins')}
+                          empty={t('sync.noPlugins')}
+                          rows={pluginRows}
+                          selected={selected}
+                          resultsMap={resultsMap}
+                          applying={applying}
+                          t={t}
+                          onToggle={key => setTouched(toggleSelection(selected, key))}
+                          onToggleGroup={(keys, checked) => setTouched(toggleGroupSelection(selected, keys, checked))}
+                        />
+                        <SyncGroupCard
+                          title={t('sync.skills')}
+                          empty={t('sync.noSkills')}
+                          rows={skillRows}
+                          selected={selected}
+                          resultsMap={resultsMap}
+                          applying={applying}
+                          t={t}
+                          onToggle={key => setTouched(toggleSelection(selected, key))}
+                          onToggleGroup={(keys, checked) => setTouched(toggleGroupSelection(selected, keys, checked))}
+                        />
                       </div>
                     )
                   : null}
-                {preview === null || syncState.status === 'loading'
-                  ? <p className="m-0 text-[12px] leading-[18px] text-tertiary">{t('loading')}</p>
-                  : (syncState.status === 'ready'
-                      ? (
-                          <>
-                            <SegmentedControl
-                              label={t('sync.title')}
-                              variant="underline"
-                              value={tab}
-                              options={[
-                                { value: 'plugins', label: `${t('sync.plugins')} ${selectionCountOf(pluginRows, selected)}` },
-                                { value: 'skills', label: `${t('sync.skills')} ${selectionCountOf(skillRows, selected)}` },
-                              ]}
-                              onChange={next => setTab(next === 'skills' ? 'skills' : 'plugins')}
-                            />
-                            <SyncGroup
-                              empty={tab === 'plugins' ? t('sync.noPlugins') : t('sync.noSkills')}
-                              rows={tab === 'plugins' ? pluginRows : skillRows}
-                              selected={selected}
-                              t={t}
-                              onToggle={key => setTouched(toggleSelection(selected, key))}
-                            />
-                          </>
-                        )
-                      : null)}
-              </>
-            )}
-      {syncState.status === 'error'
-        ? (
-            <p className="m-0 text-[12px] leading-[18px] text-error" role="alert">
-              {t('sync.loadFailed')}
-              {errorTextOf(syncState.error ?? '', t)}
-            </p>
-          )
-        : null}
-      {syncState.error !== null && syncState.status !== 'error'
-        ? (
-            <p className="m-0 text-[12px] leading-[18px] text-error" role="alert">
-              {t('sync.applyFailed')}
-              {errorTextOf(syncState.error, t)}
-            </p>
-          )
-        : null}
-      {syncState.results !== null
-        ? <SyncResults results={syncState.results} applying={applying} t={t} onRetry={retryFailed} />
-        : null}
+            </>
+          )}
     </section>
   )
-}
-
-function SyncGroup({ empty, rows, selected, t, onToggle }: {
-  empty: string
-  rows: readonly SelectableRow[]
-  selected: ReadonlySet<string>
-  t: (key: RemoteKey) => string
-  onToggle: (key: string) => void
-}): ReactNode {
-  return (
-    <div className="flex flex-col gap-[6px]">
-      {rows.length === 0
-        ? <p className="m-0 text-[12px] leading-[18px] text-tertiary">{empty}</p>
-        : (
-            <ul className="m-0 flex list-none flex-col gap-[2px] p-0">
-              {rows.map((row) => {
-                const ticked = row.syncable && selected.has(row.key)
-                return (
-                  <li key={row.key} className="flex flex-wrap items-center gap-[8px]">
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={ticked}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-[8px] rounded-[6px] border-0 bg-transparent px-[8px] py-[5px] text-left text-[13px] leading-[20px] text-inherit [font-family:inherit] hover:not-disabled:bg-hover disabled:cursor-not-allowed disabled:opacity-60"
-                      data-testid={`sync-row-${row.name}`}
-                      disabled={!row.syncable || undefined}
-                      title={row.reason}
-                      onClick={() => onToggle(row.key)}
-                    >
-                      <span className={cn('inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[4px] border border-border-l4 text-primary-fg', ticked && 'border-brand bg-brand')} aria-hidden="true">
-                        {ticked
-                          ? (
-                              <svg fill="none" height="10" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.4" viewBox="0 0 12 12" width="10">
-                                <path d="M2 6.5 4.6 9 10 3.5" />
-                              </svg>
-                            )
-                          : null}
-                      </span>
-                      <span className="flex min-w-0 flex-1 flex-col gap-[1px]">
-                        <span className="truncate text-[13px] leading-[20px] text-primary">{row.name}</span>
-                        {row.syncable ? null : <span className="truncate text-[11px] leading-[16px] text-[var(--dsw-alias-state-warning-primary,var(--dsw-alias-label-tertiary))]">{row.reason ?? t('sync.notSyncable')}</span>}
-                      </span>
-                      <span className="ml-auto max-w-[40%] shrink-0 truncate pl-[8px] text-[11px] leading-[16px] text-tertiary">{row.meta}</span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-    </div>
-  )
-}
-
-function selectionCountOf(rows: readonly SelectableRow[], selected: ReadonlySet<string>): string {
-  const syncable = rows.filter(row => row.syncable)
-  return `${syncable.filter(row => selected.has(row.key)).length}/${syncable.length}`
-}
-
-function SyncResults({ results, applying, t, onRetry }: {
-  results: readonly SyncItemResult[]
-  applying: boolean
-  t: (key: RemoteKey) => string
-  onRetry: () => void
-}): ReactNode {
-  const okCount = results.filter(item => item.ok).length
-  const failed = results.length - okCount
-  const [openLogOf, setOpenLogOf] = useState<string | null>(null)
-  return (
-    <div className="mt-[4px] flex flex-col items-start gap-[6px] border-t border-t-border-l2 pt-[12px]" data-testid="sync-results">
-      <p className="m-0 text-[12px] leading-[18px] text-secondary">
-        {t('sync.summary').replace('{ok}', String(okCount)).replace('{failed}', String(failed))}
-      </p>
-      <ul className="m-0 flex list-none flex-col gap-[2px] p-0">
-        {results.map(item => (
-          <li
-            key={syncKeyOf(item)}
-            className="flex flex-wrap items-center gap-[8px]"
-            data-testid={`sync-result-${item.name}`}
-            data-ok={item.ok}
-          >
-            <StateDot state={item.ok ? 'done' : 'error'} size={8} />
-            <span className="text-[12px] leading-[18px] font-medium text-primary">
-              {item.name}
-              {item.root === undefined ? '' : ` (${item.root})`}
-            </span>
-            {item.ok
-              ? <span className="text-[12px] leading-[18px] text-success">{t('sync.itemOk')}</span>
-              : (
-                  <>
-                    <span className="m-0 text-[12px] leading-[18px] text-error" role="alert">
-                      {t('sync.itemFailed')}
-                      {item.error === undefined ? '' : `：${item.error}`}
-                    </span>
-                    {item.log === undefined
-                      ? null
-                      : (
-                          <button
-                            type="button"
-                            className="cursor-pointer border-0 bg-transparent p-0 text-[12px] leading-[18px] text-business"
-                            aria-expanded={openLogOf === syncKeyOf(item)}
-                            data-testid={`sync-log-toggle-${item.name}`}
-                            onClick={() => setOpenLogOf(current => current === syncKeyOf(item) ? null : syncKeyOf(item))}
-                          >
-                            {openLogOf === syncKeyOf(item) ? t('sync.hideOutput') : t('sync.showOutput')}
-                          </button>
-                        )}
-                  </>
-                )}
-          </li>
-        ))}
-      </ul>
-      {failed > 0
-        ? (
-            <Button variant="outline" size="sm" disabled={applying} data-testid="sync-retry" onClick={onRetry}>
-              {t('sync.retryFailed').replace('{count}', String(failed))}
-            </Button>
-          )
-        : null}
-      {openLogOf === null
-        ? null
-        : (
-            <pre className="m-0 max-h-[160px] overflow-auto font-mono text-[11px] leading-[16px] whitespace-pre-wrap text-tertiary [overflow-wrap:anywhere]" data-testid="sync-log">
-              {results.find(item => syncKeyOf(item) === openLogOf)?.log ?? ''}
-            </pre>
-          )}
-    </div>
-  )
-}
-
-function failedRefsOf(
-  results: readonly SyncItemResult[],
-  preview: { plugins: readonly SyncPluginItem[], skills: readonly SyncSkillItem[] },
-): { keys: Set<string>, plugins: SyncPluginItem[], skills: SyncSkillItem[] } {
-  const keys = new Set(results.filter(item => !item.ok).map(syncKeyOf))
-  return {
-    keys,
-    plugins: preview.plugins.filter(plugin => keys.has(syncKeyOf({ kind: 'plugin', name: plugin.name }))),
-    skills: preview.skills.filter(skill => keys.has(syncKeyOf({ kind: 'skill', name: skill.name, root: skill.root }))),
-  }
-}
-
-function barPercentOf(attempt: number | undefined, total: number | undefined): number {
-  if (total === undefined || total <= 0)
-    return 0
-  return Math.min(100, Math.round((Math.max(0, (attempt ?? 0) - 1) / total) * 100))
 }
