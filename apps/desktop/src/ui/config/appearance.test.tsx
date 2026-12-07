@@ -19,6 +19,7 @@ afterEach(() => {
   delete (window as any).__DSH_LIVE_TRANSPARENCY__
   delete (window as any).__DSH_LIVE_BLUR__
   delete (window as any).__DSH_STARTUP_BLUR__
+  delete (window as any).__DSH_TRANSPARENCY_RISK__
   vi.clearAllMocks()
 })
 
@@ -135,6 +136,15 @@ describe('appearance settings controls', () => {
     await waitFor(() => expect(update).toHaveBeenLastCalledWith({ appearance: APPEARANCE_DEFAULTS, zoomFactor: 1 }))
     await waitFor(() => expect(screen.queryByTestId('dsh-appearance-restart')).toBeNull())
     expect((toggle as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('warns about the compositor risk without blocking native transparency', async () => {
+    ;(window as any).__DSH_TRANSPARENCY_RISK__ = true
+    setup()
+    await waitFor(() => expect(screen.getByTestId('dsh-appearance-transparency-risk').textContent).toBe('appearance.transparency_risk'))
+    const toggle = screen.getByRole('switch', { name: 'appearance.transparency' }) as HTMLInputElement
+    expect(toggle.disabled).toBe(false)
+    expect(toggle.checked).toBe(true)
   })
 
   it('reports a failed save and keeps the previously saved preference', async () => {
