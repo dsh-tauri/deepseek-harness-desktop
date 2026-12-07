@@ -135,7 +135,7 @@ export function SettingsSidebar(_props: SettingsSidebarProps): ReactElement | nu
         aria-label={locale.text('settings')}
       >
         <div
-          className="flex-none box-border flex flex-col gap-[14px] w-[var(--dsh-settings-rail-width)] px-[12px] py-[6px] bg-[var(--dsw-specific-sidebar-fill)] overflow-hidden"
+          className="flex-none box-border flex flex-col gap-[14px] w-[var(--dsh-settings-rail-width)] px-[12px] py-[6px] [html[data-platform=darwin]_&]:pt-[calc(var(--dsh-frame-top-clearance,48px)_+_6px)] bg-[var(--dsw-specific-sidebar-fill)] overflow-hidden"
           style={{ '--dsh-settings-rail-width': `${railWidth}px` } as CSSProperties}
         >
           <button
