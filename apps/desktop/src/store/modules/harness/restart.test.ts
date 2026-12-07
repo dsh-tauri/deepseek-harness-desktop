@@ -169,7 +169,7 @@ it('normal bootstrap reload without a native operation never stops the service',
   expect(invoke).toHaveBeenCalledWith('launch_harness')
 })
 
-it('rejects a stale native continuation without starting the backend', async () => {
+it('rejects a stale native continuation without starting the backend and leaves the failure to the error page', async () => {
   marker = { id: 'restart-42', phase: 'stopping' }
   vi.stubGlobal('__DSH_BOOT__', undefined)
   const original = vi.mocked(invoke).getMockImplementation()!
@@ -178,18 +178,18 @@ it('rejects a stale native continuation without starting the backend', async () 
   await vi.advanceTimersByTimeAsync(0)
   expect(invoke).not.toHaveBeenCalledWith('launch_harness')
   expect(harness.status).toBe('error')
-  expect(toast).toHaveBeenCalledWith('Harness restart failed', expect.objectContaining({ description: 'Error: HARNESS_RESTART_RESUME_REJECTED' }))
+  expect(toast).not.toHaveBeenCalled()
   expect(harness.busyAction).toBeNull()
 })
 
-it('reports a rejected navigation preparation without stopping the hosted backend', async () => {
+it('reports a rejected navigation preparation through the error page without stopping the hosted backend', async () => {
   const original = vi.mocked(invoke).getMockImplementation()!
   vi.mocked(invoke).mockImplementation((command, args) => command === 'prepare_harness_restart' ? Promise.resolve(false) : original(command, args))
   await harness.restart()
   await vi.advanceTimersByTimeAsync(0)
   expect(invoke).not.toHaveBeenCalledWith('shutdown_harness')
   expect(harness.status).toBe('error')
-  expect(toast).toHaveBeenCalledWith('Harness restart failed', expect.objectContaining({ description: 'Error: HARNESS_RESTART_PREPARE_REJECTED' }))
+  expect(toast).not.toHaveBeenCalled()
 })
 
 it('single-flights a bootstrap restart without any toast', async () => {
@@ -245,7 +245,7 @@ it('does not report success when the document fails while native confirmation is
   harness.fail('CLIENT_EXITED_DURING_READY')
   confirm(true)
   await ready
-  expect(toast).toHaveBeenCalledExactlyOnceWith('Harness restart failed', expect.objectContaining({ description: 'CLIENT_EXITED_DURING_READY' }))
+  expect(toast).not.toHaveBeenCalled()
 })
 
 it('normal reload without a native operation does not report restart success', async () => {
@@ -295,18 +295,16 @@ it('does not treat health readiness or the old document mount as restart success
   expect(toast).not.toHaveBeenCalled()
 })
 
-it('turns a navigation failure into one failure toast instead of keeping loading forever', async () => {
+it('turns a navigation failure into the error page instead of keeping loading forever', async () => {
   await harness.restart()
   harness.fail('HARNESS_DOCUMENT_NAVIGATION_FAILED: rejected', undefined, undefined, undefined, true)
   await vi.advanceTimersByTimeAsync(0)
-  expect(toast).toHaveBeenCalledExactlyOnceWith('Harness restart failed', expect.objectContaining({
-    placement: 'bottom end',
-    variant: 'danger',
-    description: 'HARNESS_DOCUMENT_NAVIGATION_FAILED: rejected',
-  }))
+  expect(harness.status).toBe('error')
+  expect(harness.errorMsg).toBe('HARNESS_DOCUMENT_NAVIGATION_FAILED: rejected')
+  expect(toast).not.toHaveBeenCalled()
 })
 
-it('settles one failure toast when the real restart boot catches a launch failure', async () => {
+it('settles a failed restart boot through the error page without a duplicate toast', async () => {
   launchError = 'HARNESS_START_FAILED: launch denied'
   await harness.restart()
   vi.stubGlobal('__DSH_BOOT__', undefined)
@@ -315,14 +313,11 @@ it('settles one failure toast when the real restart boot catches a launch failur
   await harness.initialize()
   await vi.advanceTimersByTimeAsync(0)
   expect(harness.status).toBe('error')
-  expect(toast).toHaveBeenCalledExactlyOnceWith('Harness restart failed', expect.objectContaining({
-    placement: 'bottom end',
-    variant: 'danger',
-    description: expect.stringContaining('HARNESS_START_FAILED'),
-  }))
+  expect(harness.errorMsg).toContain('HARNESS_START_FAILED')
+  expect(toast).not.toHaveBeenCalled()
   harness.fail('duplicate failure')
   await vi.advanceTimersByTimeAsync(0)
-  expect(toast).toHaveBeenCalledTimes(1)
+  expect(toast).not.toHaveBeenCalled()
 })
 
 it('the restart hook checks an already rendered DSH frame after restoring loading', async () => {
@@ -371,7 +366,7 @@ it('the restart hook stops observing the DSH document after unmount', async () =
   expect(marker).toEqual({ id: 'restart-42' })
 })
 
-it('the new document boot failure settles the restored notification instead of reporting success', async () => {
+it('the new document boot failure settles the restored notification without a duplicate toast', async () => {
   marker = { id: 'restart-42' }
   const { useRestartSettlement } = await import('@/hooks/use-restart-settlement')
   await act(async () => {
@@ -380,7 +375,8 @@ it('the new document boot failure settles the restored notification instead of r
   await act(async () => {
     harness.fail('CLIENT_BOOT_FAILED')
   })
-  expect(toast).toHaveBeenCalledExactlyOnceWith('Harness restart failed', expect.objectContaining({ description: 'CLIENT_BOOT_FAILED' }))
+  expect(harness.status).toBe('error')
+  expect(toast).not.toHaveBeenCalled()
   expect(marker).toBeNull()
 })
 

@@ -6,7 +6,7 @@ import { useHostedDocumentReady } from './use-hosted-document-ready'
 
 /** 承接跨文档重启的原生操作：新文档就绪后向原生确认，失败则交给错误页收尾 */
 export function useRestartSettlement() {
-  const { status, errorMsg } = useStore(harness)
+  const { status } = useStore(harness)
   const [pending, setPending] = useState(false)
   const documentReady = useHostedDocumentReady()
 
@@ -14,7 +14,7 @@ export function useRestartSettlement() {
     if (!pending)
       return
     if (status === 'error') {
-      void harness.finishRestartOperation('error', errorMsg).then(settled => setPending(!settled))
+      void harness.finishRestartOperation('error').then(settled => setPending(!settled))
       return
     }
     if (!documentReady)
