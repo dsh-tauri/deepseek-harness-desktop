@@ -195,7 +195,8 @@ export const harness = defineStore({
       return this.finishRestartOperation('success')
     },
 
-    finishRestartOperation(outcome: 'success' | 'error', description?: string): Promise<boolean> {
+    /** 只收尾原生重启操作：失败详情由错误页（`fail()` 已置 error 态）承载，再弹同文 toast 只会重复遮屏（#1707）。 */
+    finishRestartOperation(outcome: 'success' | 'error'): Promise<boolean> {
       return finishRestartFlight.run(async () => {
         await this.restoreRestartOperation()
         const id = restartOperationId
@@ -207,8 +208,6 @@ export const harness = defineStore({
             return false
           restartOperationId = undefined
           this.restartPending = false
-          if (outcome === 'error' || this.status === 'error')
-            toast(i18next.t('messages.harness_restart_failed'), { placement: 'bottom end', variant: 'danger', description: description ?? this.errorMsg })
         }
         catch (error) {
           console.error('[Harness] settle restart operation failed:', error)
@@ -921,7 +920,7 @@ export const harness = defineStore({
       this.status = 'error'
       this.serviceRunning = keepServiceRunning
       if (restartOperationId !== undefined)
-        void this.finishRestartOperation('error', message)
+        void this.finishRestartOperation('error')
     },
 
     async switchProfile(id: string) {
