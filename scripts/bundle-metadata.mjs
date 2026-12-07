@@ -170,7 +170,7 @@ export function bundleTargets(platform, { withGit = false } = {}) {
 
 export function bundleAssets({ platform, arch, constants, dshTag, withGit = false }) {
   if (!isSupportedDshVersion(parseVersionFromTag(dshTag)))
-    throw bundleError(`unsupported core tag ${dshTag}; expected a supported 0.2 core (>= 0.2.3-alpha.4)`)
+    throw bundleError(`unsupported core tag ${dshTag}; expected a supported 0.2 core (>= 0.2.3-alpha.3)`)
   const dshName = dshAssetName(platform, arch)
   const assets = {
     pnpm: {
@@ -240,7 +240,7 @@ async function githubJson(url) {
 }
 
 /** 已被 pkg 仓库提升为正式发行的预览版本号，按稳定内核打包。 */
-const PROMOTED_PREVIEW_VERSIONS = new Set(['0.2.3-alpha.4'])
+const PROMOTED_PREVIEW_VERSIONS = new Set(['0.2.3-alpha.3'])
 
 function isSupportedDshVersion(version) {
   if (typeof version !== 'string')
