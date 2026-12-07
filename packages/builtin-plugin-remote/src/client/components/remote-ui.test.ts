@@ -207,6 +207,37 @@ describe('machinesSection 列表与统一弹窗表单', () => {
       }))
     })
   })
+
+  it('未安装 DSH 时显示未安装状态与安装按钮，安装中实时展示最新一条裁剪日志且不提供展开面板', () => {
+    store.machines.setEnabled(true, null)
+    store.machines.commitList({
+      machines: [{
+        id: 'staging',
+        name: 'Staging',
+        host: '10.20.0.12',
+        port: 2222,
+        user: 'ops',
+        hasPassword: false,
+        hasPassphrase: false,
+        remotePort: 3080,
+      }],
+      discovered: [],
+      statuses: { staging: { state: 'disconnected', dshMissing: true } },
+    })
+
+    const { rerender } = render(createElement(MachinesSection, { t, bridge: { probe: async () => {}, openWindow: async () => {} } }))
+
+    expect(screen.getByTestId('status-staging').textContent).toBe(zh['status.dshMissing'])
+    expect(screen.getByTestId('install-action-staging').textContent).toBe(zh['install.action'])
+    expect(screen.queryByRole('button', { name: zh['machines.connect'] })).toBeNull()
+    expect(screen.queryByTestId('machine-log-toggle-staging')).toBeNull()
+
+    store.machines.beginOp('staging', 'install')
+    store.machines.appendLogs({ staging: ['[install] fetching runtime', '[install] extracting dsh-0.2.3.tar.gz'] })
+    rerender(createElement(MachinesSection, { t, bridge: { probe: async () => {}, openWindow: async () => {} } }))
+
+    expect(screen.getByTestId('status-staging').textContent).toBe('[install] extracting dsh-0.2.3.tar.gz')
+  })
 })
 
 describe('syncPanel 下划线 Tab 分类与内联结果', () => {
@@ -265,12 +296,9 @@ describe('syncPanel 下划线 Tab 分类与内联结果', () => {
     fireEvent.click(screen.getByTestId('sync-apply'))
 
     await waitFor(() => {
-      expect(screen.getByTestId('sync-results')).toBeTruthy()
+      expect(screen.getByTestId('sync-retry')).toBeTruthy()
     })
-    expect(screen.getByTestId('sync-retry')).toBeTruthy()
     expect(screen.getByTestId('sync-result-plugin-a').getAttribute('data-ok')).toBe('false')
-
-    fireEvent.click(screen.getByTestId('sync-log-toggle-plugin-a'))
-    expect(screen.getByTestId('sync-log-plugin-a').textContent).toBe('npm ERR! 404')
+    expect(screen.getByTestId('sync-result-plugin-a').textContent).toBe('install failed')
   })
 })
