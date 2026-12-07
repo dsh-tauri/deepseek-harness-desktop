@@ -106,4 +106,14 @@ describe('backup recovery controls', () => {
     expect(screen.queryByText(exported.path)).toBeNull()
     expect(mocks.invoke).not.toHaveBeenCalledWith('launch_harness')
   })
+
+  it('renders sub-megabyte backup sizes in KB', async () => {
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'list_backups')
+        return [{ timestamp: '20261002123000', path: '/scratch/a.tar.zst', size: 43210, includeCredentials: false }]
+      throw new Error(`Unexpected command: ${command}`)
+    })
+    render(<QueryClientProvider client={client}><ConfigBackup profileId="profile-a" active onBack={() => {}} /></QueryClientProvider>)
+    expect(await screen.findByText('42 backup.size_unit_kb')).toBeTruthy()
+  })
 })
