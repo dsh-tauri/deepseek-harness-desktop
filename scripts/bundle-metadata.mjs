@@ -170,7 +170,7 @@ export function bundleTargets(platform, { withGit = false } = {}) {
 
 export function bundleAssets({ platform, arch, constants, dshTag, withGit = false }) {
   if (!isSupportedDshVersion(parseVersionFromTag(dshTag)))
-    throw bundleError(`unsupported core tag ${dshTag}; expected a supported 0.2 core (>= 0.2.3-alpha.3)`)
+    throw bundleError(`unsupported core tag ${dshTag}; expected 0.2.2 from rc.1`)
   const dshName = dshAssetName(platform, arch)
   const assets = {
     pnpm: {
@@ -239,23 +239,8 @@ async function githubJson(url) {
   return response.json()
 }
 
-/** 已被 pkg 仓库提升为正式发行的预览版本号，按稳定内核打包。 */
-const PROMOTED_PREVIEW_VERSIONS = new Set(['0.2.3-alpha.3'])
-
 function isSupportedDshVersion(version) {
-  if (typeof version !== 'string')
-    return false
-  const match = /^0\.2\.(\d+)(?:-([0-9a-z.-]+))?(?:\+[0-9a-z.-]+)?$/i.exec(version)
-  if (!match)
-    return false
-  const [, patchText, prerelease] = match
-  if (Number(patchText) < 3)
-    return false
-  if (prerelease === undefined)
-    return true
-  if (PROMOTED_PREVIEW_VERSIONS.has(version))
-    return true
-  return !prerelease.split('.').some(id => /^(?:preview|beta|alpha|canary|next)/.test(id))
+  return typeof version === 'string' && /^0\.2\.2(?:-rc\.[1-9]\d*)?(?:\+[0-9A-Za-z.-]+)?$/.test(version)
 }
 
 export async function resolveLatestStableDshTag(fetchJson = githubJson) {
@@ -275,7 +260,7 @@ export async function resolveLatestStableDshTag(fetchJson = githubJson) {
         && asset.state === 'uploaded' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)))
   })
   if (!release)
-    throw bundleError(`no supported 0.2 core ${DSH_PKG_REPO} release with verified asar assets found`)
+    throw bundleError(`no stable 0.2.2 ${DSH_PKG_REPO} release with verified asar assets found`)
   return requireString(release.tag_name, 'release tag_name')
 }
 

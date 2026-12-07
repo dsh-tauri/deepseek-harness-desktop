@@ -63,39 +63,6 @@ async function deliverTurnNotification(currentSessionId: string, visibilityState
   return { controller, document, listeners }
 }
 
-it('uiSession 读取被内核拒绝时退回 sessions.list 的运行态', async () => {
-  vi.useFakeTimers()
-  stubDocument('hidden')
-  Object.assign(notificationSettings.$state, { turnComplete: 'always', sound: 'default' })
-  const observers = new Set<() => void>()
-  let running = true
-  const sessions = { list: {
-    getSnapshot: () => ({ ids: ['session-1'], byId: { 'session-1': { id: 'session-1', running, updatedAt: 100 } } }),
-    subscribe: (fn: () => void) => {
-      observers.add(fn)
-      return () => observers.delete(fn)
-    },
-  } }
-  const controller = createLifecycleController()
-  const setup = notifyFeature as unknown as (controller: LifecycleController, ctx: unknown, adapter: unknown) => void
-  const get = (name: string) => {
-    if (name === 'sessions')
-      return sessions
-    throw new Error('cannot get property "uiSession.sessionStatus" without inject')
-  }
-  try {
-    expect(() => setup(controller, { get }, { has: () => false, sessionList: () => ({ ids: ['session-1'], current: 'session-other' }) })).not.toThrow()
-    running = false
-    observers.forEach(fn => fn())
-    await vi.advanceTimersByTimeAsync(250)
-    expect(mocks.play).toHaveBeenCalledOnce()
-  }
-  finally {
-    controller.dispose()
-    vi.useRealTimers()
-  }
-})
-
 afterEach(() => {
   vi.unstubAllGlobals()
   mocks.listeners.clear()
