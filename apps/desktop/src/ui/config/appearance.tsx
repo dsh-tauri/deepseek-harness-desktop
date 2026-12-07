@@ -36,7 +36,7 @@ export function ConfigAppearance() {
   const liveTransparency = (window as Window & { __DSH_LIVE_TRANSPARENCY__?: boolean }).__DSH_LIVE_TRANSPARENCY__ === true
   const liveBlur = (window as Window & { __DSH_LIVE_BLUR__?: boolean }).__DSH_LIVE_BLUR__ === true
   const startupBlur = (window as Window & { __DSH_STARTUP_BLUR__?: boolean }).__DSH_STARTUP_BLUR__ === true
-  // 风险机型（Intel Mac + macOS 26）不拦透明开关，但要把整机卡死的代价提示出来。
+  // 风险机型（Intel Mac + macOS 26 起）不拦透明开关，但要把整机卡死的代价提示出来。
   const transparencyRisk = (window as Window & { __DSH_TRANSPARENCY_RISK__?: boolean }).__DSH_TRANSPARENCY_RISK__ === true
   const restartPending = (liveTransparency ? true : appearance.transparency) !== transparent
     || (!liveTransparency && !liveBlur && transparent && appearance.blur !== startupBlur)

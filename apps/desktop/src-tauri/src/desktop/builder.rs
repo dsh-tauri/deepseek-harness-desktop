@@ -1021,8 +1021,7 @@ fn with_shell_chrome<'a>(
     // 材质窗的模糊在建窗时选定，改动必须重启；没有材质的透明窗只靠 CSS 模糊，可以实时切换。
     let live_blur = cfg!(target_os = "macos") || !material;
     // 风险机型不阻止用户开透明，但要在设置页把代价说清楚。
-    let transparency_risk =
-        cfg!(target_os = "macos") && super::window_effects::native_transparency_at_risk();
+    let transparency_risk = super::window_effects::native_transparency_at_risk();
     #[cfg(target_os = "macos")]
     let theme = crate::config::get_dsh_theme(app);
     // 材质窗必须以不透明窗创建（保住 thick frame → DWM 圆角/边框/阴影），但 Electron 的

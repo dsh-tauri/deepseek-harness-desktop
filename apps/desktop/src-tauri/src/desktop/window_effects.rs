@@ -1,8 +1,9 @@
 //! macOS 原生窗口效果（透明窗形态 + `NSVisualEffectView` 材质）的可用性。
 //!
 //! issue #1711：Intel Mac + macOS 26 上透明窗一旦进入 behind-window 合成，WindowServer
-//! 的帧翻转提交不再完成，整机被 watchdog 杀掉重启。这类机器只在升级后把「原生透明」
-//! 一次性关掉，用户仍可自行打开（设置页提示风险）；`DSH_MACOS_NATIVE_EFFECTS` 可强制开关。
+//! 的帧翻转提交不再完成，整机被 watchdog 杀掉重启。这类机器只在首次启动时把「原生透明」
+//! 关一次，之后用户自行打开不再干预；`DSH_MACOS_NATIVE_EFFECTS=1/0` 可强制覆盖机型判定
+//! （只影响一次性关闭与设置页的风险提示，不阻止用户开透明）。
 
 use std::sync::OnceLock;
 use tauri_plugin_store::StoreExt;
@@ -17,36 +18,39 @@ pub(super) fn macos_native_effects_enabled() -> bool {
 }
 
 /// 这台机器的窗口合成是否不适合承载透明窗与原生材质。
+///
+/// 其它平台没有这条合成路径，无论环境变量怎么设都不算风险机型，避免 macOS 专用开关
+/// 改写 Windows / Linux 用户的透明设置。
 pub(super) fn native_transparency_at_risk() -> bool {
-    !macos_native_effects_enabled()
+    cfg!(target_os = "macos") && !macos_native_effects_enabled()
 }
 
 /// 风险机型上把「原生透明」关闭一次，此后用户自己再打开不再干预。
 ///
 /// 迁移标记独立存在 store 里：`Setting` 会被前端整对象写回，把「已迁移」塞进设置字段
-/// 会让用户显式开启的选择在每次启动时被重新关掉。
+/// 会让用户显式开启的选择在每次启动时被重新关掉。写设置失败时不标记完成，下次启动重试。
 pub(super) fn disable_native_transparency_once<R: tauri::Runtime>(app: &crate::AppHandle<R>) {
     let at_risk = native_transparency_at_risk();
     let migrated = migration_done(app);
-    if at_risk && !migrated {
-        mark_migration_done(app);
-    }
-    if !should_close_native_transparency(
-        crate::config::get_store_dat_setting(app).appearance.transparency,
-        at_risk,
-        migrated,
-    ) {
+    let transparency = crate::config::get_store_dat_setting(app).appearance.transparency;
+    if !should_close_native_transparency(transparency, at_risk, migrated) {
+        // 风险机型上「本来就没开」同样算处理完；正常机型不写这个标记。
+        if at_risk && !migrated {
+            mark_migration_done(app);
+        }
         return;
     }
-    if let Err(error) = crate::config::try_update_store_dat_setting(app, |setting| {
+    match crate::config::try_update_store_dat_setting(app, |setting| {
         setting.appearance.transparency = false;
     }) {
-        log::warn!("[window] failed to disable native transparency: {error}");
-        return;
+        Ok(_) => {
+            mark_migration_done(app);
+            log::info!(
+                "[window] native transparency disabled once: this Mac cannot composite a translucent window safely"
+            );
+        }
+        Err(error) => log::warn!("[window] failed to disable native transparency: {error}"),
     }
-    log::info!(
-        "[window] native transparency disabled once: this Mac cannot composite a translucent window safely"
-    );
 }
 
 fn should_close_native_transparency(transparency: bool, at_risk: bool, migrated: bool) -> bool {
@@ -129,6 +133,13 @@ mod tests {
         assert!(!should_close_native_transparency(true, true, true));
         assert!(!should_close_native_transparency(false, true, false));
         assert!(!should_close_native_transparency(true, false, false));
+    }
+
+    /// macOS 专用的风险判定不得外溢到其它平台，否则一次环境变量就会改写用户的透明设置。
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn other_platforms_are_never_at_risk() {
+        assert!(!super::native_transparency_at_risk());
     }
 
     /// 只有 Intel 机器 + macOS 26 起才算风险机型；Apple Silicon 与旧系统保持官方材质。

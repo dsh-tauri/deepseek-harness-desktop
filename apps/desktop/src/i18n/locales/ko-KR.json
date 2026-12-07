@@ -672,7 +672,7 @@
   "appearance.terminal_description": "기존 글꼴을 유지하면서 사이드바를 숨깁니다. 왼쪽 위의 사이드바 버튼으로 다시 표시할 수 있습니다.",
   "appearance.transparency": "네이티브 투명 효과 사용",
   "appearance.transparency_description": "창 배경을 반투명하게 하여 바탕 화면의 색상이 비치도록 합니다.",
-  "appearance.transparency_risk": "이 Mac은 macOS 26에서 창 합성이 불안정합니다. 네이티브 투명도를 켜면 강제 재시작이 필요할 만큼 시스템 전체가 멈출 수 있으므로 꺼 두는 것을 권장합니다.",
+  "appearance.transparency_risk": "이 Mac의 창 합성이 불안정합니다. 네이티브 투명도를 켜면 강제 재시작이 필요할 만큼 시스템 전체가 멈출 수 있으므로 꺼 두는 것을 권장합니다.",
   "appearance.sidebar_only": "콘텐츠 영역은 불투명하게 유지",
   "appearance.opacity": "배경 불투명도",
   "appearance.opacity_description": "텍스트와 메뉴는 불투명하게 유지됩니다. 데스크톱 투명도는 창 시스템에 따라 달라집니다.",
