@@ -127,7 +127,7 @@ pub(super) fn port_owner_pid(port: u16) -> Option<u32> {
     #[cfg(not(windows))]
     {
         // lsof 在 macOS 默认可用、Linux 常缺失；缺失时跳过清扫（返回 None）
-        let output = Command::new("lsof")
+        let output = Command::new(super::utils::resolve_system_tool("lsof"))
             .args(["-ti", &format!("tcp:{port}")])
             .output()
             .ok()?;

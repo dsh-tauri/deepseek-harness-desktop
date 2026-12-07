@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -63,6 +64,30 @@ pub fn is_port_in_use(host: Option<IpAddr>, port: u16) -> bool {
 /// 递增到耗尽。其余失败保持旧行为的保守判定（视为占用）。
 fn bind_error_means_in_use(kind: std::io::ErrorKind) -> bool {
     kind != std::io::ErrorKind::AddrNotAvailable
+}
+
+/// 系统工具所在的固定目录，按优先级排列。
+const SYSTEM_TOOL_DIRS: [&str; 3] = ["/bin", "/usr/bin", "/usr/sbin"];
+
+/// 解析系统工具的启动路径：先按绝对路径命中，目录里都没有才回落 `PATH` 查找。
+///
+/// 从 Finder/Launchpad 启动的 GUI 进程继承 launchd 的 `PATH`，它可能不含 `/bin`、
+/// `/usr/bin`（issue #1709），此时按裸名 `Command::new("ps")` 直接 ENOENT。清扫与
+/// 端口探测用到的工具在系统目录下固定存在，绝对路径命中即可绕开被污染的 `PATH`；
+/// 目录里没有时（如 NixOS）仍按 `PATH` 查找，与旧行为一致。
+#[cfg_attr(windows, allow(dead_code))]
+pub(super) fn resolve_system_tool(name: &str) -> OsString {
+    resolve_system_tool_in(&SYSTEM_TOOL_DIRS.map(Path::new), name)
+}
+
+fn resolve_system_tool_in(dirs: &[&Path], name: &str) -> OsString {
+    dirs.iter()
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+        .map_or_else(
+            || OsString::from(name),
+            |candidate| candidate.into_os_string(),
+        )
 }
 
 #[cfg(test)]
@@ -525,5 +550,31 @@ mod tests {
         rotate_service_log(&log, 0);
         assert!(!log.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 回归（issue #1709）：launchd `PATH` 不含 `/bin` 时，工具解析必须命中系统目录
+    /// 里的绝对路径，而不是回落成裸名让 `Command` 按被污染的 `PATH` 查找。
+    #[test]
+    fn resolve_system_tool_prefers_an_existing_absolute_path() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        let usr_bin = root.path().join("usr").join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(&usr_bin).unwrap();
+        fs::write(usr_bin.join("ps"), b"").unwrap();
+        fs::write(bin.join("lsof"), b"").unwrap();
+
+        assert_eq!(
+            resolve_system_tool_in(&[bin.as_path(), usr_bin.as_path()], "ps"),
+            usr_bin.join("ps").into_os_string()
+        );
+        assert_eq!(
+            resolve_system_tool_in(&[bin.as_path(), usr_bin.as_path()], "lsof"),
+            bin.join("lsof").into_os_string()
+        );
+        assert_eq!(
+            resolve_system_tool_in(&[bin.as_path(), usr_bin.as_path()], "kill"),
+            OsString::from("kill")
+        );
     }
 }
