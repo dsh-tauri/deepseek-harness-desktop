@@ -869,8 +869,9 @@ fn shell_window_transparent(appearance: &crate::config::Appearance) -> bool {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = appearance;
-        true
+        // 窗口形态在建窗时定型：不透明窗与透明窗不能运行中互换，因此按当前设置一次性决定，
+        // 不再让 macOS 恒为透明（常透明会让每帧都走 behind-window 合成，issue #1711）。
+        appearance.transparency
     }
     #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
     {
@@ -1014,17 +1015,25 @@ fn with_shell_chrome<'a>(
     let material = shell_window_material(&appearance);
     let native_transparent = shell_window_native_transparent(&appearance);
     let frame = shell_frame_for(native_transparent);
-    // Linux 与 macOS 的窗口恒为透明形态，透明度只是前端渲染参数，改设置无需重开；
-    // Windows 的透明窗在创建时定型，改动必须重启才生效。
-    let live_transparency = cfg!(any(target_os = "linux", target_os = "macos"));
+    // Linux 的窗口恒为透明形态，透明度只是前端渲染参数，改设置无需重开；Windows 与 macOS
+    // 的窗口透明与否在建窗时定型，改动必须重启才生效。
+    let live_transparency = cfg!(target_os = "linux");
     // 材质窗的模糊在建窗时选定，改动必须重启；没有材质的透明窗只靠 CSS 模糊，可以实时切换。
     let live_blur = cfg!(target_os = "macos") || !material;
+    // 风险机型不阻止用户开透明，但要在设置页把代价说清楚。
+    let transparency_risk = super::window_effects::native_transparency_at_risk();
+    #[cfg(target_os = "macos")]
+    let theme = crate::config::get_dsh_theme(app);
     // 材质窗必须以不透明窗创建（保住 thick frame → DWM 圆角/边框/阴影），但 Electron 的
     // backgroundColor 得在建窗时就透明：运行时 set_background_color 在不透明窗上会被钳回不透明，
     // 建窗参数是唯一能把透明底色带到 Electron 的通道。macOS 的材质在 webContents 之下，
-    // 底色必须透明，否则那层不透明底色会把材质盖住。
+    // 底色必须透明，否则那层不透明底色会把材质盖住；不透明窗则先铺主题底色，避免首帧闪白。
     #[cfg(target_os = "macos")]
-    let clear = Some(tauri::webview::Color(0, 0, 0, 0));
+    let clear = if transparent {
+        Some(tauri::webview::Color(0, 0, 0, 0))
+    } else {
+        crate::config::window_background(theme, None)
+    };
     #[cfg(not(target_os = "macos"))]
     let clear = material.then_some(tauri::webview::Color(0, 0, 0, 0));
     let builder = builder
@@ -1035,6 +1044,7 @@ fn with_shell_chrome<'a>(
             "window.__DSH_TRANSPARENT__ = {transparent}; window.__DSH_FRAME__ = {frame}; \
              window.__DSH_MATERIAL_WINDOW__ = {material}; window.__DSH_STARTUP_BLUR__ = {}; \
              window.__DSH_LIVE_TRANSPARENCY__ = {live_transparency}; window.__DSH_LIVE_BLUR__ = {live_blur}; \
+             window.__DSH_TRANSPARENCY_RISK__ = {transparency_risk}; \
              window.__DSH_STORE_FILE__ = {};",
             serde_json::json!(appearance.blur),
             serde_json::json!(crate::config::store_dat_file_name())
@@ -1069,7 +1079,7 @@ fn with_shell_chrome<'a>(
             TRAFFIC_LIGHT_INSET_X,
             TRAFFIC_LIGHT_INSET_Y,
         ))
-        .theme(match crate::config::get_dsh_theme(app) {
+        .theme(match theme {
             crate::config::DshTheme::System => None,
             crate::config::DshTheme::Light => Some(tauri::Theme::Light),
             crate::config::DshTheme::Dark => Some(tauri::Theme::Dark),
@@ -1219,6 +1229,9 @@ fn apply_shell_window_material(
 /// macOS 磨砂：建窗参数带不进材质（Tauri 的 `.effects()` 只走 `raw_window_handle`，
 /// 跨进程对 Electron 无效），建窗后经运行时扩展把 `sidebar` + `active` 交给 Electron，
 /// 由原生桥插 `NSVisualEffectView`，与官方客户端同一材质。
+///
+/// 只有真正开了透明 + 模糊才插：材质会把窗口改成非不透明 + behind-window 合成，
+/// 用户没要磨砂时白付这份合成代价（issue #1711）。
 #[cfg(target_os = "macos")]
 fn apply_shell_window_material(
     app: &crate::AppHandle<ElectronRuntime>,
@@ -1233,6 +1246,12 @@ fn apply_shell_window_material(
     };
     if let Err(error) = window.set_theme(appearance) {
         log::warn!("[material] window appearance not applied: {error}");
+    }
+    let material_enabled = crate::config::get_store_dat_setting(app)
+        .appearance
+        .native_blur_enabled();
+    if !material_enabled {
+        return;
     }
     let effects = tauri::window::EffectsBuilder::new()
         .effects([tauri::window::Effect::Sidebar])
@@ -1858,6 +1877,7 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
             let app_handle = app.handle().clone();
             crate::desktop::autostart::init(&app_handle)?;
             crate::config::detect_first_install(&app_handle);
+            crate::desktop::window_effects::disable_native_transparency_once(&app_handle);
             build_main_window(&app_handle)?;
             let language = crate::config::get_store_dat_setting(&app_handle).language;
             crate::config::i18n::set_language(crate::config::i18n::lang_from_setting(&language));

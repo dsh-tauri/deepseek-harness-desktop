@@ -201,6 +201,10 @@ pub const STORE_WINDOW_STATE_KEY: &str = "window_state";
 /// 刻意独立于 `setting` 键：`Setting` 会被前端整对象写回，该运行期标记
 /// 必须由 Rust 精确读写（见 service::update::pending）。
 pub const STORE_PENDING_INSTALLER_KEY: &str = "desktop_pending_installer";
+/// Store 中记录「风险机型的原生透明已做过一次性关闭」的键。
+/// 与 [`STORE_PENDING_INSTALLER_KEY`] 同理独立于 `setting`：`Setting` 会被前端整对象
+/// 写回，一次性迁移标记必须由 Rust 独占读写，否则用户显式重新开启后会被反复关掉。
+pub const STORE_NATIVE_TRANSPARENCY_MIGRATION_KEY: &str = "native_transparency_migration";
 
 /// 代理连通性测试的探测目标：更新检查实际依赖的 GitHub 发布源。
 ///
