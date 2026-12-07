@@ -47,7 +47,7 @@ async function exec(command: string, options?: RemoteExecOptions): Promise<Remot
     return { code: result.status, stdout: result.stdout, stderr: result.stderr }
   }
   if (command.includes('REMOTE_DSH_PACKAGE'))
-    return { code: 0, stdout: JSON.stringify({ version: '0.2.3-alpha.3' }), stderr: '' }
+    return { code: 0, stdout: JSON.stringify({ version: '0.2.2-rc.1' }), stderr: '' }
   if (command.includes('printf \'%s\\n\''))
     return { code: 0, stdout: '/remote/dsh/bin.js\n', stderr: '' }
   return { code: 0, stdout: '', stderr: '' }

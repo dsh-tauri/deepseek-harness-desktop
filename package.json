@@ -51,7 +51,6 @@
     "@deepseek-ai/dsh-client-ui-slots": "catalog:dsh",
     "@deepseek-ai/dsh-client-ui-theme": "catalog:dsh",
     "@deepseek-ai/dsh-client-ui-workspace": "catalog:dsh",
-    "@deepseek-ai/dsh-credentials": "catalog:dsh",
     "@deepseek-ai/dsh-host-webserver": "catalog:dsh",
     "@deepseek-ai/dsh-llm": "catalog:dsh",
     "@deepseek-ai/dsh-permission-presets": "catalog:dsh",

@@ -1,4 +1,3 @@
-import type {} from '@deepseek-ai/dsh-credentials'
 import type { HostContext } from 'dsh-tauri'
 import type { McpAuthBackend, McpAuthCredentialStore, McpOAuthSdk } from './mcp-auth.types'
 import type { McpCheckResult, McpRow } from './mcp.types'

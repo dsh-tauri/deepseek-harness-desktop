@@ -1,6 +1,3 @@
-export { rankByName } from '../utils/rank-by-name'
-export type { RankableName } from '../utils/rank-by-name'
-
 export {
   BrandWordmark,
   classifyFileType,
@@ -30,6 +27,7 @@ export {
   Menu,
   Modal,
   Pill,
+  rankByName,
   ReadBlock,
   relativeTime,
   RiskConfirmation,

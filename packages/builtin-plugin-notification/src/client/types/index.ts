@@ -98,8 +98,10 @@ export interface SessionStatusFace {
   readonly completionUnread: boolean
 }
 
-/** 客户端 `uiSession.sessionStatus` 服务的最小面。 */
-export type SessionStatusSource = ObservableSnapshotFace<ReadonlyMap<string, SessionStatusFace>>
+/** 客户端 `uiSession` 服务的最小面。 */
+export interface UiSessionFace {
+  readonly sessionStatus: ObservableSnapshotFace<ReadonlyMap<string, SessionStatusFace>>
+}
 
 /** 原生通知按钮。 */
 export interface NativeNotificationAction {

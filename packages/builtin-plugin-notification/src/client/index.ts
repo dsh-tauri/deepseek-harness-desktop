@@ -9,8 +9,8 @@ import { settingsFeature } from './register/settings'
 export const name = PLUGIN_ID
 
 /**
- * `uiSession.sessionStatus` 不写进 inject：它在部分上下文里可能缺席，通知运行时用
- * `ctx.get('uiSession.sessionStatus')` 探测并降级，读取失败时退回会话列表的运行态。
+ * `uiSession` 不写进 inject：它在部分上下文里可能缺席，通知运行时用
+ * `ctx.get('uiSession')` 探测并降级，而不是让整个插件卡在等待注入。
  */
 export const inject = ['slots', 'locale', 'sessions']
 
