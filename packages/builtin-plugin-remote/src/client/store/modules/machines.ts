@@ -17,8 +17,8 @@ function initialState(): MachinesState {
     trails: {},
     busy: {},
     notice: null,
+    noticeSeq: 0,
     installResults: {},
-    role: null,
     migrationWarning: null,
     eventCursors: {},
     eventsSupported: true,
@@ -67,6 +67,9 @@ export const machines = defineStore({
     clearError(): void {
       this.error = null
     },
+    clearNotice(): void {
+      this.notice = null
+    },
     setEnabled(enabled: boolean, error: string | null): void {
       this.enabled = enabled
       this.error = error
@@ -77,9 +80,6 @@ export const machines = defineStore({
     },
     endEnable(): void {
       this.enabling = false
-    },
-    setRole(role: { remote: boolean, origin?: string }): void {
-      this.role = role
     },
     setMigrationWarning(warning: string | null): void {
       this.migrationWarning = warning
@@ -93,12 +93,18 @@ export const machines = defineStore({
       delete this.busy[id]
     },
     commitProbeOk(id: string, banner?: string): void {
-      this.notice = banner === undefined || banner === '' ? { kind: 'key', key: 'notice.probe_ok' } : { kind: 'text', text: banner }
+      this.noticeSeq += 1
+      this.notice = banner === undefined || banner === ''
+        ? { seq: this.noticeSeq, ok: true, kind: 'key', key: 'notice.probeOk' }
+        : { seq: this.noticeSeq, ok: true, kind: 'text', text: banner }
       if (this.statuses[id] === undefined)
         this.statuses[id] = { state: 'disconnected' }
     },
     commitProbeFailed(id: string, message?: string): void {
-      this.notice = message === undefined || message === '' ? { kind: 'key', key: 'notice.probe_failed' } : { kind: 'text', text: message }
+      this.noticeSeq += 1
+      this.notice = message === undefined || message === ''
+        ? { seq: this.noticeSeq, ok: false, kind: 'key', key: 'notice.probeFailed' }
+        : { seq: this.noticeSeq, ok: false, kind: 'text', text: message }
       const current = this.statuses[id]
       const lastError = { lastError: message === undefined ? 'failed' : message }
       this.statuses[id] = current === undefined || current.state === 'disconnected'
@@ -106,12 +112,14 @@ export const machines = defineStore({
         : { ...current, ...lastError }
     },
     commitConnected(id: string, tunnelBaseUrl: string): void {
+      this.noticeSeq += 1
       this.statuses[id] = { state: 'connected', tunnelBaseUrl }
-      this.notice = { kind: 'key', key: 'notice.connected', params: { url: tunnelBaseUrl } }
+      this.notice = { seq: this.noticeSeq, ok: true, kind: 'key', key: 'notice.connected' }
     },
     commitDisconnected(id: string): void {
+      this.noticeSeq += 1
       this.statuses[id] = { state: 'disconnected' }
-      this.notice = { kind: 'key', key: 'notice.disconnected' }
+      this.notice = { seq: this.noticeSeq, ok: true, kind: 'key', key: 'notice.disconnected' }
     },
     commitInstallResult(id: string, result: InstallResult): void {
       this.installResults[id] = result
