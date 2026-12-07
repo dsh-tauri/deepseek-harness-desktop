@@ -20,8 +20,7 @@ export const inject = [
   'remote',
   'remote.credentials',
   'remote.llm',
-  'remote.models',
-  'remote.desktopFiles',
+  'remote.session',
   'remote.settings',
   'settingsSchema',
 ]

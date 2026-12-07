@@ -20,7 +20,7 @@ interface AccountStreamLike extends AsyncIterable<AccountStreamFrame> {
   dispose?: () => Promise<void> | void
 }
 
-interface AccountModelsLike {
+interface AccountSessionLike {
   initializeDefaultModel?: () => Promise<unknown>
 }
 
@@ -28,7 +28,7 @@ interface AccountRemoteLike {
   account?: {
     watch?: (signal: AbortSignal) => AsyncIterable<AccountViewLike>
   }
-  models?: AccountModelsLike
+  session?: AccountSessionLike
   $stream?: (options: {
     name: string
     open: (signal: AbortSignal) => AsyncIterable<AccountViewLike>
@@ -47,7 +47,7 @@ export const accountSignInFeature = defineRegister((controller, ctx) => {
   let opened: string | undefined
   let wasSignedIn = false
 
-  ctx.inject(['remote', 'remote.account', 'remote.models'], (scoped) => {
+  ctx.inject(['remote', 'remote.account', 'remote.session'], (scoped) => {
     const remote = (scoped as unknown as InjectedScope).remote
     const account = remote?.account
     const watch = account?.watch
@@ -87,18 +87,18 @@ export const accountSignInFeature = defineRegister((controller, ctx) => {
 })
 
 async function initializeDefaultModel(remote: AccountRemoteLike | undefined): Promise<void> {
-  let call: AccountModelsLike['initializeDefaultModel']
+  let call: AccountSessionLike['initializeDefaultModel']
   try {
-    call = remote?.models?.initializeDefaultModel
+    call = remote?.session?.initializeDefaultModel
   }
   catch (error) {
-    console.warn('[dsh-tauri] reading the models remote failed:', error)
+    console.warn('[dsh-tauri] reading the session remote failed:', error)
     return
   }
   if (typeof call !== 'function')
     return
   try {
-    await call.call(remote?.models)
+    await call.call(remote?.session)
   }
   catch (error) {
     console.warn('[dsh-tauri] initializing the account default model failed:', error)

@@ -41,7 +41,7 @@ beforeEach(() => {
   fixture.root = join(scratch, 'skills')
   fixture.sources = []
   mkdirSync(fixture.root)
-  provider = new FileSystemSkillProvider({ get: () => undefined, inject: () => {}, logger: { warn: vi.fn() } } as unknown as ConstructorParameters<typeof FileSystemSkillProvider>[0], { signal: new AbortController().signal, invalidate: () => {} }, { dshHome: scratch, agentsHome: join(scratch, 'agents'), bundledSkillDir: join(scratch, 'bundled'), customSkillDirs: [join(scratch, 'custom'), join(scratch, 'custom-neighbor')], watch: false })
+  provider = new FileSystemSkillProvider({ get: () => undefined, logger: { warn: vi.fn() } } as unknown as ConstructorParameters<typeof FileSystemSkillProvider>[0], { signal: new AbortController().signal, invalidate: () => {} }, { dshHome: scratch, agentsHome: join(scratch, 'agents'), bundledSkillDir: join(scratch, 'bundled'), customSkillDirs: [join(scratch, 'custom'), join(scratch, 'custom-neighbor')], watch: false })
   const list = async () => {
     const observation = await provider.list({})
     return Array.isArray(observation) ? observation : observation.candidates

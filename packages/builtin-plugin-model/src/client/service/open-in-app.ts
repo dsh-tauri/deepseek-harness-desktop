@@ -1,5 +1,5 @@
 import type { ServiceLookup } from '../models/remote.ts'
-import type { DesktopFilesRemote, WorkspacePathApplication } from '../types/remotes.ts'
+import type { SessionRemote, WorkspacePathApplication } from '../types/remotes.ts'
 import { ofetch } from 'dsh-tauri/client'
 import { postConfigOpen } from '../apis'
 import { resolveRemote } from '../models/remote.ts'
@@ -36,13 +36,13 @@ export function configureOpenInApp(next: ServiceLookup): void {
   lookup = next
 }
 
-type OpenInAppDesktop = DesktopFilesRemote & Required<Pick<DesktopFilesRemote, 'open'>>
+type OpenInAppSession = SessionRemote & Required<Pick<SessionRemote, 'openWorkspacePath'>>
 
-function openInAppDesktop(): OpenInAppDesktop | undefined {
-  const desktopFiles = lookup === undefined ? undefined : resolveRemote(lookup)?.desktopFiles
-  if (desktopFiles?.open === undefined)
+function openInAppSession(): OpenInAppSession | undefined {
+  const session = lookup === undefined ? undefined : resolveRemote(lookup)?.session
+  if (session?.openWorkspacePath === undefined)
     return undefined
-  return desktopFiles as OpenInAppDesktop
+  return session as OpenInAppSession
 }
 
 async function configPath(): Promise<string | undefined> {
@@ -56,7 +56,8 @@ async function configPath(): Promise<string | undefined> {
 }
 
 export async function listConfigApplications(): Promise<readonly WorkspacePathApplication[]> {
-  if (openInAppDesktop() === undefined)
+  const session = openInAppSession()
+  if (session === undefined)
     return []
   const path = await configPath()
   if (path === undefined)
@@ -80,14 +81,14 @@ export async function listConfigApplications(): Promise<readonly WorkspacePathAp
 }
 
 export async function openConfigInApp(application: string): Promise<boolean> {
-  const desktopFiles = openInAppDesktop()
-  if (desktopFiles === undefined)
+  const session = openInAppSession()
+  if (session === undefined)
     return false
   const path = await configPath()
   if (path === undefined)
     return false
   try {
-    const result = await desktopFiles.open({ path, application })
+    const result = await session.openWorkspacePath({ path, application })
     return result.ok
   }
   catch {
