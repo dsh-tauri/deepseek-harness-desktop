@@ -362,28 +362,24 @@ pub(super) fn kill_pid_tree(pid: u32) {
         // 杀 PID——PID 的归属已由调用方确认（路径匹配或 .harness.pid 双重确认），
         // 绝不会误杀未知进程。
         let group = format!("-{pid}");
-        let group_term_ok = Command::new("kill")
-            .args(["-TERM", "--", &group])
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false);
-        if !group_term_ok {
-            let _ = Command::new("kill")
-                .args(["-TERM", "--", &pid.to_string()])
-                .output();
+        if !signal_process(&group, "-TERM") {
+            signal_process(&pid.to_string(), "-TERM");
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let group_kill_ok = Command::new("kill")
-            .args(["-KILL", "--", &group])
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false);
-        if !group_kill_ok {
-            let _ = Command::new("kill")
-                .args(["-KILL", "--", &pid.to_string()])
-                .output();
+        if !signal_process(&group, "-KILL") {
+            signal_process(&pid.to_string(), "-KILL");
         }
     }
+}
+
+/// 向目标（PID 或负 PID 进程组）发信号；`kill` 起不来或目标不存在时返回 false。
+#[cfg(unix)]
+fn signal_process(target: &str, signal: &str) -> bool {
+    Command::new(super::utils::resolve_system_tool("kill"))
+        .args([signal, "--", target])
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
 }
 
 /// 解析 `ps -axo pid=,command=` 的一行：返回 `(PID, 命令行)`。
@@ -1260,12 +1256,12 @@ pub fn terminate_stale_harness_processes(app_handle: &crate::AppHandle) -> Resul
         let Some(dsh_bin_str) = dsh_bin.to_str() else {
             return Err("HARNESS_SWEEP_FAILED: invalid entry path".to_string());
         };
-        let Ok(output) = Command::new("ps")
+        let output = Command::new(super::utils::resolve_system_tool("ps"))
             .args(["-ww", "-axo", "pid=,command="])
             .output()
-        else {
-            return Err("HARNESS_SWEEP_FAILED: cannot enumerate service processes".to_string());
-        };
+            .map_err(|error| {
+                format!("HARNESS_SWEEP_FAILED: cannot enumerate service processes: {error}")
+            })?;
         for line in String::from_utf8_lossy(&output.stdout).lines() {
             let Some((pid, cmdline)) = parse_ps_line(line) else {
                 continue;
