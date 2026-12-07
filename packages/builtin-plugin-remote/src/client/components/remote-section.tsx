@@ -47,9 +47,12 @@ export function RemoteSection({ t }: RemoteSectionProps): ReactNode {
 
   return (
     <div className="flex max-w-[960px] flex-col gap-[16px] text-primary" data-testid="remote-section">
-      <div className="flex items-center justify-between gap-[16px]">
-        <h2 className="m-0 text-[18px] leading-[28px] font-semibold text-primary">{t('nav')}</h2>
-        <div className="inline-flex items-center gap-[8px]" data-testid="machines-enable-toggle">
+      <div className="flex items-start justify-between gap-[16px]">
+        <div className="flex min-w-0 flex-col gap-[2px]">
+          <h2 className="m-0 text-[18px] leading-[28px] font-semibold text-primary">{t('nav')}</h2>
+          <Text size="sm" tone="tertiary">{t('nav.desc')}</Text>
+        </div>
+        <div className="inline-flex shrink-0 items-center gap-[8px] pt-[3px]" data-testid="machines-enable-toggle">
           <span className="text-[13px] leading-[20px] text-secondary">{t('enable')}</span>
           <Switch
             checked={state.enabled === true}
@@ -88,10 +91,9 @@ export function RemoteSection({ t }: RemoteSectionProps): ReactNode {
           )
         : (
             <>
-              <div className="border-b border-border-l2" data-testid="remote-tabs">
+              <div className="flex items-center" data-testid="remote-tabs">
                 <SegmentedControl
                   id={REMOTE_TABS_ID}
-                  variant="underline"
                   label={t('nav')}
                   value={tab}
                   options={TABS.map(value => ({ value, label: t(TAB_KEYS[value]) }))}

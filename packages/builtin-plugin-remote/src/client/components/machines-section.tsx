@@ -138,11 +138,11 @@ export function MachinesSection({ t, bridge = desktopBridge }: MachinesSectionPr
   const totalCount = state.machines.length + state.discovered.length
 
   return (
-    <div className="flex flex-col gap-[14px] text-primary" data-testid="machines-section">
+    <div className="flex flex-col gap-[16px] text-primary" data-testid="machines-section">
       <div className="flex items-center justify-between gap-[12px]">
-        <span className="text-[12px] leading-[18px] text-tertiary tabular-nums">
-          {totalCount > 0 ? totalCount : ''}
-        </span>
+        <h3 className="m-0 text-[13px] leading-[20px] font-medium text-secondary">
+          {state.machines.length > 0 ? t('machines.mine') : ''}
+        </h3>
         <div className="flex items-center gap-[8px]">
           <Action
             variant="toolbar"
@@ -190,54 +190,46 @@ export function MachinesSection({ t, bridge = desktopBridge }: MachinesSectionPr
 
       {state.machines.length > 0
         ? (
-            <section className="flex flex-col gap-[8px]">
-              {state.discovered.length > 0
-                ? <h3 className="m-0 px-[2px] text-[12px] leading-[18px] font-medium text-secondary">{t('machines.mine')}</h3>
-                : null}
-              <ul className="m-0 flex list-none flex-col overflow-hidden rounded-[12px] border border-border-l2 bg-layer-3 p-0">
-                {state.machines.map(row => (
-                  <MachineRowItem
-                    key={row.id}
-                    row={row}
-                    editable
-                    status={state.statuses[row.id]}
-                    busy={state.busy[row.id]}
-                    trail={state.trails[row.id] ?? []}
-                    logLines={state.logs[row.id] ?? []}
-                    bridgeOpen={bridgeOpen}
-                    bridgePending={bridgePending}
-                    opening={openingId === row.id}
-                    bridgeError={bridgeErrors[row.id]}
-                    installResult={state.installResults[row.id]}
-                    t={t}
-                    onTest={id => void service.test({ machineId: id })}
-                    onConnect={id => void service.connect({ machineId: id })}
-                    onDisconnect={id => void service.disconnect({ machineId: id })}
-                    onOpen={openRemoteWindow}
-                    onInstall={requestInstall}
-                    onEdit={target => setFormState({ kind: 'edit', row: target })}
-                    onRemove={target => setRemoveTarget(target)}
-                  />
-                ))}
-              </ul>
-            </section>
+            <ul className="m-0 flex list-none flex-col overflow-hidden rounded-[12px] border border-border-l2 bg-layer-3 p-0">
+              {state.machines.map(row => (
+                <MachineRowItem
+                  key={row.id}
+                  row={row}
+                  editable
+                  status={state.statuses[row.id]}
+                  busy={state.busy[row.id]}
+                  logLines={state.logs[row.id] ?? []}
+                  bridgeOpen={bridgeOpen}
+                  bridgePending={bridgePending}
+                  opening={openingId === row.id}
+                  bridgeError={bridgeErrors[row.id]}
+                  installResult={state.installResults[row.id]}
+                  t={t}
+                  onTest={id => void service.test({ machineId: id })}
+                  onConnect={id => void service.connect({ machineId: id })}
+                  onDisconnect={id => void service.disconnect({ machineId: id })}
+                  onOpen={openRemoteWindow}
+                  onInstall={requestInstall}
+                  onEdit={target => setFormState({ kind: 'edit', row: target })}
+                  onRemove={target => setRemoveTarget(target)}
+                />
+              ))}
+            </ul>
           )
         : null}
 
       {state.discovered.length > 0
         ? (
             <section className="flex flex-col gap-[8px]">
-              <h3 className="m-0 px-[2px] text-[12px] leading-[18px] font-medium text-secondary">{t('machines.configHosts')}</h3>
+              <h3 className="m-0 px-[2px] text-[13px] leading-[20px] font-medium text-secondary">{t('machines.configHosts')}</h3>
               <ul className="m-0 flex list-none flex-col overflow-hidden rounded-[12px] border border-border-l2 bg-layer-3 p-0">
                 {state.discovered.map(row => (
                   <MachineRowItem
                     key={row.id}
                     row={row}
-                    tag={t('machines.configTag')}
                     editable={false}
                     status={state.statuses[row.id]}
                     busy={state.busy[row.id]}
-                    trail={state.trails[row.id] ?? []}
                     logLines={state.logs[row.id] ?? []}
                     bridgeOpen={bridgeOpen}
                     bridgePending={bridgePending}

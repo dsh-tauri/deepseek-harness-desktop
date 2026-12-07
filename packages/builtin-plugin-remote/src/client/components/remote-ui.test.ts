@@ -209,8 +209,8 @@ describe('machinesSection 列表与统一弹窗表单', () => {
   })
 })
 
-describe('syncPanel 分组清单与内联结果', () => {
-  it('分组全选仅作用于当前分组、支持半选态，并内联展示失败输出与重试按钮', async () => {
+describe('syncPanel 下划线 Tab 分类与内联结果', () => {
+  it('按插件与 Skill 下划线 Tab 切换，全选仅作用于当前 Tab 并支持半选态，内联展示失败输出与重试', async () => {
     store.machines.setEnabled(true, null)
     store.machines.commitList({
       machines: [{
@@ -249,16 +249,19 @@ describe('syncPanel 分组清单与内联结果', () => {
       expect(screen.getByTestId('sync-row-plugin-a')).toBeTruthy()
     })
 
-    const pluginGroupToggle = screen.getByLabelText(`${zh['sync.selectAll']} ${zh['sync.plugins']}`) as HTMLInputElement
-    const skillGroupToggle = screen.getByLabelText(`${zh['sync.selectAll']} ${zh['sync.skills']}`) as HTMLInputElement
-    expect(pluginGroupToggle.checked).toBe(true)
-    expect(skillGroupToggle.checked).toBe(true)
+    const selectAll = screen.getByTestId('sync-select-all').querySelector('input') as HTMLInputElement
+    expect(selectAll.checked).toBe(true)
 
     const pluginBCheckbox = screen.getByTestId('sync-row-plugin-b').querySelector('input') as HTMLInputElement
     fireEvent.click(pluginBCheckbox)
-    expect(pluginGroupToggle.indeterminate).toBe(true)
-    expect(skillGroupToggle.checked).toBe(true)
+    expect(selectAll.indeterminate).toBe(true)
 
+    fireEvent.click(screen.getByRole('tab', { name: /Skill/ }))
+    expect(screen.getByTestId('sync-row-skill-a')).toBeTruthy()
+    expect(selectAll.checked).toBe(true)
+    expect(selectAll.indeterminate).toBe(false)
+
+    fireEvent.click(screen.getByRole('tab', { name: /插件/ }))
     fireEvent.click(screen.getByTestId('sync-apply'))
 
     await waitFor(() => {
@@ -266,7 +269,6 @@ describe('syncPanel 分组清单与内联结果', () => {
     })
     expect(screen.getByTestId('sync-retry')).toBeTruthy()
     expect(screen.getByTestId('sync-result-plugin-a').getAttribute('data-ok')).toBe('false')
-    expect(screen.getByTestId('sync-result-skill-a').getAttribute('data-ok')).toBe('true')
 
     fireEvent.click(screen.getByTestId('sync-log-toggle-plugin-a'))
     expect(screen.getByTestId('sync-log-plugin-a').textContent).toBe('npm ERR! 404')
