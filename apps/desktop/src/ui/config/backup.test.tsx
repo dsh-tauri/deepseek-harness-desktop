@@ -106,4 +106,23 @@ describe('backup recovery controls', () => {
     expect(screen.queryByText(exported.path)).toBeNull()
     expect(mocks.invoke).not.toHaveBeenCalledWith('launch_harness')
   })
+
+  it.each<[number, string]>([
+    [0, '0 backup.size_unit_kb'],
+    [511, '0 backup.size_unit_kb'],
+    [512, '1 backup.size_unit_kb'],
+    [43210, '42 backup.size_unit_kb'],
+    [1048063, '1023 backup.size_unit_kb'],
+    [1048064, '1.0 backup.size_unit'],
+    [1048576, '1.0 backup.size_unit'],
+    [1572864, '1.5 backup.size_unit'],
+  ])('lists a %s-byte backup as %s', async (size, expected) => {
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'list_backups')
+        return [{ timestamp: '20261002123000', path: '/scratch/a.tar.zst', size, includeCredentials: false }]
+      throw new Error(`Unexpected command: ${command}`)
+    })
+    render(<QueryClientProvider client={client}><ConfigBackup profileId="profile-a" active onBack={() => {}} /></QueryClientProvider>)
+    expect((await screen.findByText(expected)).textContent).toBe(expected)
+  })
 })

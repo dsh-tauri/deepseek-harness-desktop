@@ -612,6 +612,7 @@
   "backup.recovery_created": "Recovery archive saved. The service remains stopped; restart it when ready.",
   "backup.reveal_recovery": "Show recovery archive in folder",
   "backup.size_unit": "MB",
+  "backup.size_unit_kb": "KB",
   "remote.switch_title": "Switch remote machine",
   "remote.switcher": "Remote machines",
   "remote.local": "Local",

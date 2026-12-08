@@ -612,6 +612,7 @@
   "backup.recovery_created": "Архив восстановления сохранён. Служба остаётся остановленной; перезапустите её, когда будете готовы.",
   "backup.reveal_recovery": "Показать архив восстановления в папке",
   "backup.size_unit": "МБ",
+  "backup.size_unit_kb": "КБ",
   "remote.switch_title": "Переключить удалённую машину",
   "remote.switcher": "Удалённые машины",
   "remote.local": "Локальная",

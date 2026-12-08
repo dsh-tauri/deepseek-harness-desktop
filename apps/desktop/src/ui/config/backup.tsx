@@ -19,9 +19,12 @@ export interface ConfigBackupProps {
   onBack: () => void
 }
 
-/** 把字节转为 MB 展示（保留 1 位小数）。 */
-function formatSize(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(1)}`
+/** 把字节按量级转为 KB/MB 文本（KB 取整，MB 保留 1 位小数）。 */
+function formatSize(bytes: number, mbUnit: string, kbUnit: string): string {
+  const kilobytes = Math.round(bytes / 1024)
+  return kilobytes < 1024
+    ? `${kilobytes} ${kbUnit}`
+    : `${(bytes / 1024 / 1024).toFixed(1)} ${mbUnit}`
 }
 
 export function ConfigBackup({ profileId, active, onBack }: ConfigBackupProps) {
@@ -250,9 +253,7 @@ export function ConfigBackup({ profileId, active, onBack }: ConfigBackupProps) {
                         {backup.timestamp}
                       </Label>
                       <Description className="text-xs font-mono text-muted">
-                        {formatSize(backup.size)}
-                        {' '}
-                        {t('backup.size_unit')}
+                        {formatSize(backup.size, t('backup.size_unit'), t('backup.size_unit_kb'))}
                       </Description>
                     </>
                   )}
