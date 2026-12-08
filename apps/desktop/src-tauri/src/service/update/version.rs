@@ -96,10 +96,7 @@ fn apple_silicon_host() -> bool {
 /// - `2`：与宿主架构完全匹配（如 `_x64.dmg` / `_aarch64.dmg` / `_amd64.deb`）
 /// - `1`：通用包（`universal`），任何架构都可用
 /// - `0`：不匹配或文件名未携带架构信息（作为兜底仍可尝试）
-fn arch_rank(name: &str) -> i8 {
-    arch_rank_for(name, host_is_aarch64())
-}
-
+///
 /// 架构匹配度判定；宿主架构由参数给出，两种宿主都能在任意 CI 平台覆盖。
 fn arch_rank_for(name: &str, host_aarch64: bool) -> i8 {
     let lower = name.to_lowercase();
@@ -116,6 +113,26 @@ fn arch_rank_for(name: &str, host_aarch64: bool) -> i8 {
     } else {
         0
     }
+}
+
+/// 是否为 Linux 兼容变体的安装包（如 `_amd64-glibc228.deb`）。
+///
+/// 该变体为 glibc 2.28 的老发行版（UOS 20 / Debian 10）编译，`Depends` 系统
+/// `libssl1.1`；新发行版只带 OpenSSL 3，装上会卡在依赖解析（issue #1720）。
+fn is_glibc_compat_asset(name: &str) -> bool {
+    name.to_lowercase().contains("-glibc")
+}
+
+/// 兼容变体在同扩展名、同架构下的选择权重。
+///
+/// 正牌包能装（`plain_ok`）时兼容包一律让位；正牌包装不上而兼容包能装时
+/// （`!plain_ok && compat_ok`）才反过来优先兼容包；两边都装不上时仍按正牌包
+/// 尝试——它至少匹配新系统的 OpenSSL，也保留原有的「兜底仍可一试」语义。
+fn variant_rank_for(name: &str, plain_ok: bool, compat_ok: bool) -> i8 {
+    if !is_glibc_compat_asset(name) {
+        return 0;
+    }
+    if !plain_ok && compat_ok { 1 } else { -1 }
 }
 
 /// 判断当前 Linux 发行版的包管理家族，用于选择原生安装包格式。
@@ -290,7 +307,8 @@ pub(super) fn self_updatable() -> bool {
 
 /// 选择当前平台对应的安装包资产文件名。
 ///
-/// 选择规则分两层：先按平台偏好扩展名排序，同扩展名下再按架构匹配度挑选。
+/// 选择规则分三层：先按平台偏好扩展名排序，同扩展名下按架构匹配度挑选，再按
+/// **兼容变体**让位（见 [`variant_rank_for`]，issue #1720）。
 /// - Windows 优先 NSIS setup.exe（其次 msi）：NSIS 不会像 MSI 那样由
 ///   RestartManager 强杀旧进程并在安装完成后自动重开应用，避免应用在旧进程
 ///   被强杀、运行文件瞬时缺失的窗口被自动拉起，从而误触发核心重下载。
@@ -298,7 +316,8 @@ pub(super) fn self_updatable() -> bool {
 ///   （aarch64）的安装包（issue #33）。
 /// - Linux 按**安装媒介**与**发行版包管理**两层排序（见 [`linux_prefs`]）：便携镜像
 ///   优先 `.AppImage`，系统包安装优先与发行版一致的原生包（**deb 系优先 `.deb`、
-///   rpm 系优先 `.rpm`**，issue #79），同样按架构匹配。
+///   rpm 系优先 `.rpm`**，issue #79），同样按架构匹配；同一厂商若同时提供正牌包与
+///   `-glibc228` 兼容包，按宿主实际能装的 OpenSSL 主版本挑（issue #1720）。
 pub(super) fn pick_asset(assets: &[String]) -> Option<String> {
     #[cfg(target_os = "windows")]
     let prefs: &[&str] = &[".exe", ".msi"];
@@ -307,21 +326,71 @@ pub(super) fn pick_asset(assets: &[String]) -> Option<String> {
     #[cfg(target_os = "linux")]
     let prefs: &[&str] = linux_prefs(linux_package_family(), linux_install_media());
 
-    let mut best: Option<(usize, i8, String)> = None;
+    #[cfg(target_os = "linux")]
+    let (plain_ok, compat_ok) = (
+        host_has_shared_lib(&["libssl.so.3"]),
+        host_has_shared_lib(&["libssl.so.1.1"]),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let (plain_ok, compat_ok) = (true, false);
+
+    pick_asset_for(assets, prefs, host_is_aarch64(), plain_ok, compat_ok)
+}
+
+/// 资产选择本体（纯函数）：扩展名优先级 > 架构匹配度 > 变体纯净度。
+///
+/// 三个维度都必须参与排序：0.35.0 起 Linux 同时发布 `_amd64.deb` 与
+/// `_amd64-glibc228.deb`，两者扩展名与架构分完全相同，此前只比这两维、又用严格
+/// 大于比较，于是「先遍历到的胜出」——GitHub 的资产列表按文件名排序（`-` < `.`），
+/// 兼容包永远排在前面，导致自动更新稳定下载到装不上的包（issue #1720）。
+fn pick_asset_for(
+    assets: &[String],
+    prefs: &[&str],
+    host_aarch64: bool,
+    plain_ok: bool,
+    compat_ok: bool,
+) -> Option<String> {
+    let mut best: Option<(usize, i8, i8, String)> = None;
     for name in assets {
         let Some(idx) = prefs.iter().position(|p| name.ends_with(p)) else {
             continue;
         };
         let rank = prefs.len() - idx; // 扩展名优先级：越靠前越高
-        let ar = arch_rank(name); // 架构匹配度：同扩展名下优先选匹配架构
+        let ar = arch_rank_for(name, host_aarch64); // 同扩展名下优先选匹配架构
+        let vr = variant_rank_for(name, plain_ok, compat_ok); // 兼容变体按宿主能力让位
         if best
             .as_ref()
-            .is_none_or(|(r, a, _)| rank > *r || (rank == *r && ar > *a))
+            .is_none_or(|(r, a, v, _)| (rank, ar, vr) > (*r, *a, *v))
         {
-            best = Some((rank, ar, name.clone()));
+            best = Some((rank, ar, vr, name.clone()));
         }
     }
-    best.map(|(_, _, name)| name)
+    best.map(|(_, _, _, name)| name)
+}
+
+/// 宿主是否具备指定名字的共享库，用于判断哪种 Linux 安装包能真正装上。
+///
+/// 正牌包 `NEEDED libssl.so.3`（并需 glibc ≥ 2.34），`-glibc228` 兼容包
+/// `Depends: libssl1.1`——两个发行版分支的 OpenSSL 主版本互斥，所以「装得上」
+/// 几乎就等价于「宿主有对应的 libssl」。直接查常见多架构目录，不依赖 `PATH`
+/// 或 `ldconfig`：桌面会话的 `PATH` 未必完整（同 [`exe_owned_by_package_for`]）。
+#[cfg(target_os = "linux")]
+fn host_has_shared_lib(names: &[&str]) -> bool {
+    const DIRS: &[&str] = &[
+        "/usr/lib/x86_64-linux-gnu",
+        "/lib/x86_64-linux-gnu",
+        "/usr/lib/aarch64-linux-gnu",
+        "/lib/aarch64-linux-gnu",
+        "/usr/lib64",
+        "/lib64",
+        "/usr/lib",
+        "/lib",
+    ];
+    DIRS.iter().any(|dir| {
+        names
+            .iter()
+            .any(|name| std::path::Path::new(dir).join(name).exists())
+    })
 }
 
 #[cfg(test)]
@@ -415,6 +484,70 @@ mod tests {
         let no_match: Vec<String> = vec![mk("README.md")];
         assert!(pick_asset(&no_match).is_none());
         assert!(pick_asset(&[]).is_none());
+    }
+
+    /// issue #1720：0.35.0 起 Linux 同时发布正牌包与 `-glibc228` 兼容包，两者扩展名分
+    /// 与架构分完全相同，此前只比这两维、由遍历顺序决定结果；而 GitHub 的资产列表按
+    /// 文件名排序（`-` < `.`），兼容包永远排在前面 ⇒ 自动更新稳定选中装不上的包。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pick_asset_prefers_plain_deb_over_glibc_compat() {
+        // 顺序与 v0.35.2 的真实资产列表一致：兼容包在前
+        let assets: Vec<String> = vec![
+            "Deepseek.Harness.Desktop_0.35.2_amd64-glibc228.deb".into(),
+            "Deepseek.Harness.Desktop_0.35.2_amd64.deb".into(),
+        ];
+        let prefs = linux_prefs("deb", "package");
+
+        // 宿主带 OpenSSL 3（Ubuntu 22.04+ / Debian 12）：必须选正牌包
+        let picked = pick_asset_for(&assets, prefs, false, true, false);
+        assert_eq!(
+            picked.as_deref(),
+            Some("Deepseek.Harness.Desktop_0.35.2_amd64.deb")
+        );
+
+        // 宿主只有 OpenSSL 1.1（UOS 20 / Debian 10，正是兼容包的目标用户）：选兼容包
+        let picked = pick_asset_for(&assets, prefs, false, false, true);
+        assert_eq!(
+            picked.as_deref(),
+            Some("Deepseek.Harness.Desktop_0.35.2_amd64-glibc228.deb")
+        );
+
+        // 两种依赖都不满足时仍按正牌包兜底尝试，而不是把兼容包当默认
+        let picked = pick_asset_for(&assets, prefs, false, false, false);
+        assert_eq!(
+            picked.as_deref(),
+            Some("Deepseek.Harness.Desktop_0.35.2_amd64.deb")
+        );
+    }
+
+    /// 兼容包只在同扩展名、同架构组内让位：不能挤掉 `.AppImage` 便携安装的优先级。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pick_asset_glibc_compat_does_not_outrank_other_media() {
+        let assets: Vec<String> = vec![
+            "Deepseek.Harness.Desktop_0.35.2_amd64-glibc228.deb".into(),
+            "Deepseek.Harness.Desktop_0.35.2_amd64.AppImage".into(),
+        ];
+        let picked = pick_asset_for(&assets, linux_prefs("deb", "appimage"), false, true, false);
+        assert_eq!(
+            picked.as_deref(),
+            Some("Deepseek.Harness.Desktop_0.35.2_amd64.AppImage")
+        );
+    }
+
+    #[test]
+    fn variant_rank_for_only_penalizes_compat_variants() {
+        // 正牌包永远中性
+        assert_eq!(variant_rank_for("app_amd64.deb", true, false), 0);
+        assert_eq!(variant_rank_for("app_amd64.deb", false, true), 0);
+        // 正牌包能装 ⇒ 兼容包让位（它依赖 libssl1.1）
+        assert_eq!(variant_rank_for("app_amd64-glibc228.deb", true, false), -1);
+        assert_eq!(variant_rank_for("app_amd64-glibc228.deb", true, true), -1);
+        // 正牌包装不上、兼容包能装 ⇒ 兼容包优先
+        assert_eq!(variant_rank_for("app_amd64-glibc228.deb", false, true), 1);
+        // 都装不上 ⇒ 仍按正牌包兜底
+        assert_eq!(variant_rank_for("app_amd64-glibc228.deb", false, false), -1);
     }
 
     /// 架构匹配度按**宿主 CPU** 判定而非编译目标：issue #576 现场是 Intel 版应用在
