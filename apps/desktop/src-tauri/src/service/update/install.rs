@@ -26,6 +26,35 @@ const HANDOFF_DIR: &str = "handoff";
 const HANDOFF_PREFIX: &str = ".installer-handoff-";
 // 系统处理器可能异步读取安装包，且没有统一的完成回调。保留一周，供用户完成安装。
 const HANDOFF_RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+// 数量上限兜底：系统处理器读取安装包的窗口内至多一两份在途，超出按最旧回收，
+// 防止反复拉起安装器时无界累积（issue #1722）。
+const HANDOFF_KEEP: usize = 2;
+// 半成品年龄阈值：下载客户端有 DOWNLOAD_TIMEOUT_SECS 总时长上限且写块持续刷新
+// mtime，超过该年龄的 `.installer-*.part` 只可能是进程被强杀或断电残留。
+const PART_RETENTION: Duration = Duration::from_secs(2 * DOWNLOAD_TIMEOUT_SECS);
+
+/// 从安装包或交接副本文件名解析目标版本，无法归类时返回 `None`。
+///
+/// 同时覆盖缓存名（`Deepseek.Harness.Desktop_0.35.2_aarch64.dmg`）与交接名
+/// （`.installer-handoff-0.35.2-AbCdEf.dmg`）：按 `_`/`-` 切段，取第一个能按
+/// semver 解析的段。解析失败的文件不参与按版本回收，仅受数量上限约束。
+fn installer_file_version(name: &str) -> Option<semver::Version> {
+    name.split(['_', '-'])
+        .find_map(|part| semver::Version::parse(part).ok())
+}
+
+fn remove_file_tolerant(path: &Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("UPDATE_PRUNE: failed to remove {}: {error}", path.display());
+    }
+}
+
+fn remove_installer_and_digest(path: &Path) {
+    remove_file_tolerant(path);
+    let _ = std::fs::remove_file(digest_path(path));
+}
 
 /// 就地替换不了的媒介不发起更新：系统包安装（非 deb/rpm 宿主，或当前二进制不归该
 /// 家族的包管理）下载的任何格式都只会「另跑一份」，桌面条目仍指向旧版本，用户点完
@@ -56,7 +85,11 @@ fn updates_dir(app_handle: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn prune_installers_in_dir(dir: &std::path::Path, protected: &[PathBuf]) -> std::io::Result<()> {
+fn prune_installers_in_dir(
+    dir: &std::path::Path,
+    protected: &[PathBuf],
+    current: Option<&semver::Version>,
+) -> std::io::Result<()> {
     let root = dunce::canonicalize(dir)?;
     let protected: Vec<_> = protected
         .iter()
@@ -84,38 +117,46 @@ fn prune_installers_in_dir(dir: &std::path::Path, protected: &[PathBuf]) -> std:
         if canonical.parent() != Some(root.as_path()) {
             continue;
         }
-        installers.push((
-            protected.contains(&canonical),
-            entry.metadata()?.modified()?,
-            path,
-        ));
+        let is_protected = protected.contains(&canonical);
+        let version = entry.file_name().to_str().and_then(installer_file_version);
+        // 版本不新于当前运行的缓存不可能再被更新流程复用（更新只针对更新的版本），
+        // 升级完成后连等于当前版本的包一并回收（issue #1722）。
+        if !is_protected
+            && let (Some(version), Some(current)) = (version.as_ref(), current)
+            && version <= current
+        {
+            remove_installer_and_digest(&path);
+            continue;
+        }
+        installers.push((is_protected, entry.metadata()?.modified()?, path));
     }
+    // 数量兜底：缓存只服务「最新版本的安装包已下载」判定，留最新一个即可。
     installers.sort_by(|a, b| {
         b.0.cmp(&a.0)
             .then_with(|| b.1.cmp(&a.1))
             .then_with(|| a.2.cmp(&b.2))
     });
-    for (protected, _, path) in installers.into_iter().skip(5) {
+    for (protected, _, path) in installers.into_iter().skip(1) {
         if protected || dunce::canonicalize(&path)?.parent() != Some(root.as_path()) {
             continue;
         }
-        match std::fs::remove_file(&path) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(digest_path(&path));
-            }
-            Err(error) => log::warn!("UPDATE_PRUNE: failed to remove {}: {error}", path.display()),
-        }
+        remove_installer_and_digest(&path);
     }
     Ok(())
 }
 
-fn prune_expired_handoffs(dir: &Path, now: SystemTime) -> std::io::Result<()> {
+fn prune_expired_handoffs(
+    dir: &Path,
+    now: SystemTime,
+    current: Option<&semver::Version>,
+) -> std::io::Result<()> {
     match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     }
+    let mut retained = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         if !entry.file_name().to_string_lossy().starts_with(HANDOFF_PREFIX) {
@@ -128,19 +169,64 @@ fn prune_expired_handoffs(dir: &Path, now: SystemTime) -> std::io::Result<()> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        if now
-            .duration_since(meta.modified()?)
-            .is_ok_and(|age| age >= HANDOFF_RETENTION)
-            && let Err(error) = std::fs::remove_file(&path)
-            && error.kind() != std::io::ErrorKind::NotFound
+        let version = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(installer_file_version);
+        // 版本已不新于当前运行的交接副本：那次安装要么已完成（正在运行它）
+        // 要么已被放弃，副本随即可删，不必再等保留期（issue #1722）。
+        if let (Some(version), Some(current)) = (version.as_ref(), current)
+            && version <= current
         {
-            log::warn!("UPDATE_PRUNE: failed to remove {}: {error}", path.display());
+            remove_file_tolerant(&path);
+            continue;
+        }
+        retained.push((meta.modified()?, path));
+    }
+    retained.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    // 年龄保留期 + 数量上限双重回收。
+    for (index, (modified, path)) in retained.into_iter().enumerate() {
+        let expired = now
+            .duration_since(modified)
+            .is_ok_and(|age| age >= HANDOFF_RETENTION);
+        if index >= HANDOFF_KEEP || expired {
+            remove_file_tolerant(&path);
         }
     }
     Ok(())
 }
 
-fn prune_old_installers(app_handle: &AppHandle) {
+/// 回收强杀/断电残留的下载半成品：正常失败由临时路径的丢弃兜底，只有进程被
+/// 外部终止时 `.installer-*.part` 才会滞留。`.installer-download.lock` 是跨
+/// 进程下载锁本体，不属于半成品，永不清理。
+fn prune_stale_parts(dir: &Path, now: SystemTime) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(".installer-") && name.ends_with(".part"))
+        {
+            continue;
+        }
+        let meta = match entry.metadata() {
+            Ok(meta) if meta.is_file() => meta,
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if now
+            .duration_since(meta.modified()?)
+            .is_ok_and(|age| age >= PART_RETENTION)
+        {
+            remove_file_tolerant(&entry.path());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn prune_old_installers(app_handle: &AppHandle) {
+    let current = semver::Version::parse(&current_version()).ok();
     let mut protected: Vec<_> = super::pending::installer_path(app_handle)
         .into_iter()
         .collect();
@@ -152,10 +238,16 @@ fn prune_old_installers(app_handle: &AppHandle) {
         protected.push(PathBuf::from(appimage));
     }
     let result = updates_dir(app_handle).and_then(|dir| {
-        if let Err(error) = prune_expired_handoffs(&dir.join(HANDOFF_DIR), SystemTime::now()) {
+        if let Err(error) =
+            prune_expired_handoffs(&dir.join(HANDOFF_DIR), SystemTime::now(), current.as_ref())
+        {
             log::warn!("UPDATE_PRUNE: failed to clean installer handoffs: {error}");
         }
-        prune_installers_in_dir(&dir, &protected).map_err(|error| error.to_string())
+        if let Err(error) = prune_stale_parts(&dir, SystemTime::now()) {
+            log::warn!("UPDATE_PRUNE: failed to clean stale installer parts: {error}");
+        }
+        prune_installers_in_dir(&dir, &protected, current.as_ref())
+            .map_err(|error| error.to_string())
     });
     if let Err(error) = result {
         log::warn!("UPDATE_PRUNE: failed to clean old installers: {error}");
@@ -994,8 +1086,18 @@ fn stage_verified_installer(
         .extension()
         .and_then(|value| value.to_str())
         .ok_or("UPDATE_FILE: installer has no file extension")?;
+    // 交接名带上目标版本，`prune_expired_handoffs` 才能在升级完成后按版本立即
+    // 回收副本；文件名解析不出版本时退回原名格式，由保留期与数量上限兜底。
+    let version = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(installer_file_version);
+    let prefix = match version.as_ref() {
+        Some(version) => format!("{HANDOFF_PREFIX}{version}-"),
+        None => HANDOFF_PREFIX.to_owned(),
+    };
     let mut staged = tempfile::Builder::new()
-        .prefix(HANDOFF_PREFIX)
+        .prefix(&prefix)
         .suffix(&format!(".{extension}"))
         .tempfile_in(staging_dir)
         .map_err(|e| format!("UPDATE_FILE: {e}"))?;
@@ -1143,7 +1245,8 @@ mod tests {
             .unwrap()
             .map(|entry| entry.unwrap())
             .filter(|entry| {
-                entry.file_name() != ".installer-download.lock"
+                entry.file_type().is_ok_and(|kind| kind.is_file())
+                    && entry.file_name() != ".installer-download.lock"
                     && entry.path().extension().is_none_or(|ext| ext != "sha256")
             })
             .map(|entry| entry.path())
@@ -1758,50 +1861,62 @@ mod tests {
     }
 
     #[test]
-    fn prune_installers_keeps_up_to_five() {
+    fn prune_installers_keep_only_one_unversioned_installer() {
         let dir = tempfile::tempdir().unwrap();
-        prune_installers_in_dir(dir.path(), &[]).unwrap();
         for i in 0..5 {
             std::fs::write(dir.path().join(format!("installer-{i}.exe")), b"payload").unwrap();
-            prune_installers_in_dir(dir.path(), &[]).unwrap();
-            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), i + 1);
+            prune_installers_in_dir(dir.path(), &[], None).unwrap();
+            assert_eq!(download_cache_files(dir.path()).len(), 1);
         }
     }
 
     #[test]
-    fn handoffs_are_pruned_by_age_separately_from_the_installer_cache() {
-        let updates = tempfile::tempdir().unwrap();
-        let handoffs = updates.path().join(HANDOFF_DIR);
-        std::fs::create_dir(&handoffs).unwrap();
-        let now = SystemTime::now();
-        let old = handoffs.join(format!("{HANDOFF_PREFIX}old.exe"));
-        let recent = handoffs.join(format!("{HANDOFF_PREFIX}recent.exe"));
-        let other = handoffs.join("other.exe");
-        for (path, age) in [
-            (&old, HANDOFF_RETENTION + Duration::from_secs(60)),
-            (&recent, Duration::from_secs(60)),
-            (&other, HANDOFF_RETENTION + Duration::from_secs(60)),
-        ] {
-            std::fs::File::create(path)
-                .unwrap()
-                .set_modified(now - age)
-                .unwrap();
+    fn prune_installers_drop_versions_not_newer_than_the_running_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = semver::Version::parse("0.35.2").unwrap();
+        for version in ["0.33.0", "0.34.2", "0.35.2"] {
+            let name = format!("Deepseek.Harness.Desktop_{version}_aarch64.dmg");
+            std::fs::write(dir.path().join(&name), b"payload").unwrap();
+            std::fs::write(dir.path().join(format!("{name}.sha256")), [0xff; 64]).unwrap();
         }
-        for index in 0..6 {
-            std::fs::write(updates.path().join(format!("cache-{index}.exe")), b"cache").unwrap();
+        prune_installers_in_dir(dir.path(), &[], Some(&current)).unwrap();
+        assert!(
+            download_cache_files(dir.path()).is_empty(),
+            "升级完成后连等于当前版本的缓存也回收"
+        );
+        for version in ["0.33.0", "0.34.2", "0.35.2"] {
+            assert!(
+                !dir
+                    .path()
+                    .join(format!("Deepseek.Harness.Desktop_{version}_aarch64.dmg.sha256"))
+                    .exists(),
+                "摘要随安装包一并回收"
+            );
         }
 
-        prune_installers_in_dir(updates.path(), &[]).unwrap();
-        assert_eq!(std::fs::read_dir(updates.path()).unwrap().count(), 6);
-        assert!(old.exists() && recent.exists() && other.exists());
-
-        prune_expired_handoffs(&handoffs, now).unwrap();
-        assert!(!old.exists());
-        assert!(recent.exists() && other.exists());
+        let pending = dir.path().join("Deepseek.Harness.Desktop_0.36.0_aarch64.dmg");
+        std::fs::write(&pending, b"payload").unwrap();
+        prune_installers_in_dir(dir.path(), &[], Some(&current)).unwrap();
+        assert_eq!(download_cache_files(dir.path()), vec![pending]);
     }
 
     #[test]
-    fn prune_installers_keeps_five_by_modified_time() {
+    fn prune_installers_keep_the_pending_installer_even_when_its_version_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = semver::Version::parse("0.35.2").unwrap();
+        let pending = dir.path().join("Deepseek.Harness.Desktop_0.35.2_aarch64.dmg");
+        std::fs::write(&pending, b"payload").unwrap();
+        std::fs::write(
+            dir.path().join("Deepseek.Harness.Desktop_0.35.2_arm64.dmg"),
+            b"payload",
+        )
+        .unwrap();
+        prune_installers_in_dir(dir.path(), &[pending.clone()], Some(&current)).unwrap();
+        assert_eq!(download_cache_files(dir.path()), vec![pending]);
+    }
+
+    #[test]
+    fn prune_installers_keep_the_newest_one_by_modified_time() {
         let dir = tempfile::tempdir().unwrap();
         let names = [
             "z.exe",
@@ -1826,9 +1941,9 @@ mod tests {
         std::fs::create_dir(dir.path().join("nested.exe")).unwrap();
         std::fs::write(dir.path().join("nested.exe/installer.exe"), b"keep").unwrap();
 
-        prune_installers_in_dir(dir.path(), &[]).unwrap();
+        prune_installers_in_dir(dir.path(), &[], None).unwrap();
         for (i, name) in names.iter().enumerate() {
-            assert_eq!(dir.path().join(name).exists(), i >= 3, "{name}");
+            assert_eq!(dir.path().join(name).exists(), i == 7, "{name}");
         }
         for name in ["download.part", "notes.txt", "nested.exe/installer.exe"] {
             assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), b"keep");
@@ -1836,7 +1951,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_installers_preserves_pending_and_running_packages_within_limit() {
+    fn prune_installers_preserve_protected_installers_beyond_the_count_limit() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..8 {
             let file =
@@ -1851,14 +1966,8 @@ mod tests {
             dir.path().join("installer-0.exe"),
             dir.path().join("installer-1.exe"),
         ];
-        prune_installers_in_dir(dir.path(), &protected).unwrap();
-        for i in 0..8 {
-            assert_eq!(
-                dir.path().join(format!("installer-{i}.exe")).exists(),
-                !(2..5).contains(&i),
-                "{i}"
-            );
-        }
+        prune_installers_in_dir(dir.path(), &protected, None).unwrap();
+        assert_eq!(download_cache_files(dir.path()), protected);
     }
 
     #[cfg(unix)]
@@ -1873,7 +1982,7 @@ mod tests {
         for i in 0..5 {
             std::fs::write(dir.path().join(format!("installer-{i}.exe")), b"payload").unwrap();
         }
-        prune_installers_in_dir(dir.path(), &[]).unwrap();
+        prune_installers_in_dir(dir.path(), &[], None).unwrap();
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
         assert!(
             std::fs::symlink_metadata(link)
@@ -1881,7 +1990,142 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 6);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn handoffs_are_pruned_by_age_and_count_separately_from_the_installer_cache() {
+        let updates = tempfile::tempdir().unwrap();
+        let handoffs = updates.path().join(HANDOFF_DIR);
+        std::fs::create_dir(&handoffs).unwrap();
+        let now = SystemTime::now();
+        let old = handoffs.join(format!("{HANDOFF_PREFIX}old-AaBbCc.exe"));
+        let recent = handoffs.join(format!("{HANDOFF_PREFIX}recent-DdEeFf.exe"));
+        let other = handoffs.join("other.exe");
+        for (path, age) in [
+            (&old, HANDOFF_RETENTION + Duration::from_secs(60)),
+            (&recent, Duration::from_secs(60)),
+            (&other, HANDOFF_RETENTION + Duration::from_secs(60)),
+        ] {
+            std::fs::File::create(path)
+                .unwrap()
+                .set_modified(now - age)
+                .unwrap();
+        }
+        for index in 0..6 {
+            std::fs::write(updates.path().join(format!("cache-{index}.exe")), b"cache").unwrap();
+        }
+
+        prune_installers_in_dir(updates.path(), &[], None).unwrap();
+        assert_eq!(download_cache_files(updates.path()).len(), 1);
+        assert!(old.exists() && recent.exists() && other.exists());
+
+        prune_expired_handoffs(&handoffs, now, None).unwrap();
+        assert!(!old.exists());
+        assert!(recent.exists() && other.exists());
+        assert_eq!(download_cache_files(updates.path()).len(), 1);
+    }
+
+    #[test]
+    fn handoffs_of_finished_upgrades_are_pruned_by_version_immediately() {
+        let updates = tempfile::tempdir().unwrap();
+        let handoffs = updates.path().join(HANDOFF_DIR);
+        std::fs::create_dir(&handoffs).unwrap();
+        let now = SystemTime::now();
+        let current = semver::Version::parse("0.35.2").unwrap();
+        let finished = handoffs.join(format!("{HANDOFF_PREFIX}0.34.2-AbCdEf.dmg"));
+        let reopened = handoffs.join(format!("{HANDOFF_PREFIX}0.35.2-GhIjKl.dmg"));
+        let pending = handoffs.join(format!("{HANDOFF_PREFIX}0.36.0-MnOpQr.dmg"));
+        let unversioned = handoffs.join(format!("{HANDOFF_PREFIX}legacy.dmg"));
+        for path in [&finished, &reopened, &pending, &unversioned] {
+            std::fs::File::create(path)
+                .unwrap()
+                .set_modified(now - Duration::from_secs(60))
+                .unwrap();
+        }
+
+        prune_expired_handoffs(&handoffs, now, Some(&current)).unwrap();
+        assert!(
+            !finished.exists() && !reopened.exists(),
+            "不新于当前版本的交接副本立即回收，不等保留期"
+        );
+        assert!(
+            pending.exists() && unversioned.exists(),
+            "待装副本与无法按版本归类的副本不受影响"
+        );
+    }
+
+    #[test]
+    fn handoffs_beyond_the_count_limit_are_pruned_oldest_first() {
+        let updates = tempfile::tempdir().unwrap();
+        let handoffs = updates.path().join(HANDOFF_DIR);
+        std::fs::create_dir(&handoffs).unwrap();
+        let now = SystemTime::now();
+        let current = semver::Version::parse("0.35.2").unwrap();
+        let oldest = handoffs.join(format!("{HANDOFF_PREFIX}0.36.0-AbCdEf.dmg"));
+        let middle = handoffs.join(format!("{HANDOFF_PREFIX}0.36.0-GhIjKl.dmg"));
+        let newest = handoffs.join(format!("{HANDOFF_PREFIX}0.36.0-MnOpQr.dmg"));
+        for (path, age) in [(&oldest, 300), (&middle, 200), (&newest, 100)] {
+            std::fs::File::create(path)
+                .unwrap()
+                .set_modified(now - Duration::from_secs(age))
+                .unwrap();
+        }
+
+        prune_expired_handoffs(&handoffs, now, Some(&current)).unwrap();
+        assert!(middle.exists() && newest.exists());
+        assert!(!oldest.exists(), "超出数量上限的最旧交接副本回收");
+    }
+
+    #[test]
+    fn stale_parts_are_pruned_by_age_without_touching_the_download_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let stale = dir.path().join(".installer-stale.part");
+        let fresh = dir.path().join(".installer-fresh.part");
+        let lock = dir.path().join(".installer-download.lock");
+        for (path, age) in [
+            (&stale, PART_RETENTION + Duration::from_secs(60)),
+            (&fresh, Duration::from_secs(60)),
+        ] {
+            std::fs::File::create(path)
+                .unwrap()
+                .set_modified(now - age)
+                .unwrap();
+        }
+        std::fs::write(&lock, b"lock").unwrap();
+        std::fs::write(dir.path().join("other.part"), b"keep").unwrap();
+
+        prune_stale_parts(dir.path(), now).unwrap();
+        assert!(!stale.exists());
+        assert!(fresh.exists(), "在途窗口内的半成品不能误删");
+        assert_eq!(std::fs::read(&lock).unwrap(), b"lock");
+        assert_eq!(
+            std::fs::read(dir.path().join("other.part")).unwrap(),
+            b"keep"
+        );
+    }
+
+    #[test]
+    fn handoff_staging_embeds_the_installer_version_in_the_staged_name() {
+        let root = tempfile::tempdir().unwrap();
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let versioned = root.path().join("Deepseek.Harness.Desktop_0.35.2_aarch64.dmg");
+        std::fs::write(&versioned, b"abc").unwrap();
+        let staged = stage_verified_installer(&versioned, digest, root.path()).unwrap();
+        let name = staged.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with(&format!("{HANDOFF_PREFIX}0.35.2-")), "{name}");
+        assert_eq!(
+            installer_file_version(&name).as_ref(),
+            Some(&semver::Version::parse("0.35.2").unwrap())
+        );
+
+        let plain = root.path().join("installer.dmg");
+        std::fs::write(&plain, b"abc").unwrap();
+        let staged = stage_verified_installer(&plain, digest, root.path()).unwrap();
+        let name = staged.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with(HANDOFF_PREFIX), "{name}");
+        assert_eq!(installer_file_version(&name), None);
     }
 
     /// 下载后补充可执行位：下载默认 0644 的文件被修复为含可执行位（issue #79）。

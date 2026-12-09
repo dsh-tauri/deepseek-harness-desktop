@@ -37,6 +37,16 @@ pub use install::{check, download, open_installer, DesktopDownloadProgress, Desk
 pub use pending::launch_pending_installer;
 pub(crate) use pending::installer_path as pending_installer_path;
 
+/// 应用启动时的安装包缓存维护：按当前版本回收旧安装包、超期/超额交接副本与
+/// 强杀残留的下载半成品。
+///
+/// 与「检查更新」解耦执行（issue #1722）：清理是纯本地文件操作，不能依赖自动
+/// 更新开关或 GitHub 可达，否则关闭自动更新的用户永远回收不了上一轮更新占用
+/// 的磁盘。
+pub fn prune_cached_installers(app_handle: &crate::AppHandle) {
+    install::prune_old_installers(app_handle);
+}
+
 /// 是否为发行版仓库构建（见 [`version`] 的 `DISTRO_MANAGED`），前端据此提示改用包管理器更新。
 pub fn distro_managed() -> bool {
     version::DISTRO_MANAGED
