@@ -1,12 +1,14 @@
 //! Windows 专用：以隐藏控制台的方式启动子进程。
 //!
-//! 打包版应用是 GUI 进程（没有控制台）。如果直接以 `CREATE_NO_WINDOW` 启动
-//! node.exe，node 自身没有控制台，dsh 在 JS 里通过 `child_process` 派生的
-//! 每个子进程（cmd / node / git 等）都会各自创建一个新的可见控制台窗口，
-//! 表现为使用过程中频繁闪烁黑色 cmd 窗口。
+//! 打包版应用由 `desktop::hidden_console` 给自己分配一条隐藏控制台。这里按镜像
+//! 子系统分流，避免整棵进程树弹出可见窗口（issue #1724）：
 //!
-//! 这里改用 `CREATE_NEW_CONSOLE` + `STARTF_USESHOWWINDOW`/`SW_HIDE` 给 node
-//! 分配一个隐藏的控制台：node 及其所有后代进程共享这个隐藏控制台，不再弹窗。
+//! - 控制台子系统镜像（cmd / pwsh / git）用 `CREATE_NEW_CONSOLE` + `SW_HIDE` 拿一条
+//!   自己的隐藏控制台；
+//! - GUI 子系统镜像（Electron 运行时，宿主与 pnpm 等 node 进程都是它）**拿不到**
+//!   `CREATE_NEW_CONSOLE` 创建的控制台，只能继承父进程那条——对它们传该标记等于
+//!   让进程彻底没有控制台，其控制台子系统后代随后各自新建可见窗口。
+//!
 //! 模块声明处已按 `#[cfg(windows)]` 门控，仅在 Windows 构建中编译。
 
 use std::collections::HashMap;
@@ -44,6 +46,38 @@ use windows_sys::Win32::System::Threading::{
     STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE;
+
+const IMAGE_SUBSYSTEM_WINDOWS_CUI: u16 = 3;
+const PE_SUBSYSTEM_OFFSET: usize = 4 + 20 + 68;
+
+/// 目标镜像是否需要自己那条隐藏控制台：只有控制台子系统镜像能通过
+/// `CREATE_NEW_CONSOLE` 拿到它，GUI 镜像只会因此丢掉可继承的控制台。
+fn creates_own_console(program: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let Ok(mut file) = File::open(program) else {
+        return false;
+    };
+    let mut dos_header = [0u8; 0x40];
+    if file.read_exact(&mut dos_header).is_err() || &dos_header[0..2] != b"MZ" {
+        return false;
+    }
+    let pe_offset = u32::from_le_bytes([
+        dos_header[0x3C],
+        dos_header[0x3D],
+        dos_header[0x3E],
+        dos_header[0x3F],
+    ]);
+    if file.seek(SeekFrom::Start(u64::from(pe_offset))).is_err() {
+        return false;
+    }
+    let mut header = [0u8; PE_SUBSYSTEM_OFFSET + 2];
+    if file.read_exact(&mut header).is_err() || &header[0..4] != b"PE\0\0" {
+        return false;
+    }
+    u16::from_le_bytes([header[PE_SUBSYSTEM_OFFSET], header[PE_SUBSYSTEM_OFFSET + 1]])
+        == IMAGE_SUBSYSTEM_WINDOWS_CUI
+}
 
 #[derive(Debug)]
 pub(crate) struct ProcessCleanupFailed(pub(crate) String);
@@ -430,9 +464,13 @@ fn spawn_with_hidden_console_inner(
             std::ptr::null(),
             std::ptr::null(),
             1,
-            CREATE_NEW_CONSOLE
-                | CREATE_UNICODE_ENVIRONMENT
+            CREATE_UNICODE_ENVIRONMENT
                 | EXTENDED_STARTUPINFO_PRESENT
+                | if creates_own_console(program) {
+                    CREATE_NEW_CONSOLE
+                } else {
+                    0
+                }
                 | if job.is_some() { CREATE_SUSPENDED } else { 0 },
             env_block.as_ptr() as *const core::ffi::c_void,
             current_dir_wide
@@ -1363,6 +1401,44 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// 打包用的 Electron 运行时（测试可执行文件可能落在 `target/debug/build/**/out`
+    /// 下，按 `target` 锚点反查，避免依赖 `deps/` 相对路径）。
+    fn console_fixture_runtime() -> Option<std::path::PathBuf> {
+        let mut roots = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("target/electron")];
+        if let Ok(executable) = std::env::current_exe() {
+            for ancestor in executable.ancestors() {
+                if ancestor.file_name().is_some_and(|name| name == "target") {
+                    roots.push(ancestor.join("electron"));
+                    roots.push(ancestor.join("debug/runtime"));
+                }
+            }
+        }
+        roots.iter().find_map(|root| {
+            electron_rs::electron_binary(root)
+                .ok()
+                .filter(|path| path.is_file())
+        })
+    }
+
+    /// issue #1724：隐藏控制台的控制台标记只给控制台子系统镜像；GUI 镜像（Electron
+    /// 运行时）传 `CREATE_NEW_CONSOLE` 反而拿不到任何控制台，宿主因此失去可继承的
+    /// 控制台，`shell: true` 拉起的 cmd.exe 就会各自新建可见窗口。
+    #[test]
+    fn console_creation_follows_the_image_subsystem() {
+        assert!(creates_own_console(Path::new(
+            r"C:\Windows\System32\cmd.exe"
+        )));
+        assert!(creates_own_console(Path::new(
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        )));
+        assert!(!creates_own_console(Path::new(
+            r"C:\Windows\System32\notepad.exe"
+        )));
+        if let Some(electron) = console_fixture_runtime() {
+            assert!(!creates_own_console(&electron), "{}", electron.display());
+        }
     }
 
     fn isolated_node_env(root: &Path) -> HashMap<String, String> {

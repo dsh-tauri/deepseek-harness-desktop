@@ -2,6 +2,8 @@ pub mod activation;
 pub mod autostart;
 pub mod builder;
 pub mod deep_link;
+#[cfg(windows)]
+pub(crate) mod hidden_console;
 #[cfg(unix)]
 pub mod login_path;
 pub mod payload;
