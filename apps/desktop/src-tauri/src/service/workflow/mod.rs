@@ -31,6 +31,7 @@ pub use health::{proxy_health_check, recheck_ownership, HealthCheck};
 pub(crate) use heap::{heap_limit_info, HeapLimitInfo};
 pub use install::install;
 pub use launch::{launch, restart, start};
+pub(crate) use launch::escape_inherited_redirection_guard;
 pub(crate) use runtime::{electron_executable, node_command, runtime_heap_cap};
 #[cfg(test)]
 pub(crate) use runtime::test_runtime_executable;
@@ -39,3 +40,15 @@ pub use process::{
     stop_on_exit, terminate_stale_harness_processes,
 };
 pub use sweep::sweep_orphan_harness;
+
+/// 当前进程是否继承了 Windows RedirectionGuard 强制执行策略（非 Windows 恒为 false）。
+pub(crate) fn redirection_trust_enforced() -> bool {
+    #[cfg(windows)]
+    {
+        sweep::redirection_trust_enforced()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}

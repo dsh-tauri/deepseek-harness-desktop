@@ -6,6 +6,19 @@ use std::collections::HashSet;
 use std::os::windows::fs::FileTypeExt;
 use std::path::Path;
 
+/// Windows `ERROR_UNTRUSTED_MOUNT_POINT`：RedirectionGuard 强制执行下读取未提权
+/// 创建的 junction 一律得到该错误码；libuv 不认识它，Node 侧统一显示为 -4094/UNKNOWN。
+#[cfg(windows)]
+pub(super) const ERROR_UNTRUSTED_MOUNT_POINT: i32 = 448;
+
+/// 读取入口 `package.json` 时的原始 OS 错误码（入口缺失时是 2/3 等普通错误码）。
+#[cfg(windows)]
+pub(super) fn internal_plugin_entry_manifest_os_error(entry: &Path) -> Option<i32> {
+    std::fs::read(entry.join("package.json"))
+        .err()
+        .and_then(|error| error.raw_os_error())
+}
+
 pub(crate) fn internal_plugin_entry_is_ready(entry: &Path) -> bool {
     internal_plugin_entry_problem(entry).is_none()
 }

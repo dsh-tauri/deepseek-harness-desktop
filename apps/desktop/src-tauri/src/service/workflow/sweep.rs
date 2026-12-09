@@ -4,6 +4,8 @@
 use crate::config;
 use std::fs;
 use std::process::Command;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::process::{
     has_owned_process, kill_pid_tree, take_startup_sweep, terminate_stale_harness_processes,
@@ -147,6 +149,59 @@ pub(super) fn relaunch_marker_path(app_handle: &crate::AppHandle) -> std::path::
     config::get_base_dir(app_handle).join(".dsh-relaunch-448")
 }
 
+/// 本进程的逃逸重拉状态。
+///
+/// 一次启动里多个分支（启动前策略探测、核心入口缺失、前端安装命令）都可能命中
+/// 448；`RELAYING` 期间到达的并发调用必须失败而不是继续启动，否则它们会在旧实例
+/// 即将退出时复位安装状态或重新进入插件核对。
+#[cfg(windows)]
+const ESCAPE_IDLE: u8 = 0;
+#[cfg(windows)]
+const ESCAPE_RELAYING: u8 = 1;
+#[cfg(windows)]
+const ESCAPE_FALLBACK: u8 = 2;
+#[cfg(windows)]
+const ESCAPE_FAILED: u8 = 3;
+#[cfg(windows)]
+static ESCAPE_STATE: AtomicU8 = AtomicU8::new(ESCAPE_IDLE);
+
+/// 当前进程是否继承了 RedirectionGuard 的强制执行策略。
+///
+/// `EnforceRedirectionTrust=1` 时，未提权创建的 junction 会被判为「不受信任装入点」，
+/// 读取一律 `ERROR_UNTRUSTED_MOUNT_POINT (448)`；应用无法在运行时关闭继承来的策略，
+/// 只能像 [`relaunch_via_shell_escape`] 那样脱离被污染的进程树。
+#[cfg(windows)]
+pub(super) fn redirection_trust_enforced() -> bool {
+    use windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessMitigationPolicy, ProcessRedirectionTrustPolicy,
+    };
+
+    let mut policy = PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY::default();
+    let queried = unsafe {
+        GetProcessMitigationPolicy(
+            GetCurrentProcess(),
+            ProcessRedirectionTrustPolicy,
+            (&mut policy as *mut PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY)
+                .cast::<core::ffi::c_void>(),
+            std::mem::size_of::<PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY>(),
+        )
+    };
+    if queried == 0 {
+        log::debug!(
+            "GetProcessMitigationPolicy(ProcessRedirectionTrustPolicy) failed: {}",
+            std::io::Error::last_os_error()
+        );
+        return false;
+    }
+    redirection_trust_enforced_from_flags(unsafe { policy.Anonymous.Flags })
+}
+
+#[cfg(windows)]
+fn redirection_trust_enforced_from_flags(flags: u32) -> bool {
+    flags & 1 != 0
+}
+
 /// 探测 dsh 入口在当前进程上下文下的打开错误码（None=可打开）。
 ///
 /// 448 只在「进程继承 RedirectionGuard 强制执行」时出现；干净上下文（父进程为
@@ -166,28 +221,67 @@ pub(super) fn dsh_bin_open_error(app_handle: &crate::AppHandle) -> Option<i32> {
 /// 永不自行恢复（issue #35）。应用无法在运行时关闭继承的策略，只能脱离被污染的进程树：
 /// 把启动请求转交给 explorer（单实例壳进程，干净上下文），由 explorer 创建新实例，
 /// 其父进程即 explorer，不再继承强制执行（实测：explorer.exe <exe> 的子进程父进程为
-/// explorer.exe，而非转交发起者）。标记文件用于防死循环：若上次重拉未逃逸
-/// （explorer 未运行等），本次回退到常规缺失处理（复位 installed 走安装流程）。
+/// explorer.exe，而非转交发起者）。标记写入成功后才释放单实例所有权并拉起新实例；
+/// 标记写不进去时直接返回可分类错误，避免机器级强制策略下无限重拉。标记文件用于
+/// 防死循环：若上次重拉未逃逸（explorer 未运行等），本次回退到常规缺失处理。
 #[cfg(windows)]
-pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) {
+pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) -> Result<(), String> {
+    loop {
+        match ESCAPE_STATE.compare_exchange(
+            ESCAPE_IDLE,
+            ESCAPE_RELAYING,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => break,
+            Err(ESCAPE_RELAYING) => {
+                return Err(
+                    "REDIRECTION_GUARD_RELAUNCH_IN_PROGRESS: another call already initiated the relaunch in this process".into(),
+                );
+            }
+            Err(ESCAPE_FALLBACK) => return Ok(()),
+            Err(ESCAPE_FAILED) => {
+                return Err(
+                    "REDIRECTION_GUARD_RELAUNCH_FAILED: the earlier relaunch attempt in this process failed; restart the app from the Start menu or Explorer".into(),
+                );
+            }
+            Err(_) => continue,
+        }
+    }
     let marker = relaunch_marker_path(app_handle);
     if marker.exists() {
         let _ = std::fs::remove_file(&marker);
         log::warn!("RedirectionGuard(448) relaunch did not escape, falling back to normal missing handling");
-        return;
+        ESCAPE_STATE.store(ESCAPE_FALLBACK, Ordering::SeqCst);
+        return Ok(());
     }
-    let _ = std::fs::write(&marker, b"1");
-    let Ok(exe) = std::env::current_exe() else {
-        log::warn!("RedirectionGuard(448) detected but current_exe unavailable, falling back");
-        return;
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(error) => {
+            ESCAPE_STATE.store(ESCAPE_FAILED, Ordering::SeqCst);
+            return Err(format!("REDIRECTION_GUARD_RELAUNCH_EXE_FAILED: {error}"));
+        }
     };
+    // 标记写不进去就不重拉：机器级强制策略下新实例如仍被强制、又没有标记兜底，
+    // 会一次次拉起下一个进程再退出。必须先确认标记落盘，再释放单实例所有权。
+    if let Err(error) = std::fs::write(&marker, b"1") {
+        ESCAPE_STATE.store(ESCAPE_FAILED, Ordering::SeqCst);
+        return Err(format!(
+            "REDIRECTION_GUARD_RELAUNCH_MARKER_FAILED: {}: {error}",
+            marker.display()
+        ));
+    }
+    // 必须先释放单实例所有权再拉起新实例：否则新实例会先 claim 到旧窗口、把启动
+    // 请求转发回来就退出，而旧实例随即 exit，最终两个进程都不再运行。
+    #[cfg(not(debug_assertions))]
+    crate::desktop::single_instance::release_for_relaunch();
     match std::process::Command::new("explorer.exe").arg(&exe).spawn() {
         Ok(_) => {
             log::warn!(
                 "RedirectionGuard(448) detected, relaunching via explorer to escape enforced context: {}",
                 exe.display()
             );
-            // 短暂让出后退出，避免与新实例产生单实例冲突
+            // 交接正确性由上面的释放保证；这里只给 explorer 完成转交留出余量。
             std::thread::sleep(std::time::Duration::from_millis(300));
             std::process::exit(0);
         }
@@ -195,8 +289,18 @@ pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) {
             log::warn!(
                 "RedirectionGuard(448) detected but explorer spawn failed ({e}), falling back"
             );
+            #[cfg(not(debug_assertions))]
+            if let Err(error) = crate::desktop::single_instance::reclaim(app_handle) {
+                log::error!(
+                    "REDIRECTION_GUARD_RELAUNCH_RECLAIM_FAILED: {error}（explorer spawn: {e}）; exiting to avoid a duplicate instance without single-instance ownership"
+                );
+                std::process::exit(1);
+            }
+            let _ = std::fs::remove_file(&marker);
+            ESCAPE_STATE.store(ESCAPE_FALLBACK, Ordering::SeqCst);
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -216,6 +320,15 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.parent().unwrap().file_name().unwrap(), "marker-profile-a");
         assert_eq!(a.file_name(), b.file_name());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn redirection_trust_enforcement_only_reads_the_enforce_bit() {
+        assert!(!super::redirection_trust_enforced_from_flags(0));
+        assert!(super::redirection_trust_enforced_from_flags(1));
+        assert!(!super::redirection_trust_enforced_from_flags(2));
+        assert!(super::redirection_trust_enforced_from_flags(3));
     }
 
     #[test]

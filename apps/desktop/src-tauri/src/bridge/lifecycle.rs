@@ -95,6 +95,7 @@ pub async fn install_dependencies(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<bool, String> {
+    crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     crate::service::workflow::instances::scope(profile, async move {
 

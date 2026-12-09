@@ -41,6 +41,8 @@ mod materialize;
 ///
 /// 最佳努力：任何失败只记告警（调用方不阻断启动）；捆绑目录缺失（开发环境未跑
 /// build:plugins）时跳过，交由常规引导流程处理；批量待装列表为空则不触发任何安装。
+/// 唯一例外是继承了 RedirectionGuard 强制执行（448）：此时返回专用错误码终止启动，
+/// 既不删已有链接也不做无效重试，交回启动编排的逃逸重拉处理。
 /// 内置插件阶段事件载荷：除开始/结束外定期发送 heartbeat，令前端只在安装确实
 /// 无进展时触发 inactivity deadline，同时仍受绝对上限约束。
 #[derive(serde::Serialize, Clone)]
@@ -890,6 +892,24 @@ async fn ensure_inner(
         orphans,
         ..
     } = check;
+    let redirection_guard = crate::service::workflow::redirection_trust_enforced();
+    // RedirectionGuard 强制执行下，入口回读 448 是「当前进程上下文」问题，删掉再建
+    // （仍然是以普通用户身份创建 level-1 junction）只会破坏本来健康的链接，重试也
+    // 不会越过；直接以专用错误码交给启动编排处理（逃逸重拉见 workflow::start）。
+    #[cfg(windows)]
+    if redirection_guard {
+        if let Some((_, name, entry)) = need.iter().find(|(_, _, entry)| {
+            manifest::internal_plugin_entry_manifest_os_error(entry)
+                == Some(manifest::ERROR_UNTRUSTED_MOUNT_POINT)
+        }) {
+            let reason = format!(
+                "INTERNAL_PLUGIN_REDIRECTION_TRUST_ENFORCED: 内置插件入口 {name} 因 Windows RedirectionGuard 强制执行而不可读（os error 448: {}）。重装与重试都无法绕过，请从开始菜单或资源管理器重新启动应用。",
+                entry.display()
+            );
+            log::error!("{reason}");
+            return Err(reason);
+        }
+    }
     if !orphans.is_empty() {
         log::info!("Uninstalling orphaned internal preset plugins: {orphans:?}");
         for name in &orphans {
@@ -1016,7 +1036,7 @@ async fn ensure_inner(
                     log::error!("INTERNAL_PLUGIN_OFFLINE_LINK_FAILED: {fallback}");
                     return Err(format!(
                         "INTERNAL_PLUGIN_INSTALL_FAILED: {e}（离线自建链接兜底失败：{fallback}）\n{}",
-                        link_readback_hint(&profile)
+                        link_readback_hint(&profile, redirection_guard)
                     ));
                 }
             }
@@ -1027,7 +1047,7 @@ async fn ensure_inner(
             log::warn!("INTERNAL_PLUGIN_OFFLINE_LINK_UNATTRIBUTED: {e}");
             return Err(format!(
                 "INTERNAL_PLUGIN_INSTALL_FAILED: {e}\n{}",
-                link_readback_hint(&profile)
+                link_readback_hint(&profile, redirection_guard)
             ));
         }
         return Err(format!("INTERNAL_PLUGIN_INSTALL_FAILED: {e}"));
@@ -1108,9 +1128,13 @@ fn presets_missing_from_manifest(
     (!missing.is_empty()).then_some(missing)
 }
 
-/// 安全软件排除项提示：兜底失败与「同类但无法归因」时都要给，避免用户只看到裸
-/// pnpm 报错而无从下手。
-fn link_readback_hint(profile: &Path) -> String {
+/// 链接回读失败的处置提示：兜底失败与「同类但无法归因」时都要给，避免用户只看到
+/// 裸 pnpm 报错而无从下手。RedirectionGuard 强制模式与杀软拦截的处置完全不同，
+/// 前者重试/加排除项都没用，必须换一个干净的启动上下文。
+fn link_readback_hint(profile: &Path, redirection_guard: bool) -> String {
+    if redirection_guard {
+        return "提示：当前进程继承了 Windows RedirectionGuard 的强制执行策略，无法读取普通用户创建的目录链接（os error 448）。请从开始菜单或资源管理器重新启动应用；若仍失败，请用管理员权限重建链接后重试。".to_string();
+    }
     format!(
         "提示：若本机安全软件（实时防护 / EDR / 云盘同步）拦截了档案目录的目录链接，\
          请把 {} 加入排除项后重试。",
@@ -2142,6 +2166,21 @@ mod tests {
         assert!(!is_untraceable_link_readback_failure(
             "PREINSTALL_FAILED: dsh plugin exited with code -4094: some unrelated output"
         ));
+    }
+
+    /// RedirectionGuard 与杀软拦截的处置不同：前者只能换启动上下文，给排除项建议
+    /// 会让用户在一个永远修不好的方向上反复尝试。
+    #[test]
+    fn link_readback_hint_switches_to_relaunch_guidance_under_redirection_guard() {
+        let profile = Path::new("C:\\dsh\\profiles\\desktop");
+        let guard_hint = super::link_readback_hint(profile, true);
+        assert!(guard_hint.contains("RedirectionGuard"));
+        assert!(guard_hint.contains("重新启动"));
+        assert!(!guard_hint.contains("排除项"));
+
+        let antivirus_hint = super::link_readback_hint(profile, false);
+        assert!(antivirus_hint.contains("排除项"));
+        assert!(!antivirus_hint.contains("RedirectionGuard"));
     }
 
     #[test]

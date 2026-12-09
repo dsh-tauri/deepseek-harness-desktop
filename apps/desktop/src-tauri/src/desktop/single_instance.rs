@@ -6,7 +6,10 @@ use std::{
     ffi::c_void,
     os::windows::io::{FromRawHandle, OwnedHandle},
     ptr::{null, null_mut},
-    sync::{mpsc, Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Mutex,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -357,7 +360,6 @@ pub struct SingleInstance {
 }
 
 impl SingleInstance {
-    #[cfg(not(debug_assertions))]
     pub fn attach(&self, app: &AppHandle) -> Result<(), String> {
         if crate::utils::shell_window(app).is_none()
             || app.try_state::<DeepLink<tauri_runtime_electron::ElectronRuntime>>().is_none()
@@ -379,6 +381,51 @@ impl SingleInstance {
             .app = Some(app.clone());
         dispatch(&self.target.inbox, app)
     }
+}
+
+/// 当前进程已 claim 的单实例所有权。逃逸重拉要求旧实例在新实例 claim 之前显式
+/// 释放它：只让新实例等待固定延时，会在「新实例转发请求后退出」与「旧实例退出」
+/// 之间留下竞态，最终可能没有任何实例在运行。
+static INSTANCE: Mutex<Option<SingleInstance>> = Mutex::new(None);
+static RELAUNCHING: AtomicBool = AtomicBool::new(false);
+
+#[cfg_attr(debug_assertions, allow(dead_code))] // 仅 release 启动路径与单测使用
+pub fn install(instance: SingleInstance) {
+    *INSTANCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(instance);
+    RELAUNCHING.store(false, Ordering::SeqCst);
+}
+
+#[cfg_attr(debug_assertions, allow(dead_code))] // 仅 release 启动路径使用
+pub fn attach_current(app: &AppHandle) -> Result<(), String> {
+    let guard = INSTANCE.lock().unwrap_or_else(|e| e.into_inner());
+    match guard.as_ref() {
+        Some(instance) => instance.attach(app),
+        // 逃逸重拉已经释放所有权，本进程即将退出：不要在这里把退出码改成失败。
+        None if RELAUNCHING.load(Ordering::SeqCst) => Ok(()),
+        None => Err("SINGLE_INSTANCE_NOT_CLAIMED: no single-instance owner".into()),
+    }
+}
+
+/// 逃逸重拉前释放单实例互斥量与窗口，保证 explorer 拉起的新实例能直接 claim。
+pub fn release_for_relaunch() {
+    RELAUNCHING.store(true, Ordering::SeqCst);
+    let released = INSTANCE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    drop(released);
+}
+
+/// explorer 拉起失败时把所有权拿回来，继续在当前进程里走常规启动流程。
+#[cfg_attr(debug_assertions, allow(dead_code))] // 仅 release 启动路径使用
+pub fn reclaim(app: &AppHandle) -> Result<(), String> {
+    let Some(instance) = claim(&app.config().identifier)? else {
+        return Err(
+            "SINGLE_INSTANCE_RECLAIM_TAKEN: another instance claimed during relaunch".into(),
+        );
+    };
+    if let Err(error) = instance.attach(app) {
+        log::warn!("SINGLE_INSTANCE_RECLAIM_ATTACH_DEFERRED: {error}");
+    }
+    install(instance);
+    Ok(())
 }
 
 pub fn claim(identifier: &str) -> Result<Option<SingleInstance>, String> {
@@ -600,6 +647,28 @@ mod tests {
                 .is_null()
         );
         Target::start(&identifier).unwrap().stop().unwrap();
+    }
+
+    #[test]
+    fn releasing_the_claimed_instance_lets_the_next_claim_own_it() {
+        let identifier = format!(
+            "single-instance-handoff-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let first = claim(&identifier)
+            .unwrap()
+            .expect("the first claim owns the instance");
+        install(first);
+        release_for_relaunch();
+        let second = claim(&identifier)
+            .unwrap()
+            .expect("the relaunched instance claims after the release");
+        drop(second);
+        RELAUNCHING.store(false, Ordering::SeqCst);
     }
 
     #[test]

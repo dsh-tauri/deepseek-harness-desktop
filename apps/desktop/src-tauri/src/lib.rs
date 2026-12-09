@@ -78,8 +78,8 @@ pub fn run() -> Result<(), String> {
         started.elapsed().as_millis()
     );
     #[cfg(all(windows, not(debug_assertions)))]
-    let single_instance = match desktop::single_instance::claim(&context.config().identifier)? {
-        Some(instance) => std::sync::Arc::new(instance),
+    match desktop::single_instance::claim(&context.config().identifier)? {
+        Some(instance) => desktop::single_instance::install(instance),
         None => return Ok(()),
     };
     // 任务栏固定项按窗口所属进程创建：壳窗口跑在内嵌 Electron 运行时进程里，
@@ -95,7 +95,7 @@ pub fn run() -> Result<(), String> {
         .run(move |app_handle, event| match event {
             tauri::RunEvent::Ready => {
                 #[cfg(all(windows, not(debug_assertions)))]
-                if let Err(error) = single_instance.attach(app_handle) {
+                if let Err(error) = desktop::single_instance::attach_current(app_handle) {
                     log::error!("SINGLE_INSTANCE_ATTACH_FAILED: {error}");
                     app_handle.exit(1);
                 }

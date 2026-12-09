@@ -875,10 +875,12 @@ async fn run_plugin_install_with_transient_retry(
             }
             continue;
         }
-        if exit_code != 0
-            && attempt < TRANSIENT_FS_RETRIES
-            && is_transient_fs_install_failure(exit_code, &last_attempt)
-        {
+        if should_retry_transient_fs_failure(
+            attempt,
+            exit_code,
+            &last_attempt,
+            crate::service::workflow::redirection_trust_enforced(),
+        ) {
             attempt += 1;
             let delay = transient_fs_retry_delay(attempt);
             log::warn!(
@@ -899,6 +901,16 @@ async fn run_plugin_install_with_transient_retry(
                 );
             }
             continue;
+        }
+        if exit_code != 0
+            && attempt < TRANSIENT_FS_RETRIES
+            && is_transient_fs_install_failure(exit_code, &last_attempt)
+        {
+            log::warn!(
+                "dsh plugin {action} hit a transient-looking filesystem error while \
+                 RedirectionGuard(448) is enforced; not retrying because every retry would \
+                 traverse the same untrusted mount point"
+            );
         }
         return Ok((exit_code, output, last_attempt));
     }
@@ -959,6 +971,20 @@ fn is_transient_fs_install_failure(exit_code: i32, output: &str) -> bool {
     }
     let lower = output.to_ascii_lowercase();
     lower.contains("[unknown]") || lower.contains("unknown error")
+}
+
+/// RedirectionGuard 强制执行下，同一条链接无论重跑多少次都仍是 448，重试只会白等
+/// 约两分钟；这类上下文交给启动编排的逃逸重拉处理。
+fn should_retry_transient_fs_failure(
+    attempt: usize,
+    exit_code: i32,
+    output: &str,
+    redirection_guard_enforced: bool,
+) -> bool {
+    exit_code != 0
+        && !redirection_guard_enforced
+        && attempt < TRANSIENT_FS_RETRIES
+        && is_transient_fs_install_failure(exit_code, output)
 }
 
 /// 合并单次命令输出，并在相邻尝试之间补换行，保证后续错误解析不会粘连两段日志。
@@ -1249,6 +1275,30 @@ mod tests {
             policy_verification_retry_delay(4),
             std::time::Duration::from_secs(30)
         );
+    }
+
+    #[test]
+    fn transient_fs_retry_is_disabled_under_enforced_redirection_guard() {
+        let output =
+            "[UNKNOWN] unknown error, open 'C:\\dsh\\node_modules\\dsh-tauri\\package.json'";
+        assert!(should_retry_transient_fs_failure(0, -4094, output, false));
+        assert!(!should_retry_transient_fs_failure(0, -4094, output, true));
+        assert!(!should_retry_transient_fs_failure(
+            TRANSIENT_FS_RETRIES,
+            -4094,
+            output,
+            false
+        ));
+    }
+
+    #[test]
+    fn transient_fs_retry_skips_successful_exit() {
+        assert!(!should_retry_transient_fs_failure(
+            0,
+            0,
+            "[UNKNOWN] unknown error, open 'x'",
+            false
+        ));
     }
 
     #[test]
