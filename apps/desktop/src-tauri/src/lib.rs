@@ -56,6 +56,8 @@ pub fn run() -> Result<(), String> {
     config::proxy::prepare_inherited_proxy();
     // 初始化日志系统
     logger::init();
+    #[cfg(windows)]
+    desktop::hidden_console::ensure();
     config::apply_process_time_zone();
     log::info!(
         "STARTUP_BOOT: name=logger_ready elapsed_ms={}",
