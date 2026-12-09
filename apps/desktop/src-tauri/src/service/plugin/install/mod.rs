@@ -981,7 +981,8 @@ fn should_retry_transient_fs_failure(
     output: &str,
     redirection_guard_enforced: bool,
 ) -> bool {
-    !redirection_guard_enforced
+    exit_code != 0
+        && !redirection_guard_enforced
         && attempt < TRANSIENT_FS_RETRIES
         && is_transient_fs_install_failure(exit_code, output)
 }
@@ -1286,6 +1287,16 @@ mod tests {
             TRANSIENT_FS_RETRIES,
             -4094,
             output,
+            false
+        ));
+    }
+
+    #[test]
+    fn transient_fs_retry_skips_successful_exit() {
+        assert!(!should_retry_transient_fs_failure(
+            0,
+            0,
+            "[UNKNOWN] unknown error, open 'x'",
             false
         ));
     }
