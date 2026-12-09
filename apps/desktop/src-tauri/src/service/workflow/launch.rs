@@ -268,14 +268,16 @@ fn resolve_heal_port(configured: u16, heal_target: u16, heal_target_free: bool) 
 /// 用户创建的 junction 一律不可读（os error 448，Node 侧映射为 -4094）。core.asar
 /// 本身可读时旧的「入口缺失才探测」路径根本不触发，插件核对会一路失败；因此在任何
 /// 启动/安装动作之前探测一次，命中即转交 explorer 重拉，脱离被污染的进程树。标记
-/// 文件与进程内互斥负责防死循环；走到这里之后本进程处于可用上下文，顺手清标记。
+/// 文件与进程内互斥负责防死循环；只有干净上下文才清掉上一次留下的标记。
 #[cfg(windows)]
 fn escape_inherited_redirection_guard(app_handle: &crate::AppHandle) -> Result<(), String> {
     if super::redirection_trust_enforced() {
         log::warn!(
             "RedirectionGuard(448) is enforced in this process, relaunching via explorer before startup checks"
         );
-        relaunch_via_shell_escape(app_handle)?;
+        // 交接标记必须留给接替进程读取：并发入口可能在本进程退出的窗口内再次进入
+        // 这里，无条件清理会让仍被强制的接替进程找不到标记而再次重拉。
+        return relaunch_via_shell_escape(app_handle);
     }
     let _ = std::fs::remove_file(relaunch_marker_path(app_handle));
     Ok(())
