@@ -391,8 +391,8 @@ static RELAUNCHING: AtomicBool = AtomicBool::new(false);
 
 #[cfg_attr(debug_assertions, allow(dead_code))] // 仅 release 启动路径与单测使用
 pub fn install(instance: SingleInstance) {
-    RELAUNCHING.store(false, Ordering::SeqCst);
     *INSTANCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(instance);
+    RELAUNCHING.store(false, Ordering::SeqCst);
 }
 
 #[cfg_attr(debug_assertions, allow(dead_code))] // 仅 release 启动路径使用
@@ -421,9 +421,11 @@ pub fn reclaim(app: &AppHandle) -> Result<(), String> {
             "SINGLE_INSTANCE_RECLAIM_TAKEN: another instance claimed during relaunch".into(),
         );
     };
-    let attached = instance.attach(app);
+    if let Err(error) = instance.attach(app) {
+        log::warn!("SINGLE_INSTANCE_RECLAIM_ATTACH_DEFERRED: {error}");
+    }
     install(instance);
-    attached
+    Ok(())
 }
 
 pub fn claim(identifier: &str) -> Result<Option<SingleInstance>, String> {

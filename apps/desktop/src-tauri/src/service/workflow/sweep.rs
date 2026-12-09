@@ -212,30 +212,35 @@ pub(super) fn dsh_bin_open_error(app_handle: &crate::AppHandle) -> Option<i32> {
 /// 永不自行恢复（issue #35）。应用无法在运行时关闭继承的策略，只能脱离被污染的进程树：
 /// 把启动请求转交给 explorer（单实例壳进程，干净上下文），由 explorer 创建新实例，
 /// 其父进程即 explorer，不再继承强制执行（实测：explorer.exe <exe> 的子进程父进程为
-/// explorer.exe，而非转交发起者）。重拉前先释放单实例所有权，保证新实例能直接
-/// claim，而不是把请求转发给即将退出的旧实例。标记文件用于防死循环：若上次重拉
-/// 未逃逸（explorer 未运行等），本次回退到常规缺失处理（复位 installed 走安装流程）。
+/// explorer.exe，而非转交发起者）。标记写入成功后才释放单实例所有权并拉起新实例；
+/// 标记写不进去时直接返回可分类错误，避免机器级强制策略下无限重拉。标记文件用于
+/// 防死循环：若上次重拉未逃逸（explorer 未运行等），本次回退到常规缺失处理。
 #[cfg(windows)]
-pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) {
+pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) -> Result<(), String> {
     if ESCAPE_ATTEMPTED.swap(true, Ordering::SeqCst) {
         log::debug!("RedirectionGuard(448) escape already attempted in this process");
-        return;
+        return Ok(());
     }
     let marker = relaunch_marker_path(app_handle);
     if marker.exists() {
         let _ = std::fs::remove_file(&marker);
         log::warn!("RedirectionGuard(448) relaunch did not escape, falling back to normal missing handling");
-        return;
+        return Ok(());
     }
-    let Ok(exe) = std::env::current_exe() else {
-        log::warn!("RedirectionGuard(448) detected but current_exe unavailable, falling back");
-        return;
-    };
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("REDIRECTION_GUARD_RELAUNCH_EXE_FAILED: {error}"))?;
+    // 标记写不进去就不重拉：机器级强制策略下新实例如仍被强制、又没有标记兜底，
+    // 会一次次拉起下一个进程再退出。必须先确认标记落盘，再释放单实例所有权。
+    std::fs::write(&marker, b"1").map_err(|error| {
+        format!(
+            "REDIRECTION_GUARD_RELAUNCH_MARKER_FAILED: {}: {error}",
+            marker.display()
+        )
+    })?;
     // 必须先释放单实例所有权再拉起新实例：否则新实例会先 claim 到旧窗口、把启动
     // 请求转发回来就退出，而旧实例随即 exit，最终两个进程都不再运行。
     #[cfg(not(debug_assertions))]
     crate::desktop::single_instance::release_for_relaunch();
-    let _ = std::fs::write(&marker, b"1");
     match std::process::Command::new("explorer.exe").arg(&exe).spawn() {
         Ok(_) => {
             log::warn!(
@@ -252,10 +257,15 @@ pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) {
             );
             #[cfg(not(debug_assertions))]
             if let Err(error) = crate::desktop::single_instance::reclaim(app_handle) {
-                log::warn!("SINGLE_INSTANCE_RECLAIM_FAILED: {error}");
+                log::error!(
+                    "REDIRECTION_GUARD_RELAUNCH_RECLAIM_FAILED: {error}（explorer spawn: {e}）; exiting to avoid a duplicate instance without single-instance ownership"
+                );
+                std::process::exit(1);
             }
+            let _ = std::fs::remove_file(&marker);
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
