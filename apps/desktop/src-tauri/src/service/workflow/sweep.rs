@@ -4,6 +4,8 @@
 use crate::config;
 use std::fs;
 use std::process::Command;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::process::{
     has_owned_process, kill_pid_tree, take_startup_sweep, terminate_stale_harness_processes,
@@ -147,6 +149,50 @@ pub(super) fn relaunch_marker_path(app_handle: &crate::AppHandle) -> std::path::
     config::get_base_dir(app_handle).join(".dsh-relaunch-448")
 }
 
+/// 本进程是否已经尝试过逃逸重拉（无论成功与否）。
+///
+/// 一次启动里多个分支（启动前策略探测、核心入口缺失）都可能命中 448；不设互斥时
+/// 前一次重拉留下的标记会被后一次消费掉并再次重拉，机器级强制策略下会来回弹进程。
+#[cfg(windows)]
+static ESCAPE_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+
+/// 当前进程是否继承了 RedirectionGuard 的强制执行策略。
+///
+/// `EnforceRedirectionTrust=1` 时，未提权创建的 junction 会被判为「不受信任装入点」，
+/// 读取一律 `ERROR_UNTRUSTED_MOUNT_POINT (448)`；应用无法在运行时关闭继承来的策略，
+/// 只能像 [`relaunch_via_shell_escape`] 那样脱离被污染的进程树。
+#[cfg(windows)]
+pub(super) fn redirection_trust_enforced() -> bool {
+    use windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessMitigationPolicy, ProcessRedirectionTrustPolicy,
+    };
+
+    let mut policy = PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY::default();
+    let queried = unsafe {
+        GetProcessMitigationPolicy(
+            GetCurrentProcess(),
+            ProcessRedirectionTrustPolicy,
+            (&mut policy as *mut PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY)
+                .cast::<core::ffi::c_void>(),
+            std::mem::size_of::<PROCESS_MITIGATION_REDIRECTION_TRUST_POLICY>(),
+        )
+    };
+    if queried == 0 {
+        log::debug!(
+            "GetProcessMitigationPolicy(ProcessRedirectionTrustPolicy) failed: {}",
+            std::io::Error::last_os_error()
+        );
+        return false;
+    }
+    redirection_trust_enforced_from_flags(unsafe { policy.Anonymous.Flags })
+}
+
+#[cfg(windows)]
+fn redirection_trust_enforced_from_flags(flags: u32) -> bool {
+    flags & 1 != 0
+}
+
 /// 探测 dsh 入口在当前进程上下文下的打开错误码（None=可打开）。
 ///
 /// 448 只在「进程继承 RedirectionGuard 强制执行」时出现；干净上下文（父进程为
@@ -170,6 +216,10 @@ pub(super) fn dsh_bin_open_error(app_handle: &crate::AppHandle) -> Option<i32> {
 /// （explorer 未运行等），本次回退到常规缺失处理（复位 installed 走安装流程）。
 #[cfg(windows)]
 pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) {
+    if ESCAPE_ATTEMPTED.swap(true, Ordering::SeqCst) {
+        log::debug!("RedirectionGuard(448) escape already attempted in this process");
+        return;
+    }
     let marker = relaunch_marker_path(app_handle);
     if marker.exists() {
         let _ = std::fs::remove_file(&marker);
@@ -216,6 +266,15 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.parent().unwrap().file_name().unwrap(), "marker-profile-a");
         assert_eq!(a.file_name(), b.file_name());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn redirection_trust_enforcement_only_reads_the_enforce_bit() {
+        assert!(!super::redirection_trust_enforced_from_flags(0));
+        assert!(super::redirection_trust_enforced_from_flags(1));
+        assert!(!super::redirection_trust_enforced_from_flags(2));
+        assert!(super::redirection_trust_enforced_from_flags(3));
     }
 
     #[test]

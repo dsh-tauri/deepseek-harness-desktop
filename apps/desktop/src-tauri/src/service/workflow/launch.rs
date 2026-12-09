@@ -264,8 +264,29 @@ fn resolve_heal_port(configured: u16, heal_target: u16, heal_target_free: bool) 
     }
 }
 
+/// Windows RedirectionGuard(448)：安装器/更新器把强制执行策略带进进程树后，普通
+/// 用户创建的 junction 一律不可读（os error 448，Node 侧映射为 -4094）。core.asar
+/// 本身可读时旧的「入口缺失才探测」路径根本不触发，插件核对会一路失败；因此在任何
+/// 启动/安装动作之前探测一次，命中即转交 explorer 重拉，脱离被污染的进程树。标记
+/// 文件与进程内互斥负责防死循环；走到这里之后本进程处于可用上下文，顺手清标记。
+#[cfg(windows)]
+fn escape_inherited_redirection_guard(app_handle: &crate::AppHandle) {
+    if super::redirection_trust_enforced() {
+        log::warn!(
+            "RedirectionGuard(448) is enforced in this process, relaunching via explorer before startup checks"
+        );
+        relaunch_via_shell_escape(app_handle);
+    }
+    let _ = std::fs::remove_file(relaunch_marker_path(app_handle));
+}
+
 /// 检测并启动 Harness 服务
 pub async fn start(app_handle: crate::AppHandle) -> Result<(), String> {
+    // 先于 `installed` 判断：未安装时安装流程也在当前进程里跑 pnpm，继承的强制
+    // 策略同样会让新建的 junction 读不回来，必须在任何安装动作前脱离。
+    #[cfg(windows)]
+    escape_inherited_redirection_guard(&app_handle);
+
     let setting = config::get_store_dat_setting(&app_handle);
     // 活动核心的入口：本地核心存在时优先本地（需求 3），否则预打包
     let dsh_binary_path = crate::service::core::active_dsh_binary(&app_handle);
@@ -297,11 +318,6 @@ pub async fn start(app_handle: crate::AppHandle) -> Result<(), String> {
         status::emit_status(&app_handle);
         return Ok(());
     }
-
-    // 清理 RedirectionGuard(448) 逃逸重拉标记：本进程正常走到启动说明处于干净上下文，
-    // 移除标记保证下次自更新后仍能触发逃逸重拉。
-    #[cfg(windows)]
-    let _ = std::fs::remove_file(relaunch_marker_path(&app_handle));
 
     log::info!("Starting Harness service");
     status::set_status(status::Status::Starting);
@@ -561,6 +577,12 @@ fn supervise_harness(
 
 /// 启动 Harness 服务进程
 pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
+    // start 是常规启动入口，auto_start 关闭时前端还会走 launch_harness 直接调
+    // launch；两处都必须先做逃逸探测（448 下插件核对必失败，见
+    // [`escape_inherited_redirection_guard`]）。
+    #[cfg(windows)]
+    escape_inherited_redirection_guard(&app_handle);
+
     // 启动分段计时（issue #766）：只写日志，不改控制流。每段一行 `STARTUP_PHASE`，
     // `ms` 是本段耗时、`total` 是本次 launch 的累计耗时。启动慢的归因过去只能靠
     // 时间戳猜测（同一进程内 auto_start 与前端 invoke 并发交错），埋点后可直接

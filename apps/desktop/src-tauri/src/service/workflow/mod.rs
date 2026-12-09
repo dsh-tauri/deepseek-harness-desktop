@@ -39,3 +39,15 @@ pub use process::{
     stop_on_exit, terminate_stale_harness_processes,
 };
 pub use sweep::sweep_orphan_harness;
+
+/// 当前进程是否继承了 Windows RedirectionGuard 强制执行策略（非 Windows 恒为 false）。
+pub(crate) fn redirection_trust_enforced() -> bool {
+    #[cfg(windows)]
+    {
+        sweep::redirection_trust_enforced()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
