@@ -270,7 +270,9 @@ fn resolve_heal_port(configured: u16, heal_target: u16, heal_target_free: bool) 
 /// 启动/安装动作之前探测一次，命中即转交 explorer 重拉，脱离被污染的进程树。标记
 /// 文件与进程内互斥负责防死循环；只有干净上下文才清掉上一次留下的标记。
 #[cfg(windows)]
-fn escape_inherited_redirection_guard(app_handle: &crate::AppHandle) -> Result<(), String> {
+pub(crate) fn escape_inherited_redirection_guard(
+    app_handle: &crate::AppHandle,
+) -> Result<(), String> {
     if super::redirection_trust_enforced() {
         log::warn!(
             "RedirectionGuard(448) is enforced in this process, relaunching via explorer before startup checks"
@@ -280,6 +282,13 @@ fn escape_inherited_redirection_guard(app_handle: &crate::AppHandle) -> Result<(
         return relaunch_via_shell_escape(app_handle);
     }
     let _ = std::fs::remove_file(relaunch_marker_path(app_handle));
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn escape_inherited_redirection_guard(
+    _app_handle: &crate::AppHandle,
+) -> Result<(), String> {
     Ok(())
 }
 
@@ -304,9 +313,9 @@ pub async fn start(app_handle: crate::AppHandle) -> Result<(), String> {
         // 成功则本进程退出；未命中（重拉未逃逸/非 448）才走常规缺失处理。
         #[cfg(windows)]
         if dsh_bin_open_error(&app_handle) == Some(448) {
-            if let Err(error) = relaunch_via_shell_escape(&app_handle) {
-                log::error!("{error}");
-            }
+            // 重拉本身失败（标记/可执行文件不可用或并发交接未完成）不是「核心缺失」，
+            // 必须把可分类错误抛给启动编排，绝不能继续把 installed 复位。
+            relaunch_via_shell_escape(&app_handle)?;
         }
         let mut setting = config::get_store_dat_setting(&app_handle);
         setting.installed = false;

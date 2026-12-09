@@ -5,7 +5,7 @@ use crate::config;
 use std::fs;
 use std::process::Command;
 #[cfg(windows)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::process::{
     has_owned_process, kill_pid_tree, take_startup_sweep, terminate_stale_harness_processes,
@@ -149,12 +149,21 @@ pub(super) fn relaunch_marker_path(app_handle: &crate::AppHandle) -> std::path::
     config::get_base_dir(app_handle).join(".dsh-relaunch-448")
 }
 
-/// 本进程是否已经尝试过逃逸重拉（无论成功与否）。
+/// 本进程的逃逸重拉状态。
 ///
-/// 一次启动里多个分支（启动前策略探测、核心入口缺失）都可能命中 448；不设互斥时
-/// 前一次重拉留下的标记会被后一次消费掉并再次重拉，机器级强制策略下会来回弹进程。
+/// 一次启动里多个分支（启动前策略探测、核心入口缺失、前端安装命令）都可能命中
+/// 448；`RELAYING` 期间到达的并发调用必须失败而不是继续启动，否则它们会在旧实例
+/// 即将退出时复位安装状态或重新进入插件核对。
 #[cfg(windows)]
-static ESCAPE_ATTEMPTED: AtomicBool = AtomicBool::new(false);
+const ESCAPE_IDLE: u8 = 0;
+#[cfg(windows)]
+const ESCAPE_RELAYING: u8 = 1;
+#[cfg(windows)]
+const ESCAPE_FALLBACK: u8 = 2;
+#[cfg(windows)]
+const ESCAPE_FAILED: u8 = 3;
+#[cfg(windows)]
+static ESCAPE_STATE: AtomicU8 = AtomicU8::new(ESCAPE_IDLE);
 
 /// 当前进程是否继承了 RedirectionGuard 的强制执行策略。
 ///
@@ -217,26 +226,51 @@ pub(super) fn dsh_bin_open_error(app_handle: &crate::AppHandle) -> Option<i32> {
 /// 防死循环：若上次重拉未逃逸（explorer 未运行等），本次回退到常规缺失处理。
 #[cfg(windows)]
 pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) -> Result<(), String> {
-    if ESCAPE_ATTEMPTED.swap(true, Ordering::SeqCst) {
-        log::debug!("RedirectionGuard(448) escape already attempted in this process");
-        return Ok(());
+    loop {
+        match ESCAPE_STATE.compare_exchange(
+            ESCAPE_IDLE,
+            ESCAPE_RELAYING,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => break,
+            Err(ESCAPE_RELAYING) => {
+                return Err(
+                    "REDIRECTION_GUARD_RELAUNCH_IN_PROGRESS: another call already initiated the relaunch in this process".into(),
+                );
+            }
+            Err(ESCAPE_FALLBACK) => return Ok(()),
+            Err(ESCAPE_FAILED) => {
+                return Err(
+                    "REDIRECTION_GUARD_RELAUNCH_FAILED: the earlier relaunch attempt in this process failed; restart the app from the Start menu or Explorer".into(),
+                );
+            }
+            Err(_) => continue,
+        }
     }
     let marker = relaunch_marker_path(app_handle);
     if marker.exists() {
         let _ = std::fs::remove_file(&marker);
         log::warn!("RedirectionGuard(448) relaunch did not escape, falling back to normal missing handling");
+        ESCAPE_STATE.store(ESCAPE_FALLBACK, Ordering::SeqCst);
         return Ok(());
     }
-    let exe = std::env::current_exe()
-        .map_err(|error| format!("REDIRECTION_GUARD_RELAUNCH_EXE_FAILED: {error}"))?;
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(error) => {
+            ESCAPE_STATE.store(ESCAPE_FAILED, Ordering::SeqCst);
+            return Err(format!("REDIRECTION_GUARD_RELAUNCH_EXE_FAILED: {error}"));
+        }
+    };
     // 标记写不进去就不重拉：机器级强制策略下新实例如仍被强制、又没有标记兜底，
     // 会一次次拉起下一个进程再退出。必须先确认标记落盘，再释放单实例所有权。
-    std::fs::write(&marker, b"1").map_err(|error| {
-        format!(
+    if let Err(error) = std::fs::write(&marker, b"1") {
+        ESCAPE_STATE.store(ESCAPE_FAILED, Ordering::SeqCst);
+        return Err(format!(
             "REDIRECTION_GUARD_RELAUNCH_MARKER_FAILED: {}: {error}",
             marker.display()
-        )
-    })?;
+        ));
+    }
     // 必须先释放单实例所有权再拉起新实例：否则新实例会先 claim 到旧窗口、把启动
     // 请求转发回来就退出，而旧实例随即 exit，最终两个进程都不再运行。
     #[cfg(not(debug_assertions))]
@@ -263,6 +297,7 @@ pub(super) fn relaunch_via_shell_escape(app_handle: &crate::AppHandle) -> Result
                 std::process::exit(1);
             }
             let _ = std::fs::remove_file(&marker);
+            ESCAPE_STATE.store(ESCAPE_FALLBACK, Ordering::SeqCst);
         }
     }
     Ok(())

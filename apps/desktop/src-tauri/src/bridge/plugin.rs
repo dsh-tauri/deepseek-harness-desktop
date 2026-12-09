@@ -31,6 +31,7 @@ pub async fn install_preinstall_plugins(
     install_ids: Vec<String>,
     uninstall_ids: Vec<String>,
 ) -> Result<(), String> {
+    crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let profile = instances::window_profile(&app_handle, window.label());
     instances::scope(profile, async {
         if !uninstall_ids.is_empty() {
@@ -56,6 +57,7 @@ pub async fn install_plugin_specs(
     window: Window,
     specs: Vec<String>,
 ) -> Result<(), String> {
+    crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let profile = instances::window_profile(&app_handle, window.label());
     instances::scope(profile, async {
         plugin::install_specs(&app_handle, &specs).await?;
@@ -156,6 +158,7 @@ pub async fn ensure_internal_plugins(
     app_handle: AppHandle,
     window: Window,
 ) -> Result<(), String> {
+    crate::service::workflow::escape_inherited_redirection_guard(&app_handle)?;
     let profile = instances::window_profile(&app_handle, window.label());
     instances::scope(profile, plugin::ensure_internal_plugins(&app_handle)).await
 }

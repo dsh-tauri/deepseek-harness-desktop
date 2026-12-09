@@ -31,6 +31,7 @@ pub use health::{proxy_health_check, recheck_ownership, HealthCheck};
 pub(crate) use heap::{heap_limit_info, HeapLimitInfo};
 pub use install::install;
 pub use launch::{launch, restart, start};
+pub(crate) use launch::escape_inherited_redirection_guard;
 pub(crate) use runtime::{electron_executable, node_command, runtime_heap_cap};
 #[cfg(test)]
 pub(crate) use runtime::test_runtime_executable;
