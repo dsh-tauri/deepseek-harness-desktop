@@ -184,6 +184,16 @@ pub fn node_supports_system_ca(version: &str) -> bool {
     }
 }
 
+/// 该路径的运行时是否认识 [`NODE_SYSTEM_CA_FLAG`]：探测失败或版本未知一律按
+/// “不认识”处理——未知开关会让 Node 以 bad option 直接退出，比不信任系统 CA 更糟。
+///
+/// 给「把开关写进 argv」的调用方用（CLI shim 与插件安装子进程，issue #1731）：它们
+/// 的目标进程是自己拉起的运行时，与核心进程共用同一道门槛。
+pub fn node_path_supports_system_ca(node: &Path) -> bool {
+    super::runtime::get_node_version_of_path(node)
+        .is_some_and(|version| node_supports_system_ca(&version))
+}
+
 /// 给 NODE_OPTIONS 追加系统信任库开关；已经带有时原样返回。
 pub fn node_options_with_system_ca(existing: &str) -> String {
     if existing

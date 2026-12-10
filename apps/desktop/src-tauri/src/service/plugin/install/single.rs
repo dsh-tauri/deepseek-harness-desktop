@@ -612,6 +612,8 @@ async fn run_plugin_command(
         ]);
         args.extend(crate::service::profile::carrier_node_args(false));
     }
+    // 系统信任库开关走 argv 而不是 NODE_OPTIONS（issue #1731），必须在脚本路径之前。
+    args.extend(super::env::system_ca_args(&node).iter().map(OsString::from));
     args.push(dsh_bin.as_os_str().to_os_string());
     args.extend(single_plugin_args(&profile, action, sub_args));
 

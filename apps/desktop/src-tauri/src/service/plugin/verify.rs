@@ -198,8 +198,19 @@ const REPAIR_OUTPUT_LIMIT: usize = 4000;
 /// - store 未知（全新档案/未装过依赖）→ 捆绑版优先，否则用户版；
 /// - 全不匹配时仍退回捆绑版尽力一试（失败由调用方记录错误标记）。
 ///
-/// Windows 上 `.cmd`/`.bat` 无法被 CreateProcess 直接执行（需 cmd.exe 解析），
-/// 用户 pnpm 只接受 `.exe`。
+/// 捆绑 pnpm 的运行参数：系统信任库开关（argv 形态，issue #1731）在前，脚本路径在后。
+///
+/// 用户 pnpm 不带：那本来就是用户自己的运行时与安装，开关该由它自己的 node 决定。
+fn bundled_pnpm_args(node: &Path, bundled: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> = super::install::system_ca_args(node)
+        .iter()
+        .map(OsString::from)
+        .collect();
+    args.push(bundled.as_os_str().to_os_string());
+    args
+}
+
+/// 按档案记录的 store 选一个可直接执行的 pnpm（修复路径专用）。
 pub(crate) async fn pnpm_direct(
     app_handle: &AppHandle,
 ) -> Result<Option<(PathBuf, Vec<OsString>)>, String> {
@@ -220,7 +231,7 @@ pub(crate) async fn pnpm_direct(
     let Some(recorded) = profile_store_dir(app_handle) else {
         if bundled_ready {
             let node = crate::service::workflow::electron_executable(app_handle)?;
-            return Ok(Some((node, vec![bundled.into_os_string()])));
+            return Ok(Some((node, bundled_pnpm_args(&node, &bundled))));
         }
         return Ok(user_pnpm.map(|user| (user, Vec::new())));
     };
@@ -233,7 +244,7 @@ pub(crate) async fn pnpm_direct(
             == StoreCompat::Matches
     {
         let node = crate::service::workflow::electron_executable(app_handle)?;
-        return Ok(Some((node, vec![bundled.into_os_string()])));
+        return Ok(Some((node, bundled_pnpm_args(&node, &bundled))));
     }
 
     if let Some(user) = user_pnpm {
@@ -269,7 +280,7 @@ pub(crate) async fn pnpm_direct(
     // 都不匹配：退回捆绑版尽力一试（pnpm 会因 store 不兼容失败，由调用方记录）
     if bundled_ready {
         let node = crate::service::workflow::electron_executable(app_handle)?;
-        return Ok(Some((node, vec![bundled.into_os_string()])));
+        return Ok(Some((node, bundled_pnpm_args(&node, &bundled))));
     }
     Ok(None)
 }
