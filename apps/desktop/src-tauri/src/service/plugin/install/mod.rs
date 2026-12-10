@@ -420,7 +420,7 @@ async fn install_with_guard(
     }
     // 系统信任库开关走 argv（issue #1731）：NODE_OPTIONS 会被 pnpm 派生的 lifecycle
     // 子进程继承，那边的 node 可能不认识这个开关。占位必须在脚本路径之前。
-    args.extend(env::system_ca_args(&node).iter().map(OsString::from));
+    args.extend(env::system_ca_args(&node).iter().copied().map(OsString::from));
     args.extend([
         dsh_bin.as_os_str().to_os_string(),
         OsString::from("plugin"),
@@ -696,7 +696,7 @@ pub async fn allow_version_exemptions(
             ]);
             args.extend(crate::service::profile::carrier_node_args(false));
         }
-        args.extend(env::system_ca_args(&node).iter().map(OsString::from));
+        args.extend(env::system_ca_args(&node).iter().copied().map(OsString::from));
         args.push(dsh_bin.as_os_str().to_os_string());
         args.extend(single_plugin_args(
             &profile,

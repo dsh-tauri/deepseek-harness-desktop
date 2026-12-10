@@ -204,6 +204,7 @@ const REPAIR_OUTPUT_LIMIT: usize = 4000;
 fn bundled_pnpm_args(node: &Path, bundled: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = super::install::system_ca_args(node)
         .iter()
+        .copied()
         .map(OsString::from)
         .collect();
     args.push(bundled.as_os_str().to_os_string());
@@ -231,7 +232,8 @@ pub(crate) async fn pnpm_direct(
     let Some(recorded) = profile_store_dir(app_handle) else {
         if bundled_ready {
             let node = crate::service::workflow::electron_executable(app_handle)?;
-            return Ok(Some((node, bundled_pnpm_args(&node, &bundled))));
+            let args = bundled_pnpm_args(&node, &bundled);
+            return Ok(Some((node, args)));
         }
         return Ok(user_pnpm.map(|user| (user, Vec::new())));
     };
@@ -244,7 +246,8 @@ pub(crate) async fn pnpm_direct(
             == StoreCompat::Matches
     {
         let node = crate::service::workflow::electron_executable(app_handle)?;
-        return Ok(Some((node, bundled_pnpm_args(&node, &bundled))));
+        let args = bundled_pnpm_args(&node, &bundled);
+        return Ok(Some((node, args)));
     }
 
     if let Some(user) = user_pnpm {
@@ -280,7 +283,8 @@ pub(crate) async fn pnpm_direct(
     // 都不匹配：退回捆绑版尽力一试（pnpm 会因 store 不兼容失败，由调用方记录）
     if bundled_ready {
         let node = crate::service::workflow::electron_executable(app_handle)?;
-        return Ok(Some((node, bundled_pnpm_args(&node, &bundled))));
+        let args = bundled_pnpm_args(&node, &bundled);
+        return Ok(Some((node, args)));
     }
     Ok(None)
 }
