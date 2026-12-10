@@ -20,6 +20,14 @@
 - 默认/回退/打包内核已抬到 alpha.4：远端 `FALLBACK_DSH_TAGS` 只保留 `dsh-0.2.3-alpha.4-47535103983`；`scripts/bundle-metadata.mjs` 与桌面端 `is_preview_tag` 的 `PROMOTED_PREVIEW_VERSIONS` 改为 alpha.4，alpha.3 重新按预览版过滤。
 - 最低支持基线同步移动到 `0.2.3-alpha.4`：`manifest.jsonc` 的 `engines.dsh.minimum` 与 `dependencies.dsh.engine.minimum`、各包 `package.json` 的 `"dsh": ">=0.2.3-alpha.4"`、由 manifest 派生的 `__REMOTE_DSH_MINIMUM__` 一起更新；低于该版本的内核不再被接受。`service/core/source.rs` 的 0.2 系列下限与 `download/github.rs` 的 0.2 系列发行判定按 #1619 保持不动。
 
+## 模型配置插件（`dsh-tauri-model`）跟随
+
+- 候选搜索：上游 alpha.1 删掉 `@deepseek-ai/dsh-client-ui-primitives` 的 `rankByName`，改用 `@deepseek-ai/dsh-util-text-search` 的 `TextSearchIndex`（上游 commit `a5bdc28238`）。本地此前把算法移植进 `dsh-tauri-ui/client` 只是权宜，本次按官方做法迁移并删掉移植件。该包没有 `dsh.client` 字段、模块表里也没有它的行，而 `dshExternal` 的 `/^@deepseek-ai\//` 会先把它外置，因此客户端 external 排除它并内联 text-search + fuzzysort（构建后 `dist/client.cjs` 无对应 `require`）。
+- 客户端入口：`ui-primitives` / `ui-slots` 的值与类型导入统一走 `/client` 子路径（alpha.3 起根入口只剩 host stub）。
+- 适配器命名空间：`protocolChoices` 增加 path 形参，新增 `PI_AI_ADAPTER_NS` / `PI_AI_PROFILE_PATH` / `adapterNsOf`；`ProviderRow.adapterNs` 成为 `needsSetup`、`provider-card` 的 `entryKey` 与编辑器 layout/发现命名空间的依据，写回仍走条目自身命名空间。
+- 交互层跟随：折叠区块（`FoldSection`）、保存被拒的字段级报错与聚焦（`useInvalidFocus`）、已保存密钥的只读 + 替换/清除（`ApiKeyInput`）、折叠行整行拖拽（`use-model-row-drag`）、Gemini 档位补 `xhigh`、reasoning 初始档位不再默认 `off`。
+- 未跟随：上游 `Config → Volatile/SyncedConfig` 宿主通道与 onboarding `hooks.automatic` snapshot（本仓是自带 host 半侧的独立插件，属载体级改造）。细节见 `packages/builtin-plugin-model/THIRD_PARTY_NOTICES.md`。
+
 ## 验证范围
 
 - 本地通过：`pnpm run typecheck`、`pnpm run lint`；unit 全量 1089 通过、7 skipped，19 个失败集中在 Windows 缺少 `pkill` / 文件形态锁与 symlink 权限的 remote 安装、plugins-sync 与 instance 用例（与此前记录的 Windows 本地限制一致，CI 在 ubuntu 执行）；版本、回退与打包解析相关用例（`version.test.ts`、`core.test.ts`、`bundle-metadata.test.mjs`）全部通过。

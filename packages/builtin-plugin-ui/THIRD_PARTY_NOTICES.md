@@ -5,9 +5,9 @@
 - Repository: <https://github.com/deepseek-ai/deepseek-harness>
 - Reference version: `dsh-v0.2.3-alpha.4`
 - Reference revision: `da0d9842537f4ce472691d53ad9467eaa5a0b0a8`
-- Previous documented reference: `dsh-v0.2.1-rc.1` (`1600d8a1e140dcde43a1a0941940a0480712c011`); alpha.1 (`5badb15009ae1756c3afe0ae0cef1faafc290ccc`) remains historical attribution. This release does not recopy or revalidate every derived file.
+- Previous documented reference: `dsh-v0.2.2-rc.2` (`ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`); before that `dsh-v0.2.1-rc.1` (`1600d8a1e140dcde43a1a0941940a0480712c011`), and alpha.1 (`5badb15009ae1756c3afe0ae0cef1faafc290ccc`) remains historical attribution. This release does not recopy or revalidate every derived file.
 - Source: `source/deepseek-harness`
-- Support policy: recommended core `0.2.3-alpha.4`, minimum core `0.2.1-rc.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<../builtin-plugin-tauri/docs/compatibility-0.2.3-alpha.4.md>). Earlier version comparisons below are historical, not a current support promise.
+- Support policy: recommended core `0.2.3-alpha.4`, minimum core `0.2.3-alpha.4` (the package `engines.dsh` range and the compatibility record below are the same floor); earlier cores are unsupported. Verification scope: [current compatibility record](<../builtin-plugin-tauri/docs/compatibility-0.2.3-alpha.4.md>). Earlier version comparisons below are historical, not a current support promise.
 - Catalog pin: `dsh:` → `0.2.3-alpha.4` (`pnpm-workspace.yaml`)
 - License: MIT — Copyright (c) 2026 DeepSeek
 - Not copied: a Tauri-flavoured refork of the official client UI — official components are re-exported where the supported kernels expose the required contract, with local reforks for additional geometry and variants; no official source file is vendored.
