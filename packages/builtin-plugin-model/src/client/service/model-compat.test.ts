@@ -54,9 +54,9 @@ describe('enableThinking', () => {
     expect(enableThinking({ reasoningEfforts: declared }, undefined)).toEqual(declared)
   })
 
-  it('seeds the table from the preset when the model declares no graded level', () => {
+  it('seeds the graded table from the preset when the model declares no graded level', () => {
     const preset = { reasoningEfforts: { off: null, low: 'low', high: 'high' } }
-    expect(enableThinking({}, preset)).toEqual({ off: null, low: 'low', high: 'high' })
+    expect(enableThinking({}, preset)).toEqual({ low: 'low', high: 'high' })
     expect(enableThinking({ reasoningEfforts: { high: 'xhigh' } }, preset)).toEqual({ high: 'xhigh' })
   })
 })

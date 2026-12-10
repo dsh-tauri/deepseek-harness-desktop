@@ -4,8 +4,8 @@ export type ModelCompatDraft = Record<string, unknown>
 
 export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
+// 打开思考时只seed常用档位：声明 off 会让适配器下发关闭推理，而始终推理的模型会拒绝
 export const DEFAULT_THINKING_EFFORTS: Readonly<Record<string, string | null>> = {
-  off: null,
   low: 'low',
   medium: 'medium',
   high: 'high',
@@ -62,8 +62,12 @@ export function enableThinking(
   const graded = Object.keys(current).filter(level => level !== 'off')
   if (graded.length > 0)
     return current
-  if (preset?.reasoningEfforts && typeof preset.reasoningEfforts === 'object')
-    return { ...preset.reasoningEfforts }
+  // 预置表同样不 seed off：声明它会让适配器下发关闭推理
+  if (preset?.reasoningEfforts && typeof preset.reasoningEfforts === 'object') {
+    const seeded = Object.fromEntries(Object.entries(preset.reasoningEfforts).filter(([level]) => level !== 'off'))
+    if (Object.keys(seeded).length > 0)
+      return seeded
+  }
   return { ...DEFAULT_THINKING_EFFORTS }
 }
 

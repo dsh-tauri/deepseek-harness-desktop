@@ -33,7 +33,12 @@ Synced `0.2.2-rc.2` → `0.2.3-alpha.4`:
 - Client imports: `@deepseek-ai/dsh-client-ui-primitives` and `@deepseek-ai/dsh-client-ui-slots` are imported through their `/client` subpaths, matching upstream now that the root specifier only ships the host stub.
 - `ModelInputTypes.tsx`: the image resize field follows the `imageMaxBytes` → `imageTargetBytes` rename (upgrade guide `docs/upgrade-guide/v0.2.2-rc.5/pi-image-resize-defaults/guide.md`).
 - `ModelsSection.tsx`: the idle/error early returns moved below the hooks, a missing credential renders the localized `credentialMissing` hint instead of a bare icon, and the expanded card header shows the editor route.
-- Not followed, and not claimed as aligned: the upstream `Config` → `Volatile`/`SyncedConfig` host channel, the onboarding `hooks.automatic` snapshot, the foldable section wrapper, the field-level refusal focus, the read-only/replace/clear API-key flow and the row drag affordances. This fork keeps its own host half (`host/apply.ts` through `webserver/index-inject`) and `css-render` styling, so those land as separate follow-ups rather than wait for a carrier-level rewrite.
+- `FoldSection.tsx` (new, styled by this package's `css-render` `styles.ts`): model-list and DeepSeek-model sections fold from their header; the notice stays outside the fold and the body stays mounted while collapsed, so drafts and in-flight fetches survive a collapse.
+- `ApiKeyInput.tsx` (new): a saved key renders read-only with explicit replace / clear actions (`onBlur` settles the draft, Enter returns to read-only, `onMouseDown` keeps Safari from stealing focus); the old backspace-clears-the-key path is gone.
+- `useInvalidFocus.ts` (new) and the `ModelRowsCheck` plumbing: a refused save focuses the first invalid field and expands the row/section that holds it; invalid fields carry `aria-invalid` / `aria-describedby` plus the inline message.
+- `ModelRow.tsx` / `use-model-row-drag.ts` (new): a collapsed row is its own drag source and the id/name inputs only appear while expanded. This fork keeps its keyboard reorder path (`use-model-row-keys.ts`), which upstream dropped — the two coexist on purpose.
+- `model-compat.ts`: Gemini reasoning levels follow upstream's five entries (`xhigh` included), and the initial reasoning level no longer defaults to `off`.
+- Not followed, and not claimed as aligned: the upstream `Config` → `Volatile`/`SyncedConfig` host channel and the onboarding `hooks.automatic` snapshot. This fork keeps its own host half (`host/apply.ts` through `webserver/index-inject`), so those stay out until a carrier-level rewrite makes sense.
 
 Synced `0.2.0-rc.1` → `0.2.0-rc.2`:
 
