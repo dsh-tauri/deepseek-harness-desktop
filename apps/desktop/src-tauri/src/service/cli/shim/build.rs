@@ -2211,7 +2211,7 @@ mod tests {
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
         assert!(
             stdout.contains(&format!(
-                "NODE_ARGV=--use-system-ca {} install",
+                "NODE_ARGV=--use-system-ca \"{}\" install",
                 paths.pnpm_bin.display()
             )),
             "unexpected stdout: {stdout:?}"
