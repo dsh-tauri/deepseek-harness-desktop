@@ -515,12 +515,12 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: async (_repo, tag) => {
-        if (tag !== 'dsh-0.2.3-alpha.3-46155976809')
+        if (tag !== 'dsh-0.2.3-alpha.4-47535103983')
           return []
         return [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip', digest: 'sha256:aa' }]
       },
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.3-46155976809')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.4-47535103983')
     expect(plan.dsh.urls).toContain('https://example.invalid/linux.zip')
   })
 
@@ -528,7 +528,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     await expect(planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: async (_repo, tag) => {
-        if (tag === 'dsh-0.2.3-alpha.3-46155976809')
+        if (tag === 'dsh-0.2.3-alpha.4-47535103983')
           throw new GithubHttpError('https://api.github.com/repos/x/y/releases/tags/t', 404)
         return [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip', digest: 'sha256:aa' }]
       },
@@ -545,7 +545,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
       },
       probe: async () => 'unknown',
     })
-    expect(queried).toEqual(['dsh-0.2.3-alpha.3-46155976809'])
+    expect(queried).toEqual(['dsh-0.2.3-alpha.4-47535103983'])
   })
 
   it('全部候选确认不存在时终止规划并报告版本不可用', async () => {
@@ -605,7 +605,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
       listAssets: failing,
       probe: async () => 'unknown',
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.3-46155976809')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.4-47535103983')
     expect(plan.dsh.urls.length).toBeGreaterThan(0)
   })
 
@@ -613,9 +613,9 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: failing,
-      probe: async url => (url.includes('46155976809') ? 'available' : 'missing'),
+      probe: async url => (url.includes('47535103983') ? 'available' : 'missing'),
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.3-46155976809')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.4-47535103983')
   })
 })
 
@@ -627,9 +627,9 @@ describe('install 脚本的重新安装短路', () => {
       matrix: { os: 'linux', arch: 'x64', dshKind: 'pkg-zip', nodeFilename: 'node-v22.22.0-linux-x64.tar.gz', dshZipName: 'deepseek-harness-pkg-linux.zip' },
       repo: 'dsh-tauri/deepseek-harness-pkg',
       dshEntry: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
-      dshVersion: '0.2.3-alpha.3',
+      dshVersion: '0.2.3-alpha.4',
       node: { urls: ['https://example.invalid/node.tar.gz'], shasumUrls: ['https://example.invalid/SHASUMS256.txt'], shasumSha256: 'a'.repeat(64), filename: 'node-v22.22.0-linux-x64.tar.gz', version: 'v22.22.0' },
-      dsh: { kind: 'pkg-zip', urls: ['https://example.invalid/dsh.zip'], digest: 'sha256:bb', zipName: 'deepseek-harness-pkg-linux.zip', tag: 'dsh-0.2.3-alpha.3-46155976809' },
+      dsh: { kind: 'pkg-zip', urls: ['https://example.invalid/dsh.zip'], digest: 'sha256:bb', zipName: 'deepseek-harness-pkg-linux.zip', tag: 'dsh-0.2.3-alpha.4-47535103983' },
       pnpm: { urls: ['https://example.invalid/pnpm.tgz'], sha256: 'c'.repeat(64), version: '11.7.0' },
       notes: [],
     }
@@ -641,7 +641,7 @@ describe('install 脚本的重新安装短路', () => {
       arch: 'arm64',
       matrix: { os: 'linux', arch: 'arm64', dshKind: 'npm-tgz', nodeFilename: 'node-v22.22.0-linux-arm64.tar.gz', dshNpmPackage: '@deepseek-ai/dsh' },
       dshEntry: 'lib/bin.js',
-      dsh: { kind: 'npm-tgz', urls: ['https://example.invalid/dsh.tgz'], integrity: 'sha256:dd', packageName: '@deepseek-ai/dsh', version: '0.2.3-alpha.3' },
+      dsh: { kind: 'npm-tgz', urls: ['https://example.invalid/dsh.tgz'], integrity: 'sha256:dd', packageName: '@deepseek-ai/dsh', version: '0.2.3-alpha.4' },
     }
   }
 
@@ -655,7 +655,7 @@ describe('install 脚本的重新安装短路', () => {
     const script = buildInstallScript(zipPlan(), { force: true })
     expect(script.split('\n').slice(0, 2)).toEqual(['set -eu', 'REINSTALL=1'])
     expect(script).toContain('if [ -f "$ROOT/dependencies/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" ] && [ -z "$REINSTALL" ]; then')
-    expect(script).toContain('log download "dsh dsh-0.2.3-alpha.3-46155976809"')
+    expect(script).toContain('log download "dsh dsh-0.2.3-alpha.4-47535103983"')
   })
 
   it('强制重装时 npm-tgz 布局同样绕过短路', () => {

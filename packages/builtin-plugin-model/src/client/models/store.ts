@@ -86,11 +86,11 @@ export function deriveKeyRef(provider: string): string {
 
 async function modelCatalogOf(remote: ClientRemote): Promise<RemoteResult<LlmModelCatalog> | undefined> {
   try {
-    const session = remote.session
-    const call = session?.modelCatalog
+    const models = remote.models
+    const call = models?.catalog
     if (typeof call !== 'function')
       return undefined
-    return await call.call(session)
+    return await call.call(models)
   }
   catch {
     return undefined

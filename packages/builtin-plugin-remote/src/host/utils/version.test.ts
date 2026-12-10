@@ -8,7 +8,7 @@ describe('pickReleaseTag', () => {
     expect(resolved.source).toBe('fallback')
     expect(resolved.tag).toBe(FALLBACK_DSH_TAG)
     expect(resolved.candidates).toEqual([...FALLBACK_DSH_TAGS])
-    expect(resolved.version).toBe('0.2.3-alpha.3')
+    expect(resolved.version).toBe('0.2.3-alpha.4')
   })
 
   it('release 列表里没有稳定版时同样给出候选列表', () => {
@@ -27,13 +27,13 @@ describe('pickReleaseTag', () => {
     expect(resolved.candidates).toEqual(['dsh-0.2.2-rc.1-2'])
   })
 
-  it('已提升的 alpha.3 与 rc.1 同时存在时选 alpha.3', () => {
+  it('已提升的 alpha.4 与 rc.1 同时存在时选 alpha.4', () => {
     const resolved = pickReleaseTag([
-      { tag: 'dsh-0.2.3-alpha.3-46155976809', prerelease: false },
+      { tag: 'dsh-0.2.3-alpha.4-47535103983', prerelease: false },
       { tag: 'dsh-0.2.3-rc.1-100', prerelease: false },
     ])
     expect(resolved.source).toBe('latest-stable')
-    expect(resolved.tag).toBe('dsh-0.2.3-alpha.3-46155976809')
+    expect(resolved.tag).toBe('dsh-0.2.3-alpha.4-47535103983')
   })
 
   it('未提升的 alpha 版本仍按预览版过滤', () => {

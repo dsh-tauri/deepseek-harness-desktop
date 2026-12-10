@@ -38,7 +38,7 @@
     "dist"
   ],
   "engines": {
-    "dsh": ">=0.2.3-alpha.3"
+    "dsh": ">=0.2.3-alpha.4"
   },
   "dsh": {
     "client": {
