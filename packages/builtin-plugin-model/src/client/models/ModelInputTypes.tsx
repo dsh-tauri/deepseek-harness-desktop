@@ -33,7 +33,7 @@ export function ModelInputTypes({ model, field, position, disabled, fallback, t,
               const next = { ...model, [field]: nextSelected }
               if (field === 'inputModalities' && !nextSelected.includes('image')) {
                 Reflect.deleteProperty(next, 'imagePixelBudget')
-                Reflect.deleteProperty(next, 'imageMaxBytes')
+                Reflect.deleteProperty(next, 'imageTargetBytes')
               }
               onChange(next)
             }}

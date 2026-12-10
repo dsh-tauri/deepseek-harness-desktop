@@ -30,6 +30,7 @@ export interface ProviderEditorProps {
   hideTitle?: boolean
   declared?: boolean
   namespace: SettingsNamespaceView
+  adapterNs?: string
   schema: SettingsSchemaOperations
   settingsPath: readonly string[]
   operations: ModelsOperations
@@ -127,15 +128,16 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const fallback = schema.getPath(namespace.value, settingsPath)
   const disabled = props.readOnly || busy
   const accountProvider = props.provider === 'deepseek-account'
-  const layout = accountProvider ? 'deepseek' : layoutOf(namespace.ns)
+  const adapterNs = props.adapterNs ?? namespace.ns
+  const layout = accountProvider ? 'deepseek' : layoutOf(adapterNs)
   const keyRef = refFor(schema, namespace, settingsPath, props.provider)
   const keyState = !accountProvider && credential?.keyRef === keyRef && credential.operations === operations
     ? credential.info
     : undefined
 
   const protocols = useMemo(
-    () => layout === 'pi-ai' ? protocolChoices(namespace, schema) : [],
-    [layout, namespace, schema],
+    () => layout === 'pi-ai' ? protocolChoices(namespace, settingsPath, schema) : [],
+    [layout, namespace, schema, settingsPath],
   )
 
   useEffect(() => {
@@ -186,7 +188,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const probeApi = stringAt(draft, 'api') ?? stringAt(fallback, 'api')
   const probeBaseURL = stringAt(draft, 'baseURL') ?? stringAt(fallback, 'baseURL')
   const probe = {
-    settingsNs: namespace.ns,
+    settingsNs: adapterNs,
 
     provider: props.provider,
     ...probeBaseURL === undefined ? {} : { baseURL: probeBaseURL },

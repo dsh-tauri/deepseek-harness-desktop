@@ -12,7 +12,9 @@ import type {
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 
-const PROBE_ROUTE = '\u0000probe'
+export const PI_AI_ADAPTER_NS = 'llm-pi-ai'
+
+export const PI_AI_PROFILE_PATH: readonly string[] = ['providers', '\u0000probe']
 
 export interface ProviderDirectoryEntry {
   readonly provider: string
@@ -59,10 +61,27 @@ function routeRank(provider: string): number {
   return provider === 'deepseek-official' ? 1 : 2
 }
 
+function fieldsOf(node: unknown): string {
+  return Object.keys((node as { dict?: Record<string, unknown> } | undefined)?.dict ?? {}).sort().join('\n')
+}
+
+export function adapterNsOf(
+  namespace: SettingsNamespaceView,
+  piAi: SettingsNamespaceView | undefined,
+  schema: SettingsSchemaOperations,
+): string {
+  if (piAi === undefined || namespace.ns === piAi.ns)
+    return namespace.ns
+  const profile = fieldsOf(schema.nodeAtPath(schema.rehydrate(piAi.schema), PI_AI_PROFILE_PATH))
+  // 整份表单与 pi-ai 的 profile 同形即视为 pi-ai 路由，编辑器与发现都归 pi-ai 适配器
+  return profile.length > 0 && fieldsOf(schema.rehydrate(namespace.schema)) === profile ? piAi.ns : namespace.ns
+}
+
 export interface ProviderRow {
   entry: ProviderDirectoryEntry
   configured: boolean
   removable: boolean
+  adapterNs: string
   apiKeyEnv: string | undefined
   credential: CredentialInfo | undefined
   derivedCredential?: CredentialInfo
@@ -99,11 +118,12 @@ async function modelCatalogOf(remote: ClientRemote): Promise<RemoteResult<LlmMod
 
 export function protocolChoices(
   namespace: SettingsNamespaceView | undefined,
+  path: readonly string[],
   schema: SettingsSchemaOperations,
 ): string[] {
   if (namespace === undefined)
     return []
-  const node = schema.nodeAtPath(schema.rehydrate(namespace.schema), ['providers', PROBE_ROUTE, 'api'])
+  const node = schema.nodeAtPath(schema.rehydrate(namespace.schema), [...path, 'api'])
   const list = node as { type?: string, list?: readonly { value?: unknown }[] } | undefined
   if (list?.type !== 'union' || list.list === undefined)
     return []
@@ -178,10 +198,14 @@ export class ModelsSettingsStore {
         && entry.settingsPath.length > 0
         && this.schema.hasPath(namespace.user, entry.settingsPath)
         && !this.schema.hasPath(namespace.base, entry.settingsPath)
+      const adapterNs = namespace === undefined
+        ? entry.settingsNs
+        : adapterNsOf(namespace, namespaces.get(PI_AI_ADAPTER_NS), this.schema)
       return {
         entry,
         configured,
         removable,
+        adapterNs,
         apiKeyEnv: entry.provider === ACCOUNT_PROVIDER
           ? undefined
           : apiKeyEnvOf(namespace, entry.settingsPath, this.schema),

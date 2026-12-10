@@ -107,6 +107,16 @@ const MODELS_CSS = `.zGbnIq_section {
   background: var(--dsw-alias-state-error-primary);
 }
 
+.zGbnIq_credentialMissing {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
 .zGbnIq_rowActions {
   display: inline-flex;
   align-items: center;
