@@ -128,20 +128,6 @@ pub(crate) fn build_plugin_envs(
         &proxy_setting.proxy_url,
         proxy_setting.service_host(),
     ));
-    // `dsh plugin` 子进程跑在随包 Electron 的 Node 模式里，TLS 信任库默认只有 Node
-    // 自带的 CA 列表：桌面端 Rust 侧读系统信任库、核心侧不读，走 TLS 中间人的企业
-    // 代理时子进程（pnpm 拉取元数据与仓库）会报 UNABLE_TO_VERIFY_LEAF_SIGNATURE。
-    // 与核心进程用同一个开关对齐（issue #1530）。
-    let system_ca = config::proxy::node_system_ca_options(
-        &node_abs,
-        envs.get("NODE_OPTIONS").map(String::as_str),
-    );
-    match system_ca {
-        Ok(options) => {
-            envs.insert("NODE_OPTIONS".to_string(), options);
-        }
-        Err(reason) => log::warn!("{reason}"),
-    }
     // 用户 git 配置若把 GitHub HTTPS 改写为 SSH（url.<base>.insteadOf），pnpm 的
     // git 传输会落进 SSH 而硬失败；按需隔离子进程 git 配置强制 HTTPS
     // （见 [`git_https_isolation_env`]，未命中改写规则时返回空 map，零影响）。
@@ -160,6 +146,27 @@ pub(crate) fn build_plugin_envs(
         );
     }
     Ok(envs)
+}
+
+/// `dsh plugin` 子进程的系统信任库开关，**argv 形态**（插在脚本路径之前）。
+///
+/// issue #1530 / #1731：`dsh plugin` 跑在随包 Electron 的 Node 模式里，TLS 信任库默认
+/// 只有 Node 自带的 CA 列表，桌面端 Rust 侧读系统信任库，走 TLS 中间人的企业代理时
+/// 子进程（pnpm 拉取元数据与仓库）会报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`，因此要与
+/// 核心进程用同一个开关对齐。
+///
+/// 但开关**不能走 `NODE_OPTIONS`**：那是进程级环境变量，会原样传给 pnpm 派生的
+/// lifecycle 子进程，而那些子进程按 PATH 解析到的是用户自己的 node；早于 22.15 的
+/// Node 不认识这个开关，`postinstall` 直接以退出码 9 失败，所有带 lifecycle 脚本的
+/// 包都装不上。开关落在 argv 上只约束这一个进程，孩子不再继承。
+///
+/// 门槛与核心进程同一处：[`config::proxy::node_supports_system_ca`]。
+pub(crate) fn system_ca_args(node: &Path) -> &'static [&'static str] {
+    if config::proxy::node_path_supports_system_ca(node) {
+        &[config::proxy::NODE_SYSTEM_CA_FLAG]
+    } else {
+        &[]
+    }
 }
 
 /// 检测用户 git 配置中「把 GitHub HTTPS 改写为 SSH」的 `url.<base>.insteadOf`

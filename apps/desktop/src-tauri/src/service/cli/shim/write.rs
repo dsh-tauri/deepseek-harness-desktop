@@ -155,13 +155,19 @@ pub fn user_dsh_preserved(bin_dir: &Path) -> bool {
 /// shim 生成时烘焙的依赖路径：按依赖映射表解析，可能指向 AppData 之外的任意
 /// 位置（如安装目录的 `resources/*` 捆绑副本）。
 pub fn shim_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Result<ShimPaths, String> {
+    // 运行时只有一个：随包 Electron（Node 模式）。若取不到就整体失败——
+    // 烘焙一个不存在的路径只会让 shim 在用户终端里静默失效。
+    let node_bin = config::node_executable(app_handle)?;
+    // issue #1530 / #1731：系统信任库开关只下发给认识它的运行时（不认识会让 node
+    // 以 bad option 拒绝启动），并且只落在各 shim 自己 node 的 argv 上，不经
+    // NODE_OPTIONS 泄漏给 pnpm 派生的 lifecycle 子进程。
+    let system_ca = config::proxy::node_path_supports_system_ca(&node_bin);
     Ok(ShimPaths {
-        // 运行时只有一个：随包 Electron（Node 模式）。若取不到就整体失败——
-        // 烘焙一个不存在的路径只会让 shim 在用户终端里静默失效。
-        node_bin: config::node_executable(app_handle)?,
+        node_bin,
         dsh_bin: config::get_dsh_binary_path(app_handle),
         pnpm_bin: config::get_pnpm_binary_path(app_handle),
         bundled_git_dir: bundled_git_dir(app_handle),
+        system_ca,
     })
 }
 

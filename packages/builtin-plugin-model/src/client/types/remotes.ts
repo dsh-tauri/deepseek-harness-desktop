@@ -103,8 +103,7 @@ export interface ClientRemote {
   settings: SettingsRemote
   credentials: CredentialsRemote
   llm: LlmRemote
-  /** 0.2.3-alpha.4 起随内核提供，旧内核缺席时按无目录处理 */
-  models?: ModelsRemote
+  models: ModelsRemote
   desktopFiles: DesktopFilesRemote
   $on: (event: RemoteEventName, listener: () => void) => () => void
 }

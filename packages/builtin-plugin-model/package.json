@@ -5,12 +5,12 @@
   "description": "DeepSeek Harness 桌面壳的模型选择与参数配置。",
   "author": "Hairyf <wwu710632@gmail.com>",
   "license": "MIT",
-  "homepage": "https://github.com/dsh-tauri/dsh-tauri-plugins#readme",
+  "homepage": "https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/builtin-plugin-model",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dsh-tauri/dsh-tauri-plugins.git"
+    "url": "git+https://github.com/dsh-tauri/deepseek-harness-desktop.git"
   },
-  "bugs": "https://github.com/dsh-tauri/dsh-tauri-plugins/issues",
+  "bugs": "https://github.com/dsh-tauri/deepseek-harness-desktop/issues",
   "keywords": [
     "dsh",
     "plugin",
