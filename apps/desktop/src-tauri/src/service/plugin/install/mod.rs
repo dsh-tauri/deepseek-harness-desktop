@@ -67,7 +67,7 @@ mod single;
 mod spec;
 
 // 子模块对外 API：plugin 兄弟模块（verify / internal 等）与安装编排共用
-pub(crate) use env::build_plugin_envs;
+pub(crate) use env::{build_plugin_envs, system_ca_args};
 pub use inspect::inspect_specs;
 pub(crate) use inspect::packument;
 pub(crate) use pnpm::{
@@ -418,6 +418,9 @@ async fn install_with_guard(
         ]);
         args.extend(crate::service::profile::carrier_node_args(false));
     }
+    // 系统信任库开关走 argv（issue #1731）：NODE_OPTIONS 会被 pnpm 派生的 lifecycle
+    // 子进程继承，那边的 node 可能不认识这个开关。占位必须在脚本路径之前。
+    args.extend(env::system_ca_args(&node).iter().copied().map(OsString::from));
     args.extend([
         dsh_bin.as_os_str().to_os_string(),
         OsString::from("plugin"),
@@ -693,6 +696,7 @@ pub async fn allow_version_exemptions(
             ]);
             args.extend(crate::service::profile::carrier_node_args(false));
         }
+        args.extend(env::system_ca_args(&node).iter().copied().map(OsString::from));
         args.push(dsh_bin.as_os_str().to_os_string());
         args.extend(single_plugin_args(
             &profile,

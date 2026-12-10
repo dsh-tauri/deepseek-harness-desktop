@@ -155,6 +155,7 @@ mod test_util {
                 .join("bin")
                 .join("pnpm.cjs"),
             bundled_git_dir: Some(app_dir.join("dependencies").join("git").join("cmd")),
+            system_ca: false,
         }
     }
 
