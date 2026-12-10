@@ -1,21 +1,26 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 import type { PresetTable } from '../../shared/model-presets'
 import type { LlmDiscoveredModel } from '../types/remotes.ts'
-import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
+import type { DeepSeekModelDraft, ModelRowFailures } from './DeepSeekModelsEditor.tsx'
 import type { en } from './locales.ts'
 import type { ModelsOperations } from './operations.ts'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import { Plus, rankByName } from 'dsh-tauri-ui/client'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
+import { Plus } from 'dsh-tauri-ui/client'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useModelRowDrag } from '../hooks/use-model-row-drag'
 import { useModelRowKeys } from '../hooks/use-model-row-keys'
 import { TEMPLATE_COMPAT_PROTOCOL } from '../service/model-compat'
 import { presetFor } from '../service/model-presets'
 import { loadPresets } from '../service/presets'
 import { modelPresets } from '../store/modules/model-presets'
 import { AutoConfigAllButton, ModelCompatFields, modelExtrasTranslate, ModelFetchConfigButton } from '../ui/model-extras'
-import { formatCapacity, parseCapacity } from './DeepSeekModelsEditor.tsx'
+import { formatCapacity, modelRowFailures, parseCapacity } from './DeepSeekModelsEditor.tsx'
+import { FoldSection } from './FoldSection.tsx'
 import { ModelRow } from './ModelRow.tsx'
 import { modelStyles as styles } from './styles.ts'
+
+const EMPTY_FAILURES: ModelRowFailures = new Map()
 
 export type ModelDraft = DeepSeekModelDraft
 
@@ -43,6 +48,9 @@ export interface ModelListEditorProps {
   catalogProvider?: string | undefined
   defaultInput?: readonly string[] | undefined
   overridden?: boolean
+  collapsible?: boolean
+  attempt?: number
+  listFailure?: string | undefined
   onChange: (models: ModelDraft[]) => void
   onReset?: () => void
   probe: ProbeTarget
@@ -93,6 +101,7 @@ function adopt(candidate: LlmDiscoveredModel, table: PresetTable): ModelDraft {
 
 export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const { models, onChange, probe, operations, t, disabled, onBusyChange } = props
+  const attempt = props.attempt ?? 0
   const rowKeys = useModelRowKeys(models)
   const { catalogProvider } = props
   const [busy, setBusy] = useState(false)
@@ -127,7 +136,22 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set())
   const [candidateQuery, setCandidateQuery] = useState('')
   const [activeCandidate, setActiveCandidate] = useState(0)
+  const [listOpen, setListOpen] = useState(true)
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
+  const [seenAttempt, setSeenAttempt] = useState(attempt)
+  const failures = modelRowFailures(models)
+  if (seenAttempt !== attempt) {
+    setSeenAttempt(attempt)
+    const failing = new Set<number>()
+    failures.forEach((row, index) => {
+      if (row.size > 0)
+        failing.add(index)
+    })
+    if (failing.size > 0) {
+      setListOpen(true)
+      setExpanded(current => new Set([...current, ...failing]))
+    }
+  }
 
   const [editing, setEditing] = useState<ReadonlyMap<string, string>>(() => new Map())
 
@@ -158,6 +182,45 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         next.add(index)
       return next
     })
+  }
+
+  const movedTo = (from: number, to: number, at: number): number => {
+    if (at === from)
+      return to
+    if (from < to)
+      return at > from && at <= to ? at - 1 : at
+    return at >= to && at < from ? at + 1 : at
+  }
+
+  const moveRows = (from: number, to: number): void => {
+    if (from === to)
+      return
+    const order = [...models]
+    const moved = order.splice(from, 1)
+    order.splice(to, 0, ...moved)
+    setExpanded((current) => {
+      const next = new Set<number>()
+      for (const at of current)
+        next.add(movedTo(from, to, at))
+      return next
+    })
+    setEditing((current) => {
+      const next = new Map<string, string>()
+      for (const [key, text] of current) {
+        const at = Number(key.slice(0, key.indexOf(':')))
+        next.set(key.replace(/^\d+/, String(movedTo(from, to, at))), text)
+      }
+      return next
+    })
+    onChange(order)
+  }
+
+  const dragOrders = useModelRowDrag(models.length, moveRows, disabled)
+
+  const reset = (): void => {
+    setEditing(new Map())
+    setExpanded(new Set())
+    props.onReset?.()
   }
 
   const patch = (index: number, next: Record<string, unknown>): void => {
@@ -256,15 +319,11 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     })
   }
 
-  const activeCandidates = candidates ?? []
-  const visibleCandidates = rankByName(
-    activeCandidates.map(candidate => ({
-      name: candidate.id,
-      ...candidate.name === undefined ? {} : { label: candidate.name },
-      candidate,
-    })),
-    candidateQuery.trim(),
-  ).map(ranked => ranked.candidate)
+  const candidateIndex = useMemo(
+    () => new TextSearchIndex(candidates ?? [], candidate => ({ fuzzy: [candidate.id, candidate.name] })),
+    [candidates],
+  )
+  const visibleCandidates = candidateIndex.search(candidateQuery)
   const activeCandidateIndex = Math.min(activeCandidate, Math.max(visibleCandidates.length - 1, 0))
   const candidateRowsRef = useRef(new Map<string, HTMLLIElement>())
   const allVisibleCandidatesPicked = visibleCandidates.length > 0
@@ -272,10 +331,12 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
 
   const toggleVisibleCandidates = (): void => {
     setPicked((current) => {
-      if (visibleCandidates.every(candidate => current.has(candidate.id))) {
-        return new Set()
-      }
       const next = new Set(current)
+      // 只增删可见项：过滤后的可见集合可能远小于已选集合，整体重置会误清看不见的已选项
+      if (visibleCandidates.every(candidate => next.has(candidate.id))) {
+        for (const candidate of visibleCandidates) next.delete(candidate.id)
+        return next
+      }
       for (const candidate of visibleCandidates) next.add(candidate.id)
       return next
     })
@@ -330,61 +391,76 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     ...probe.headers === undefined ? {} : { headers: probe.headers },
   }
   return (
-    <section className={styles.modelCatalog} aria-label={t('models')}>
-      <div className={styles.modelListHead}>
-        <div className={styles.modelCatalogHeading}>
-          <span className={styles.modelCatalogTitle}>{t('models')}</span>
-          {props.overridden === undefined
-            ? null
-            : (
-                <span className={styles.modelCatalogMeta}>
-                  {props.overridden ? t('modelsCustomized') : t('modelsInherited')}
-                </span>
-              )}
-        </div>
-        {props.overridden === true && props.onReset !== undefined
-          ? (
-              <button
-                type="button"
-                className={styles.linkButton}
-                disabled={disabled}
-                onClick={props.onReset}
-              >
-                {t('resetModels')}
-              </button>
-            )
-          : null}
-        <button
-          type="button"
-          className={styles.linkButton}
-          disabled={disabled || busy || !askable || props.probeBlocked !== undefined}
-          title={props.probeBlocked !== undefined
-            ? t(props.probeBlocked)
-            : askable ? undefined : t('fetchNeedsBaseUrl')}
-          onClick={() => { void fetchModels() }}
-        >
-          {busy ? t('fetching') : t('fetchModels')}
-        </button>
-        <AutoConfigAllButton
-          t={modelExtrasTranslate}
-          models={models}
-          probe={target}
-          operations={operations}
-          disabled={disabled}
-          onApply={(next) => { onChange([...next]) }}
-        />
-      </div>
+    <FoldSection
+      title={t('models')}
+      open={listOpen}
+      onToggle={setListOpen}
+      {...props.collapsible === false ? { collapsible: false } : {}}
+      status={props.overridden === undefined
+        ? undefined
+        : (
+            <>
+              <span className={styles.foldMeta}>
+                {props.overridden ? t('modelsCustomized') : t('modelsInherited')}
+              </span>
+              {props.overridden === true && props.onReset !== undefined
+                ? (
+                    <button
+                      type="button"
+                      className={styles.linkButton}
+                      disabled={disabled}
+                      onClick={reset}
+                    >
+                      {t('resetModels')}
+                    </button>
+                  )
+                : null}
+            </>
+          )}
+      actions={(
+        <>
+          <button
+            type="button"
+            className={styles.linkButton}
+            disabled={disabled || busy || !askable || props.probeBlocked !== undefined}
+            title={props.probeBlocked !== undefined
+              ? t(props.probeBlocked)
+              : askable ? undefined : t('fetchNeedsBaseUrl')}
+            onClick={() => { void fetchModels() }}
+          >
+            {busy ? t('fetching') : t('fetchModels')}
+          </button>
+          <AutoConfigAllButton
+            t={modelExtrasTranslate}
+            models={models}
+            probe={target}
+            operations={operations}
+            disabled={disabled}
+            onApply={(next) => { onChange([...next]) }}
+          />
+        </>
+      )}
+      notice={(
+        <>
+          {props.listFailure === undefined ? null : <p className={styles.error}>{props.listFailure}</p>}
+          {failure === undefined ? null : <p className={styles.error}>{failure}</p>}
+        </>
+      )}
+    >
       {models.length === 0 ? <p className={styles.modelEmpty}>{t('modelsEmpty')}</p> : null}
       <div className={styles.modelList}>
         {models.map((model, index) => (
           <ModelRow
             key={rowKeys[index]}
+            rowKey={rowKeys[index] ?? index}
+            order={dragOrders[index]}
             model={model}
             position={index + 1}
             inputField="input"
             inputFallback={inputDefaults.get(textOf(model, 'id')) ?? props.defaultInput}
             inputLoading={catalogProvider !== undefined && catalog === undefined}
             expanded={expanded.has(index)}
+            failures={seenAttempt > 0 ? failures[index] ?? EMPTY_FAILURES : EMPTY_FAILURES}
             disabled={disabled}
             t={t}
             contextWindow={{
@@ -443,12 +519,14 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         type="button"
         className={styles.addModelButton}
         disabled={disabled}
-        onClick={() => { onChange([...models, { id: '' }]) }}
+        onClick={() => {
+          setExpanded(current => new Set(current).add(models.length))
+          onChange([...models, { id: '' }])
+        }}
       >
         <Plus width={14} height={14} />
         {t('addModel')}
       </button>
-      {failure !== undefined ? <p className={styles.error}>{failure}</p> : null}
       <Modal
         open={candidates !== undefined}
         onClose={closePicker}
@@ -516,6 +594,6 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
               </ul>
             )}
       </Modal>
-    </section>
+    </FoldSection>
   )
 }

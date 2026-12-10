@@ -2,7 +2,9 @@ import type { ReactNode } from 'react'
 import type { en } from './locales.ts'
 import { Plus } from 'dsh-tauri-ui/client'
 import { useState } from 'react'
+import { useModelRowDrag } from '../hooks/use-model-row-drag'
 import { useModelRowKeys } from '../hooks/use-model-row-keys'
+import { FoldSection } from './FoldSection.tsx'
 import { ModelRow } from './ModelRow.tsx'
 import { modelStyles as styles } from './styles.ts'
 
@@ -11,6 +13,12 @@ export type DeepSeekModelDraft = Record<string, unknown>
 type CatalogField = 'id' | 'name' | 'contextWindow' | 'maxTokens'
 
 type CapacityField = 'contextWindow' | 'maxTokens'
+
+export type ModelFailureField = 'id' | 'name' | 'contextWindow' | 'maxTokens'
+
+export type ModelRowFailures = ReadonlyMap<ModelFailureField, DeepSeekModelsValidationFailure['key']>
+
+const EMPTY_FAILURES: ModelRowFailures = new Map()
 
 function rowOf(key: string): number {
   return Number(key.slice(0, key.indexOf(':')))
@@ -60,33 +68,42 @@ export function modelDrafts(value: unknown): DeepSeekModelDraft[] {
       : {})
 }
 
-export function validateDeepSeekModels(value: unknown): DeepSeekModelsValidationFailure | undefined {
-  if (value === undefined)
-    return undefined
-  const models = modelDrafts(value)
+// 每行按适配器约束逐字段报错，便于在字段旁标出原因
+export function modelRowFailures(value: unknown): ModelRowFailures[] {
   const seen = new Set<string>()
-  for (const [index, model] of models.entries()) {
+  return modelDrafts(value).map((model) => {
+    const failures = new Map<ModelFailureField, DeepSeekModelsValidationFailure['key']>()
     const id = model.id
-    const trimmed = typeof id === 'string' ? id.trim() : undefined
-    if (trimmed === undefined || trimmed.length === 0)
-      return { index, key: 'modelIdRequired' }
-    if (seen.has(trimmed))
-      return { index, key: 'modelIdDuplicate' }
-    seen.add(trimmed)
+    const trimmed = typeof id === 'string' ? id.trim() : ''
+    if (trimmed.length === 0)
+      failures.set('id', 'modelIdRequired')
+    else if (seen.has(trimmed))
+      failures.set('id', 'modelIdDuplicate')
+    else seen.add(trimmed)
     const name = model.name
-    if (name !== undefined && (typeof name !== 'string' || name.length === 0)) {
-      return { index, key: 'modelNameInvalid' }
-    }
+    if (name !== undefined && (typeof name !== 'string' || name.length === 0))
+      failures.set('name', 'modelNameInvalid')
     const contextWindow = model.contextWindow
     if (contextWindow !== undefined
       && (typeof contextWindow !== 'number' || !Number.isInteger(contextWindow) || contextWindow <= 0)) {
-      return { index, key: 'modelContextInvalid' }
+      failures.set('contextWindow', 'modelContextInvalid')
     }
     const maxTokens = model.maxTokens
     if (maxTokens !== undefined
       && (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens <= 0)) {
-      return { index, key: 'modelMaxTokensInvalid' }
+      failures.set('maxTokens', 'modelMaxTokensInvalid')
     }
+    return failures
+  })
+}
+
+export function validateDeepSeekModels(value: unknown): DeepSeekModelsValidationFailure | undefined {
+  if (value === undefined)
+    return undefined
+  for (const [index, failures] of modelRowFailures(value).entries()) {
+    const key = failures.values().next().value
+    if (key !== undefined)
+      return { index, key }
   }
   return undefined
 }
@@ -96,6 +113,7 @@ export interface DeepSeekModelsEditorProps {
   overridden: boolean
   defaultContextWindow: number | undefined
   defaultMaxTokens: number | undefined
+  attempt?: number
   t: (key: keyof typeof en) => string
   disabled: boolean
   onChange: (models: DeepSeekModelDraft[]) => void
@@ -103,9 +121,25 @@ export interface DeepSeekModelsEditorProps {
 }
 
 export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNode {
+  const attempt = props.attempt ?? 0
   const rowKeys = useModelRowKeys(props.models)
   const [editing, setEditing] = useState<ReadonlyMap<string, string>>(() => new Map())
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
+  const [listOpen, setListOpen] = useState(true)
+  const [seenAttempt, setSeenAttempt] = useState(attempt)
+  const failures = modelRowFailures(props.models)
+  if (seenAttempt !== attempt) {
+    setSeenAttempt(attempt)
+    const failing = new Set<number>()
+    failures.forEach((row, index) => {
+      if (row.size > 0)
+        failing.add(index)
+    })
+    if (failing.size > 0) {
+      setListOpen(true)
+      setExpanded(current => new Set([...current, ...failing]))
+    }
+  }
 
   const update = (index: number, key: CatalogField, value: unknown): void => {
     const next = props.models.map((model, at) => {
@@ -119,6 +153,37 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
     })
     props.onChange(next)
   }
+
+  const movedTo = (from: number, to: number, at: number): number => {
+    if (at === from)
+      return to
+    if (from < to)
+      return at > from && at <= to ? at - 1 : at
+    return at >= to && at < from ? at + 1 : at
+  }
+
+  const move = (from: number, to: number): void => {
+    if (from === to)
+      return
+    const order = [...props.models]
+    const moved = order.splice(from, 1)
+    order.splice(to, 0, ...moved)
+    setExpanded((current) => {
+      const next = new Set<number>()
+      for (const at of current)
+        next.add(movedTo(from, to, at))
+      return next
+    })
+    setEditing((current) => {
+      const next = new Map<string, string>()
+      for (const [key, text] of current)
+        next.set(key.replace(/^\d+/, String(movedTo(from, to, rowOf(key)))), text)
+      return next
+    })
+    props.onChange(order)
+  }
+
+  const dragOrders = useModelRowDrag(props.models.length, move, props.disabled)
 
   const remove = (index: number): void => {
     setEditing((current) => {
@@ -159,6 +224,11 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
     })
   }
 
+  const add = (): void => {
+    setExpanded(current => new Set(current).add(props.models.length))
+    props.onChange([...props.models, { id: '' }])
+  }
+
   const capacityText = (model: DeepSeekModelDraft, index: number, field: CapacityField): string => {
     const typed = editing.get(`${String(index)}:${field}`)
     if (typed !== undefined)
@@ -196,27 +266,30 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
   })
 
   return (
-    <section className={styles.modelCatalog} aria-label={props.t('models')}>
-      <div className={styles.modelListHead}>
-        <div className={styles.modelCatalogHeading}>
-          <span className={styles.modelCatalogTitle}>{props.t('models')}</span>
-          <span className={styles.modelCatalogMeta}>
+    <FoldSection
+      title={props.t('models')}
+      open={listOpen}
+      onToggle={setListOpen}
+      status={(
+        <>
+          <span className={styles.foldMeta}>
             {props.overridden ? props.t('modelsCustomized') : props.t('modelsInherited')}
           </span>
-        </div>
-        {props.overridden
-          ? (
-              <button
-                type="button"
-                className={styles.linkButton}
-                disabled={props.disabled}
-                onClick={reset}
-              >
-                {props.t('resetModels')}
-              </button>
-            )
-          : null}
-      </div>
+          {props.overridden
+            ? (
+                <button
+                  type="button"
+                  className={styles.linkButton}
+                  disabled={props.disabled}
+                  onClick={reset}
+                >
+                  {props.t('resetModels')}
+                </button>
+              )
+            : null}
+        </>
+      )}
+    >
       {props.models.length === 0
         ? <p className={styles.modelEmpty}>{props.t('modelsEmpty')}</p>
         : (
@@ -224,10 +297,13 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
               {props.models.map((model, index) => (
                 <ModelRow
                   key={rowKeys[index]}
+                  rowKey={rowKeys[index] ?? index}
+                  order={dragOrders[index]}
                   model={model}
                   position={index + 1}
                   inputField="inputModalities"
                   expanded={expanded.has(index)}
+                  failures={seenAttempt > 0 ? failures[index] ?? EMPTY_FAILURES : EMPTY_FAILURES}
                   disabled={props.disabled}
                   t={props.t}
                   contextWindow={capacityInput(model, index, 'contextWindow', props.defaultContextWindow)}
@@ -249,11 +325,11 @@ export function DeepSeekModelsEditor(props: DeepSeekModelsEditorProps): ReactNod
         type="button"
         className={styles.addModelButton}
         disabled={props.disabled}
-        onClick={() => { props.onChange([...props.models, { id: '' }]) }}
+        onClick={add}
       >
         <Plus width={14} height={14} />
         {props.t('addModel')}
       </button>
-    </section>
+    </FoldSection>
   )
 }

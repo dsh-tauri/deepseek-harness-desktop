@@ -10,17 +10,20 @@ import type { ModelsOperations } from './operations.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import { useEffect, useMemo, useState } from 'react'
 import { apiKeyFailure } from './apiKey.ts'
+import { ApiKeyInput } from './ApiKeyInput.tsx'
 import {
   DeepSeekModelsEditor,
   modelDrafts,
   validateDeepSeekModels,
 } from './DeepSeekModelsEditor.tsx'
 import { EditorFooter } from './EditorFooter.tsx'
+import { FoldSection } from './FoldSection.tsx'
 import { ModelListEditor } from './ModelListEditor.tsx'
 import { protocolLabel } from './protocol-label.ts'
 import { parseRequestHeaders, requestHeaderFailure, requestHeadersRecord, requestHeadersText } from './requestHeaders.ts'
 import { deriveKeyRef, protocolChoices } from './store.ts'
 import { modelStyles as styles } from './styles.ts'
+import { useInvalidFocus } from './useInvalidFocus.ts'
 
 type EditorLayout = 'deepseek' | 'pi-ai' | 'unknown'
 
@@ -30,6 +33,7 @@ export interface ProviderEditorProps {
   hideTitle?: boolean
   declared?: boolean
   namespace: SettingsNamespaceView
+  adapterNs?: string
   schema: SettingsSchemaOperations
   settingsPath: readonly string[]
   operations: ModelsOperations
@@ -105,6 +109,8 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     () => requestHeadersText(schema.getPath(draft, ['headers'])),
   )
   const [keyDraft, setKeyDraft] = useState('')
+  // 清除已保存密钥的暂存状态：ref 待删除，removed 表示删除已经落地
+  const [keyRemoval, setKeyRemoval] = useState<{ ref: string, removed?: true }>()
   const [credential, setCredential] = useState<{
     keyRef: string
     operations: ModelsOperations
@@ -117,6 +123,10 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     onBusyChange?.(busy || listBusy)
   }, [busy, listBusy, onBusyChange])
   const [failure, setFailure] = useState<string | undefined>(undefined)
+  // 拒绝保存的次数：每次拒绝后聚焦第一个无效字段，并展开其所在的折叠块
+  const [refusedAttempt, setRefusedAttempt] = useState(0)
+  const [customizedOpen, setCustomizedOpen] = useState(false)
+  const cardRef = useInvalidFocus(refusedAttempt)
 
   const [committedOriginal, setCommittedOriginal] = useState<unknown>(
     () => schema.getPath(namespace.user, settingsPath),
@@ -127,15 +137,16 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const fallback = schema.getPath(namespace.value, settingsPath)
   const disabled = props.readOnly || busy
   const accountProvider = props.provider === 'deepseek-account'
-  const layout = accountProvider ? 'deepseek' : layoutOf(namespace.ns)
+  const adapterNs = props.adapterNs ?? namespace.ns
+  const layout = accountProvider ? 'deepseek' : layoutOf(adapterNs)
   const keyRef = refFor(schema, namespace, settingsPath, props.provider)
   const keyState = !accountProvider && credential?.keyRef === keyRef && credential.operations === operations
     ? credential.info
     : undefined
 
   const protocols = useMemo(
-    () => layout === 'pi-ai' ? protocolChoices(namespace, schema) : [],
-    [layout, namespace, schema],
+    () => layout === 'pi-ai' ? protocolChoices(namespace, settingsPath, schema) : [],
+    [layout, namespace, schema, settingsPath],
   )
 
   useEffect(() => {
@@ -186,7 +197,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const probeApi = stringAt(draft, 'api') ?? stringAt(fallback, 'api')
   const probeBaseURL = stringAt(draft, 'baseURL') ?? stringAt(fallback, 'baseURL')
   const probe = {
-    settingsNs: namespace.ns,
+    settingsNs: adapterNs,
 
     provider: props.provider,
     ...probeBaseURL === undefined ? {} : { baseURL: probeBaseURL },
@@ -198,10 +209,14 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const applyOnce = async (): Promise<string | undefined> => {
     const ns = namespace.ns
 
-    const next = layout === 'pi-ai' && stringAt(draft, 'apiKeyEnv') === undefined
-      && stringAt(fallback, 'apiKeyEnv') === undefined && keyValue.length > 0
-      ? schema.setPath(draft, ['apiKeyEnv'], keyRef)
-      : draft
+    // 清除项目派生的凭据引用，恢复适配器的原生认证
+    const clearsDerivedRef = keyRemoval !== undefined && layout === 'pi-ai'
+      && stringAt(draft, 'apiKeyEnv') === deriveKeyRef(props.provider)
+    const profileDraft = clearsDerivedRef ? schema.deletePath(draft, ['apiKeyEnv']) : draft
+    const next = layout === 'pi-ai' && stringAt(profileDraft, 'apiKeyEnv') === undefined
+      && stringAt(schema.getPath(namespace.base, settingsPath), 'apiKeyEnv') === undefined && keyValue.length > 0
+      ? schema.setPath(profileDraft, ['apiKeyEnv'], keyRef)
+      : profileDraft
     if (props.credentialOnly !== true) {
       const failure = validateDeepSeekModels(schema.getPath(next, ['models']))
 
@@ -227,6 +242,13 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       : materializesNativeProfile
         ? [{ op: 'set', path: [...settingsPath], value: {} }]
         : pathOps(settingsPath, committedOriginal, next)
+    if (keyRemoval !== undefined && keyRemoval.removed !== true) {
+      const removed = await operations.removeCredential(keyRemoval.ref)
+      if (removed !== undefined)
+        return removed
+      // 后续设置写入失败时无法恢复已删除的密钥
+      setKeyRemoval({ ref: keyRemoval.ref, removed: true })
+    }
     if (ops.length > 0) {
       const written = await operations.writeSettings(ns, ops, expectedRevision)
       if (written.kind !== 'written')
@@ -241,6 +263,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
         return stored
     }
     setKeyDraft('')
+    setKeyRemoval(undefined)
     return undefined
   }
 
@@ -273,10 +296,27 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
 
   const keyLocked = keyState?.writable === false
 
+  const submit = (): void => {
+    if (props.credentialOnly !== true && (modelFailure !== undefined || headerFailure !== undefined)) {
+      if (headerFailure !== undefined)
+        setCustomizedOpen(true)
+      setRefusedAttempt(refusedAttempt + 1)
+      return
+    }
+    if (shownKeyFailure !== undefined) {
+      setRefusedAttempt(refusedAttempt + 1)
+      return
+    }
+    void apply()
+  }
+
   const inheritedModels = (): unknown => {
     const pinned = schema.getPath(namespace.base, [...settingsPath, 'models'])
     return pinned ?? schema.nodeAtPath(root, [...settingsPath, 'models'])?.meta.default
   }
+
+  const keyHintId = `${props.provider}-key-failure`
+  const headerHintId = `${props.provider}-header-failure`
 
   const curatedFields = (family: 'deepseek' | 'pi-ai'): ReactNode => {
     const ownsIdentity = family === 'pi-ai' && props.declared === true
@@ -291,10 +331,28 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       : keyState?.configured === true && props.credentialRequired !== true
         ? t('keyStored')
         : family === 'pi-ai' ? t('keyPlaceholderNative') : t('keyPlaceholder')
+    // 已保存的密钥只在凭据文件里才可替换或清除；环境提供的密钥是只读的
+    const savedMasked = keyState === undefined
+      ? undefined
+      : (keyState as CredentialInfo & { masked?: string }).masked
+    const saved = !accountProvider && keyRemoval === undefined && keyState?.configured === true && keyState.source === 'file'
+      ? {
+          masked: savedMasked,
+          ...keyState.writable
+            ? {
+                clear: () => {
+                  setKeyRemoval({ ref: keyRef })
+                  setFailure(undefined)
+                },
+              }
+            : {},
+        }
+      : undefined
 
     const catalogProps = {
       models,
       overridden: modelsOverridden,
+      attempt: refusedAttempt,
       t,
       disabled,
       onChange: (next: Record<string, unknown>[]) => {
@@ -315,28 +373,53 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       <>
         <div className={styles.field}>
           <span className={styles.fieldLabel}>{t('keyInput')}</span>
-          <input
-            className={styles.input}
-            type="password"
-            autoComplete="new-password"
+          <ApiKeyInput
+            t={t}
             value={keyDraft}
+            {...saved === undefined ? {} : { saved }}
             placeholder={keyPlaceholder}
             aria-label={t('keyInput')}
-            aria-invalid={shownKeyFailure !== undefined}
+            aria-describedby={shownKeyFailure === undefined ? undefined : keyHintId}
+            invalid={shownKeyFailure !== undefined}
             required={props.credentialRequired === true}
             autoFocus={props.autoFocusCredential === true}
-            disabled={disabled || keyLocked}
-            onChange={(event) => { setKeyDraft(event.target.value) }}
+            disabled={disabled || keyLocked || keyRemoval?.removed === true}
+            onChange={(event) => {
+              setKeyDraft(event.target.value)
+              setFailure(undefined)
+            }}
           />
-          {shownKeyFailure === undefined ? null : <p className={styles.error}>{t(shownKeyFailure)}</p>}
+          {keyRemoval?.removed === true ? <p className={styles.notice}>{t('keyRemoveApplied')}</p> : null}
+          {shownKeyFailure === undefined
+            ? null
+            : <p id={keyHintId} className={styles.error}>{t(shownKeyFailure)}</p>}
         </div>
         {props.credentialOnly === true
           ? null
           : (
-              <details className={styles.customized}>
-                <summary className={styles.customizedSummary}>{t('customized')}</summary>
-                <div className={styles.customizedBody}>
-
+              <>
+                {family === 'deepseek'
+                  ? (
+                      <DeepSeekModelsEditor
+                        {...catalogProps}
+                        defaultContextWindow={typeof defaultContextWindow === 'number'
+                          ? defaultContextWindow
+                          : undefined}
+                        defaultMaxTokens={typeof defaultMaxTokens === 'number' ? defaultMaxTokens : undefined}
+                      />
+                    )
+                  : (
+                      <ModelListEditor
+                        {...catalogProps}
+                        catalogProvider={props.declared === true ? undefined : props.provider}
+                        defaultInput={Array.isArray(defaultInput) ? defaultInput : undefined}
+                        probe={probe}
+                        probeBlocked={keyRemoval !== undefined ? 'keyRemovePending' : shownKeyFailure}
+                        operations={operations}
+                        onBusyChange={setListBusy}
+                      />
+                    )}
+                <FoldSection title={t('customized')} open={customizedOpen} onToggle={setCustomizedOpen}>
                   {ownsIdentity
                     ? (
                         <div className={styles.field}>
@@ -345,7 +428,6 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                             className={styles.input}
                             type="text"
                             value={stringAt(draft, 'displayName') ?? ''}
-
                             placeholder={stringAt(schema.getPath(namespace.base, settingsPath), 'displayName')
                               ?? props.provider}
                             aria-label={t('customDisplayName')}
@@ -385,7 +467,6 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                             disabled={disabled}
                             onChange={(event) => { setField('api', event.target.value) }}
                           >
-
                             {probeApi === undefined ? <option value="">{t('customApiUnset')}</option> : null}
                             {protocols.map(choice => <option key={choice} value={choice}>{protocolLabel(t, choice)}</option>)}
                           </select>
@@ -401,44 +482,23 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                       placeholder={t('requestHeadersPlaceholder')}
                       aria-label={t('requestHeaders')}
                       aria-invalid={headerFailure !== undefined}
+                      aria-describedby={headerFailure === undefined ? undefined : headerHintId}
                       disabled={disabled}
                       onChange={(event) => { setHeaders(event.target.value) }}
                     />
                     <span className={styles.advancedHint}>{t('requestHeadersHint')}</span>
                     <span className={styles.advancedHint}>{t('requestHeadersProbeHint')}</span>
-                    {headerFailure === undefined ? null : <p className={styles.error}>{t(headerFailure)}</p>}
+                    {headerFailure === undefined ? null : <p id={headerHintId} className={styles.error}>{t(headerFailure)}</p>}
                   </div>
-
-                  {family === 'deepseek'
-                    ? (
-                        <DeepSeekModelsEditor
-                          {...catalogProps}
-                          defaultContextWindow={typeof defaultContextWindow === 'number'
-                            ? defaultContextWindow
-                            : undefined}
-                          defaultMaxTokens={typeof defaultMaxTokens === 'number' ? defaultMaxTokens : undefined}
-                        />
-                      )
-                    : (
-                        <ModelListEditor
-                          {...catalogProps}
-                          catalogProvider={props.declared === true ? undefined : props.provider}
-                          defaultInput={Array.isArray(defaultInput) ? defaultInput : undefined}
-                          probe={probe}
-                          probeBlocked={keyFailure}
-                          operations={operations}
-                          onBusyChange={setListBusy}
-                        />
-                      )}
-                </div>
-              </details>
+                </FoldSection>
+              </>
             )}
       </>
     )
   }
 
   return (
-    <div className={props.credentialOnly === true ? styles.addBlock : styles.editor}>
+    <div ref={cardRef} className={props.credentialOnly === true ? styles.addBlock : styles.editor}>
       {props.hideTitle === true
         ? null
         : (
@@ -452,28 +512,26 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       {layout === 'unknown'
         ? <p className={styles.advancedHint}>{`${t('advancedHint')} (${namespace.ns})`}</p>
         : curatedFields(layout)}
-      {failure !== undefined ? <p className={styles.error}>{failure}</p> : null}
-      {props.credentialOnly === true || modelFailure === undefined
-        ? null
-        : (
-            <p className={styles.advancedHint}>
-              {`${t('model')} ${String(modelFailure.index + 1)}: ${t(modelFailure.key)}`}
-            </p>
-          )}
       <EditorFooter
         t={t}
         busy={busy}
         submitDisabled={disabled || layout === 'unknown'
-          || (props.credentialOnly !== true && modelFailure !== undefined)
-          || (props.credentialOnly !== true && headerFailure !== undefined)
-          || shownKeyFailure !== undefined
           || (props.credentialRequired === true && keyValue.length === 0)}
         submitLabelKey={props.submitLabelKey ?? 'apply'}
         submitBusyLabelKey={props.submitBusyLabelKey ?? 'applying'}
         {...props.cancelLabelKey === undefined ? {} : { cancelLabelKey: props.cancelLabelKey }}
         onCancel={() => { props.onClose(false) }}
-        onSubmit={() => { void apply() }}
-      />
+        onSubmit={submit}
+      >
+        {failure !== undefined ? <p className={styles.error}>{failure}</p> : null}
+        {props.credentialOnly === true || modelFailure === undefined || refusedAttempt > 0
+          ? null
+          : (
+              <p className={styles.advancedHint}>
+                {`${t('model')} ${String(modelFailure.index + 1)}: ${t(modelFailure.key)}`}
+              </p>
+            )}
+      </EditorFooter>
     </div>
   )
 }

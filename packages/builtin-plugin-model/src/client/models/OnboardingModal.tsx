@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useEffect, useRef } from 'react'
 import { onboardingStyles as css } from './styles.ts'
 

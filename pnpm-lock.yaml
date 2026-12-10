@@ -192,6 +192,9 @@ catalogs:
     '@deepseek-ai/dsh-util-code-language':
       specifier: 0.2.3-alpha.4
       version: 0.2.3-alpha.4
+    '@deepseek-ai/dsh-util-text-search':
+      specifier: 0.2.3-alpha.4
+      version: 0.2.3-alpha.4
     '@deepseek-ai/dsh-util-values':
       specifier: 0.2.3-alpha.4
       version: 0.2.3-alpha.4
@@ -904,6 +907,9 @@ importers:
         specifier: 'catalog:'
         version: 2.0.1
     devDependencies:
+      '@deepseek-ai/dsh-util-text-search':
+        specifier: catalog:dsh
+        version: 0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)
       '@reause/core':
         specifier: catalog:runtime
         version: 0.1.9(react@19.3.1)
@@ -2112,6 +2118,11 @@ packages:
     peerDependencies:
       '@deepseek-ai/cordis': ~4.2.0-alpha.3
       '@deepseek-ai/dsh-fs': 0.2.3-alpha.4
+
+  '@deepseek-ai/dsh-util-text-search@0.2.3-alpha.4':
+    resolution: {integrity: sha512-y9quSXMoGusU6/rsxOGgpIOrI7brSJNOn6u/mh+Soi0qtys+Gi6lC9Ij5P7PjOd6Wlne8MjyF/fKAdMWFkgzoA==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.2.0-alpha.3
 
   '@deepseek-ai/dsh-util-time@0.2.3-alpha.4':
     resolution: {integrity: sha512-N0RsUo0RJaaBtDBisCbqL5Mbg6jD95d5dnq8QW3VCxhqSG0y9mSsBNCAVMU3xZ9WKDjJ+5hhWdDlDUcL0fBjuw==}
@@ -4679,6 +4690,9 @@ packages:
   function-timeout@1.0.2:
     resolution: {integrity: sha512-939eZS4gJ3htTHAldmyyuzlrD58P03fHG49v2JfFXbV6OhvZKRC9j2yAtdHw/zrp2zXHuv05zMIy40F0ge7spA==}
     engines: {node: '>=18'}
+
+  fuzzysort@4.0.2:
+    resolution: {integrity: sha512-3c7yD6rK1EXIsqpcu1ZVzXJugODWNMzvUij6yTiziaAHrpNS8kzFOI9mJLE8pmG4K9JOaVgzQRgklfOEk8f4Tg==}
 
   gaxios@7.3.1:
     resolution: {integrity: sha512-kB3rzJV7d9juLZh8/56QTXCwQfxyhdOMdyYk1HdQKFtF8TJTDTZQJtixWIwXdE9Jji91mC41DUNpjleo4L4eAQ==}
@@ -7900,6 +7914,12 @@ snapshots:
       '@deepseek-ai/dsh-fs': 0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-llm@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-sandbox@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-llm@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-session@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-llm@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)))))
       '@deepseek-ai/dsh-fs-patch': 0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)
 
+  '@deepseek-ai/dsh-util-text-search@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)':
+    dependencies:
+      '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
+      '@deepseek-ai/dsh-package-manifest': 0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)
+      fuzzysort: 4.0.2
+
   '@deepseek-ai/dsh-util-time@0.2.3-alpha.4(@deepseek-ai/cordis@4.1.0)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
@@ -10451,6 +10471,8 @@ snapshots:
     optional: true
 
   function-timeout@1.0.2: {}
+
+  fuzzysort@4.0.2: {}
 
   gaxios@7.3.1:
     dependencies:

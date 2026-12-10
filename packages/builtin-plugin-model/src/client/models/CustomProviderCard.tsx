@@ -5,6 +5,7 @@ import type { ModelDraft } from './ModelListEditor.tsx'
 import type { ModelsOperations } from './operations.ts'
 import { useEffect, useState } from 'react'
 import { apiKeyFailure } from './apiKey.ts'
+import { ApiKeyInput } from './ApiKeyInput.tsx'
 import { validateDeepSeekModels } from './DeepSeekModelsEditor.tsx'
 import { EditorFooter } from './EditorFooter.tsx'
 import { ModelListEditor } from './ModelListEditor.tsx'
@@ -12,6 +13,7 @@ import { protocolLabel } from './protocol-label.ts'
 import { parseRequestHeaders, requestHeaderFailure, requestHeadersRecord } from './requestHeaders.ts'
 import { deriveKeyRef } from './store.ts'
 import { modelStyles as styles } from './styles.ts'
+import { useInvalidFocus } from './useInvalidFocus.ts'
 
 const NS = 'llm-pi-ai'
 
@@ -55,6 +57,9 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
     onBusyChange?.(busy || listBusy)
   }, [busy, listBusy, onBusyChange])
   const [failure, setFailure] = useState<string | undefined>(undefined)
+  // 拒绝创建的次数：每次拒绝后聚焦第一个无效字段
+  const [refusedAttempt, setRefusedAttempt] = useState(0)
+  const cardRef = useInvalidFocus(refusedAttempt)
 
   const [committed, setCommitted] = useState(false)
   const disabled = props.readOnly || busy
@@ -63,8 +68,10 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
 
   const routeInvalid = route.length > 0 && !ROUTE_PATTERN.test(route)
   const routeTaken = taken.includes(route)
+  const routeReported = refusedAttempt > 0 && route.length === 0
   const normalizedBaseURL = baseURL.trim()
   const baseUrlInvalid = baseURL.length > 0 && !isHttpUrl(normalizedBaseURL)
+  const baseUrlReported = refusedAttempt > 0 && normalizedBaseURL.length === 0
 
   const modelFailure = validateDeepSeekModels(models)
   const keyFailure = apiKeyFailure(keyDraft)
@@ -78,6 +85,8 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
     && keyFailure === undefined && headerFailure === undefined
 
   const hint = failure !== undefined || ready
+
+    || refusedAttempt > 0
 
     || keyFailure !== undefined || headerFailure !== undefined
 
@@ -139,8 +148,16 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
     }
   }
 
+  const submit = (): void => {
+    if (ready) {
+      void create()
+      return
+    }
+    setRefusedAttempt(refusedAttempt + 1)
+  }
+
   return (
-    <div className={styles.editor}>
+    <div ref={cardRef} className={styles.editor}>
       <div className={styles.field}>
         <span className={styles.fieldLabel}>{t('customRoute')}</span>
         <input
@@ -149,13 +166,15 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
           value={route}
           placeholder="acme-gateway"
           aria-label={t('customRoute')}
+          aria-invalid={routeInvalid || routeTaken || routeReported}
+          aria-describedby={routeInvalid || routeTaken || routeReported ? 'custom-route-failure' : undefined}
           disabled={profileDisabled}
           onChange={(event) => { setRoute(event.target.value) }}
         />
       </div>
 
-      {routeInvalid || routeTaken
-        ? <p className={styles.error}>{t(routeInvalid ? 'customRouteInvalid' : 'customRouteTaken')}</p>
+      {routeInvalid || routeTaken || routeReported
+        ? <p id="custom-route-failure" className={styles.error}>{t(routeTaken && !routeInvalid ? 'customRouteTaken' : 'customRouteInvalid')}</p>
         : <p className={styles.advancedHint}>{t('customRouteHint')}</p>}
       <div className={styles.field}>
         <span className={styles.fieldLabel}>{t('customDisplayName')}</span>
@@ -179,12 +198,15 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
             ? 'customAnthropicBaseUrlPlaceholder'
             : 'customBaseUrlPlaceholder')}
           aria-label={t('baseUrl')}
-          aria-invalid={baseUrlInvalid}
+          aria-invalid={baseUrlInvalid || baseUrlReported}
+          aria-describedby={baseUrlInvalid || baseUrlReported ? 'custom-base-url-failure' : undefined}
           disabled={profileDisabled}
           onChange={(event) => { setBaseURL(event.target.value) }}
         />
       </div>
-      {baseUrlInvalid ? <p className={styles.error}>{t('customBaseUrlInvalid')}</p> : null}
+      {baseUrlInvalid || baseUrlReported
+        ? <p id="custom-base-url-failure" className={styles.error}>{t('customBaseUrlInvalid')}</p>
+        : null}
       <div className={styles.field}>
         <span className={styles.fieldLabel}>{t('customApi')}</span>
         <select
@@ -199,20 +221,20 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
       </div>
       <div className={styles.field}>
         <span className={styles.fieldLabel}>{t('keyInput')}</span>
-        <input
-          className={styles.input}
-          type="password"
-          autoComplete="new-password"
+        <ApiKeyInput
+          t={t}
           value={keyDraft}
           placeholder={t('keyPlaceholder')}
           aria-label={t('keyInput')}
+          aria-describedby={keyFailure === undefined ? undefined : 'custom-key-failure'}
+          invalid={keyFailure !== undefined}
           disabled={disabled}
           onChange={(event) => { setKeyDraft(event.target.value) }}
         />
 
         {keyFailure === undefined
           ? null
-          : <p className={styles.error}>{t(keyFailure === 'keyBlank' ? 'keyBlankNew' : keyFailure)}</p>}
+          : <p id="custom-key-failure" className={styles.error}>{t(keyFailure === 'keyBlank' ? 'keyBlankNew' : keyFailure)}</p>}
       </div>
       <details className={styles.customized}>
         <summary className={styles.customizedSummary}>{t('requestHeaders')}</summary>
@@ -223,16 +245,20 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
             placeholder={t('requestHeadersPlaceholder')}
             aria-label={t('requestHeaders')}
             aria-invalid={headerFailure !== undefined}
+            aria-describedby={headerFailure === undefined ? undefined : 'custom-header-failure'}
             disabled={profileDisabled}
             onChange={(event) => { setHeadersDraft(event.target.value) }}
           />
           <p className={styles.advancedHint}>{t('requestHeadersHint')}</p>
-          {headerFailure === undefined ? null : <p className={styles.error}>{t(headerFailure)}</p>}
+          {headerFailure === undefined ? null : <p id="custom-header-failure" className={styles.error}>{t(headerFailure)}</p>}
         </div>
       </details>
       <ModelListEditor
         models={models}
         onChange={setModels}
+        collapsible={false}
+        attempt={refusedAttempt}
+        listFailure={refusedAttempt > 0 && models.length === 0 ? t('customNeedsModels') : undefined}
         probe={{
           settingsNs: NS,
           baseURL: normalizedBaseURL,
@@ -248,18 +274,18 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
         disabled={profileDisabled}
         onBusyChange={setListBusy}
       />
-      {failure !== undefined ? <p className={styles.error}>{failure}</p> : null}
-
-      {hint === undefined ? null : <p className={styles.advancedHint}>{hint}</p>}
       <EditorFooter
         t={t}
         busy={busy}
-        submitDisabled={disabled || !ready}
+        submitDisabled={disabled}
         submitLabelKey="create"
         submitBusyLabelKey="creating"
         onCancel={() => { props.onClose(committed) }}
-        onSubmit={() => { void create() }}
-      />
+        onSubmit={submit}
+      >
+        {failure !== undefined ? <p className={styles.error}>{failure}</p> : null}
+        {hint === undefined ? null : <p className={styles.advancedHint}>{hint}</p>}
+      </EditorFooter>
     </div>
   )
 }

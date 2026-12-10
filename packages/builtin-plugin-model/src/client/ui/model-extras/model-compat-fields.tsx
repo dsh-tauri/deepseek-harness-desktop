@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import type { Translate } from './types'
-import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useStore } from 'dsh-tauri/client'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {

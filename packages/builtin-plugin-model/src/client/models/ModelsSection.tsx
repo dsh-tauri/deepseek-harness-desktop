@@ -1,4 +1,4 @@
-import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ReactNode } from 'react'
 import type { SettingsNamespaceView } from '../types/remotes.ts'
 import type { en } from './locales.ts'
@@ -8,14 +8,14 @@ import type { ProviderEditorProps } from './ProviderEditor.tsx'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import type {} from './slot-contract.ts'
 import type { ModelsSettingsStore, ProviderRow } from './store.ts'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { Plus, SegmentedControl } from 'dsh-tauri-ui/client'
 import { useId, useState } from 'react'
 import { openConfigFile } from '../service/model-config'
 import { ModelConfigToolbar, modelExtrasTranslate } from '../ui/model-extras'
 import { CustomProviderCard } from './CustomProviderCard.tsx'
 import { ProviderEditor } from './ProviderEditor.tsx'
-import { deriveKeyRef, protocolChoices, providerUsable } from './store.ts'
+import { deriveKeyRef, PI_AI_ADAPTER_NS, PI_AI_PROFILE_PATH, protocolChoices, providerUsable } from './store.ts'
 import { modelStyles as styles } from './styles.ts'
 
 export interface ModelsSectionInjected {
@@ -65,17 +65,20 @@ interface CatalogDraft {
 
 interface ProviderEditorRenderProps extends Pick<
   ProviderEditorProps,
-  'namespace' | 'schema' | 'operations' | 't' | 'readOnly' | 'onClose'
+  'namespace' | 'schema' | 'operations' | 't' | 'readOnly' | 'onClose' | 'hideTitle'
 > {
   target: EditorTarget
+  row: ProviderRow
 }
 
-function renderProviderEditor({ target, ...props }: ProviderEditorRenderProps): ReactNode {
+function renderProviderEditor({ target, row, ...props }: ProviderEditorRenderProps): ReactNode {
   return (
     <ProviderEditor
+      key={[target.settingsNs, ...target.settingsPath].join('\n')}
       provider={target.provider}
       displayName={target.displayName}
       settingsPath={target.settingsPath}
+      adapterNs={row.adapterNs}
       {...target.declared === true ? { declared: true } : {}}
       {...props}
     />
@@ -106,7 +109,7 @@ export async function removeProviderProfile(
 export function needsSetup(row: ProviderRow, anyUsable: boolean): boolean {
   if (anyUsable || row.entry.provider === 'deepseek-account')
     return false
-  if (row.entry.settingsPath.length > 0)
+  if (row.entry.settingsPath.length > 0 || row.adapterNs !== row.entry.settingsNs)
     return false
   return row.credential?.configured !== true
 }
@@ -165,6 +168,11 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
       ? { ...row, entry: { ...row.entry, displayName: t('deepSeekAccount') } }
       : row),
   }
+  const [hasReadySnapshot, setHasReadySnapshot] = useState(state.status === 'ready')
+  if (state.status === 'ready' && !hasReadySnapshot)
+    setHasReadySnapshot(true)
+  if (state.status === 'error' && hasReadySnapshot)
+    setHasReadySnapshot(false)
   const [editing, setEditing] = useState<EditorTarget | undefined>(undefined)
   const [addOpen, setAddOpen] = useState(false)
   const [addMode, setAddMode] = useState<AddMode>('catalog')
@@ -242,6 +250,14 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
       </div>
     )
   }
+  if (!hasReadySnapshot && state.status !== 'ready') {
+    return (
+      <div className={styles.section}>
+        <h2 className={styles.title}>{t('title')}</h2>
+        <p className={styles.intro}>{t('intro')}</p>
+      </div>
+    )
+  }
 
   const savedRow = savedTarget === undefined
     ? undefined
@@ -258,8 +274,8 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
     return namespace === undefined || row.configured ? [] : [{ row, namespace }]
   })
 
-  const piAi = state.namespaces.get('llm-pi-ai')
-  const protocols = protocolChoices(piAi, schema)
+  const piAi = state.namespaces.get(PI_AI_ADAPTER_NS)
+  const protocols = protocolChoices(piAi, PI_AI_PROFILE_PATH, schema)
 
   const catalogOffered = configurable.length > 0
   const catalogEnabled = addable.length > 0
@@ -318,6 +334,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
                 {error}
                 {renderProviderEditor({
                   target,
+                  row,
                   namespace,
                   schema,
                   operations,
@@ -328,7 +345,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
                 {renderSlot(
                   'settings.models.provider-card',
                   { provider: row.entry, configured: row.configured, keyConfigured: keyConfiguredOf(row) },
-                  { entryKey: row.entry.settingsNs },
+                  { entryKey: row.adapterNs },
                 )}
               </li>
             )
@@ -343,7 +360,9 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
               <div className={styles.rowHead}>
                 <span className={styles.rowIdentity}>
                   <span className={styles.rowName}>{row.entry.displayName}</span>
-
+                  {open && row.entry.provider !== row.entry.displayName
+                    ? <span className={styles.editorRoute}>{row.entry.provider}</span>
+                    : null}
                   {row.entry.declared === true
                     ? <span className={styles.rowTag}>{t('customTag')}</span>
                     : null}
@@ -358,12 +377,10 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
                       )
                     : credentialMissing
                       ? (
-                          <span
-                            className={`${styles.credentialDot} ${styles.credentialDotMissing}`}
-                            role="img"
-                            aria-label={t('credentialMissing')}
-                            title={t('credentialMissing')}
-                          />
+                          <span className={styles.credentialMissing}>
+                            <span className={`${styles.credentialDot} ${styles.credentialDotMissing}`} aria-hidden="true" />
+                            {t('credentialMissing')}
+                          </span>
                         )
                       : null}
                 </span>
@@ -404,15 +421,17 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
               {renderSlot(
                 'settings.models.provider-card',
                 { provider: row.entry, configured: row.configured, keyConfigured: keyConfiguredOf(row) },
-                { entryKey: row.entry.settingsNs },
+                { entryKey: row.adapterNs },
               )}
               {open
                 ? renderProviderEditor({
                     target,
+                    row,
                     namespace,
                     schema,
                     operations,
                     t,
+                    hideTitle: true,
                     readOnly: !state.writable,
                     onClose: (changed) => { closeEditor(changed, target) },
                   })
@@ -512,7 +531,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace, renderS
                           : renderSlot(
                               'settings.models.provider-card',
                               { provider: addRow.entry, configured: addRow.configured, keyConfigured: keyConfiguredOf(addRow) },
-                              { entryKey: addRow.entry.settingsNs },
+                              { entryKey: addRow.adapterNs },
                             )}
                       </div>
                     )

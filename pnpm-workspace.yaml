@@ -91,6 +91,7 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/dsh-util-code-language@0.2.3-alpha.4'
   - '@deepseek-ai/dsh-util-crypto@0.2.3-alpha.4'
   - '@deepseek-ai/dsh-util-file-operations@0.2.3-alpha.4'
+  - '@deepseek-ai/dsh-util-text-search@0.2.3-alpha.4'
   - '@deepseek-ai/dsh-util-time@0.2.3-alpha.4'
   - '@deepseek-ai/dsh-util-values@0.2.3-alpha.4'
   - '@deepseek-ai/dsh-util-workspace-path@0.2.3-alpha.4'
@@ -194,6 +195,7 @@ catalogs:
     '@deepseek-ai/dsh-user-approval': 0.2.3-alpha.4
     '@deepseek-ai/dsh-user-questions': 0.2.3-alpha.4
     '@deepseek-ai/dsh-util-code-language': 0.2.3-alpha.4
+    '@deepseek-ai/dsh-util-text-search': 0.2.3-alpha.4
     '@deepseek-ai/dsh-util-values': 0.2.3-alpha.4
     '@deepseek-ai/dsh-workspace': 0.2.3-alpha.4
   lint:
