@@ -3,6 +3,7 @@
 //! 用户 pnpm 探测。
 //!
 //! 模块划分：
+//! - [`node`]：本机 Node 运行时探测（版本兼容且非 Electron，排除本应用 shim）
 //! - [`pnpm`]：用户 pnpm 探测（PATH + mise/Windows 标准目录，排除本应用 shim）
 //! - [`registry`]：Windows 注册表辅助（仅 Windows）
 //! - [`rc`]：Unix shell rc 幂等块注入/移除（仅 Unix）
@@ -25,11 +26,15 @@ use rc::{inject_shell_rc, strip_shell_rc, RC_FILES, RC_MARK_START};
 #[cfg(windows)]
 use registry::{path_contains_token, read_user_path, remove_path_token, write_user_path};
 
+#[cfg(windows)]
+mod node;
 mod pnpm;
 mod rc;
 #[cfg(windows)]
 mod registry;
 
+#[cfg(windows)]
+pub(crate) use node::find_user_node;
 #[cfg(windows)]
 pub(crate) use pnpm::find_user_pnpm_executable;
 #[cfg(windows)]
