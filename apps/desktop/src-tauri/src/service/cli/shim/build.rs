@@ -87,13 +87,13 @@ rem Never export it as GIT_DIR: that variable names a repository, not a bin dir.
 set "SYSTEM_GIT_WORKS="
 for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-https.exe" set "SYSTEM_GIT_WORKS=1"
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
+rem Tools run with Electron's asar shim off (issue #1739); the CLI itself needs it
+rem back to read the archived core, so this must precede user-dsh forwarding.
+set "ELECTRON_NO_ASAR="
 {user_dsh}
 set "DSH_BIN={dsh_bin}"
 set "DSH_HOME={dsh_home}"
 set "DSH_TELEMETRY_DISABLED=1"
-rem Tool processes run with Electron's asar shim off (issue #1739); the CLI itself
-rem needs it back to read the archived core.
-set "ELECTRON_NO_ASAR="
 {node_resolve}
 :launch
 if not exist "{dsh_file}" goto :no_cli
@@ -147,11 +147,11 @@ try {{
 if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $gitDir 'git.exe'))) {{
     $env:PATH = $gitDir + ';' + $env:PATH
 }}
+# Tools run with Electron's asar shim off (issue #1739); the CLI itself needs it back.
+$env:ELECTRON_NO_ASAR = $null
 {user_dsh}
 $dshHome = '{dsh_home}'
 $env:DSH_TELEMETRY_DISABLED = '1'
-# Tool processes run with Electron's asar shim off (issue #1739); the CLI itself needs it back.
-$env:ELECTRON_NO_ASAR = $null
 {node_resolve}
 if (-not (Test-Path -LiteralPath '{dsh_file}')) {{
     Write-Error '[dsh] Harness CLI not found. Please run DeepSeek Harness Desktop to install it first.'
