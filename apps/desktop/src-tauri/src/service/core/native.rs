@@ -6,6 +6,11 @@ pub(crate) fn prepare_native_bridge(bin_dir: &Path) -> Result<PathBuf, String> {
         r#"
 {
   const process = require('node:process');
+  // 工具子进程必须关掉 Electron 的 asar 垫片（issue #1739）：垫片把任何含
+  // `.asar` 的路径当归档，工具在这种路径下建目录只剩 ENOTDIR。本进程启动时
+  // 已按旧环境完成 asar 初始化，改这个变量只影响后代，归档核心照旧可读。
+  if (process.platform === 'win32')
+    process.env.ELECTRON_NO_ASAR = '1';
   const match = process.argv[1]?.match(/^(.*?\.asar)(?:[\\/]|$)/i);
   if (match) {
     const archive = require('node:path').resolve(match[1]);
@@ -48,8 +53,9 @@ mod tests {
             .env_remove("DSH_CORE_ARCHIVE")
             .env_remove("DSH_CORE_NATIVE_CACHE")
             .env_remove("NODE_OPTIONS")
+            .env_remove("ELECTRON_NO_ASAR")
             .arg("--require").arg(bootstrap)
-            .args(["--eval", "process.stdout.write(JSON.stringify([process.env.DSH_CORE_ARCHIVE,process.env.DSH_CORE_NATIVE_CACHE]))"])
+            .args(["--eval", "process.stdout.write(JSON.stringify([process.env.DSH_CORE_ARCHIVE,process.env.DSH_CORE_NATIVE_CACHE,process.env.ELECTRON_NO_ASAR??null]))"])
             .arg(archive.join("entry.js"));
         #[cfg(windows)]
         {
@@ -62,14 +68,16 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let paths: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+        let paths: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
         // macOS 的 /var 是指向 /private/var 的符号链接，Electron 回传的 argv 路径可能是
         // 解析后的写法，按规范路径比较才能两边对上。
         assert_eq!(
-            dunce::canonicalize(Path::new(&paths[0])).unwrap(),
+            dunce::canonicalize(Path::new(paths[0].as_str().unwrap())).unwrap(),
             dunce::canonicalize(&archive).unwrap()
         );
-        let cache = Path::new(&paths[1]);
+        // 预加载只给后代关 asar 垫片（issue #1739）：Windows 进程本身与其它平台保持原样。
+        assert_eq!(paths[2].as_str(), cfg!(windows).then_some("1"));
+        let cache = Path::new(paths[1].as_str().unwrap());
         assert_eq!(cache.file_name().unwrap().len(), 64);
         let cache_root = cache.parent().unwrap();
         assert_eq!(

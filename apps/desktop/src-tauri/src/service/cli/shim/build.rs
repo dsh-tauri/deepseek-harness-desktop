@@ -91,6 +91,9 @@ if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir}
 set "DSH_BIN={dsh_bin}"
 set "DSH_HOME={dsh_home}"
 set "DSH_TELEMETRY_DISABLED=1"
+rem Tool processes run with Electron's asar shim off (issue #1739); the CLI itself
+rem needs it back to read the archived core.
+set "ELECTRON_NO_ASAR="
 {node_resolve}
 :launch
 if not exist "{dsh_file}" goto :no_cli
@@ -147,6 +150,8 @@ if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $g
 {user_dsh}
 $dshHome = '{dsh_home}'
 $env:DSH_TELEMETRY_DISABLED = '1'
+# Tool processes run with Electron's asar shim off (issue #1739); the CLI itself needs it back.
+$env:ELECTRON_NO_ASAR = $null
 {node_resolve}
 if (-not (Test-Path -LiteralPath '{dsh_file}')) {{
     Write-Error '[dsh] Harness CLI not found. Please run DeepSeek Harness Desktop to install it first.'
@@ -839,6 +844,17 @@ mod tests {
         ] {
             assert!(content.contains(launch), "{content}");
         }
+    }
+
+    /// 工具子进程带着 ELECTRON_NO_ASAR（issue #1739），CLI 自己要读归档核心，
+    /// 启动前必须把这个开关清掉，否则归档里的路径全部 ENOTDIR。
+    #[test]
+    fn dsh_shims_restore_asar_support_for_the_cli() {
+        let paths = sample_shim_paths();
+        let cmd = build_cmd_shim(&paths, &sample_dsh_home());
+        assert!(cmd.contains(r#"set "ELECTRON_NO_ASAR=""#), "{cmd}");
+        let ps1 = build_ps1_shim(&paths, &sample_dsh_home());
+        assert!(ps1.contains("$env:ELECTRON_NO_ASAR = $null"), "{ps1}");
     }
 
     #[cfg(windows)]
