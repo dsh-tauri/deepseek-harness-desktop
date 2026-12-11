@@ -861,22 +861,24 @@ fn apply_windows_window_icon(window: &crate::WebviewWindow<ElectronRuntime>) {
     }
 }
 
+/// 是否把主窗建成原生透明窗（ARGB）。
+///
+/// 窗口形态在建窗时定型：不透明窗与透明窗不能运行中互换，因此按当前设置一次性决定。
+///
+/// issue #1737：Linux 此前恒为透明，页面一旦出现全视口壁纸层 + backdrop-filter
+/// （dsh-any-background 等），Chromium 会在首帧后停止提交，窗口冻结在启动帧而
+/// DOM/JS 照常运行。改为与 Windows/macOS 一致：透明只在用户显式开启时生效，
+/// `DSH_OPAQUE_WINDOW` 仍然强制不透明。
 fn shell_window_transparent(appearance: &crate::config::Appearance) -> bool {
     #[cfg(target_os = "linux")]
-    {
-        let _ = appearance;
-        !crate::shell_window_opaque()
-    }
-    #[cfg(target_os = "macos")]
-    {
-        // 窗口形态在建窗时定型：不透明窗与透明窗不能运行中互换，因此按当前设置一次性决定，
-        // 不再让 macOS 恒为透明（常透明会让每帧都走 behind-window 合成，issue #1711）。
-        appearance.transparency
-    }
-    #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
-    {
-        appearance.transparency
-    }
+    let forced_opaque = crate::shell_window_opaque();
+    #[cfg(not(target_os = "linux"))]
+    let forced_opaque = false;
+    shell_window_transparent_for(appearance.transparency, forced_opaque)
+}
+
+fn shell_window_transparent_for(transparency: bool, forced_opaque: bool) -> bool {
+    !forced_opaque && transparency
 }
 
 /// Windows 11 22H2 起 DWM 才提供 Acrylic/Mica 背景材质。
@@ -1015,9 +1017,9 @@ fn with_shell_chrome<'a>(
     let material = shell_window_material(&appearance);
     let native_transparent = shell_window_native_transparent(&appearance);
     let frame = shell_frame_for(native_transparent);
-    // Linux 的窗口恒为透明形态，透明度只是前端渲染参数，改设置无需重开；Windows 与 macOS
-    // 的窗口透明与否在建窗时定型，改动必须重启才生效。
-    let live_transparency = cfg!(target_os = "linux");
+    // 窗口透明与否一律在建窗时定型，改动必须重启才生效（Linux 自 issue #1737 起同样如此：
+    // 常透明窗在全视口壁纸层 + backdrop-filter 场景下会冻结渲染）。
+    let live_transparency = false;
     // 材质窗的模糊在建窗时选定，改动必须重启；没有材质的透明窗只靠 CSS 模糊，可以实时切换。
     let live_blur = cfg!(target_os = "macos") || !material;
     // 风险机型不阻止用户开透明，但要在设置页把代价说清楚。
@@ -1449,7 +1451,7 @@ mod traffic_light_tests {
 
 #[cfg(test)]
 mod shell_frame_tests {
-    use super::{shell_frame_for, shell_window_material_for};
+    use super::{shell_frame_for, shell_window_material_for, shell_window_transparent_for};
 
     #[test]
     fn transparent_shells_draw_their_own_frame_where_the_os_stops_rounding() {
@@ -1459,6 +1461,15 @@ mod shell_frame_tests {
             cfg!(target_os = "linux") || cfg!(windows),
             "Windows 透明窗拿不到 DWM 圆角，Linux 没有装饰边框，两边都要壳层自绘"
         );
+    }
+
+    /// issue #1737：透明窗必须跟随设置，而不是按平台恒透明；强制不透明开关优先。
+    #[test]
+    fn transparent_window_follows_the_setting_instead_of_the_platform() {
+        assert!(!shell_window_transparent_for(false, false), "关闭透明时必须是原生不透明窗");
+        assert!(shell_window_transparent_for(true, false), "显式开启透明才建透明窗");
+        assert!(!shell_window_transparent_for(true, true), "DSH_OPAQUE_WINDOW 强制不透明");
+        assert!(!shell_window_transparent_for(false, true));
     }
 
     #[test]
