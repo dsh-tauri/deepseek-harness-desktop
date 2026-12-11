@@ -19,11 +19,11 @@ use super::build::{
     build_ps1_shim,
 };
 #[cfg(windows)]
-use super::build::{build_npm_ps1_shim, build_npx_ps1_shim};
+use super::build::{build_console_preload, build_npm_ps1_shim, build_npx_ps1_shim};
 #[cfg(windows)]
 use super::{
-    NODE_SHIM_CMD_NAME, NPM_SHIM_CMD_NAME, NPM_SHIM_PS1_NAME, NPX_SHIM_CMD_NAME, NPX_SHIM_PS1_NAME,
-    PNPM_SHIM_CMD_NAME, PNPM_SHIM_PS1_NAME, SHIM_CMD_NAME,
+    CONSOLE_PRELOAD_NAME, NODE_SHIM_CMD_NAME, NPM_SHIM_CMD_NAME, NPM_SHIM_PS1_NAME,
+    NPX_SHIM_CMD_NAME, NPX_SHIM_PS1_NAME, PNPM_SHIM_CMD_NAME, PNPM_SHIM_PS1_NAME, SHIM_CMD_NAME,
 };
 #[cfg(not(windows))]
 use super::{NODE_SHIM_SH_NAME, PNPM_SHIM_SH_NAME, SHIM_SH_NAME};
@@ -113,7 +113,10 @@ fn encode_shim(target: &Path, content: &str) -> Vec<u8> {
 /// 1. 悬空符号链接（用户/官方安装器残留、目标已失效）→ 移除链接后正常写入；
 /// 2. 已存在且非本应用生成（用户手动放置的 `dsh`/`pnpm`）→ 跳过，保留用户文件；
 /// 3. 其余（不存在，或本应用生成的 shim）→ 直接写入/覆盖。
-fn write_shim_file(target: &Path, content: &str) -> Result<(), String> {
+///
+/// 返回是否真的落盘：保留用户文件时为 false，调用方据此决定是否依赖该文件
+/// （如隐藏控制台预载）。
+fn write_shim_file(target: &Path, content: &str) -> Result<bool, String> {
     if is_dangling_symlink(target) {
         log::warn!(
             "Removing dangling symlink {:?} before writing shim (its target is gone)",
@@ -131,10 +134,11 @@ fn write_shim_file(target: &Path, content: &str) -> Result<(), String> {
             "Skipping shim write to {:?}: an existing user file is preserved",
             target
         );
-        return Ok(());
+        return Ok(false);
     }
     fs::write(target, encode_shim(target, content))
-        .map_err(|e| format!("SHIM_WRITE_FAILED: write {} failed: {e}", target.display()))
+        .map_err(|e| format!("SHIM_WRITE_FAILED: write {} failed: {e}", target.display()))?;
+    Ok(true)
 }
 
 /// 主 `dsh` shim 路径下是否保留了用户自行安装的同名文件（用于状态展示）。
@@ -154,7 +158,10 @@ pub fn user_dsh_preserved(bin_dir: &Path) -> bool {
 
 /// shim 生成时烘焙的依赖路径：按依赖映射表解析，可能指向 AppData 之外的任意
 /// 位置（如安装目录的 `resources/*` 捆绑副本）。
-pub fn shim_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Result<ShimPaths, String> {
+pub fn shim_paths<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    bin_dir: &Path,
+) -> Result<ShimPaths, String> {
     // 运行时只有一个：随包 Electron（Node 模式）。若取不到就整体失败——
     // 烘焙一个不存在的路径只会让 shim 在用户终端里静默失效。
     let node_bin = config::node_executable(app_handle)?;
@@ -162,12 +169,23 @@ pub fn shim_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Result<ShimPaths, St
     // 以 bad option 拒绝启动），并且只落在各 shim 自己 node 的 argv 上，不经
     // NODE_OPTIONS 泄漏给 pnpm 派生的 lifecycle 子进程。
     let system_ca = config::proxy::node_path_supports_system_ca(&node_bin);
+    // 本机有版本兼容的原生 Node 时优先用它（issue #1739）：Electron 是 GUI 镜像、
+    // 没有控制台，工具树不该落在它上面。
+    #[cfg(windows)]
+    let user_node = super::super::path::find_user_node(bin_dir);
+    #[cfg(not(windows))]
+    let user_node: Option<PathBuf> = {
+        let _ = bin_dir;
+        None
+    };
     Ok(ShimPaths {
         node_bin,
         dsh_bin: config::get_dsh_binary_path(app_handle),
         pnpm_bin: config::get_pnpm_binary_path(app_handle),
         bundled_git_dir: bundled_git_dir(app_handle),
         system_ca,
+        user_node,
+        hide_console: false,
     })
 }
 
@@ -191,7 +209,7 @@ fn bundled_git_dir<R: Runtime>(_app_handle: &AppHandle<R>) -> Option<PathBuf> {
 /// 覆盖式仅针对本应用生成的 shim（自愈时内容与当前安装一致）；用户手动放置的
 /// 同名 `dsh`/`pnpm` 一律保留不动，避免覆盖用户自己的安装与配置。
 pub fn write_shims<R: Runtime>(app_handle: &AppHandle<R>, bin_dir: &Path) -> Result<(), String> {
-    let paths = shim_paths(app_handle)?;
+    let paths = shim_paths(app_handle, bin_dir)?;
     write_shims_at(bin_dir, &paths, &config::get_dsh_data_path(app_handle))
 }
 
@@ -206,6 +224,23 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
     if config::asar_ancestor(&paths.dsh_bin).is_some() {
         crate::service::core::prepare_native_bridge(bin_dir)?;
     }
+
+    // Electron 是 GUI 镜像、进程没有控制台（issue #1739）：给它的进程补一条隐藏
+    // 控制台，pnpm 的 shell 调用与 .cmd 垫片逐级继承，不再各建可见窗口。
+    #[allow(unused_mut)]
+    let mut owned_paths = paths.clone();
+    #[cfg(windows)]
+    {
+        // 预载没写进去（同名用户文件被保留）就不要挂 --require：否则每次工具启动
+        // 都会执行用户那个文件。
+        if write_shim_file(
+            &bin_dir.join(CONSOLE_PRELOAD_NAME),
+            &build_console_preload(&owned_paths),
+        )? {
+            owned_paths.hide_console = true;
+        }
+    }
+    let paths = &owned_paths;
 
     // 写入单个 shim：若目标已存在且非本应用生成，则跳过不覆盖（保留用户文件）。
     macro_rules! write_if_ours {
@@ -241,9 +276,9 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
     // 逻辑），内容与生产完全一致，开发构建也可写入——dsh plugin 子进程经 PATH
     // 解析这些命令依赖它，写它不污染任何共享数据。
     //
-    // `node` 是关键一项：没有独立 Node 运行时后，包脚本与第三方代码仍会按名字
-    // spawn `node`。应用自己的子进程带 DSH_NODE，落到随包 Electron；用户终端里
-    // 没有 DSH_NODE，启动器转发系统 node，不再被 Electron 顶替（issue #1486）。
+    // `node` 是关键一项：包脚本与第三方代码仍会按名字 spawn `node`。本机有版本
+    // 兼容的原生 Node 时优先复用它（issue #1739），否则回退随包 Electron；用户
+    // 终端里没有 DSH_NODE，启动器转发系统 node，不再被 Electron 顶替（issue #1486）。
     #[cfg(windows)]
     {
         write_if_ours!(NODE_SHIM_CMD_NAME, build_node_cmd_shim(paths));
@@ -289,6 +324,7 @@ pub fn remove_shims(bin_dir: &Path) -> Result<(), String> {
     let names: &[&str] = &[
         SHIM_CMD_NAME,
         SHIM_PS1_NAME,
+        CONSOLE_PRELOAD_NAME,
         NODE_SHIM_CMD_NAME,
         PNPM_SHIM_CMD_NAME,
         PNPM_SHIM_PS1_NAME,
@@ -340,7 +376,8 @@ mod tests {
             let path = bin_dir.join(name);
             assert!(is_generated_shim(&path), "{name} was not written");
             let content = std::fs::read_to_string(path).unwrap();
-            assert!(!content.contains("--require"), "{name}: {content}");
+            // 目录核心不挂 asar 桥；Windows 上只有隐藏控制台预载会带 --require
+            // （issue #1739），这里按「没有 asar 桥」判定。
             assert!(!content.contains("asar-native.cjs"), "{name}: {content}");
         }
         assert!(bridge.is_dir());
@@ -685,6 +722,7 @@ mod tests {
 
         #[cfg(windows)]
         let names = [
+            CONSOLE_PRELOAD_NAME,
             NODE_SHIM_CMD_NAME,
             PNPM_SHIM_CMD_NAME,
             PNPM_SHIM_PS1_NAME,

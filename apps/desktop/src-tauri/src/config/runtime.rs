@@ -148,6 +148,38 @@ pub fn get_dsh_download_url_for_tag(tag: &str, core_asar: bool) -> Result<String
     Ok(format!("{base}{}", dsh_pkg_asset_name(core_asar)?))
 }
 
+/// 运行时探测的截止时间。
+///
+/// PATH 上的 `node` 可能是卡死的包装脚本；同步 `output()` 会无限等待，把启动与
+/// 插件安装（持锁调 `ensure_shims`）一起拖死。超时即结束探测进程。
+const NODE_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn output_with_timeout(
+    mut command: std::process::Command,
+    timeout: std::time::Duration,
+) -> Option<std::process::Output> {
+    use std::process::Stdio;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().ok()?;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return child.wait_with_output().ok(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
 fn node_version_output(node: &Path, args: &[&str]) -> Option<std::process::Output> {
     let mut command = std::process::Command::new(node);
     // 版本查询不应执行用户的 preload；真实服务仍沿用其 NODE_OPTIONS。
@@ -160,7 +192,7 @@ fn node_version_output(node: &Path, args: &[&str]) -> Option<std::process::Outpu
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    command.output().ok()
+    output_with_timeout(command, NODE_PROBE_TIMEOUT)
 }
 
 fn probe_node_version(node: &Path) -> Option<(String, Option<PathBuf>)> {
@@ -231,6 +263,38 @@ fn cached_node_version(
 /// Electron 在 Node 模式下报告的是它内置的 Node 版本，探测方式与独立 node 相同。
 pub fn get_node_version_of_path(node: &Path) -> Option<String> {
     cached_node_version(node, &NODE_VERSION_CACHE, || probe_node_version(node))
+}
+
+/// 可执行文件的运行时身份：Node 版本号与是否 Electron 内核。
+///
+/// 区分两者只在这里做：Electron 在 Node 模式下报告同样的版本号，但它是 GUI
+/// 子系统镜像、进程没有控制台（issue #1739 的可见控制台窗口由此而来）。
+pub fn probe_node_runtime(node: &Path) -> Option<(String, bool)> {
+    let output = node_version_output(
+        node,
+        &[
+            "-p",
+            "JSON.stringify([process.versions.node,process.versions.electron===undefined?0:1])",
+        ],
+    )?;
+    if !output.status.success() {
+        return None;
+    }
+    let (version, electron): (String, u8) = serde_json::from_slice(&output.stdout).ok()?;
+    semver::Version::parse(&version).ok()?;
+    Some((version, electron == 1))
+}
+
+/// Node 版本兼容门槛：22.19+ 与 24+，不支持 23。
+pub fn node_version_compatible(version: &str) -> bool {
+    match semver::Version::parse(version) {
+        Ok(parsed) => match parsed.major {
+            22 => parsed.minor >= 19,
+            23 => false,
+            major => major >= 24,
+        },
+        Err(_) => false,
+    }
 }
 
 /// 运行 dsh/pnpm 的唯一运行时：随包分发的 Electron（`ELECTRON_RUN_AS_NODE=1`）。
@@ -586,7 +650,36 @@ pub fn runtime_info<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn output_with_timeout_gives_up_on_a_hung_runtime() {
+        #[cfg(windows)]
+        let mut slow = {
+            let mut command = std::process::Command::new("cmd.exe");
+            command.args(["/c", "ping -n 6 127.0.0.1"]);
+            command
+        };
+        #[cfg(not(windows))]
+        let mut slow = {
+            let mut command = std::process::Command::new("sh");
+            command.args(["-c", "sleep 5"]);
+            command
+        };
+        let started = std::time::Instant::now();
+        assert!(output_with_timeout(slow, std::time::Duration::from_millis(300)).is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    }
 
+
+
+    #[test]
+    fn node_version_compatibility_follows_the_official_floor() {
+        for version in ["22.19.0", "22.20.1", "24.0.0", "25.1.0"] {
+            assert!(node_version_compatible(version), "{version}");
+        }
+        for version in ["20.18.0", "22.18.9", "23.4.0", "18.20.0", "v24.1.0", "unknown"] {
+            assert!(!node_version_compatible(version), "{version}");
+        }
+    }
     #[test]
     fn base_directory_preserves_build_split_and_cache_short_circuit() {
         let override_dir = env::var_os(DOWNLOAD_CACHE_ENV_VAR).filter(|dir| !dir.is_empty());

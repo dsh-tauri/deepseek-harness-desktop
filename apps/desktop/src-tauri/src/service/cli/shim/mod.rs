@@ -39,6 +39,9 @@ pub const NPX_SHIM_PS1_NAME: &str = "npx.ps1";
 pub const NPM_SHIM_CMD_NAME: &str = "npm.cmd";
 #[cfg(windows)]
 pub const NPM_SHIM_PS1_NAME: &str = "npm.ps1";
+/// Windows：Electron 运行时的隐藏控制台预载脚本（与 shim 同目录，随 shim 落盘/清理）。
+#[cfg(windows)]
+pub const CONSOLE_PRELOAD_NAME: &str = "console-hide.cjs";
 
 /// Unix 下 shim 文件名
 #[cfg(unix)]
@@ -156,6 +159,8 @@ mod test_util {
                 .join("pnpm.cjs"),
             bundled_git_dir: Some(app_dir.join("dependencies").join("git").join("cmd")),
             system_ca: false,
+            user_node: None,
+            hide_console: false,
         }
     }
 
