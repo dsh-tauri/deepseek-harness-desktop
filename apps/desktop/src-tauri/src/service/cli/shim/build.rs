@@ -251,6 +251,9 @@ setlocal
 set "NODE_BIN={node_bin}"
 set "NODE_DIR={node_dir}"
 set "PNPM_BIN={pnpm_bin}"
+rem Tools must not see Electron's asar shim (issue #1739): it reads any path
+rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
+set "ELECTRON_NO_ASAR=1"
 rem Runtime override: this file is read through the console code page, so a baked
 rem path containing non-ASCII (e.g. user name) is corrupted on parse. The desktop
 rem app passes the real path in DSH_PNPM_BIN, which arrives as UTF-16 and is safe.
@@ -565,6 +568,9 @@ set "PATH=%NODE_DIR%;%PATH%"
 :launch
 rem The bundled Electron needs Node mode; without it, Electron starts its GUI.
 set "ELECTRON_RUN_AS_NODE=1"
+rem Tools must not see Electron's asar shim (issue #1739): it reads any path
+rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
+set "ELECTRON_NO_ASAR=1"
 "%NODE%" --expose-internals %*
 exit /b %ERRORLEVEL%
 
@@ -624,6 +630,9 @@ rem Never export it as GIT_DIR: that variable names a repository, not a bin dir.
 set "SYSTEM_GIT_WORKS="
 for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-https.exe" set "SYSTEM_GIT_WORKS=1"
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
+rem Tools must not see Electron's asar shim (issue #1739): it reads any path
+rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
+set "ELECTRON_NO_ASAR=1"
 {node_resolve}
 rem CMD_NODE_RESOLVE jumps here for every node it accepts, so the cli lookup
 rem below must sit at :launch rather than after a separate label.
@@ -846,7 +855,22 @@ mod tests {
         }
     }
 
-    /// 工具子进程带着 ELECTRON_NO_ASAR（issue #1739），CLI 自己要读归档核心，
+    /// 工具进程按普通 Node 语义处理文件：命令垫片给整棵工具树关掉 asar 垫片
+    /// （issue #1739），否则含 .asar 的路径下建目录只剩 ENOTDIR。
+    #[test]
+    fn tool_shims_disable_the_electron_asar_shim() {
+        let paths = sample_shim_paths();
+        for content in [
+            build_node_cmd_shim(&paths),
+            build_pnpm_cmd_shim(&paths),
+            build_npm_cmd_shim(&paths),
+            build_npx_cmd_shim(&paths),
+        ] {
+            assert!(content.contains(r#"set "ELECTRON_NO_ASAR=1""#), "{content}");
+        }
+    }
+
+    /// 工具树带着 ELECTRON_NO_ASAR（issue #1739），CLI 自己要读归档核心，
     /// 启动前必须把这个开关清掉，否则归档里的路径全部 ENOTDIR。
     #[test]
     fn dsh_shims_restore_asar_support_for_the_cli() {
