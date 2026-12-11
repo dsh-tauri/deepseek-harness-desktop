@@ -51,7 +51,9 @@ jobs:
             target: x86_64-apple-darwin
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # 60 分钟在冷 Rust 缓存下不够：intel runner 编译依赖树单步就要 45 分钟以上，
+    # 2026-12-11 的 beta.2 发布因此两次被 60 分钟上限截断（macos-x86_64 取消）。
+    timeout-minutes: 120
     steps:
       - name: Filter target architecture
         id: check
