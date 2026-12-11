@@ -223,7 +223,7 @@ pub fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkStatus, 
 
 /// 保存界面语言偏好。
 ///
-/// 落盘统一存完整资源 id（`zh-CN` / `en-US` / `ko-KR` / `ru-RU`）：页面注入、
+/// 落盘统一存完整资源 id（`zh-CN` / `en-US` / `ko-KR` / `ru-RU` / `ar-SA`）：页面注入、
 /// 壳层菜单与 `locale.preference` 都从这一份值派生，短码在任意一端补全都会让
 /// 另一端拿到不一致的形态。未知语言回落默认值，不写入非法值。
 #[tauri::command]

@@ -20,12 +20,13 @@ const BUNDLED_PREFIXES: ReadonlyArray<readonly [string, BundledLanguage]> = [
   ['en', 'en-US'],
   ['ko', 'ko-KR'],
   ['ru', 'ru-RU'],
+  ['ar', 'ar-SA'],
 ]
 
 /**
  * 把任意来源的语言标记收敛到已打包的资源 id。
  *
- * `zh_CN.UTF-8` / `zh-Hans-CN` / `zh-TW` 都落到打包的 `zh-CN`：资源只有四个整语言，
+ * `zh_CN.UTF-8` / `zh-Hans-CN` / `zh-TW` 都落到打包的 `zh-CN`：资源只有五个整语言，
  * 不归一化就会落到 i18next 的缺省英文。`C` / `POSIX` / 未打包语言返回 null，由调用方
  * 继续往下探测，绝不在这里臆造一个默认值。
  */

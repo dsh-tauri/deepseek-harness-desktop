@@ -53,7 +53,7 @@ describe('changeLanguage', () => {
   })
 
   it('给核心的短码与桌面端语言保持一致', async () => {
-    for (const [input, expected] of [['ko-KR', 'ko'], ['ru_RU@euro', 'ru'], ['en-GB', 'en']] as const) {
+    for (const [input, expected] of [['ko-KR', 'ko'], ['ru_RU@euro', 'ru'], ['ar-EG', 'ar'], ['en-GB', 'en']] as const) {
       mocks.invoke.mockClear()
       await changeLanguage(input)
       expect(mocks.invoke).toHaveBeenCalledWith('set_language', { lang: expected })
