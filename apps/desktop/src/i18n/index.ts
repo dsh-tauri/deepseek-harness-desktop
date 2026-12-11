@@ -16,10 +16,12 @@ void i18next
       'zh': ['zh-CN'],
       'ko': ['ko-KR'],
       'ru': ['ru-RU'],
+      'ar': ['ar-SA'],
       'en-*': ['en-US'],
       'zh-*': ['zh-CN'],
       'ko-*': ['ko-KR'],
       'ru-*': ['ru-RU'],
+      'ar-*': ['ar-SA'],
       'default': ['en-US'],
     },
     resources,
@@ -30,10 +32,10 @@ void i18next
     initAsync: false,
   })
 
-/** 后端接受的语言短码：zh / ko / en / ru。 */
-function backendLanguage(language: string): 'zh' | 'ko' | 'en' | 'ru' {
+/** 后端接受的语言短码：zh / ko / en / ru / ar。 */
+function backendLanguage(language: string): 'zh' | 'ko' | 'en' | 'ru' | 'ar' {
   const bundled = normalizeLanguage(language) ?? 'en-US'
-  return bundled.slice(0, 2) as 'zh' | 'ko' | 'en' | 'ru'
+  return bundled.slice(0, 2) as 'zh' | 'ko' | 'en' | 'ru' | 'ar'
 }
 
 /**

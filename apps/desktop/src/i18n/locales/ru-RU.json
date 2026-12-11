@@ -728,5 +728,6 @@
   "network.test_connect": "Не удалось подключиться к прокси. Проверьте адрес и порт.",
   "network.test_status": "Прокси доступен, но источник обновлений вернул {{status}}",
   "network.test_failed": "Тест прокси не удался",
-  "ui.languages.ru": "Русский"
+  "ui.languages.ru": "Русский",
+  "ui.languages.ar": "العربية"
 }

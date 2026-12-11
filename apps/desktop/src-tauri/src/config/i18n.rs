@@ -7,6 +7,7 @@ pub enum Lang {
     En,
     Ko,
     Ru,
+    Ar,
 }
 
 static CURRENT_LANG: AtomicU8 = AtomicU8::new(0);
@@ -24,6 +25,7 @@ pub fn set_language(lang: Lang) {
             Lang::En => 1,
             Lang::Ko => 2,
             Lang::Ru => 3,
+            Lang::Ar => 4,
         },
         Ordering::SeqCst,
     );
@@ -45,7 +47,7 @@ fn language_tag(value: &str) -> Option<String> {
     (!neutral).then(|| tag.to_string())
 }
 
-/// 任意来源的语言标记收敛到桌面端打包的四个资源 id。
+/// 任意来源的语言标记收敛到桌面端打包的五个资源 id。
 ///
 /// 中文按主语言判定：`zh_CN` / `zh-Hans-CN` / `zh-TW` 都落到已打包的 `zh-CN`。
 /// 拿不到已打包语言时返回 `None`，由调用方决定回退，不在这里臆造默认值。
@@ -57,6 +59,7 @@ pub fn normalize_language(value: &str) -> Option<&'static str> {
         "en" => Some("en-US"),
         "ko" => Some("ko-KR"),
         "ru" => Some("ru-RU"),
+        "ar" => Some("ar-SA"),
         _ => None,
     }
 }
@@ -66,6 +69,7 @@ pub fn lang_from_setting(language: &str) -> Lang {
         Some("en-US") => Lang::En,
         Some("ko-KR") => Lang::Ko,
         Some("ru-RU") => Lang::Ru,
+        Some("ar-SA") => Lang::Ar,
         _ => Lang::Zh,
     }
 }
@@ -250,78 +254,80 @@ fn lang() -> Lang {
         1 => Lang::En,
         2 => Lang::Ko,
         3 => Lang::Ru,
+        4 => Lang::Ar,
         _ => Lang::Zh,
     }
 }
 
 fn pick(key: &str, lang: Lang) -> String {
-    let (zh, en, ko, ru): (&str, &str, &str, &str) = match key {
-        "install.downloading" => ("正在下载", "Downloading", "내려받는 중", "Загрузка"),
-        "install.extracting" => ("正在解压", "Extracting", "압축 푸는 중", "Распаковка"),
-        "install.done" => ("依赖已安装完毕", "Dependencies installed", "의존성 설치 완료", "Зависимости установлены"),
-        "menu.run" => ("运行与管理", "Run & Manage", "실행 및 관리", "Запуск и управление"),
-        "menu.application" => ("应用", "Application", "애플리케이션", "Приложение"),
-        "menu.profiles" => ("档案管理…", "Manage Profiles…", "프로파일 관리…", "Управление профилями…"),
-        "menu.plugins" => ("插件管理…", "Manage Plugins…", "플러그인 관리…", "Управление плагинами…"),
-        "menu.harness" => ("核心管理…", "Manage Core…", "코어 관리…", "Управление ядром…"),
-        "menu.remote" => ("远程", "Remote", "원격", "Удалённый доступ"),
-        "menu.remote_switch" => ("切换远端机器…", "Switch Remote Machine…", "원격 머신 전환…", "Переключить удалённую машину…"),
-        "menu.remote_local" => ("返回本地", "Back to Local", "로컬로 돌아가기", "Вернуться к локальной"),
-        "menu.remote_machines" => ("远程机器…", "Remote Machines…", "원격 머신…", "Удалённые машины…"),
-        "menu.remote_sync" => ("同步到远程…", "Sync to Remote…", "원격으로 동기화…", "Синхронизировать с удалённым…"),
-        "menu.child_window" => ("子窗口", "Child Window", "하위 창", "Дочернее окно"),
-        "menu.help" => ("帮助", "Help", "도움말", "Справка"),
-        "menu.file" => ("文件", "File", "파일", "Файл"),
-        "menu.new_window" => ("新建窗口", "New Window", "새 창", "Новое окно"),
-        "menu.new_chat" => ("新聊天", "New Chat", "새 채팅", "Новый чат"),
-        "menu.open_folder" => ("打开文件夹", "Open Folder", "폴더 열기", "Открыть папку"),
-        "menu.open_panel" => ("打开面板", "Open Panel", "패널 열기", "Открыть панель"),
-        "menu.close" => ("关闭", "Close", "닫기", "Закрыть"),
-        "menu.quit" => ("退出", "Quit", "종료", "Выход"),
-        "menu.documentation" => ("文档", "Documentation", "문서", "Документация"),
-        "menu.desktop_feedback" => ("桌面版问题反馈", "Desktop Feedback", "데스크톱 피드백", "Обратная связь по приложению"),
-        "menu.harness_feedback" => ("DeepSeek Harness 官方反馈", "DeepSeek Harness Official Feedback", "DeepSeek Harness 공식 피드백", "Официальная обратная связь DeepSeek Harness"),
-        "menu.settings" => ("设置…", "Settings…", "설정…", "Настройки…"),
-        "menu.services" => ("服务", "Services", "서비스", "Службы"),
-        "menu.hide" => ("隐藏", "Hide", "가리기", "Скрыть"),
-        "menu.hide_others" => ("隐藏其他", "Hide Others", "기타 숨기기", "Скрыть остальные"),
-        "menu.show_all" => ("显示全部", "Show All", "모두 보기", "Показать все"),
-        "menu.view" => ("视图", "View", "보기", "Вид"),
-        "menu.toggle_sidebar" => ("显示/隐藏侧边栏", "Toggle Sidebar", "사이드바 표시/숨기기", "Показать/скрыть боковую панель"),
-        "menu.toggle_right_panel" => ("显示/隐藏右侧面板", "Toggle Right Panel", "오른쪽 패널 표시/숨기기", "Показать/скрыть правую панель"),
-        "menu.open_terminal" => ("打开终端", "Open Terminal", "터미널 열기", "Открыть терминал"),
-        "menu.search_chats" => ("查找聊天", "Search Chats", "채팅 검색", "Поиск чатов"),
-        "menu.zoom_in" => ("放大", "Zoom In", "확대", "Увеличить"),
-        "menu.zoom_out" => ("缩小", "Zoom Out", "축소", "Уменьшить"),
-        "menu.actual_size" => ("实际大小", "Actual Size", "실제 크기", "Фактический размер"),
-        "menu.reload_page" => ("刷新页面", "Reload Page", "페이지 새로고침", "Обновить страницу"),
-        "menu.window" => ("窗口", "Window", "창", "Окно"),
-        "menu.minimize" => ("最小化", "Minimize", "최소화", "Свернуть"),
-        "menu.zoom" => ("缩放", "Zoom", "크기 조절", "Изменить масштаб"),
-        "menu.bring_all_to_front" => ("全部置于顶层", "Bring All to Front", "모두 앞으로", "Все окна на передний план"),
-        "menu.keyboard_shortcuts" => ("显示键盘快捷键", "Show Keyboard Shortcuts", "키보드 단축키 보기", "Сочетания клавиш"),
-        "menu.enter_fullscreen" => ("进入全屏幕", "Enter Full Screen", "전체 화면", "Во весь экран"),
-        "menu.exit_fullscreen" => ("退出全屏幕", "Exit Full Screen", "전체 화면 종료", "Выйти из полноэкранного режима"),
-        "menu.about" => ("关于 Desktop", "About Desktop", "데스크톱 정보", "О программе Desktop"),
-        "menu.toggle_devtools" => ("切换开发者工具", "Toggle Developer Tools", "개발자 도구 전환", "Инструменты разработчика"),
-        "menu.task_manager" => ("任务管理器", "Task Manager", "작업 관리자", "Диспетчер задач"),
-        "menu.run_logs" => ("运行日志", "Run Logs", "실행 로그", "Журналы запуска"),
-        "menu.check_update" => ("检查更新", "Check for Updates", "업데이트 확인", "Проверить обновления"),
-        "menu.restart" => ("重启 Harness", "Restart Harness", "Harness 다시 시작", "Перезапустить Harness"),
-        "menu.edit" => ("编辑", "Edit", "편집", "Правка"),
-        "menu.undo" => ("撤销", "Undo", "실행 취소", "Отменить"),
-        "menu.redo" => ("重做", "Redo", "다시 실행", "Повторить"),
-        "menu.cut" => ("剪切", "Cut", "자르기", "Вырезать"),
-        "menu.copy" => ("复制", "Copy", "복사", "Копировать"),
-        "menu.paste" => ("粘贴", "Paste", "붙여넣기", "Вставить"),
-        "menu.select_all" => ("全选", "Select All", "모두 선택", "Выбрать все"),
-        _ => (key, key, key, key),
+    let (zh, en, ko, ru, ar): (&str, &str, &str, &str, &str) = match key {
+        "install.downloading" => ("正在下载", "Downloading", "내려받는 중", "Загрузка", "جارٍ التنزيل"),
+        "install.extracting" => ("正在解压", "Extracting", "압축 푸는 중", "Распаковка", "جارٍ فك الضغط"),
+        "install.done" => ("依赖已安装完毕", "Dependencies installed", "의존성 설치 완료", "Зависимости установлены", "ثُبّتت الاعتماديات"),
+        "menu.run" => ("运行与管理", "Run & Manage", "실행 및 관리", "Запуск и управление", "التشغيل والإدارة"),
+        "menu.application" => ("应用", "Application", "애플리케이션", "Приложение", "التطبيق"),
+        "menu.profiles" => ("档案管理…", "Manage Profiles…", "프로파일 관리…", "Управление профилями…", "إدارة الملفات الشخصية…"),
+        "menu.plugins" => ("插件管理…", "Manage Plugins…", "플러그인 관리…", "Управление плагинами…", "إدارة الإضافات…"),
+        "menu.harness" => ("核心管理…", "Manage Core…", "코어 관리…", "Управление ядром…", "إدارة النواة…"),
+        "menu.remote" => ("远程", "Remote", "원격", "Удалённый доступ", "بعيد"),
+        "menu.remote_switch" => ("切换远端机器…", "Switch Remote Machine…", "원격 머신 전환…", "Переключить удалённую машину…", "تبديل الجهاز البعيد…"),
+        "menu.remote_local" => ("返回本地", "Back to Local", "로컬로 돌아가기", "Вернуться к локальной", "العودة إلى المحلي"),
+        "menu.remote_machines" => ("远程机器…", "Remote Machines…", "원격 머신…", "Удалённые машины…", "الأجهزة البعيدة…"),
+        "menu.remote_sync" => ("同步到远程…", "Sync to Remote…", "원격으로 동기화…", "Синхронизировать с удалённым…", "مزامنة مع الجهاز البعيد…"),
+        "menu.child_window" => ("子窗口", "Child Window", "하위 창", "Дочернее окно", "نافذة فرعية"),
+        "menu.help" => ("帮助", "Help", "도움말", "Справка", "مساعدة"),
+        "menu.file" => ("文件", "File", "파일", "Файл", "ملف"),
+        "menu.new_window" => ("新建窗口", "New Window", "새 창", "Новое окно", "نافذة جديدة"),
+        "menu.new_chat" => ("新聊天", "New Chat", "새 채팅", "Новый чат", "محادثة جديدة"),
+        "menu.open_folder" => ("打开文件夹", "Open Folder", "폴더 열기", "Открыть папку", "فتح مجلد"),
+        "menu.open_panel" => ("打开面板", "Open Panel", "패널 열기", "Открыть панель", "فتح اللوحة"),
+        "menu.close" => ("关闭", "Close", "닫기", "Закрыть", "إغلاق"),
+        "menu.quit" => ("退出", "Quit", "종료", "Выход", "إنهاء"),
+        "menu.documentation" => ("文档", "Documentation", "문서", "Документация", "التوثيق"),
+        "menu.desktop_feedback" => ("桌面版问题反馈", "Desktop Feedback", "데스크톱 피드백", "Обратная связь по приложению", "ملاحظات تطبيق سطح المكتب"),
+        "menu.harness_feedback" => ("DeepSeek Harness 官方反馈", "DeepSeek Harness Official Feedback", "DeepSeek Harness 공식 피드백", "Официальная обратная связь DeepSeek Harness", "الملاحظات الرسمية لـ DeepSeek Harness"),
+        "menu.settings" => ("设置…", "Settings…", "설정…", "Настройки…", "الإعدادات…"),
+        "menu.services" => ("服务", "Services", "서비스", "Службы", "الخدمات"),
+        "menu.hide" => ("隐藏", "Hide", "가리기", "Скрыть", "إخفاء"),
+        "menu.hide_others" => ("隐藏其他", "Hide Others", "기타 숨기기", "Скрыть остальные", "إخفاء الآخرين"),
+        "menu.show_all" => ("显示全部", "Show All", "모두 보기", "Показать все", "إظهار الكل"),
+        "menu.view" => ("视图", "View", "보기", "Вид", "عرض"),
+        "menu.toggle_sidebar" => ("显示/隐藏侧边栏", "Toggle Sidebar", "사이드바 표시/숨기기", "Показать/скрыть боковую панель", "إظهار/إخفاء الشريط الجانبي"),
+        "menu.toggle_right_panel" => ("显示/隐藏右侧面板", "Toggle Right Panel", "오른쪽 패널 표시/숨기기", "Показать/скрыть правую панель", "إظهار/إخفاء اللوحة اليمنى"),
+        "menu.open_terminal" => ("打开终端", "Open Terminal", "터미널 열기", "Открыть терминал", "فتح الطرفية"),
+        "menu.search_chats" => ("查找聊天", "Search Chats", "채팅 검색", "Поиск чатов", "البحث في المحادثات"),
+        "menu.zoom_in" => ("放大", "Zoom In", "확대", "Увеличить", "تكبير"),
+        "menu.zoom_out" => ("缩小", "Zoom Out", "축소", "Уменьшить", "تصغير"),
+        "menu.actual_size" => ("实际大小", "Actual Size", "실제 크기", "Фактический размер", "الحجم الفعلي"),
+        "menu.reload_page" => ("刷新页面", "Reload Page", "페이지 새로고침", "Обновить страницу", "إعادة تحميل الصفحة"),
+        "menu.window" => ("窗口", "Window", "창", "Окно", "نافذة"),
+        "menu.minimize" => ("最小化", "Minimize", "최소화", "Свернуть", "تصغير النافذة"),
+        "menu.zoom" => ("缩放", "Zoom", "크기 조절", "Изменить масштаб", "تكبير/تصغير"),
+        "menu.bring_all_to_front" => ("全部置于顶层", "Bring All to Front", "모두 앞으로", "Все окна на передний план", "إحضار الكل إلى المقدمة"),
+        "menu.keyboard_shortcuts" => ("显示键盘快捷键", "Show Keyboard Shortcuts", "키보드 단축키 보기", "Сочетания клавиш", "عرض اختصارات لوحة المفاتيح"),
+        "menu.enter_fullscreen" => ("进入全屏幕", "Enter Full Screen", "전체 화면", "Во весь экран", "ملء الشاشة"),
+        "menu.exit_fullscreen" => ("退出全屏幕", "Exit Full Screen", "전체 화면 종료", "Выйти из полноэкранного режима", "الخروج من ملء الشاشة"),
+        "menu.about" => ("关于 Desktop", "About Desktop", "데스크톱 정보", "О программе Desktop", "حول Desktop"),
+        "menu.toggle_devtools" => ("切换开发者工具", "Toggle Developer Tools", "개발자 도구 전환", "Инструменты разработчика", "تبديل أدوات المطور"),
+        "menu.task_manager" => ("任务管理器", "Task Manager", "작업 관리자", "Диспетчер задач", "مدير المهام"),
+        "menu.run_logs" => ("运行日志", "Run Logs", "실행 로그", "Журналы запуска", "سجلات التشغيل"),
+        "menu.check_update" => ("检查更新", "Check for Updates", "업데이트 확인", "Проверить обновления", "التحقق من التحديثات"),
+        "menu.restart" => ("重启 Harness", "Restart Harness", "Harness 다시 시작", "Перезапустить Harness", "إعادة تشغيل Harness"),
+        "menu.edit" => ("编辑", "Edit", "편집", "Правка", "تحرير"),
+        "menu.undo" => ("撤销", "Undo", "실행 취소", "Отменить", "تراجع"),
+        "menu.redo" => ("重做", "Redo", "다시 실행", "Повторить", "إعادة"),
+        "menu.cut" => ("剪切", "Cut", "자르기", "Вырезать", "قص"),
+        "menu.copy" => ("复制", "Copy", "복사", "Копировать", "نسخ"),
+        "menu.paste" => ("粘贴", "Paste", "붙여넣기", "Вставить", "لصق"),
+        "menu.select_all" => ("全选", "Select All", "모두 선택", "Выбрать все", "تحديد الكل"),
+        _ => (key, key, key, key, key),
     };
     match lang {
         Lang::Zh => zh.to_string(),
         Lang::En => en.to_string(),
         Lang::Ko => ko.to_string(),
         Lang::Ru => ru.to_string(),
+        Lang::Ar => ar.to_string(),
     }
 }
 
@@ -354,6 +360,12 @@ mod tests {
     }
 
     #[test]
+    fn lang_from_setting_covers_arabic_variants() {
+        assert!(matches!(lang_from_setting("ar"), Lang::Ar));
+        assert!(matches!(lang_from_setting("ar-SA"), Lang::Ar));
+    }
+
+    #[test]
     fn normalize_language_folds_posix_and_bcp47_spellings() {
         for (raw, expected) in [
             ("zh", "zh-CN"),
@@ -369,6 +381,8 @@ mod tests {
             ("en-GB", "en-US"),
             ("ko_KR.UTF-8", "ko-KR"),
             ("ru_RU@euro", "ru-RU"),
+            ("ar_SA.UTF-8", "ar-SA"),
+            ("ar-EG", "ar-SA"),
         ] {
             assert_eq!(normalize_language(raw), Some(expected), "{raw}");
         }
@@ -480,5 +494,12 @@ mod tests {
         assert_eq!(pick("menu.file", Lang::Ru), "Файл");
         assert_eq!(pick("menu.help", Lang::Ru), "Справка");
         assert_eq!(pick("install.done", Lang::Ru), "Зависимости установлены");
+    }
+
+    #[test]
+    fn arabic_labels_are_translated() {
+        assert_eq!(pick("menu.file", Lang::Ar), "ملف");
+        assert_eq!(pick("menu.help", Lang::Ar), "مساعدة");
+        assert_eq!(pick("install.done", Lang::Ar), "ثُبّتت الاعتماديات");
     }
 }

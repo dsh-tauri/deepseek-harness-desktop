@@ -49,6 +49,7 @@ export function ApplicationPreferences() {
               <ListBox.Item data-testid="dsh-config-language-option-en" className="min-h-8!" id="en-US" textValue={t('ui.languages.en')}>{t('ui.languages.en')}</ListBox.Item>
               <ListBox.Item data-testid="dsh-config-language-option-ko" className="min-h-8!" id="ko-KR" textValue={t('ui.languages.ko')}>{t('ui.languages.ko')}</ListBox.Item>
               <ListBox.Item data-testid="dsh-config-language-option-ru" className="min-h-8!" id="ru-RU" textValue={t('ui.languages.ru')}>{t('ui.languages.ru')}</ListBox.Item>
+              <ListBox.Item data-testid="dsh-config-language-option-ar" className="min-h-8!" id="ar-SA" textValue={t('ui.languages.ar')}>{t('ui.languages.ar')}</ListBox.Item>
             </ListBox>
           </Select.Popover>
         </Select>

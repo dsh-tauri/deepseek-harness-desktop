@@ -44,6 +44,8 @@ describe('normalizeLanguage', () => {
     ['en_GB.UTF-8', 'en-US'],
     ['ko_KR.UTF-8', 'ko-KR'],
     ['ru_RU@euro', 'ru-RU'],
+    ['ar_SA.UTF-8', 'ar-SA'],
+    ['ar-EG', 'ar-SA'],
   ])('folds %s onto the bundled %s', (raw, expected) => {
     expect(normalizeLanguage(raw)).toBe(expected)
   })
