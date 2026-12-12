@@ -1,32 +1,33 @@
+import semver from 'semver'
 import { describe, expect, it } from 'vitest'
+import { readManifest } from '../../../../scripts/bundle-metadata.mjs'
 import { compareVersions, isCoreUnsupported } from './core-version'
 
 describe('核心版本兼容范围', () => {
+  const minimum = new semver.SemVer(readManifest().engines.dsh.minimum)
+  const series = `${minimum.major}.${minimum.minor}`
+  const stable = `${series}.${minimum.patch}`
+  const next = `${series}.${minimum.patch + 1}`
   it.each([
-    '0.2.2-rc.1',
-    '0.2.2-rc.2',
-    '0.2.2',
-    '0.2.2+build.1',
-    'src-0.2.2-rc.1',
-    'dsh-0.2.2-rc.1-41234040595',
-    'dsh-src-0.2.2-41234040595',
-    'v0.2.2',
-    '0.2.3-alpha.1',
-    '0.2.3-rc.1',
-    '0.2.3',
-    'dsh-0.2.3-rc.1-41234040595',
-    'dsh-0.2.3-alpha.2-45029022450',
-    '0.2.4',
-  ])('接受 0.2 系列且不低于 rc.1：%s', (version) => {
+    minimum.version,
+    stable,
+    `${stable}+build.1`,
+    `src-${minimum}`,
+    `dsh-${minimum}-41234040595`,
+    `dsh-src-${stable}-41234040595`,
+    `v${stable}`,
+    `${next}-alpha.1`,
+    `dsh-${next}-rc.1-41234040595`,
+    next,
+  ])('接受清单基线及同系列后续版本：%s', (version) => {
     expect(isCoreUnsupported(version)).toBe(false)
   })
 
   it.each([
-    '0.2.1',
-    '0.2.2-beta.9',
-    '0.2.2-rc.0',
-    '0.3.0',
-    '1.2.2',
+    '0.2.3',
+    `${stable}-0`,
+    `${minimum.major}.${minimum.minor + 1}.0`,
+    `${minimum.major + 1}.${minimum.minor}.0`,
     '',
     'invalid',
     '0.2',

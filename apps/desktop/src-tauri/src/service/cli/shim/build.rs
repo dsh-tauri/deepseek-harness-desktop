@@ -81,6 +81,32 @@ impl ShimPaths {
             ""
         }
     }
+
+    fn tool_env_cmd(&self) -> &'static str {
+        if self.hide_console {
+            "set \"ELECTRON_NO_ASAR=\"\nset \"DSH_TOOL_NO_ASAR=1\""
+        } else {
+            "set \"ELECTRON_NO_ASAR=1\""
+        }
+    }
+
+    fn tool_launch_ps1(&self, entry: &str) -> String {
+        let preload = self.console_preload_ps1();
+        let ca = self.system_ca_flag();
+        let (no_asar, tool) = if self.hide_console { ("$null", "'1'") } else { ("'1'", "$null") };
+        format!(
+            r#"$beforeAsar = $env:ELECTRON_NO_ASAR
+$beforeTool = $env:DSH_TOOL_NO_ASAR
+try {{
+    $env:ELECTRON_NO_ASAR = {no_asar}
+    $env:DSH_TOOL_NO_ASAR = {tool}
+    & $node{preload}{ca} {entry} @args
+}} finally {{
+    $env:DSH_TOOL_NO_ASAR = $beforeTool
+    $env:ELECTRON_NO_ASAR = $beforeAsar
+}}"#
+        )
+    }
 }
 
 /// Windows `.cmd` 统一为 CRLF 行尾。
@@ -373,6 +399,7 @@ exit /b 1
 {node_resolve}
 :launch
 if not exist "%PNPM_BIN%" goto :no_pnpm
+{tool_env}
 "%NODE%"{console_preload}{system_ca} "%PNPM_BIN%" %*
 exit /b %ERRORLEVEL%
 
@@ -388,6 +415,7 @@ exit /b 1
         node_dir = portable_path_cmd(&paths.node_dir()),
         git_dir = portable_path_cmd(&paths.git_dir()),
         pnpm_bin = portable_path_cmd(&paths.pnpm_bin),
+        tool_env = paths.tool_env_cmd(),
         system_ca = paths.system_ca_flag(),
         node_resolve = cmd_node_resolve(paths.user_node_cmd().as_deref()),
         console_preload = paths.console_preload_cmd(),
@@ -480,16 +508,15 @@ if (-not (Test-Path -LiteralPath $pnpmBin)) {{
     Write-Error '[pnpm] pnpm not found. Please run DeepSeek Harness Desktop to install it first.'
     exit 1
 }}
-& $node{console_preload}{system_ca} $pnpmBin @args
+{tool_launch}
 exit $LASTEXITCODE
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
         node_dir = escape_path_ps1(&paths.node_dir()),
         git_dir = escape_path_ps1(&paths.git_dir()),
         pnpm_bin = escape_path_ps1(&paths.pnpm_bin),
-        system_ca = paths.system_ca_flag(),
         node_resolve = ps1_node_resolve(paths.user_node_ps1().as_deref()),
-        console_preload = paths.console_preload_ps1(),
+        tool_launch = paths.tool_launch_ps1("$pnpmBin"),
     )
 }
 
@@ -600,9 +627,7 @@ set "PATH=%NODE_DIR%;%PATH%"
 :launch
 rem The bundled Electron needs Node mode; without it, Electron starts its GUI.
 set "ELECTRON_RUN_AS_NODE=1"
-rem Tools must not see Electron's asar shim (issue #1739): it reads any path
-rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
-set "ELECTRON_NO_ASAR=1"
+{tool_env}
 "%NODE%"{console_preload} --expose-internals %*
 exit /b %ERRORLEVEL%
 
@@ -613,6 +638,7 @@ exit /b 1
         node_bin = portable_path_cmd(&paths.node_bin),
         node_dir = portable_path_cmd(&paths.node_dir()),
         user_node = cmd_user_node_precedence(paths.user_node_cmd().as_deref()),
+        tool_env = paths.tool_env_cmd(),
         console_preload = paths.console_preload_cmd(),
     ))
 }
@@ -711,6 +737,7 @@ exit /b %ERRORLEVEL%
 
 :npm_run
 if not exist "%NPM_CLI%" goto :no_npm
+{tool_env}
 "%NODE%"{console_preload}{system_ca} "%NPM_CLI%" %*
 exit /b %ERRORLEVEL%
 
@@ -731,6 +758,7 @@ exit /b 1
         git_dir = portable_path_cmd(&paths.git_dir()),
         shim_name = shim_name,
         cli_file = cli_file,
+        tool_env = paths.tool_env_cmd(),
         system_ca = paths.system_ca_flag(),
         node_resolve = cmd_node_resolve(paths.user_node_cmd().as_deref()),
         console_preload = paths.console_preload_cmd(),
@@ -818,7 +846,7 @@ if (-not $cli) {{
     Write-Error '[{shim_name}] npm cli not found. Please run DeepSeek Harness Desktop to install it first.'
     exit 1
 }}
-& $node{console_preload}{system_ca} $cli @args
+{tool_launch}
 exit $LASTEXITCODE
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
@@ -826,9 +854,8 @@ exit $LASTEXITCODE
         git_dir = escape_path_ps1(&paths.git_dir()),
         shim_name = shim_name,
         cli_file = cli_file,
-        system_ca = paths.system_ca_flag(),
         node_resolve = ps1_node_resolve(paths.user_node_ps1().as_deref()),
-        console_preload = paths.console_preload_ps1(),
+        tool_launch = paths.tool_launch_ps1("$cli"),
     )
 }
 
@@ -844,12 +871,7 @@ pub fn build_npm_ps1_shim(paths: &ShimPaths) -> String {
     build_npm_cli_ps1_shim(paths, "npm", "npm-cli.js")
 }
 
-/// Windows：Electron 运行时的隐藏控制台预载脚本内容。
-///
-/// 随包 Electron 是 GUI 子系统镜像、进程没有控制台；pnpm 的 shell: true 与 .cmd
-/// 垫片会让 Windows 为每个 console 子进程新建一个可见控制台（issue #1739）。预载
-/// 在 Electron 进程里 AllocConsole + SW_HIDE，后代逐级继承这一条隐藏控制台；本机
-/// Node 自带控制台，直接空转。koffi 解析失败时同样空转——预载绝不能拖垮 CLI。
+/// #1739：先从 core.asar 加载 koffi 并附着父控制台，再关闭工具的归档支持。
 #[cfg(windows)]
 pub fn build_console_preload(paths: &ShimPaths) -> String {
     let baked = serde_json::to_string(&console_preload_candidates(paths))
@@ -886,6 +908,8 @@ function hideConsole() {
     const kernel32 = koffi.load('kernel32.dll')
     const getConsoleWindow = kernel32.func('GetConsoleWindow', 'void*', [])
     if (getConsoleWindow()) return
+    const attachConsole = kernel32.func('AttachConsole', 'bool', ['uint32'])
+    if (attachConsole(0xffffffff)) return
     const allocConsole = kernel32.func('AllocConsole', 'bool', [])
     if (!allocConsole()) return
     const window = getConsoleWindow()
@@ -898,7 +922,16 @@ function hideConsole() {
   }
 }
 
-hideConsole()
+const tool = process.env.DSH_TOOL_NO_ASAR === '1'
+delete process.env.DSH_TOOL_NO_ASAR
+try {
+  hideConsole()
+} finally {
+  if (tool) {
+    if (process.versions.electron !== undefined) process.noAsar = true
+    process.env.ELECTRON_NO_ASAR = '1'
+  }
+}
 "#;
 
 /// 预载脚本可用的 koffi 解析入口：载荷里的 FFI 包 + dsh 入口本身。
@@ -988,11 +1021,60 @@ mod tests {
         for name in [
             super::super::NODE_SHIM_CMD_NAME,
             super::super::PNPM_SHIM_CMD_NAME,
+            super::super::NPM_SHIM_CMD_NAME,
+            super::super::NPX_SHIM_CMD_NAME,
         ] {
             let content = std::fs::read_to_string(bin_dir.join(name)).unwrap();
-            assert!(content.contains(r#"--require "%~dp0console-hide.cjs""#), "{name}: {content}");
+            let launch = content.split_once(r#"--require "%~dp0console-hide.cjs""#).unwrap().0;
+            assert!(launch.ends_with("set \"ELECTRON_NO_ASAR=\"\r\nset \"DSH_TOOL_NO_ASAR=1\"\r\n\"%NODE%\" "), "{name}: {content}");
+        }
+        for name in ["pnpm.ps1", "npm.ps1", "npx.ps1"] {
+            let content = std::fs::read_to_string(bin_dir.join(name)).unwrap();
+            let (before, after) = content.split_once("& $node --require").unwrap();
+            assert!(before.contains("$env:ELECTRON_NO_ASAR = $null"));
+            assert!(before.contains("$env:DSH_TOOL_NO_ASAR = '1'"));
+            assert!(after.contains("$env:ELECTRON_NO_ASAR = $beforeAsar"));
+            assert!(after.contains("$env:DSH_TOOL_NO_ASAR = $beforeTool"));
         }
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn tool_preload_attaches_before_disabling_asar_without_hiding_the_parent() {
+        let dir = temp_dir("console-attach");
+        let paths = shim_paths_for(&dir);
+        let module = dir.join("dependencies/dsh/node_modules/koffi");
+        std::fs::create_dir_all(&module).unwrap();
+        std::fs::write(
+            module.join("index.js"),
+            r#"module.exports = { load: () => ({ func: name => arg => {
+  global.calls.push([name, arg, process.noAsar, process.env.ELECTRON_NO_ASAR])
+  return name === 'AttachConsole'
+} }) }"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("console-hide.cjs"), build_console_preload(&paths)).unwrap();
+        let output = std::process::Command::new("node.exe")
+            .current_dir(&dir)
+            .env_remove("ELECTRON_NO_ASAR")
+            .env("DSH_TOOL_NO_ASAR", "1")
+            .arg("-e")
+            .arg(r#"const assert = require('node:assert/strict')
+Object.defineProperty(process.versions, 'electron', {value: 'test'})
+global.calls = []
+require('./console-hide.cjs')
+assert.deepEqual(global.calls, [
+  ['GetConsoleWindow', undefined, undefined, undefined],
+  ['AttachConsole', 0xffffffff, undefined, undefined],
+])
+assert.equal(process.noAsar, true)
+assert.equal(process.env.ELECTRON_NO_ASAR, '1')
+assert.equal(process.env.DSH_TOOL_NO_ASAR, undefined)"#)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+
     #[test]
     fn dsh_shims_omit_native_bridge_for_directory_core() {
         let paths = sample_shim_paths();

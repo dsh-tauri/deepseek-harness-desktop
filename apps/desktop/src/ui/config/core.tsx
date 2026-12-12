@@ -16,7 +16,7 @@ import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
 import { useListen } from '@/hooks/use-listen'
 import { store } from '@/store'
-import { compareVersions, isCoreUnsupported, MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
+import { compareVersions, isCoreUnsupported, MIN_SUPPORTED_CORE_SERIES, MIN_SUPPORTED_CORE_VERSION } from '@/utils/core-version'
 import { formatBytes } from '@/utils/format-bytes'
 import { silence } from '@/utils/silence'
 import { toast } from '@/utils/toast'
@@ -240,7 +240,7 @@ export function ConfigCore() {
     if (isUnsupportedLocal(core)) {
       toast(t('core.local_unsupported_toast'), {
         variant: 'warning',
-        description: t('core.local_unsupported_hint', { version: MIN_SUPPORTED_CORE_VERSION }),
+        description: t('core.local_unsupported_hint', { series: MIN_SUPPORTED_CORE_SERIES, version: MIN_SUPPORTED_CORE_VERSION }),
         timeout: 10_000,
       })
       return

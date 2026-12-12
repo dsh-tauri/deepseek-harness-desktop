@@ -3,7 +3,7 @@ import { defineProject } from 'vitest/config'
 import { readManifest } from '../scripts/bundle-metadata.mjs'
 
 const source = (path: string) => fileURLToPath(new URL(path, import.meta.url))
-const dshMinimum = (readManifest(source('..')).engines as { dsh: { minimum: string } }).dsh.minimum
+const dshMinimum = JSON.stringify(readManifest(source('..')).engines.dsh.minimum)
 
 const alias = {
   '@': source('../apps/desktop/src'),
@@ -15,7 +15,7 @@ const alias = {
 
 export default defineProject({
   root: source('..'),
-  define: { __REMOTE_DSH_MINIMUM__: JSON.stringify(dshMinimum) },
+  define: { __DSH_MINIMUM_VERSION__: dshMinimum, __REMOTE_DSH_MINIMUM__: dshMinimum },
   resolve: { alias },
   test: {
     name: 'unit',

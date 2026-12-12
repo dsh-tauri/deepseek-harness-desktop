@@ -29,7 +29,7 @@ export const DSH_PKG_REPO: string
 
 export function stripJsonc(raw: string): string
 
-export function readManifest(repo?: string): Record<string, unknown>
+export function readManifest(repo?: string): Record<string, unknown> & { engines: { dsh: { minimum: string } } }
 
 export function parseVersionFromTag(tag: unknown): string | null
 

@@ -511,7 +511,7 @@
   "core.local_missing_hint": "لم تُكتشف نواة محلية. ثبّت @deepseek-ai/dsh عالميًا عبر npm/pnpm وسيفضّلها تطبيق سطح المكتب تلقائيًا.",
   "core.local_unsupported": "غير مدعومة",
   "core.local_unsupported_toast": "إصدار النواة المحلية غير مدعوم",
-  "core.local_unsupported_hint": "يدعم تطبيق سطح المكتب هذا dsh 0.2 فقط، بدءًا من {{version}}. ثبّت إصدارًا محليًا مدعومًا قبل العودة إليه.",
+  "core.local_unsupported_hint": "يدعم تطبيق سطح المكتب هذا dsh {{series}} فقط، بدءًا من {{version}}. ثبّت إصدارًا محليًا مدعومًا قبل العودة إليه.",
   "app.dev_env": "التطوير",
   "app.config": "قيد التشغيل",
   "config.application": "التطبيق",
