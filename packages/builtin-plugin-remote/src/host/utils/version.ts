@@ -86,7 +86,7 @@ const PREVIEW_MARKERS = ['preview', 'beta', 'alpha', 'canary', 'next'] as const
  * pkg 仓库已作为正式发行发布的预览版本号：release 未标 Pre-release，按稳定版处理。
  * 与桌面端 Rust `PROMOTED_PREVIEW_VERSIONS` 保持一致。
  */
-const PROMOTED_PREVIEW_VERSIONS = new Set(['0.3.0-alpha.1'])
+const PROMOTED_PREVIEW_VERSIONS = new Set([MINIMUM_DSH_VERSION])
 
 export function isPreviewTag(tag: string): boolean {
   const version = parseVersionFromTag(tag)

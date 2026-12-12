@@ -239,8 +239,13 @@ async function githubJson(url) {
   return response.json()
 }
 
-/** 已被 pkg 仓库提升为正式发行的预览版本号，按稳定内核打包。 */
-const PROMOTED_PREVIEW_VERSIONS = new Set(['0.3.0-alpha.1'])
+/** 已被 pkg 仓库提升为正式发行的预览版本号，按稳定内核打包；取值同随包清单基线。 */
+let promotedPreviewVersions
+function promotedVersions() {
+  if (promotedPreviewVersions === undefined)
+    promotedPreviewVersions = new Set([readManifest().engines.dsh.minimum])
+  return promotedPreviewVersions
+}
 
 function isSupportedDshVersion(version) {
   if (typeof version !== 'string')
@@ -251,7 +256,7 @@ function isSupportedDshVersion(version) {
   const prerelease = match[1]
   if (prerelease === undefined)
     return true
-  if (PROMOTED_PREVIEW_VERSIONS.has(version))
+  if (promotedVersions().has(version))
     return true
   return !prerelease.split('.').some(id => /^(?:preview|beta|alpha|canary|next)/.test(id))
 }

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MachineId } from '../types/index'
+import { MINIMUM_DSH_VERSION } from '../utils/version'
 import { core } from './core'
 import { machine } from './machine'
 import { tasks } from './tasks'
@@ -324,7 +325,7 @@ describe('remote core contract', () => {
         kind: 'unsupported',
         slotKey: 'dsh',
         version: '0.2.1',
-        error: 'REMOTE_DSH_VERSION_UNSUPPORTED: DSH 0.2.1 不受支持，最低版本 0.3.0-alpha.1；请先升级远端内核',
+        error: `REMOTE_DSH_VERSION_UNSUPPORTED: DSH 0.2.1 不受支持，最低版本 ${MINIMUM_DSH_VERSION}；请先升级远端内核`,
       }],
     })
   })

@@ -13,6 +13,7 @@ it('loads remote build engine definitions from the repository manifest without b
 })
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url))
+const CORE_BASELINE = readManifest(repoRoot).engines.dsh.minimum
 const assetNames = [
   'deepseek-harness-pkg-windows.asar.zip',
   'deepseek-harness-pkg-windows-arm64.asar.zip',
@@ -47,10 +48,9 @@ it('selects a supported 0.3 release with every supported asar asset instead of n
   expect(tag).toBe('dsh-0.3.0-104')
 })
 
-it('accepts the promoted 0.3.0-alpha.1 packaged release', async () => {
-  await expect(resolveLatestStableDshTag(async () => [release('dsh-0.3.0-alpha.1-41838008646')]))
-    .resolves
-    .toBe('dsh-0.3.0-alpha.1-41838008646')
+it('accepts the promoted packaged release', async () => {
+  const tag = `dsh-${CORE_BASELINE}-41838008646`
+  await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
 })
 
 it.each(assetNames)('skips a release missing the %s asset', async (missing) => {
@@ -73,7 +73,7 @@ it.each([
     .toBe('dsh-0.3.0-101')
 })
 
-it.each(['dsh-0.3.0-100', 'dsh-0.3.0-rc.0-100', 'dsh-0.3.0-rc.1-100', 'dsh-0.3.0-alpha.1-100', 'dsh-0.3.1-100'])('accepts supported stable tag %s', async (tag) => {
+it.each(['dsh-0.3.0-100', 'dsh-0.3.0-rc.0-100', 'dsh-0.3.0-rc.1-100', `dsh-${CORE_BASELINE}-100`, 'dsh-0.3.1-100'])('accepts supported stable tag %s', async (tag) => {
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
 })
 
@@ -98,9 +98,9 @@ it.each([
 })
 
 it('generates offline assets from current Electron build constants without standalone Node', () => {
-  const assets = bundleAssets({ platform: 'windows', arch: 'arm64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.3.0-alpha.1-100', withGit: true })
+  const assets = bundleAssets({ platform: 'windows', arch: 'arm64', constants: readBuildConstants(repoRoot), dshTag: `dsh-${CORE_BASELINE}-100`, withGit: true })
   expect(Object.keys(assets)).toEqual(['pnpm', 'dsh', 'git'])
-  expect(assets.dsh.url).toBe('https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.3.0-alpha.1-100/deepseek-harness-pkg-windows-arm64.asar.zip')
+  expect(assets.dsh.url).toBe(`https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-${CORE_BASELINE}-100/deepseek-harness-pkg-windows-arm64.asar.zip`)
   expect(assets.git.name).toBe('MinGit-2.53.0.2-arm64.zip')
 })
 

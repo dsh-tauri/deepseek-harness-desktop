@@ -15,6 +15,9 @@ use tauri::{ Manager, Runtime};
 /// 资源清单文件名
 pub const MANIFEST_FILE: &str = "manifest.jsonc";
 
+/// 随包清单的编译期副本：纯函数与测试读取同一份基线，避免版本字面量各自漂移。
+pub const BUNDLED_MANIFEST: &str = include_str!("../../../resources/manifest.jsonc");
+
 /// 资源清单根结构
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -380,6 +383,18 @@ pub fn minimum_dsh_version<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     let version = with_manifest(app, |manifest| {
         manifest.engines.dsh.minimum.trim().to_string()
     })?;
+    (!version.is_empty()).then_some(version)
+}
+
+/// 随包清单声明的最低支持 DSH 核心版本（编译期嵌入，供纯函数与测试使用）
+pub fn minimum_dsh_version_bundled() -> Option<String> {
+    let version = parse(BUNDLED_MANIFEST)
+        .ok()?
+        .engines
+        .dsh
+        .minimum
+        .trim()
+        .to_string();
     (!version.is_empty()).then_some(version)
 }
 
