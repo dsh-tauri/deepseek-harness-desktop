@@ -430,7 +430,7 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
         let baseline = config::manifest::minimum_dsh_version(app_handle);
         if !core_supports_bundled_plugins(&core.version, baseline.as_deref()) {
             return Err(format!(
-                "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported 0.2 series; install a supported version with npm or select an asar core in Settings > Core",
+                "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported 0.3 series; install a supported version with npm or select an asar core in Settings > Core",
                 core.version,
             ));
         }
@@ -1149,7 +1149,7 @@ mod tests {
         assert_eq!(config::get_store_dat_setting(app).active_core, None);
 
         let npm = root.join("bin");
-        write_directory_core_with_version(&npm, "0.2.3-alpha.4");
+        write_directory_core_with_version(&npm, "0.3.0-alpha.1");
         std::fs::write(
             npm.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" }),
             "user shim",
@@ -1236,13 +1236,13 @@ mod tests {
     fn format_switch_rejects_a_staged_payload_of_the_wrong_format() {
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().join("core");
-        write_directory_core_with_version(&dir, "0.2.3-alpha.4");
+        write_directory_core_with_version(&dir, "0.3.0-alpha.1");
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         context.config_mut().app.app_directories_override = Some(
             tauri::utils::config::AppDirectoriesOverride::Root(scratch.path().join("app-data")),
         );
         let app = tauri::test::mock_builder().build(context).unwrap();
-        let pinned = "dsh-0.2.3-alpha.4-47535103983";
+        let pinned = "dsh-0.3.0-alpha.1-47535103983";
         assert!(validate_format_switch(&dir, app.handle(), pinned, false).is_ok());
         let error = validate_format_switch(&dir, app.handle(), pinned, true).unwrap_err();
         assert!(error.starts_with("CORE_ASAR_SWITCH_FAILED:"), "{error}");
