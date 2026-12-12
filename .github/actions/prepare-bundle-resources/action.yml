@@ -89,6 +89,8 @@ runs:
             *.zip)
               if command -v unzip >/dev/null 2>&1; then
                 (cd "$dest" && unzip -q "$archive")
+              elif command -v powershell.exe >/dev/null 2>&1; then
+                powershell.exe -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath '$(cygpath -w "$archive")' -DestinationPath '$(cygpath -w "$dest")' -Force"
               else
                 (cd "$dest" && tar -xf "$archive")
               fi

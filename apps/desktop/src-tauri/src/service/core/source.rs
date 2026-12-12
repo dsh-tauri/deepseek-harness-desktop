@@ -78,7 +78,7 @@ pub struct HarnessCore {
 /// 基线告警只发一次：`active_source` 在启动、核心列表与插件操作中反复调用。
 static UNSUPPORTED_LOCAL_WARNED: OnceLock<()> = OnceLock::new();
 
-/// 随包插件支持的核心系列：0.2.x，下限 0.2.2-rc.1。
+/// 随包插件支持的核心系列：0.3.x，下限 0.3.0-alpha.1。
 ///
 /// 只认系列（major.minor）与下限，不钉 patch：原先的 `patch == 2` 会在 0.2.3
 /// 发布后把最新正式版整段挡在核心列表之外（issue #1611）。
@@ -87,8 +87,8 @@ pub(crate) fn core_supports_bundled_plugins(version: &str, baseline: Option<&str
         return false;
     };
     actual.major == 0
-        && actual.minor == 2
-        && semver::Version::parse("0.2.2-rc.1").is_ok_and(|minimum| actual >= minimum)
+        && actual.minor == 3
+        && semver::Version::parse("0.3.0-alpha.1").is_ok_and(|minimum| actual >= minimum)
         && baseline
             .and_then(|baseline| semver::Version::parse(baseline).ok())
             .is_none_or(|baseline| actual >= baseline)
@@ -114,7 +114,7 @@ pub(crate) fn ensure_app_core_supported(
     let version = app_core_version(core_dir, tag);
     if !core_supports_bundled_plugins(version.as_deref().unwrap_or_default(), baseline) {
         return Err(format!(
-            "CORE_APP_UNSUPPORTED: app dsh {} is outside the supported 0.2 core series (minimum {}); {}",
+            "CORE_APP_UNSUPPORTED: app dsh {} is outside the supported 0.3 core series (minimum {}); {}",
             version.as_deref().unwrap_or_default(),
             baseline.unwrap_or_default(),
             repair_hint(core_dir, version.as_deref(), baseline),
@@ -142,7 +142,7 @@ fn warn_unsupported_local_core(version: &str, baseline: Option<&str>) {
         return;
     }
     log::warn!(
-        "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported 0.2 core series (minimum {}); using the bundled core instead (issue #596)",
+        "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported 0.3 core series (minimum {}); using the bundled core instead (issue #596)",
         version,
         baseline.unwrap_or("<unset>"),
     );
@@ -267,35 +267,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn supported_core_series_covers_every_02_patch_from_022_rc1() {
+    fn supported_core_series_covers_every_03_patch_from_030_alpha1() {
         for version in [
-            "0.2.2-rc.1",
-            "0.2.2-rc.2",
-            "0.2.2",
-            "0.2.2+build.1",
-            "0.2.3-alpha.2",
-            "0.2.3-rc.1",
-            "0.2.3",
-            "0.2.4",
+            "0.3.0-alpha.1",
+            "0.3.0-alpha.2",
+            "0.3.0-beta.1",
+            "0.3.0-rc.1",
+            "0.3.0",
+            "0.3.1+build.1",
+            "0.3.2",
         ] {
             assert!(core_supports_bundled_plugins(version, None), "{version}");
         }
         for version in [
             "",
             "unknown",
-            "0.2.1",
-            "0.2.2-beta.1",
-            "0.2.2-rc.0",
-            "0.3.0",
+            "0.2.4",
+            "0.2.3",
+            "0.3.0-alpha.0",
+            "0.4.0",
             "1.0.0",
         ] {
             assert!(!core_supports_bundled_plugins(version, None), "{version}");
         }
         assert!(!core_supports_bundled_plugins(
-            "0.2.2-rc.1",
-            Some("0.2.2-rc.2")
+            "0.3.0-alpha.1",
+            Some("0.3.0-alpha.2")
         ));
-        assert!(core_supports_bundled_plugins("0.2.3", Some("0.2.2-rc.1")));
+        assert!(core_supports_bundled_plugins("0.3.0", Some("0.3.0-alpha.1")));
     }
 
     #[test]
@@ -303,7 +302,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(
             root.path().join(config::DSH_MANIFEST_RELATIVE),
-            r#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#,
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.0-alpha.1"}"#,
         )
         .unwrap();
         let package = root.path().join("node_modules/@deepseek-ai/dsh");
@@ -330,17 +329,17 @@ mod tests {
         let manifest = root.path().join(config::DSH_MANIFEST_RELATIVE);
         std::fs::write(
             &manifest,
-            r#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#,
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.0-alpha.1"}"#,
         )
         .unwrap();
         assert_eq!(
-            app_core_version(root.path(), Some("dsh-0.2.2-rc.2-123")).as_deref(),
-            Some("0.2.2-rc.1")
+            app_core_version(root.path(), Some("dsh-0.3.1-123")).as_deref(),
+            Some("0.3.0-alpha.1")
         );
         std::fs::remove_file(manifest).unwrap();
         assert_eq!(
-            app_core_version(root.path(), Some("dsh-0.2.2-rc.2-123")).as_deref(),
-            Some("0.2.2-rc.2")
+            app_core_version(root.path(), Some("dsh-0.3.1-123")).as_deref(),
+            Some("0.3.1")
         );
     }
 }

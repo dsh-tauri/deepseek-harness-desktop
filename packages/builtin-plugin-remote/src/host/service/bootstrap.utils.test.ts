@@ -142,7 +142,7 @@ describe('远端 DSH 包版本读取', () => {
 
 describe('指定版本下载计划', () => {
   it('缺少可信摘要时只保留官方下载源', async () => {
-    const plan = await planRemoteVersionInstall('Linux x86_64', {}, 'dsh-0.2.3-43000000000', {
+    const plan = await planRemoteVersionInstall('Linux x86_64', {}, 'dsh-0.3.0-43000000000', {
       listAssets: async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/official.zip' }],
       probe: async () => 'available',
     })
@@ -155,7 +155,7 @@ describe('指定版本下载计划', () => {
   })
 
   it('资产元数据失败时同样不把镜像加入无摘要计划', async () => {
-    const plan = await planRemoteVersionInstall('Linux x86_64', {}, 'dsh-0.2.3-43000000000', {
+    const plan = await planRemoteVersionInstall('Linux x86_64', {}, 'dsh-0.3.0-43000000000', {
       listAssets: async () => { throw new Error('rate limited') },
       probe: async () => 'unknown',
     })
@@ -164,10 +164,10 @@ describe('指定版本下载计划', () => {
   })
 
   it('npm 包缺少可信摘要时只保留官方下载源', async () => {
-    const plan = await planRemoteVersionInstall('Linux aarch64', {}, 'dsh-0.2.3-43000000000', {
+    const plan = await planRemoteVersionInstall('Linux aarch64', {}, 'dsh-0.3.0-43000000000', {
       npmDist: async () => ({
-        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
+        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
+        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
       }),
     })
 
@@ -175,15 +175,15 @@ describe('指定版本下载计划', () => {
     if (plan.dsh.kind !== 'npm-tgz')
       throw new Error('expected an npm-tgz plan')
     // 没有摘要时跳过校验：镜像文件不能绕过校验直接被安装。
-    expect(plan.dsh.urls).toEqual(['https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz'])
+    expect(plan.dsh.urls).toEqual(['https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0.tgz'])
     expect(plan.dsh.integrity).toBeUndefined()
   })
 
   it('npm 取得可信摘要时官方源与镜像源都保留', async () => {
-    const plan = await planRemoteVersionInstall('Linux aarch64', {}, 'dsh-0.2.3-43000000000', {
+    const plan = await planRemoteVersionInstall('Linux aarch64', {}, 'dsh-0.3.0-43000000000', {
       npmDist: async () => ({
-        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
+        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
+        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
         integrity: 'sha512-abc',
       }),
     })
@@ -192,8 +192,8 @@ describe('指定版本下载计划', () => {
     if (plan.dsh.kind !== 'npm-tgz')
       throw new Error('expected an npm-tgz plan')
     expect(plan.dsh.urls).toEqual([
-      'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-      'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
+      'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
+      'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
     ])
     expect(plan.dsh.integrity).toBeDefined()
   })
@@ -204,15 +204,15 @@ describe('指定版本下载脚本', () => {
     os: 'linux',
     arch: 'x64',
     repo: 'dsh-tauri/deepseek-harness-pkg',
-    tag: 'dsh-0.2.3-43000000000',
-    version: '0.2.3',
+    tag: 'dsh-0.3.0-43000000000',
+    version: '0.3.0-alpha.1',
     dshEntry: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
     dsh: {
       kind: 'pkg-zip',
       urls: ['https://example.invalid/dsh.zip'],
       digest: 'sha256:bb',
       zipName: 'deepseek-harness-pkg-linux.zip',
-      tag: 'dsh-0.2.3-43000000000',
+      tag: 'dsh-0.3.0-43000000000',
     },
     notes: [],
   }
@@ -233,7 +233,7 @@ describe('指定版本下载脚本', () => {
 
   it('同一槽位只允许一个安装脚本在跑，后到的明确失败', () => {
     const script = buildCoreVersionInstallScript(plan, { slot: plan.tag })
-    expect(script).toContain('LOCKDIR="$ROOT/tmp/slot-dsh-0.2.3-43000000000.lock"')
+    expect(script).toContain('LOCKDIR="$ROOT/tmp/slot-dsh-0.3.0-43000000000.lock"')
     expect(script).toContain('CLAIM="$LOCKDIR/claim-$$"')
     expect(script).toContain('REMOTE_CORE_SLOT_BUSY')
     // 占用声明与持有者 pid 一起原子发布：先写好 pid，再用一次 ln 把声明挂出去。
@@ -515,12 +515,12 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: async (_repo, tag) => {
-        if (tag !== 'dsh-0.2.3-alpha.4-47535103983')
+        if (tag !== 'dsh-0.3.0-alpha.1-48890505497')
           return []
         return [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip', digest: 'sha256:aa' }]
       },
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.4-47535103983')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.3.0-alpha.1-48890505497')
     expect(plan.dsh.urls).toContain('https://example.invalid/linux.zip')
   })
 
@@ -528,7 +528,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     await expect(planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: async (_repo, tag) => {
-        if (tag === 'dsh-0.2.3-alpha.4-47535103983')
+        if (tag === 'dsh-0.3.0-alpha.1-48890505497')
           throw new GithubHttpError('https://api.github.com/repos/x/y/releases/tags/t', 404)
         return [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip', digest: 'sha256:aa' }]
       },
@@ -545,7 +545,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
       },
       probe: async () => 'unknown',
     })
-    expect(queried).toEqual(['dsh-0.2.3-alpha.4-47535103983'])
+    expect(queried).toEqual(['dsh-0.3.0-alpha.1-48890505497'])
   })
 
   it('全部候选确认不存在时终止规划并报告版本不可用', async () => {
@@ -566,10 +566,10 @@ describe('planRemoteInstall 的 release 候选选择', () => {
 
   it('bootstrap 计划的 npm 包缺少可信摘要时只保留官方下载源', async () => {
     const plan = await planRemoteInstall('Linux aarch64', {}, {
-      listReleases: async () => [{ tag: 'dsh-0.2.3-43000000000', prerelease: false }],
+      listReleases: async () => [{ tag: 'dsh-0.3.0-43000000000', prerelease: false }],
       npmDist: async () => ({
-        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
+        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
+        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
       }),
     })
 
@@ -577,15 +577,15 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     if (plan.dsh.kind !== 'npm-tgz')
       throw new Error('expected an npm-tgz plan')
     // 没有摘要时跳过校验：镜像文件不能绕过校验直接被安装。
-    expect(plan.dsh.urls).toEqual(['https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz'])
+    expect(plan.dsh.urls).toEqual(['https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0.tgz'])
   })
 
   it('bootstrap 计划的 npm 包取得可信摘要时保留官方源与镜像源', async () => {
     const plan = await planRemoteInstall('Linux aarch64', {}, {
-      listReleases: async () => [{ tag: 'dsh-0.2.3-43000000000', prerelease: false }],
+      listReleases: async () => [{ tag: 'dsh-0.3.0-43000000000', prerelease: false }],
       npmDist: async () => ({
-        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
+        url: 'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
+        mirrorUrl: 'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
         integrity: 'sha512-abc',
       }),
     })
@@ -594,8 +594,8 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     if (plan.dsh.kind !== 'npm-tgz')
       throw new Error('expected an npm-tgz plan')
     expect(plan.dsh.urls).toEqual([
-      'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
-      'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.2.3.tgz',
+      'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
+      'https://registry.npmmirror.com/@deepseek-ai/dsh/-/dsh-0.3.0.tgz',
     ])
   })
 
@@ -605,7 +605,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
       listAssets: failing,
       probe: async () => 'unknown',
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.4-47535103983')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.3.0-alpha.1-48890505497')
     expect(plan.dsh.urls.length).toBeGreaterThan(0)
   })
 
@@ -613,9 +613,9 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: failing,
-      probe: async url => (url.includes('47535103983') ? 'available' : 'missing'),
+      probe: async url => (url.includes('48890505497') ? 'available' : 'missing'),
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.2.3-alpha.4-47535103983')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.3.0-alpha.1-48890505497')
   })
 })
 
@@ -627,9 +627,9 @@ describe('install 脚本的重新安装短路', () => {
       matrix: { os: 'linux', arch: 'x64', dshKind: 'pkg-zip', nodeFilename: 'node-v22.22.0-linux-x64.tar.gz', dshZipName: 'deepseek-harness-pkg-linux.zip' },
       repo: 'dsh-tauri/deepseek-harness-pkg',
       dshEntry: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
-      dshVersion: '0.2.3-alpha.4',
+      dshVersion: '0.3.0-alpha.1',
       node: { urls: ['https://example.invalid/node.tar.gz'], shasumUrls: ['https://example.invalid/SHASUMS256.txt'], shasumSha256: 'a'.repeat(64), filename: 'node-v22.22.0-linux-x64.tar.gz', version: 'v22.22.0' },
-      dsh: { kind: 'pkg-zip', urls: ['https://example.invalid/dsh.zip'], digest: 'sha256:bb', zipName: 'deepseek-harness-pkg-linux.zip', tag: 'dsh-0.2.3-alpha.4-47535103983' },
+      dsh: { kind: 'pkg-zip', urls: ['https://example.invalid/dsh.zip'], digest: 'sha256:bb', zipName: 'deepseek-harness-pkg-linux.zip', tag: 'dsh-0.3.0-alpha.1-48890505497' },
       pnpm: { urls: ['https://example.invalid/pnpm.tgz'], sha256: 'c'.repeat(64), version: '11.7.0' },
       notes: [],
     }
@@ -641,7 +641,7 @@ describe('install 脚本的重新安装短路', () => {
       arch: 'arm64',
       matrix: { os: 'linux', arch: 'arm64', dshKind: 'npm-tgz', nodeFilename: 'node-v22.22.0-linux-arm64.tar.gz', dshNpmPackage: '@deepseek-ai/dsh' },
       dshEntry: 'lib/bin.js',
-      dsh: { kind: 'npm-tgz', urls: ['https://example.invalid/dsh.tgz'], integrity: 'sha256:dd', packageName: '@deepseek-ai/dsh', version: '0.2.3-alpha.4' },
+      dsh: { kind: 'npm-tgz', urls: ['https://example.invalid/dsh.tgz'], integrity: 'sha256:dd', packageName: '@deepseek-ai/dsh', version: '0.3.0-alpha.1' },
     }
   }
 
@@ -655,7 +655,7 @@ describe('install 脚本的重新安装短路', () => {
     const script = buildInstallScript(zipPlan(), { force: true })
     expect(script.split('\n').slice(0, 2)).toEqual(['set -eu', 'REINSTALL=1'])
     expect(script).toContain('if [ -f "$ROOT/dependencies/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" ] && [ -z "$REINSTALL" ]; then')
-    expect(script).toContain('log download "dsh dsh-0.2.3-alpha.4-47535103983"')
+    expect(script).toContain('log download "dsh dsh-0.3.0-alpha.1-48890505497"')
   })
 
   it('强制重装时 npm-tgz 布局同样绕过短路', () => {
