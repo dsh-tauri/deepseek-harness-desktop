@@ -114,11 +114,7 @@ export default c([
     justifyContent: 'flex-start !important',
   }),
   c('[data-slot-sidebar="dsh-tauri-ui"]', [
-    c('[data-slot="settings.section"] > :is(div, section)', {
-      maxWidth: 'none !important',
-      paddingBottom: '24px',
-    }),
-    c('[data-slot="settings.section"] [data-slot="settings.plugins.tab"] > :is(div, section)', {
+    c('[data-slot="settings.section"] > [data-slot-item] > :is(div, section)', {
       maxWidth: 'none !important',
     }),
   ]),

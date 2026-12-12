@@ -107,7 +107,7 @@ trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 525600
 
 trustPolicyExclude:
-  - dsh-taiwind@0.3.8
+  - dsh-taiwind@0.4.0
 
 shellEmulator: true
 
