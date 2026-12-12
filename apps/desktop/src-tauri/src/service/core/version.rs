@@ -971,7 +971,7 @@ mod tests {
     use super::*;
 
     fn write_core_archive(root: &Path) {
-        let package = br#"{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.1"}"#;
+        let package = br#"{"name":"@deepseek-ai/dsh","version":"0.3.0-alpha.1"}"#;
         let json = serde_json::to_vec(&serde_json::json!({"files": {
             "package.json": {"size": package.len(), "offset": "0"},
             "node_modules": {"files": {"@deepseek-ai": {"files": {"dsh": {"files": {
@@ -995,7 +995,7 @@ mod tests {
     }
 
     fn write_directory_core(root: &Path) {
-        write_directory_core_with_version(root, "0.2.2-rc.1");
+        write_directory_core_with_version(root, "0.3.0-alpha.1");
     }
 
     fn write_directory_core_with_version(root: &Path, version: &str) {
@@ -1068,7 +1068,7 @@ mod tests {
         let app = app.handle();
         let deps = dependencies_dir(app);
         let default = deps.join("dsh");
-        let tag = "dsh-0.2.2-rc.1-123";
+        let tag = "dsh-0.3.0-alpha.1-123";
         write_directory_core(&default);
         config::update_store_dat_setting(app, |setting| {
             setting.active_core = Some("app".to_string());
@@ -1098,7 +1098,7 @@ mod tests {
         let catalog = || {
             vec![
                 download::DshPkgReleaseMeta {
-                    tag: "dsh-0.2.2-rc.1-999".to_string(),
+                    tag: "dsh-0.3.0-alpha.1-999".to_string(),
                     prerelease: true,
                 },
                 download::DshPkgReleaseMeta {
@@ -1115,7 +1115,7 @@ mod tests {
         assert!(!remote.present && !remote.orphaned && !remote.preview);
         assert_eq!(
             rows.iter()
-                .filter(|row| !row.orphaned && row.version == "0.2.2-rc.1")
+                .filter(|row| !row.orphaned && row.version == "0.3.0-alpha.1")
                 .count(),
             1
         );
@@ -1145,7 +1145,7 @@ mod tests {
         });
         super::super::legacy::retire_directory_core(app).unwrap();
         assert!(!mapped.exists());
-        assert!(is_directory_core(&deps.join("dsh-0.2.2-rc.1")));
+        assert!(is_directory_core(&deps.join("dsh-0.3.0-alpha.1")));
         assert_eq!(config::get_store_dat_setting(app).active_core, None);
 
         let npm = root.join("bin");
@@ -1203,7 +1203,7 @@ mod tests {
             rows.iter()
                 .any(|row| row.id == format!("app-retired-.retired-{tag}") && row.orphaned)
         );
-        assert!(ensure_app_core_supported(&deps.join(tag), Some(tag), Some("0.2.2-rc.1")).is_ok());
+        assert!(ensure_app_core_supported(&deps.join(tag), Some(tag), Some("0.3.0-alpha.1")).is_ok());
 
         // 目录版核心是当前要求的格式：关闭 asar 后刚下载的目录核心必须原地保留，
         // 只有 asar 模式下才把它当历史残留退役。
