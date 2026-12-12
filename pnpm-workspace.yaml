@@ -118,6 +118,7 @@ packages:
 patchedDependencies:
   '@tauri-apps/plugin-http@2.6.0': patches/@tauri-apps__plugin-http@2.6.0.patch
   bumpp: patches/bumpp.patch
+  dsh-h3@0.3.0: patches/dsh-h3@0.3.0.patch
   react-aria@3.53.1: patches/react-aria@3.53.1.patch
 
 allowBuilds:
