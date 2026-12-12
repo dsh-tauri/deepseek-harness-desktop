@@ -2,6 +2,9 @@ import type { Plugin } from 'vite'
 import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
+import { readManifest } from '../../scripts/bundle-metadata.mjs'
+
+const manifest = readManifest(fileURLToPath(new URL('../..', import.meta.url)))
 
 /**
  * 壳层独立构建：产出单份自包含 ESM（`shell.mjs`）。
@@ -79,6 +82,7 @@ export default defineConfig({
   // 壳层在主世界执行，那里没有 Node 的 `process`；只替换依赖里的环境判断。
   define: {
     'process.env.NODE_ENV': JSON.stringify('production'),
+    '__DSH_MINIMUM_VERSION__': JSON.stringify(manifest.engines.dsh.minimum),
   },
   build: {
     outDir: 'dist.shell',
