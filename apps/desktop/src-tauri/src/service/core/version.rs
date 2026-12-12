@@ -1091,6 +1091,7 @@ mod tests {
         let default = deps.join("dsh");
         let core_version = test_core_version();
         let tag = format!("dsh-{core_version}-123");
+        let tag = tag.as_str();
         write_directory_core(&default);
         config::update_store_dat_setting(app, |setting| {
             setting.active_core = Some("app".to_string());
@@ -1171,7 +1172,7 @@ mod tests {
         assert_eq!(config::get_store_dat_setting(app).active_core, None);
 
         let npm = root.join("bin");
-        write_directory_core_with_version(&npm, "0.3.0-alpha.1");
+        write_directory_core_with_version(&npm, &core_version);
         std::fs::write(
             npm.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" }),
             "user shim",
@@ -1226,8 +1227,8 @@ mod tests {
                 .any(|row| row.id == format!("app-retired-.retired-{tag}") && row.orphaned)
         );
         assert!(ensure_app_core_supported(
-            &deps.join(&tag),
-            Some(tag.as_str()),
+            &deps.join(tag),
+            Some(tag),
             Some(core_version.as_str())
         )
         .is_ok());
@@ -1259,7 +1260,7 @@ mod tests {
             pinned
         );
         assert!(format_switch_tag(&active, None).is_err());
-        let mismatched = test_core_tag(&test_next_core_version());
+        let mismatched = format!("dsh-{}-43074821738", test_next_core_version());
         assert!(format_switch_tag(&active, Some(mismatched.as_str())).is_err());
     }
 

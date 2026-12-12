@@ -16,7 +16,7 @@ use tauri::{ Manager, Runtime};
 pub const MANIFEST_FILE: &str = "manifest.jsonc";
 
 /// 随包清单的编译期副本：纯函数与测试读取同一份基线，避免版本字面量各自漂移。
-pub const BUNDLED_MANIFEST: &str = include_str!("../../../resources/manifest.jsonc");
+pub const BUNDLED_MANIFEST: &str = include_str!("../../resources/manifest.jsonc");
 
 /// 资源清单根结构
 #[derive(Debug, Clone, Default, Deserialize)]
