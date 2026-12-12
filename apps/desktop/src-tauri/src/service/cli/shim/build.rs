@@ -1739,6 +1739,10 @@ public class Probe {
 $global:LASTEXITCODE = 0
 & .\pnpm.ps1 'two words' 'a&b' 'a"b' '' 'end\'
 Write-Output "returned=$LASTEXITCODE"
+$captured = & .\pnpm.ps1 'captured' '%PATH%' '!TEMP!' '^|<>'
+Write-Output "value=$captured"
+& .\pnpm.ps1 'redirected' > stdout.txt
+Write-Output "file=$(Get-Content stdout.txt)"
 exit $LASTEXITCODE
 "#,
         )
@@ -1763,7 +1767,12 @@ exit $LASTEXITCODE
         assert_eq!(output.status.code(), Some(7), "{output:?}");
         assert_eq!(
             String::from_utf8_lossy(&output.stdout).lines().collect::<Vec<_>>(),
-            [r#"test cli.cjs|two words|a&b|a"b||end\"#, "returned=7"]
+            [
+                r#"test cli.cjs|two words|a&b|a"b||end\"#,
+                "returned=7",
+                "value=test cli.cjs|captured|%PATH%|!TEMP!|^|<>",
+                "file=test cli.cjs|redirected",
+            ]
         );
     }
 

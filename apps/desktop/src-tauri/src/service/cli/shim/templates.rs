@@ -102,39 +102,42 @@ if (-not $node) {
     exit 1
 }
 
-# PowerShell backgrounds GUI executables, even in Electron's Node mode (issue #1751).
-$pipedOutput = $MyInvocation.PipelinePosition -lt $MyInvocation.PipelineLength
+# A console host makes PowerShell wait and route output for GUI Electron (issue #1751).
 function Invoke-DshNode {
     if ($node -eq $localNode -or $node -notlike '*.exe') {
         & $node @args
         return
     }
-    if ($pipedOutput) {
-        & $node @args | ForEach-Object { $_ }
-        return
+    $shell = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    $quoted = foreach ($arg in $args) {
+        '"' + ([string]$arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
     }
-    $start = [Diagnostics.ProcessStartInfo]::new($node)
-    $start.UseShellExecute = $false
-    $start.WorkingDirectory = $PWD.ProviderPath
-    if ($PSVersionTable.PSEdition -eq 'Core' -and $start.PSObject.Properties['ArgumentList']) {
-        foreach ($arg in $args) { $start.ArgumentList.Add([string]$arg) }
-    } else {
-        # Windows PowerShell 5.1: double backslashes before quotes and the closing delimiter.
-        $quoted = foreach ($arg in $args) {
-            '"' + ([string]$arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
-        }
-        $start.Arguments = $quoted -join ' '
-    }
-    $process = [Diagnostics.Process]::Start($start)
+    $beforeNode = $env:DSH_SHIM_EXE
+    $beforeArgs = $env:DSH_SHIM_ARGS
     try {
-        while (-not $process.WaitForExit(200)) {}
-        $script:LASTEXITCODE = $process.ExitCode
+        $env:DSH_SHIM_EXE = $node
+        $env:DSH_SHIM_ARGS = $quoted -join ' '
+        & (Join-Path $PSHOME $shell) -NoProfile -NonInteractive -Command @'
+$ErrorActionPreference = 'Stop'
+$start = [Diagnostics.ProcessStartInfo]::new($env:DSH_SHIM_EXE, $env:DSH_SHIM_ARGS)
+$start.UseShellExecute = $false
+$env:DSH_SHIM_EXE = $null
+$env:DSH_SHIM_ARGS = $null
+$process = [Diagnostics.Process]::Start($start)
+try {
+    while (-not $process.WaitForExit(200)) {}
+    exit $process.ExitCode
+} finally {
+    if (-not $process.HasExited) {
+        if ($PSVersionTable.PSVersion.Major -ge 7) { $process.Kill($true) }
+        else { & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /T /F /PID $process.Id > $null }
+    }
+    $process.Dispose()
+}
+'@
     } finally {
-        if (-not $process.HasExited) {
-            if ($PSVersionTable.PSVersion.Major -ge 7) { $process.Kill($true) }
-            else { & "$env:SystemRoot\System32\taskkill.exe" /T /F /PID $process.Id > $null }
-        }
-        $process.Dispose()
+        $env:DSH_SHIM_EXE = $beforeNode
+        $env:DSH_SHIM_ARGS = $beforeArgs
     }
 }
 "#;
