@@ -5,9 +5,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
+import semver from 'semver'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import enUS from '@/i18n/locales/en-US.json'
+import { readManifest } from '../../../../../scripts/bundle-metadata.mjs'
 import { ConfigCore } from './core'
+
+const minimum = readManifest().engines.dsh.minimum
+const baseline = new semver.SemVer(minimum)
+const series = `${baseline.major}.${baseline.minor}`
+const stable = `${series}.${baseline.patch + 2}`
+const nextPatch = `${series}.${baseline.patch + 1}`
+const previousSeries = `${baseline.major}.${baseline.minor - 1}.0`
+const belowMinimum = `${series}.${baseline.patch}-0`
+const nextSeries = `${baseline.major}.${baseline.minor + 1}.0`
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -40,7 +51,7 @@ vi.mock('@/apis/remote', () => ({
 const localFixture: HarnessCore = {
   id: 'local',
   source: 'local',
-  version: '0.2.2-rc.1',
+  version: minimum,
   tag: '',
   path: '/fixture/local/bin.js',
   dir: '/fixture/local',
@@ -52,10 +63,10 @@ const localFixture: HarnessCore = {
   bundled: false,
 }
 const managedFixture: HarnessCore = {
-  id: 'app-dsh-0.2.2-rc.2-41234040595',
+  id: `app-dsh-${nextPatch}-41234040595`,
   source: 'app',
-  version: '0.2.2-rc.2',
-  tag: 'dsh-0.2.2-rc.2-41234040595',
+  version: nextPatch,
+  tag: `dsh-${nextPatch}-41234040595`,
   path: '/fixture/managed',
   dir: '/fixture/managed',
   present: true,
@@ -121,7 +132,7 @@ function expectManagedWarning() {
 beforeEach(async () => {
   vi.clearAllMocks()
   cores = [{ ...localFixture }, { ...managedFixture }]
-  updateVersion = '0.3.0-rc.1'
+  updateVersion = nextPatch
   updateError = null
   coreAsar = true
   coreAsarError = null
@@ -215,11 +226,11 @@ describe('核心激活兼容性', () => {
     cores = [{ ...managedFixture, active: false, removable: true, orphaned: true, error }]
     renderCore()
 
-    const checkbox = await screen.findByRole('checkbox', { name: '0.2.2-rc.2' })
+    const checkbox = await screen.findByRole('checkbox', { name: nextPatch })
     expect((checkbox as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByText(hint).textContent).toBe(hint)
     fireEvent.click(checkbox)
-    fireEvent.click(screen.getByText('0.2.2-rc.2'))
+    fireEvent.click(screen.getByText(nextPatch))
 
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expectNoCoreOrProfileSwitch()
@@ -227,7 +238,7 @@ describe('核心激活兼容性', () => {
     expect((screen.getByRole('button', { name: 'Open folder' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it.each(['0.2.1', '0.2.2-rc.0', '0.3.0'])('范围外的 app 版本不能激活：%s', async (version) => {
+  it.each([previousSeries, belowMinimum, nextSeries])('范围外的 app 版本不能激活：%s', async (version) => {
     cores = [{ ...managedFixture, version, active: false }]
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Incompatible versions (1)' }))
@@ -241,18 +252,19 @@ describe('核心激活兼容性', () => {
     expectNoCoreOrProfileSwitch()
   })
 
-  it('0.2.3 系列的 app 版本按受支持版本激活', async () => {
-    cores = [{ ...managedFixture, id: 'app-dsh-0.2.3-1', version: '0.2.3', tag: 'dsh-0.2.3-1', active: false }]
+  it.each([minimum, nextPatch])('清单基线和同系列更高补丁直接显示且可激活：%s', async (version) => {
+    cores = [{ ...managedFixture, id: `app-dsh-${version}-1`, version, tag: `dsh-${version}-1`, active: false }]
     renderCore()
 
-    const checkbox = await screen.findByRole('checkbox', { name: '0.2.3' })
+    const checkbox = await screen.findByRole('checkbox', { name: version })
     expect((checkbox as HTMLInputElement).disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Incompatible versions (1)' })).toBeNull()
     fireEvent.click(checkbox)
 
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: 'app-dsh-0.2.3-1' }))
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: `app-dsh-${version}-1` }))
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
   })
 
@@ -260,9 +272,9 @@ describe('核心激活兼容性', () => {
     cores = [{ ...managedFixture, path: '/fixture/managed/core.asar', active: false, orphaned: true, error: null }]
     renderCore()
 
-    const checkbox = await screen.findByRole('checkbox', { name: '0.2.2-rc.2' })
+    const checkbox = await screen.findByRole('checkbox', { name: nextPatch })
     expect((checkbox as HTMLInputElement).disabled).toBe(false)
-    fireEvent.click(target === 'row' ? screen.getByText('0.2.2-rc.2') : checkbox)
+    fireEvent.click(target === 'row' ? screen.getByText(nextPatch) : checkbox)
 
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
@@ -280,7 +292,7 @@ describe('本地核心更新档案安全', () => {
     })
     renderCore()
 
-    expect(await screen.findByText('0.2.2-rc.1')).toBeTruthy()
+    expect(await screen.findByText(minimum)).toBeTruthy()
     expect(screen.queryByTestId('dsh-config-core-target')).toBeNull()
     expect(screen.queryByTestId('dsh-core-remote-list')).toBeNull()
   })
@@ -298,25 +310,26 @@ describe('本地核心更新档案安全', () => {
   })
 
   it('未在用的本地核心可更新至包管理器实际版本，保持受管核心并提示手动切回', async () => {
+    updateVersion = nextSeries
     renderCore()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Update Local Core' }))
 
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Local core updated: 0.3.0-rc.1', {
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(`Local core updated: ${nextSeries}`, {
       variant: 'success',
       description: 'The desktop will keep using the current managed core. Switch back to the local core manually.',
       timeout: 10_000,
     }))
     expect(mocks.invoke).toHaveBeenCalledWith('update_local_core')
-    expect((screen.getByRole('checkbox', { name: '0.2.2-rc.2' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: nextPatch }) as HTMLInputElement).checked).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Incompatible versions (1)' }))
-    const updatedLocal = screen.getByRole('checkbox', { name: '0.3.0-rc.1' })
+    const updatedLocal = screen.getByRole('checkbox', { name: nextSeries })
     expect((updatedLocal as HTMLInputElement).checked).toBe(false)
     fireEvent.click(updatedLocal)
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(mocks.toast).toHaveBeenLastCalledWith('Local core version is unsupported', {
       variant: 'warning',
-      description: 'This desktop supports only dsh 0.2, starting from 0.2.2-rc.1. Install a supported local version before switching back.',
+      description: `This desktop supports only dsh ${series}, starting from ${minimum}. Install a supported local version before switching back.`,
       timeout: 10_000,
     })
     expectNoCoreOrProfileSwitch()
@@ -329,7 +342,7 @@ describe('本地核心更新档案安全', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Update Local Core' }))
 
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Local core updated: 0.3.0-rc.1', {
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(`Local core updated: ${nextPatch}`, {
       variant: 'success',
       description: 'The desktop will keep using the current managed core. Switch back to the local core manually.',
       timeout: 10_000,
@@ -375,15 +388,15 @@ describe('本地核心更新档案安全', () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to update the local core', {}))
     expect(errorLog).toHaveBeenCalledWith('[ConfigCore] update local core failed:', error)
     expectNoCoreOrProfileSwitch()
-    expect((screen.getByRole('checkbox', { name: '0.2.2-rc.1' }) as HTMLInputElement).checked).toBe(false)
+    expect((screen.getByRole('checkbox', { name: minimum }) as HTMLInputElement).checked).toBe(false)
     expect((screen.getByRole('button', { name: 'Update Local Core' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('更新为受支持的本地版本后手动切回只显示普通确认，取消不切核心', async () => {
-    updateVersion = '0.2.2'
+    updateVersion = stable
     renderCore()
     fireEvent.click(await screen.findByRole('button', { name: 'Update Local Core' }))
-    const updatedLocal = await screen.findByRole('checkbox', { name: '0.2.2' })
+    const updatedLocal = await screen.findByRole('checkbox', { name: stable })
     fireEvent.click(updatedLocal)
 
     const dialog = await findDialog()

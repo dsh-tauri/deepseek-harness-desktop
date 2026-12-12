@@ -126,8 +126,8 @@ export function SettingsSidebar(_props: SettingsSidebarProps): ReactElement | nu
     <>
       <div
         ref={dialogRef}
-        style={{ ...(ui.chatContentWidth === undefined ? {} : { '--dsh-chat-content-width': ui.chatContentWidth }), ...(ui.open ? {} : { visibility: 'hidden', contentVisibility: 'hidden', pointerEvents: 'none' }) } as CSSProperties}
-        className="fixed inset-0 z-[1000] flex bg-[var(--dsw-specific-sidebar-fill)] text-primary [--dsh-chat-content-width:748px] [--dsh-composer-card-max-width:calc(var(--dsh-chat-content-width)_+_32px)] [--dsh-composer-side-clearance:16px]"
+        style={ui.open ? undefined : { visibility: 'hidden', contentVisibility: 'hidden', pointerEvents: 'none' }}
+        className="fixed inset-0 z-[1000] flex bg-[var(--dsw-specific-sidebar-fill)] text-primary"
         data-slot-sidebar="dsh-tauri-ui"
         data-shortcut-modal="settings"
         role="dialog"
@@ -184,9 +184,9 @@ export function SettingsSidebar(_props: SettingsSidebarProps): ReactElement | nu
         />
         <div
           data-slot="settings.content"
-          className="flex-1 min-w-0 h-full box-border overflow-y-auto flex bg-[var(--dsw-alias-bg-base)] rounded-tl-[16px] [corner-shape:round]"
+          className="flex-1 min-w-0 h-full box-border overflow-y-auto px-[clamp(24px,4vw,48px)] max-[768px]:px-[20px] bg-[var(--dsw-alias-bg-base)] rounded-tl-[16px] [corner-shape:round]"
         >
-          <div className="w-[min(calc(var(--dsh-composer-card-max-width)_+_2_*_var(--dsh-composer-side-clearance)),100%)] mx-auto box-border px-[36px] py-[28px]">
+          <div className="w-full max-w-[960px] mx-auto box-border pt-[28px] pb-[48px]">
             {activeId !== undefined && (
               <SlotOutlet
                 slotKey={SETTINGS_SECTION_SLOT}

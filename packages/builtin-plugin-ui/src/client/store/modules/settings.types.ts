@@ -3,7 +3,6 @@ export interface SettingsUiState {
   activeId: string | undefined
   query: string
   railWidth: number | undefined
-  chatContentWidth: string | undefined
   launcherAvailable: boolean
   launcherShortcut: { keys: readonly string[], aria?: string } | undefined
 }
