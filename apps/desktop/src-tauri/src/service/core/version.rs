@@ -1226,10 +1226,10 @@ mod tests {
         let scratch = tempfile::tempdir().unwrap();
         let active = scratch.path().join("dsh");
         write_core_archive(&active);
-        let pinned = "dsh-0.2.2-rc.1-43048423223";
+        let pinned = "dsh-0.3.0-alpha.1-43048423223";
         assert_eq!(format_switch_tag(&active, Some(pinned)).unwrap(), pinned);
         assert!(format_switch_tag(&active, None).is_err());
-        assert!(format_switch_tag(&active, Some("dsh-0.2.2-rc.2-43074821738")).is_err());
+        assert!(format_switch_tag(&active, Some("dsh-0.3.0-alpha.2-43074821738")).is_err());
     }
 
     #[test]
