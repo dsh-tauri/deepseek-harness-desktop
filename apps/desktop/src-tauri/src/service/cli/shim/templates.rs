@@ -81,6 +81,7 @@ pub(super) fn ps1_node_resolve(user_node: Option<&str>) -> String {
 }
 
 const PS1_NODE_RESOLVE_REST: &str = r#"
+$localNode = $node
 # The bundled Electron in Node mode is the fallback; DSH_NODE (injected by the
 # app into its own child processes) wins over it so the shim and the app agree.
 if (-not $node -and $env:DSH_NODE) {
@@ -99,6 +100,42 @@ if (-not $node) {
 if (-not $node) {
     Write-Error 'Runtime not found. Please run DeepSeekRuntime Desktop to install it first.'
     exit 1
+}
+
+# PowerShell backgrounds GUI executables, even in Electron's Node mode (issue #1751).
+$pipedOutput = $MyInvocation.PipelinePosition -lt $MyInvocation.PipelineLength
+function Invoke-DshNode {
+    if ($node -eq $localNode -or $node -notlike '*.exe') {
+        & $node @args
+        return
+    }
+    if ($pipedOutput) {
+        & $node @args | ForEach-Object { $_ }
+        return
+    }
+    $start = [Diagnostics.ProcessStartInfo]::new($node)
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = $PWD.ProviderPath
+    if ($PSVersionTable.PSEdition -eq 'Core' -and $start.PSObject.Properties['ArgumentList']) {
+        foreach ($arg in $args) { $start.ArgumentList.Add([string]$arg) }
+    } else {
+        # Windows PowerShell 5.1: double backslashes before quotes and the closing delimiter.
+        $quoted = foreach ($arg in $args) {
+            '"' + ([string]$arg -replace '(\\*)"', '$1$1\"' -replace '(\\+)$', '$1$1') + '"'
+        }
+        $start.Arguments = $quoted -join ' '
+    }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        while (-not $process.WaitForExit(200)) {}
+        $script:LASTEXITCODE = $process.ExitCode
+    } finally {
+        if (-not $process.HasExited) {
+            if ($PSVersionTable.PSVersion.Major -ge 7) { $process.Kill($true) }
+            else { & "$env:SystemRoot\System32\taskkill.exe" /T /F /PID $process.Id > $null }
+        }
+        $process.Dispose()
+    }
 }
 "#;
 

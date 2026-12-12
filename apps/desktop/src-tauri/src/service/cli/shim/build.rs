@@ -187,7 +187,7 @@ if (-not (Test-Path -LiteralPath '{dsh_file}')) {{
     exit 1
 }}
 $env:DSH_HOME = $dshHome
-& $node{native_bridge}{console_preload}{system_ca} --input-type=module '{carrier}' $dshBin @args
+Invoke-DshNode{native_bridge}{console_preload}{system_ca} --input-type=module '{carrier}' $dshBin @args
 exit $LASTEXITCODE
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
@@ -480,7 +480,7 @@ if (-not (Test-Path -LiteralPath $pnpmBin)) {{
     Write-Error '[pnpm] pnpm not found. Please run DeepSeek Harness Desktop to install it first.'
     exit 1
 }}
-& $node{console_preload}{system_ca} $pnpmBin @args
+Invoke-DshNode{console_preload}{system_ca} $pnpmBin @args
 exit $LASTEXITCODE
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
@@ -778,7 +778,7 @@ if ($node -eq 'node') {{
 }}
 # Issue #1042: resolve the installation behind a version-manager launcher.
 try {{
-    $actualNode = & $node -p 'process.execPath' 2>$null
+    $actualNode = & $node -p 'process.execPath' 2>$null | ForEach-Object {{ $_ }}
     if ($LASTEXITCODE -eq 0 -and $actualNode -is [string] -and (Test-Path -LiteralPath $actualNode -PathType Leaf)) {{ $nodePath = $actualNode }}
 }} catch {{}}
 $npmNodeDir = $null
@@ -818,7 +818,7 @@ if (-not $cli) {{
     Write-Error '[{shim_name}] npm cli not found. Please run DeepSeek Harness Desktop to install it first.'
     exit 1
 }}
-& $node{console_preload}{system_ca} $cli @args
+Invoke-DshNode{console_preload}{system_ca} $cli @args
 exit $LASTEXITCODE
 "#,
         node_bin = escape_path_ps1(&paths.node_bin),
@@ -1019,7 +1019,7 @@ mod tests {
             ),
             (
                 build_ps1_shim(&paths, &sample_dsh_home()),
-                "& $node --require (Join-Path $PSScriptRoot 'asar-native.cjs') --input-type=module",
+                "Invoke-DshNode --require (Join-Path $PSScriptRoot 'asar-native.cjs') --input-type=module",
             ),
             #[cfg(not(windows))]
             (
@@ -1714,6 +1714,60 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[tokio::test]
+    async fn pnpm_ps1_waits_for_gui_runtime_and_returns_its_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let mut paths = shim_paths_for(&root);
+        paths.node_bin = root.join("Test Runtime.exe");
+        paths.pnpm_bin = root.join("test cli.cjs");
+        std::fs::write(&paths.pnpm_bin, "").unwrap();
+        std::fs::write(root.join("pnpm.ps1"), format!("\u{feff}{}", build_pnpm_ps1_shim(&paths))).unwrap();
+        std::fs::write(
+            root.join("driver.ps1"),
+            r#"$ErrorActionPreference = 'Stop'
+Add-Type -OutputAssembly "$pwd\Test Runtime.exe" -OutputType WindowsApplication -TypeDefinition @'
+using System;
+public class Probe {
+    public static int Main(string[] args) {
+        args[0] = System.IO.Path.GetFileName(args[0]);
+        Console.WriteLine(String.Join("|", args));
+        return 7;
+    }
+}
+'@
+$global:LASTEXITCODE = 0
+& .\pnpm.ps1 'two words' 'a&b' 'a"b' '' 'end\'
+Write-Output "returned=$LASTEXITCODE"
+exit $LASTEXITCODE
+"#,
+        )
+        .unwrap();
+        let system32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new(system32.join("WindowsPowerShell/v1.0/powershell.exe"))
+                .creation_flags(0x08000000)
+                .current_dir(&root)
+                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "driver.ps1"])
+                .env("PATH", &system32)
+                .env("DSH_PREFER_BUNDLED_PNPM", "1")
+                .env_remove("DSH_NODE")
+                .env_remove("DSH_PNPM_BIN")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("pnpm.ps1 must finish")
+        .unwrap();
+        assert_eq!(output.status.code(), Some(7), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).lines().collect::<Vec<_>>(),
+            [r#"test cli.cjs|two words|a&b|a"b||end\"#, "returned=7"]
+        );
+    }
+
+    #[cfg(windows)]
     #[test]
     fn pnpm_ps1_shim_dispatches_exact_path_with_spaces_args_and_exit_code() {
         let dir = temp_dir("pnpm-ps1-selected");
@@ -2320,16 +2374,16 @@ mod tests {
             ),
             (
                 build_ps1_shim(&paths, &sample_dsh_home()),
-                "& $node --use-system-ca --input-type=module",
+                "Invoke-DshNode --use-system-ca --input-type=module",
             ),
             (
                 build_pnpm_ps1_shim(&paths),
-                "& $node --use-system-ca $pnpmBin @args",
+                "Invoke-DshNode --use-system-ca $pnpmBin @args",
             ),
             #[cfg(windows)]
             (
                 build_npm_cli_ps1_shim(&paths, "npm", "npm-cli.js"),
-                "& $node --use-system-ca $cli @args",
+                "Invoke-DshNode --use-system-ca $cli @args",
             ),
             #[cfg(not(windows))]
             (
