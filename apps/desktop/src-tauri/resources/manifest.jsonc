@@ -144,6 +144,16 @@
         "version": "latest"
       },
       {
+        "id": "ds-bot",
+        "spec": "ds-bot",
+        "name": "DS Bot",
+        "description": "把 DSH 变成一支长期在线的机器人团队：主机器人、机器人之间互发消息与群聊，手机和浏览器也可接入。 ｜ Turn DSH into a team of long-lived bots with a main bot, bot-to-bot messages and group chats, plus mobile and browser access.",
+        "repo": "https://github.com/Fei-Craft/DS-Bot",
+        "recommended": true,
+        "checked": false,
+        "version": "latest"
+      },
+      {
         "id": "ds-harness-remote",
         "spec": "ds-harness-remote",
         "name": "DSH Harness Remote",

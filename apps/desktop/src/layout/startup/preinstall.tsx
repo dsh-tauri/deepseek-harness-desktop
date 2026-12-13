@@ -1,7 +1,7 @@
 import type { IconComponent } from './loadable'
 import type { PluginProcess } from '@/store/modules/plugins'
 import type { PreinstallPlugin } from '@/store/modules/preinstall'
-import { ArrowUpRightFromSquare, ArrowUturnCcwLeft, BranchesRightArrowRight, Comments, Copy, Cubes3Overlap, FileText, Gear, Globe, Layers, LayoutSideContentLeft, PlugConnection, ShoppingCart, Sparkles, Xmark } from '@gravity-ui/icons'
+import { ArrowUpRightFromSquare, ArrowUturnCcwLeft, BranchesRightArrowRight, Comments, Copy, Cubes3Overlap, FaceRobot, FileText, Gear, Globe, Layers, LayoutSideContentLeft, PlugConnection, ShoppingCart, Sparkles, Xmark } from '@gravity-ui/icons'
 import { Button, Card, Checkbox, Chip, ScrollShadow, Spinner, Switch, Typography } from '@heroui/react'
 import { useMount } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
@@ -54,6 +54,7 @@ const TRANSFER_PLUGINS = new Set(['dsh-neartoken'])
 const PLUGIN_ICONS: Record<string, IconComponent | undefined> = {
   'dshmarket': ShoppingCart,
   'dsh-better-sidebar': LayoutSideContentLeft,
+  'ds-bot': FaceRobot,
   'ds-harness-remote': Globe,
   'dsh-rewind-plugin': ArrowUturnCcwLeft,
   'billion-context': Cubes3Overlap,
