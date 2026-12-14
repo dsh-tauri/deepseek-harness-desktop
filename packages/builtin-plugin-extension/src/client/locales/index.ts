@@ -4,7 +4,6 @@ import { PLUGIN_ID } from '../constants'
 const zh = {
   skillsTab: '技能',
   skillsTitle: '技能管理',
-  skillsIntro: '查看与编辑 dsh 发现的技能；用户级与仓库技能可就地管理。卡片开关控制技能是否加载。',
   newSkill: '新建技能',
   importRepository: '导入仓库',
   importRepositoryTitle: '导入 GitHub 技能仓库',
@@ -62,7 +61,6 @@ type LocaleKey = keyof typeof zh
 const en: Record<LocaleKey, string> = {
   skillsTab: 'Skills',
   skillsTitle: 'Skills',
-  skillsIntro: 'View and manage discovered skills, including user and repository skills. Each card switch controls loading.',
   newSkill: 'New skill',
   importRepository: 'Import repository',
   importRepositoryTitle: 'Import GitHub skill repository',

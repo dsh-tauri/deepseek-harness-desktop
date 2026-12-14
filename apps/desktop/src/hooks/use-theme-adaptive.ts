@@ -16,11 +16,12 @@ export function getInitialTheme(): 'dark' | 'light' {
   return resolveTheme(initialTheme, window.matchMedia('(prefers-color-scheme: dark)').matches)
 }
 
-export function useThemeAdaptive() {
+export function useThemeAdaptive(followSystem = false) {
   const themePreference = useInvoke<'dark' | 'light' | 'system'>('get_dsh_theme')
   const [dshStyle] = useDshStyle()
   const systemDark = usePreferredDark()
-  const theme = themePreference === null ? getInitialTheme() : resolveTheme(themePreference, systemDark)
+  const preference = followSystem ? 'system' : themePreference
+  const theme = preference === null ? getInitialTheme() : resolveTheme(preference, systemDark)
   useWatch(
     dshStyle.colorScheme || theme,
     value => document.documentElement.dataset.theme = value,

@@ -36,13 +36,13 @@ export function App() {
   })
 
   const { t } = useTranslation()
-  const { status } = useStore(store.harness)
+  const { status, serviceHealthy } = useStore(store.harness)
   const { hydrated: settingReady, auto_update: autoUpdate } = useStore(store.setting)
   const { updateInfo, updating } = useStore(store.harnessUpdater)
 
   useWakelockRelease()
   useRestartSettlement()
-  useThemeAdaptive()
+  useThemeAdaptive(status === 'preinstall' && !serviceHealthy)
   useFrameChrome()
 
   useEventListener('keydown', (event: KeyboardEvent) => {

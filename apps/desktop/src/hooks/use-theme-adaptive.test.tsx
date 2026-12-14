@@ -72,6 +72,20 @@ it('keeps an explicit light preference when the system appearance changes', asyn
   expect(document.documentElement.dataset.theme).toBe('light')
 })
 
+it('tracks the system during startup recommendations and restores the saved theme on exit', async () => {
+  env.__DSH_SHELL_THEME__ = 'light'
+  const hook = renderHook(startup => useThemeAdaptive(startup), { initialProps: true })
+  expect(document.documentElement.dataset.theme).toBe('dark')
+  await act(async () => resolvePreference('light'))
+  expect(document.documentElement.dataset.theme).toBe('dark')
+  setSystemDark(false)
+  expect(document.documentElement.dataset.theme).toBe('light')
+  setSystemDark(true)
+  expect(document.documentElement.dataset.theme).toBe('dark')
+  hook.rerender(false)
+  expect(document.documentElement.dataset.theme).toBe('light')
+})
+
 it('gives the embedded color scheme precedence before and after preference hydration', async () => {
   env.__DSH_SHELL_THEME__ = 'light'
   const hook = renderHook(() => {

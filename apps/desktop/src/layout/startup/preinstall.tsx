@@ -82,7 +82,7 @@ function PluginCard({ plugin, checked, toUninstall, disabled, onToggle, onOpenRe
 
   return (
     <Card
-      className={`h-[120px] gap-1 bg-panel2 p-3 shadow-none transition-colors ${plugin.unsupported ? 'opacity-60' : 'hover:border-line-strong'}`}
+      className={`h-[120px] gap-1 bg-panel2 p-3 text-ink shadow-none transition-colors ${plugin.unsupported ? 'opacity-60' : 'hover:border-line-strong'}`}
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <PluginIcon className="size-3.5" />
@@ -122,7 +122,7 @@ function PluginCard({ plugin, checked, toUninstall, disabled, onToggle, onOpenRe
       </div>
 
       <If cond={plugin.description !== ''}>
-        <Ellipsis lineClamp={2} className="text-[11px] leading-[17px] text-muted my-auto">
+        <Ellipsis lineClamp={2} className="text-[11px] leading-[17px] text-muted my-auto" tooltipClassName="bg-panel text-ink border border-line">
           {plugin.description}
         </Ellipsis>
       </If>
@@ -346,7 +346,7 @@ export function PreinstallSetup() {
   const failing = failures.length > 0
 
   return (
-    <div className="flex h-full w-full items-center justify-center bg-startup">
+    <div className="flex h-full w-full items-center justify-center bg-startup text-ink">
       <div className="flex w-[min(880px,92vw)] flex-col gap-4 min-[1440px]:w-[min(1200px,92vw)]">
         <header className="flex flex-col items-center gap-1 text-center">
           <Typography type="h4" className="!text-ink">{t('preinstall.title')}</Typography>

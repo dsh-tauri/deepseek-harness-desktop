@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import type { Translate } from '../locales/index.types'
 import type { SkillRowView } from '../types'
-import { Action, ArrowRotateRight, Button, Card, Checkbox, Field, Icon, Input, LogoGithub, Modal, Pill, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
+import { Action, ArrowRotateRight, Button, Card, Checkbox, Field, FolderOpen, GraduationCap, Icon, Input, LogoGithub, Modal, Pill, Plus, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
 import { orderBy, uniq } from 'dsh-tauri/client'
 import { useEffect, useMemo, useState } from 'react'
 import { deleteSkill, getSkill, getSkills, postOpenDir, postRoots, postSkill, postSkillPolicy, postSkillsRefresh } from '../apis'
@@ -10,6 +10,8 @@ import { IMPORT_REFRESH_DELAYS_MS, SKILL_REFRESH_INTERVAL_MS, SKILL_REFRESH_TIME
 import { useTimers } from '../hooks/use-timers'
 import { failText } from './outcome.utils'
 import { normalizeRepository, policyTag } from './skills-tab.utils'
+
+const headerButton = 'w-full! h-[32px]! px-[12px]! rounded-md! text-[13px]! leading-[20px]! font-normal! gap-[4px]!'
 
 export interface SkillEditorState {
   mode: 'edit' | 'view'
@@ -214,28 +216,27 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
   const readOnly = editor?.mode === 'view'
 
   return (
-    <div className="flex flex-col gap-[14px] text-primary">
-      <div className="flex items-center gap-[10px] flex-wrap">
-        <h2 className="m-0 text-[16px] leading-[24px] font-medium">{t('skillsTitle')}</h2>
-        <span className="flex-1" />
-        <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'user-skills' })}>{t('openUserSkills')}</Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          onClick={() => {
-            setFormError(null)
-            setImportOpen(true)
-          }}
-        >
-          {t('importRepository')}
-        </Button>
-        <Button variant="primary" size="sm" disabled={busy} onClick={() => void doCreate()}>{t('newSkill')}</Button>
+    <div className="flex flex-col gap-[12px] text-primary">
+      <div className="flex flex-wrap items-center gap-[8px]">
+        <h2 className="m-0 mr-auto text-[14px] leading-[20px] font-medium text-secondary">{t('skillsTitle')}</h2>
+        <div className="grid grid-cols-2 gap-[8px]">
+          <Button
+            variant="outline"
+            className={headerButton}
+            disabled={busy}
+            onClick={() => {
+              setFormError(null)
+              setImportOpen(true)
+            }}
+          >
+            {t('importRepository')}
+          </Button>
+          <Button variant="primary" className={headerButton} icon={<Icon as={Plus} size={13} />} disabled={busy} onClick={() => void doCreate()}>{t('newSkill')}</Button>
+        </div>
       </div>
-      <Text tone="tertiary">{t('skillsIntro')}</Text>
-      <div className="flex items-center gap-[7px] flex-wrap">
+      <div className="flex flex-wrap items-center gap-[8px]">
         {skills && (
-          <span className="text-[12px] leading-[18px] text-tertiary tabular-nums">
+          <span className="text-[12px] leading-[18px] text-tertiary tabular-nums" role="status">
             {filtered.length}
             /
             {skills.length}
@@ -244,31 +245,36 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
         <span className="flex-1" />
         <Input className="w-[200px] max-[680px]:w-[140px]" type="search" placeholder={t('searchSkills')} aria-label={t('searchSkills')} value={query} onChange={event => setQuery(event.target.value)} />
         <Action variant="toolbar" icon={<Icon as={ArrowRotateRight} />} aria-label={t('refresh')} title={t('refresh')} disabled={busy} onClick={() => void doRefresh()} />
+        <Action variant="toolbar" icon={<Icon as={FolderOpen} />} aria-label={t('openUserSkills')} title={t('openUserSkills')} onClick={() => void doOpen({ target: 'user-skills' })} />
       </div>
       {sources.length > 1 && <div className="flex items-center gap-[6px] flex-wrap" role="group" aria-label={t('source')}>{[{ id: 'all', label: t('filterAll') }, ...sources.map(source => ({ id: source, label: t(SOURCE_LOCALE_KEYS[source] ?? 'sourceCustom') }))].map(chip => <Pill key={chip.id} active={sourceFilter === chip.id} onClick={() => setSourceFilter(chip.id)}>{chip.label}</Pill>)}</div>}
       {skills === null && <Text size="sm" tone="tertiary">{t('loading')}</Text>}
       {skills !== null && filtered.length === 0 && <Text size="sm" tone="tertiary">{skills.length === 0 ? t('emptySkills') : t('noMatch')}</Text>}
       {filtered.length > 0 && (
-        <Card.List className="grid grid-cols-[repeat(2,minmax(0,1fr))] items-stretch gap-[10px] max-[680px]:grid-cols-[minmax(0,1fr)]">
+        <Card.List>
           {filtered.map((skill) => {
             const tag = policyTag(skill)
             const githubUrl = skill.repository?.githubUrl
             return (
-              <Card key={`${skill.source}/${skill.name}`} className="mx-0 flex flex-col gap-[8px] px-[14px] py-[12px]">
-                <div className="flex items-center gap-[6px] flex-wrap">
-                  <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={skill.name}>{skill.name}</Card.Title>
-                  <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source] ?? 'sourceCustom')}</Tag>
-                  {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
-                </div>
-                <Card.Description className="text-secondary line-clamp-2" title={skill.description}>{skill.description}</Card.Description>
-                <div className="flex items-center gap-[6px] flex-wrap">
-                  {skill.policyEditable && <Switch checked={skill.invocation.modelInvocable || skill.invocation.userInvocable} onChange={() => void doToggle(skill)} label={t('toggleSkill')} title={t('toggleSkillHint')} disabled={busy} />}
-                  {skill.dir && <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'skill', name: skill.name })}>{t('openFolder')}</Button>}
-                  <span className="flex-1" />
-                  {githubUrl !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(githubUrl, '_blank', 'noopener,noreferrer')} />}
-                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => void openExisting(skill)}>{skill.editable ? t('edit') : t('view')}</Button>
-                  {skill.removable && <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmName(skill.name)}>{t('delete')}</Button>}
-                </div>
+              <Card key={`${skill.source}/${skill.name}`} variant="link">
+                <Card.Header className="flex-wrap">
+                  <Card.Icon><Icon as={GraduationCap} size={24} /></Card.Icon>
+                  <Card.Content className="basis-[160px]">
+                    <Card.TitleRow>
+                      <Card.Title title={skill.name}>{skill.name}</Card.Title>
+                      <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source] ?? 'sourceCustom')}</Tag>
+                      {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
+                    </Card.TitleRow>
+                    <Card.Description title={skill.description}>{skill.description}</Card.Description>
+                  </Card.Content>
+                  <Card.End className="ml-auto max-w-full flex-wrap justify-end">
+                    {skill.dir && <Action variant="toolbar" icon={<Icon as={FolderOpen} />} aria-label={t('openFolder')} title={t('openFolder')} onClick={() => void doOpen({ target: 'skill', name: skill.name })} />}
+                    {githubUrl !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(githubUrl, '_blank', 'noopener,noreferrer')} />}
+                    {skill.removable && <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmName(skill.name)}>{t('delete')}</Button>}
+                    <Button variant="outline" size="sm" disabled={busy} onClick={() => void openExisting(skill)}>{skill.editable ? t('edit') : t('view')}</Button>
+                    {skill.policyEditable && <Switch checked={skill.invocation.modelInvocable || skill.invocation.userInvocable} onChange={() => void doToggle(skill)} label={t('toggleSkill')} title={t('toggleSkillHint')} disabled={busy} />}
+                  </Card.End>
+                </Card.Header>
               </Card>
             )
           })}
