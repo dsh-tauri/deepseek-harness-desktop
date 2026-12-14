@@ -1,4 +1,4 @@
-import type { SessionListSnapshot, WorkspaceListItem, WorkspaceListSnapshot } from './skills-section.types'
+import type { SessionListSnapshot, WorkspaceListItem, WorkspaceListSnapshot } from './skills-tab.types'
 
 function workspaceId(item: WorkspaceListItem): string | undefined {
   return item.workspaceId ?? item.id

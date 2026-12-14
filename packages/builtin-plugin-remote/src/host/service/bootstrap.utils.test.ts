@@ -511,6 +511,16 @@ describe('远端槽位锁的并发行为', () => {
 })
 
 describe('planRemoteInstall 的 release 候选选择', () => {
+  it('过时的发行列表不阻塞升级，也不绕过显式版本约束', async () => {
+    const fetchers = {
+      listReleases: async () => [{ tag: 'dsh-0.2.2-rc.5-100', prerelease: false }],
+      listAssets: async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip' }],
+    }
+    const plan = await planRemoteInstall('Linux x86_64', {}, fetchers)
+    expect(plan.dshVersion).toBe('0.3.0-alpha.1')
+    await expect(planRemoteInstall('Linux x86_64', { installRef: 'dsh-0.2.2-rc.5-100' }, fetchers)).rejects.toThrow('REMOTE_DSH_VERSION_UNSUPPORTED')
+  })
+
   it('资产元数据缺失时按候选顺序取第一个存在的发行包', async () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,

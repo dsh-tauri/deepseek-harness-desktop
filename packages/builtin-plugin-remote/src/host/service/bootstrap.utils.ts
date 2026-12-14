@@ -1,15 +1,16 @@
 import type { Config } from '../config/schema'
 import type { MachineProfile, RemoteMachineStage, RemoteSession } from '../types/index'
-import type { BootstrapHooks, BootstrapLogLine, DshVersionInstallPlan, EnvCredentials, ReleaseAvailability, RemoteInstallPlan } from './bootstrap.types'
+import type { BootstrapHooks, BootstrapInstallOptions, BootstrapLogLine, DshVersionInstallPlan, EnvCredentials, ReleaseAvailability, RemoteInstallPlan } from './bootstrap.types'
 import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
+import semver from 'semver'
 import { messageOf } from '../../shared/error'
 import { BOOTSTRAP_LOG_PREFIX, DEFAULT_REMOTE_PROFILE, REMOTE_ROOT, remotePidfile } from '../config/constants'
 import { assetMatrixFor, dshNpmTarballUrls, dshZipDownloadUrls, NODE_SHASUMS256_SHA256, NODE_VERSION, nodeDownloadUrls, nodeShasumUrls, parsePlatform, PNPM_SHA256, PNPM_VERSION, pnpmDownloadUrls } from '../utils/assets'
 import { clientUrlsFromBootHtml, looksLikePluginBundle, releaseVersionFromBootHtml } from '../utils/boot-html'
 import { assertListenerProfile, listenerSnapshotCommand, parseListenerSnapshot, remoteInstanceStopCommand, remoteSlotClaimShell } from '../utils/instance'
 import { shQuote } from '../utils/shell'
-import { assertSupportedDshVersion, listGithubAssets, listGithubReleases, npmDistMetadata, parseGitHubRepo, parseVersionFromTag, pickReleaseTag, pkgRepoOf } from '../utils/version'
+import { assertSupportedDshVersion, isSupportedDshVersion, listGithubAssets, listGithubReleases, MINIMUM_DSH_VERSION, npmDistMetadata, parseGitHubRepo, parseVersionFromTag, pickReleaseTag, pkgRepoOf, UnsupportedDshVersionError } from '../utils/version'
 
 /**
  * 旧版桌面拉起的实例写的是整机一份的日志：同一台机器上多个实例都往里追加，
@@ -144,7 +145,8 @@ export async function planRemoteInstall(
   catch (error) {
     notes.push(`release 列表获取失败（${messageOf(error)}）`)
   }
-  const resolved = pickReleaseTag(metas, { ref: config.installRef })
+  const supported = metas?.filter(meta => isSupportedDshVersion(parseVersionFromTag(meta.tag) ?? ''))
+  const resolved = pickReleaseTag(supported, { ref: config.installRef })
   assertSupportedDshVersion(resolved.version)
   notes.push(...resolved.notes.map(note => `版本选择: ${note}`))
   const node = {
@@ -384,7 +386,7 @@ const INSTALL_SHELL_HELPERS: string[] = [
   '}',
 ]
 
-export function buildInstallScript(plan: RemoteInstallPlan, options: { force?: boolean, profileName?: string, remotePort?: number } = {}): string {
+export function buildInstallScript(plan: RemoteInstallPlan, options: BootstrapInstallOptions = {}): string {
   assertSupportedDshVersion(plan.dshVersion)
   assertSupportedDshVersion(plan.dsh.kind === 'pkg-zip' ? parseVersionFromTag(plan.dsh.tag) ?? '' : plan.dsh.version)
   const reinstallMarker = options.force === true ? ['REINSTALL=1'] : ['REINSTALL=']
@@ -673,13 +675,16 @@ export function checkMissingCommand(): string {
   ].join('\n')
 }
 
-export async function assertRemoteDshVersion(session: RemoteSession, allowMissing = false): Promise<void> {
-  const remote = await readRemoteDshPackage(session)
-  if (allowMissing && remote.kind === 'missing')
+export function assertRemoteDshVersion(session: RemoteSession): Promise<string>
+export function assertRemoteDshVersion(session: RemoteSession, allowMissing: true): Promise<string | undefined>
+export async function assertRemoteDshVersion(session: RemoteSession, allowMissing = false): Promise<string | undefined> {
+  const version = await readRemoteDshVersion(session)
+  if (allowMissing && version === undefined)
     return
-  if (remote.kind === 'unreadable')
-    throw new Error(remote.error)
-  assertSupportedDshVersion(remote.kind === 'installed' ? remote.version : '')
+  if (version === undefined)
+    throw new Error('REMOTE_NOT_INSTALLED: 远端 DSH 入口不存在')
+  assertSupportedDshVersion(version)
+  return version
 }
 
 export async function readRemoteDshVersion(session: RemoteSession): Promise<string | undefined> {
@@ -944,10 +949,10 @@ async function assertListenerDshVersion(session: RemoteSession, port: number): P
   }
   if (typeof pkg !== 'object' || pkg === null || !('name' in pkg) || pkg.name !== '@deepseek-ai/dsh' || !('version' in pkg) || typeof pkg.version !== 'string')
     return unverifiable('listener is not an identifiable DSH package')
-  assertSupportedDshVersion(pkg.version)
   const confirmed = await session.exec(command)
   if (confirmed.code !== 0 || confirmed.stdout !== snapshot.stdout)
     unverifiable('listener changed during version check')
+  assertSupportedDshVersion(pkg.version)
 }
 
 export async function ensureRemoteInstance(
@@ -958,86 +963,101 @@ export async function ensureRemoteInstance(
 ): Promise<string> {
   const { onEvent, onProgress } = hooks
   const target = `${profile.host}:${profile.remotePort}`
+  let upgradeFrom: string | undefined
   try {
-    const readyFromHtml = await judgeReadiness(session, profile, config)
-    if (readyFromHtml !== undefined) {
-      emitReady(onEvent, target, readyFromHtml)
-      return target
+    try {
+      const ready = await judgeReadiness(session, profile, config)
+      if (ready !== undefined) {
+        emitReady(onEvent, target, ready)
+        return target
+      }
+      if (profile.startCommand === undefined)
+        await assertRemoteDshVersion(session, true)
     }
+    catch (error) {
+      if (!(error instanceof UnsupportedDshVersionError) || !semver.valid(error.version) || profile.startCommand !== undefined)
+        throw error
+      upgradeFrom = error.version
+      const log = `正在升级 DSH ${upgradeFrom}（最低版本 ${MINIMUM_DSH_VERSION}）`
+      onProgress?.({ phase: 'installing', log })
+      onEvent?.('install', log)
+    }
+    let plan: RemoteInstallPlan | undefined
+    let skipSummary = ''
+    if (profile.startCommand === undefined) {
+      onEvent?.('probe', '探测远端平台 (uname -srm)')
+      const uname = await session.exec('uname -srm')
+      if (uname.code !== 0)
+        throw new Error(`无法探测远端平台: ${describeExecFailure(uname.code, uname.stderr)}`)
+      plan = await planRemoteInstall(uname.stdout, config)
+      hooks.assertActive?.()
+      onEvent?.('probe', `远端平台 ${plan.os}/${plan.arch}，安装源 ${plan.repo}${plan.dsh.kind === 'pkg-zip' ? ` tag ${plan.dsh.tag}` : ` npm ${plan.dsh.version}`}`)
+      for (const note of plan.notes)
+        onEvent?.('probe', note)
+      const missing = missingComponentsOf((await session.exec(checkMissingCommand())).stdout)
+      let skips: string[] = []
+      if (upgradeFrom !== undefined || missing.length > 0) {
+        const profileName = safeProfileName(profile.profileName)
+        if (upgradeFrom !== undefined) {
+          await assertListenerProfile(session, profile.remotePort, profileName)
+          onEvent?.('install', `升级 DSH ${upgradeFrom} → ${plan.dshVersion}`)
+        }
+        else {
+          onEvent?.('probe', `缺失组件: ${missing.join(', ')}`)
+        }
+        const version = plan.dshVersion
+        hooks.assertActive?.()
+        skips = await runInstallScript(session, plan, config.installTimeoutMs!, {
+          ...hooks,
+          onProgress: progress => onProgress?.(upgradeFrom === undefined ? progress : { ...progress, item: version }),
+        }, {
+          force: upgradeFrom !== undefined,
+          profileName,
+          remotePort: profile.remotePort,
+        })
+      }
+      else {
+        onEvent?.('probe', '三件套已就绪，跳过安装')
+      }
+      hooks.assertActive?.()
+      await assertRemoteDshVersion(session)
+      skipSummary = skippedVerificationSummary(plan.notes, skips)
+    }
+    onProgress?.({ phase: 'starting' })
+    onEvent?.('launch', `拉起远端实例 (端口 ${profile.remotePort})`)
+    hooks.assertActive?.()
+    const started = await session.exec(startCommandFor(profile, plan))
+    if (started.code !== 0) {
+      throw new Error(started.stdout.includes('REMOTE_NOT_INSTALLED')
+        ? `remote runtime incomplete on "${profile.host}" (REMOTE_NOT_INSTALLED)`
+        : `remote instance start failed on "${profile.host}": ${describeExecFailure(started.code, started.stderr)}`)
+    }
+    for (let attempt = 0; attempt < config.healthPollAttempts; attempt++) {
+      onProgress?.({ phase: 'probing', attempt: attempt + 1, total: config.healthPollAttempts })
+      await sleep(config.healthPollIntervalMs)
+      hooks.assertActive?.()
+      const verdict = await judgeReadiness(session, profile, config)
+      if (verdict !== undefined) {
+        emitReady(onEvent, target, verdict, skipSummary)
+        return target
+      }
+    }
+    const tail = await logTail(session, profile.remotePort)
+    throw new Error(
+      `remote dsh web did not become ready on "${target}" within ${config.healthPollAttempts} polls; `
+      + `fallback probe: root ${await rootResponseVerdict(session, profile, config)}; `
+      + `remote log tail: ${tail}`,
+    )
   }
   catch (error) {
-    return failBootstrap(onEvent, messageOf(error))
+    hooks.assertActive?.()
+    const reason = messageOf(error)
+    if (upgradeFrom !== undefined && !reason.startsWith('REMOTE_PLATFORM_UNSUPPORTED:') && !reason.startsWith('REMOTE_INSTANCE_PROFILE_MISMATCH:'))
+      return failBootstrap(onEvent, `REMOTE_DSH_UPGRADE_FAILED: DSH ${upgradeFrom} 升级失败：${reason}。请检查远端网络、磁盘空间与目录权限，确认端口 ${profile.remotePort} 上的旧实例已停止，再从机器菜单选择「重装 DSH」。`, '升级失败')
+    if (error instanceof UnsupportedDshVersionError && profile.startCommand !== undefined)
+      return failBootstrap(onEvent, `${reason}，或清除自定义启动命令后重新连接。`)
+    return failBootstrap(onEvent, reason)
   }
-  let plan: RemoteInstallPlan | undefined
-  let skipSummary = ''
-  if (profile.startCommand === undefined) {
-    try {
-      await assertRemoteDshVersion(session, true)
-    }
-    catch (error) {
-      return failBootstrap(onEvent, messageOf(error))
-    }
-    onEvent?.('probe', '探测远端平台 (uname -srm)')
-    const uname = await session.exec('uname -srm')
-    if (uname.code !== 0)
-      return failBootstrap(onEvent, `无法探测远端平台: ${describeExecFailure(uname.code, uname.stderr)}`)
-    try {
-      plan = await planRemoteInstall(uname.stdout, config)
-    }
-    catch (error) {
-      return failBootstrap(onEvent, messageOf(error))
-    }
-    onEvent?.('probe', `远端平台 ${plan.os}/${plan.arch}，安装源 ${plan.repo}${plan.dsh.kind === 'pkg-zip' ? ` tag ${plan.dsh.tag}` : ` npm ${plan.dsh.version}`}`)
-    for (const note of plan.notes)
-      onEvent?.('probe', note)
-    const missing = missingComponentsOf((await session.exec(checkMissingCommand())).stdout)
-    let skips: string[] = []
-    if (missing.length > 0) {
-      onEvent?.('probe', `缺失组件: ${missing.join(', ')}`)
-      skips = await runInstallScript(session, plan, config.installTimeoutMs!, hooks)
-    }
-    else {
-      onEvent?.('probe', '三件套已就绪，跳过安装')
-    }
-    try {
-      await assertRemoteDshVersion(session)
-    }
-    catch (error) {
-      return failBootstrap(onEvent, messageOf(error))
-    }
-    skipSummary = skippedVerificationSummary(plan.notes, skips)
-  }
-  onProgress?.({ phase: 'starting' })
-  onEvent?.('launch', `拉起远端实例 (端口 ${profile.remotePort})`)
-  const started = await session.exec(startCommandFor(profile, plan))
-  if (started.code !== 0) {
-    const message = started.stdout.includes('REMOTE_NOT_INSTALLED')
-      ? `remote runtime incomplete on "${profile.host}" (REMOTE_NOT_INSTALLED)`
-      : `remote instance start failed on "${profile.host}": ${describeExecFailure(started.code, started.stderr)}`
-    return failBootstrap(onEvent, message)
-  }
-  for (let attempt = 0; attempt < config.healthPollAttempts; attempt++) {
-    onProgress?.({ phase: 'probing', attempt: attempt + 1, total: config.healthPollAttempts })
-    await sleep(config.healthPollIntervalMs)
-    let verdict: string | undefined
-    try {
-      verdict = await judgeReadiness(session, profile, config)
-    }
-    catch (error) {
-      return failBootstrap(onEvent, messageOf(error))
-    }
-    if (verdict !== undefined) {
-      emitReady(onEvent, target, verdict, skipSummary)
-      return target
-    }
-  }
-  const tail = await logTail(session, profile.remotePort)
-  return failBootstrap(
-    onEvent,
-    `remote dsh web did not become ready on "${target}" within ${config.healthPollAttempts} polls; `
-    + `fallback probe: root ${await rootResponseVerdict(session, profile, config)}; `
-    + `remote log tail: ${tail}`,
-  )
 }
 
 /**
@@ -1186,10 +1206,8 @@ export async function runInstallScript(
   plan: RemoteInstallPlan,
   installTimeoutMs: number,
   hooks: BootstrapHooks,
-  options: { failureLine?: string, force?: boolean, profileName?: string, remotePort?: number } = {},
+  options: BootstrapInstallOptions = {},
 ): Promise<string[]> {
-  const failureLine = options.failureLine ?? 'bootstrap 失败'
-  const force = options.force === true
   const { onEvent, onProgress } = hooks
   let log = ''
   const skips: string[] = []
@@ -1199,11 +1217,7 @@ export async function runInstallScript(
       skips.push(parsed.line)
     onEvent?.(parsed.stage, parsed.line)
   })
-  const result = await session.exec(buildInstallScript(plan, {
-    force,
-    ...(options.profileName === undefined ? {} : { profileName: options.profileName }),
-    ...(options.remotePort === undefined ? {} : { remotePort: options.remotePort }),
-  }), {
+  const result = await session.exec(buildInstallScript(plan, options), {
     timeoutMs: installTimeoutMs,
     onData: (chunk) => {
       log = `${log}${chunk}`.slice(-2000)
@@ -1213,11 +1227,9 @@ export async function runInstallScript(
   })
   dispatch.flush()
   if (result.code !== 0) {
-    const streamed = log.trim()
-    const collected = streamed !== '' ? streamed : result.stdout.trim()
-    const stream = collected !== '' ? collected : result.stderr.trim()
+    const stream = [log.trim() || result.stdout.trim(), result.stderr.trim()].filter(Boolean).join('\n')
     const tail = stream === '' ? '(no output captured)' : stream.split('\n').slice(-5).join(' | ')
-    failBootstrap(onEvent, `install failed on remote (exit ${result.code ?? '?'}): ${tail}`, failureLine)
+    throw new Error(`install failed on remote (exit ${result.code ?? '?'}): ${tail}`)
   }
   return skips
 }

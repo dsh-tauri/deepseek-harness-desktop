@@ -33,9 +33,19 @@ export const FALLBACK_DSH_TAGS = [
 
 export const FALLBACK_DSH_TAG = FALLBACK_DSH_TAGS[0]
 
+export class UnsupportedDshVersionError extends Error {
+  constructor(readonly version: string) {
+    super(`REMOTE_DSH_VERSION_UNSUPPORTED: DSH ${version || '(unknown)'} 不受支持，最低版本 ${MINIMUM_DSH_VERSION}；请先升级远端内核`)
+  }
+}
+
+export function isSupportedDshVersion(version: string): boolean {
+  return semver.satisfies(version, `>=${MINIMUM_DSH_VERSION}`, { includePrerelease: true })
+}
+
 export function assertSupportedDshVersion(version: string): void {
-  if (!semver.satisfies(version, `>=${MINIMUM_DSH_VERSION}`, { includePrerelease: true }))
-    throw new Error(`REMOTE_DSH_VERSION_UNSUPPORTED: DSH ${version || '(unknown)'} 不受支持，最低版本 ${MINIMUM_DSH_VERSION}；请先升级远端内核`)
+  if (!isSupportedDshVersion(version))
+    throw new UnsupportedDshVersionError(version)
 }
 
 export const OFFICIAL_INSTALL_REPO = 'https://github.com/deepseek-ai/deepseek-harness.git'

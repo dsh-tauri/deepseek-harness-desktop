@@ -72,6 +72,11 @@ for (const name of Object.keys(doc.dependencies)) {
   doc.dsh.profile.bundles = doc.dsh.profile.bundles.filter(b => b !== name)
   fs.rmSync(path.join(profileModules, name), { recursive: true, force: true })
 }
+if (names.includes('dsh-tauri-extension') && doc.dshTauriConnectorsInitialized !== true) {
+  const connectors = '@deepseek-ai/dsh-client-ui-connectors'
+  if (!doc.dsh.profile.bundles.includes(connectors)) doc.dsh.profile.bundles.push(connectors)
+  doc.dshTauriConnectorsInitialized = true
+}
 fs.writeFileSync(profilePkg, JSON.stringify(doc, null, 2) + '\\n')
 // 接线状态按档案记：接线是档案级的事，不写进共享的插件目录（那里放的是目录本身的状态）。
 if (profileStatePath && wiringState) {

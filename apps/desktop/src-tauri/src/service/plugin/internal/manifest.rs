@@ -178,6 +178,27 @@ pub(super) fn remove_internal_plugin_bundles(
     modified
 }
 
+pub(super) fn seed_connectors(manifest: &mut serde_json::Value) -> bool {
+    const CONNECTORS: &str = "@deepseek-ai/dsh-client-ui-connectors";
+    if manifest["dshTauriConnectorsInitialized"] == true {
+        return false;
+    }
+    let Some(bundles) = manifest
+        .pointer_mut("/dsh/profile/bundles")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return false;
+    };
+    if !bundles.iter().any(|name| name == "dsh-tauri-extension") {
+        return false;
+    }
+    if !bundles.iter().any(|name| name == CONNECTORS) {
+        bundles.push(CONNECTORS.into());
+    }
+    manifest["dshTauriConnectorsInitialized"] = true.into();
+    true
+}
+
 /// 经同目录临时文件原子替换 profile 清单，失败时保留原文件。
 pub(super) fn write_profile_manifest(
     path: &Path,
@@ -474,6 +495,41 @@ mod tests {
             serde_json::json!(["dsh-tauri", "dshmarket"])
         );
         assert!(!dedupe_profile_bundles(&mut manifest));
+    }
+
+    #[test]
+    fn connectors_default_is_applied_once_and_preserves_later_opt_out() {
+        let initial = serde_json::json!({
+            "dependencies": {"dsh-tauri-extension": "link:extension"},
+            "dsh": {"profile": {"bundles": ["custom", "dsh-tauri-extension"]}}
+        });
+        let mut saved = initial.clone();
+        assert!(seed_connectors(&mut saved));
+        assert_eq!(saved["dependencies"], initial["dependencies"]);
+        let enabled = serde_json::json!([
+            "custom",
+            "dsh-tauri-extension",
+            "@deepseek-ai/dsh-client-ui-connectors"
+        ]);
+        assert_eq!(saved["dsh"]["profile"]["bundles"], enabled);
+        saved["dsh"]["profile"]["bundles"] = initial["dsh"]["profile"]["bundles"].clone();
+        assert!(!seed_connectors(&mut saved));
+        assert_eq!(saved["dsh"], initial["dsh"]);
+    }
+
+    #[test]
+    fn connectors_default_skips_unmanaged_profiles_and_existing_entries() {
+        let mut manifest = serde_json::json!({"dsh": {"profile": {"bundles": ["custom"]}}});
+        assert!(!seed_connectors(&mut manifest));
+        let bundles = serde_json::json!([
+            "@deepseek-ai/dsh-client-ui-connectors",
+            "custom",
+            "dsh-tauri-extension"
+        ]);
+        manifest["dsh"]["profile"]["bundles"] = bundles.clone();
+        assert!(seed_connectors(&mut manifest));
+        assert!(!seed_connectors(&mut manifest));
+        assert_eq!(manifest["dsh"]["profile"]["bundles"], bundles);
     }
 
     #[test]

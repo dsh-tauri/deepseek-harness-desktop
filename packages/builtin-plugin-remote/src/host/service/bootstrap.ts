@@ -27,17 +27,6 @@ export const bootstrap = defineService({
     hooks: BootstrapHooks = {},
     options: BootstrapInstallOptions = {},
   ): Promise<string[]> {
-    return await runInstallScript(
-      session,
-      plan,
-      hostConfig().installTimeoutMs!,
-      hooks,
-      {
-        ...(options.failureLine === undefined ? {} : { failureLine: options.failureLine }),
-        ...(options.force === undefined ? {} : { force: options.force }),
-        ...(options.profileName === undefined ? {} : { profileName: options.profileName }),
-        ...(options.remotePort === undefined ? {} : { remotePort: options.remotePort }),
-      },
-    )
+    return await runInstallScript(session, plan, hostConfig().installTimeoutMs!, hooks, options)
   },
 })

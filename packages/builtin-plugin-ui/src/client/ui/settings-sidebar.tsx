@@ -7,7 +7,7 @@ import { SlotOutlet } from '@deepseek-ai/dsh-client-ui-renderer'
 import { clamp, cn, isEmpty, useEventListener, useStore } from 'dsh-tauri/client'
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../components/icon'
-import { ArrowLeft, Cubes3Overlap, Database, Gear, GraduationCap, LayoutSplitSideContentRight, PersonPencil, PlugConnection, Puzzle, Server, Smartphone, Tray } from '../components/icons'
+import { ArrowLeft, Cubes3Overlap, Database, Gear, LayoutSplitSideContentRight, PersonPencil, Puzzle, Server, Smartphone, Tray } from '../components/icons'
 import { Input } from '../components/official'
 import {
   RAIL_WIDTH_DEFAULT,
@@ -30,8 +30,6 @@ const Icons: Record<string, IconComponent | undefined> = {
   'general': Gear,
   'models': Database,
   'dsh-bridge': Smartphone,
-  'dsh-tauri-extension-mcp': PlugConnection,
-  'dsh-tauri-extension-skills': GraduationCap,
   'agent-presets': Cubes3Overlap,
   'dsh-tauri-archive': Tray,
   'plugins': Puzzle,
