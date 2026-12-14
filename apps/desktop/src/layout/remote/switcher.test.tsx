@@ -10,14 +10,6 @@ import { queryKeys } from '@/config/query-keys'
 import { DeviceView } from './device-view'
 import { RemoteSwitcher } from './switcher'
 
-if (typeof globalThis.CSS === 'undefined') {
-  Object.assign(globalThis, {
-    CSS: {
-      escape: (value: string) => value.replace(/[^\w-]/g, c => `\\${c}`),
-    },
-  })
-}
-
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => params?.name !== undefined ? `${key}:${String(params.name)}` : key }),
 }))
@@ -57,15 +49,22 @@ function renderSwitcher(props: Partial<ComponentProps<typeof RemoteSwitcher>> = 
   return render(switcherElement(props))
 }
 
-async function openMenu() {
-  fireEvent.click(await screen.findByRole('button', { name: 'remote.switcher' }))
+async function openMenu(trigger?: HTMLElement) {
+  fireEvent.click(trigger ?? await screen.findByRole('button', { name: 'remote.switcher' }))
   return screen.findByRole('menu')
 }
 
 async function selectMachine(name: string) {
   const menu = await openMenu()
-  fireEvent.click(within(menu).getByText(name))
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  fireEvent.click(await within(menu).findByText(name))
+  await waitFor(() => expect(menu.isConnected).toBe(false))
+}
+
+async function expectReleased(guest: HTMLElement) {
+  await waitFor(() => {
+    expect(guest.isConnected).toBe(false)
+    expect(invokeSpy).toHaveBeenCalledWith('release_browser_guest', { lease: 'test-lease' })
+  })
 }
 
 async function refreshMachines() {
@@ -159,17 +158,16 @@ describe('账号设备联动 DS Harness Remote', () => {
     engineMachines = [machineOf({ name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
     render(<DeviceSwitcher />)
     const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
-    const menu = await openMenu()
+    const menu = await openMenu(trigger)
     const device = (await within(menu).findByText('Studio')).closest('[role="menuitem"]')!
     const iconOf = (node: Element) => node.querySelector('svg')!.innerHTML
-    const rowIcon = (name: string) => iconOf(within(menu).getByText(name).closest('[role="menuitem"]')!)
-    const local = rowIcon('remote.local')
-    const ssh = rowIcon('alpha')
+    const local = iconOf(within(menu).getByText('remote.local').closest('[role="menuitem"]')!)
+    const ssh = iconOf((await within(menu).findByText('alpha')).closest('[role="menuitem"]')!)
     const iot = iconOf(device)
     expect(new Set([local, ssh, iot]).size).toBe(3)
     expect(iconOf(trigger)).toBe(local)
     expect(device.textContent).toBe('Studio')
-    expect(device.querySelector('[role="button"]')).toBeNull()
+    expect(within(device).queryByRole('button')).toBeNull()
     fireEvent.click(device)
     const guest = await screen.findByLabelText('Studio')
     expect(guest.getAttribute('partition')).toBe('isolated')
@@ -181,6 +179,8 @@ describe('账号设备联动 DS Harness Remote', () => {
     expect(loadURL).toHaveBeenCalledExactlyOnceWith('https://remote.example/app/remote/studio')
     expect(iconOf(trigger)).toBe(iot)
     await selectMachine('Lab')
+    expect(await screen.findByLabelText('Lab')).not.toBe(guest)
+    await expectReleased(guest)
     expect(trigger.textContent).toBe('Lab')
     expect(invokeSpy.mock.calls.map(([command]) => command)).not.toContain('remote_open_window')
     expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
@@ -189,10 +189,12 @@ describe('账号设备联动 DS Harness Remote', () => {
     expect(iconOf(trigger)).toBe(ssh)
     expect(changeSpy).toHaveBeenLastCalledWith('http://127.0.0.1:4001', null)
     await selectMachine('Studio')
+    const lastGuest = await screen.findByLabelText('Studio')
+    invokeSpy.mockClear()
     await selectMachine('remote.local')
+    await expectReleased(lastGuest)
     expect(iconOf(trigger)).toBe(local)
     expect(changeSpy).toHaveBeenLastCalledWith('', null)
-    expect(invokeSpy).toHaveBeenCalledWith('release_browser_guest', { lease: 'test-lease' })
   })
 
   it('网页加载失败保留原视图并释放隔离分区的租约', async () => {
@@ -203,10 +205,10 @@ describe('账号设备联动 DS Harness Remote', () => {
     const guest = await screen.findByLabelText('Studio')
     Object.assign(guest, { loadURL: vi.fn().mockRejectedValue(new Error('offline')) })
     fireEvent(guest, new Event('dom-ready'))
-    await waitFor(() => expect(screen.queryByLabelText('Studio')).toBeNull())
+    await expectReleased(guest)
+    expect(screen.queryByLabelText('Studio')).toBeNull()
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toBe('remote.local')
     expect(toastSpy).toHaveBeenCalledWith('remote.connect_failed', {})
-    expect(invokeSpy).toHaveBeenCalledWith('release_browser_guest', { lease: 'test-lease' })
   })
 
   it('未启用 SSH 也能登录后选机，退出后销毁网页并隐藏账号设备', async () => {
@@ -217,31 +219,23 @@ describe('账号设备联动 DS Harness Remote', () => {
     account = 'one'
     fireEvent(window, new Event('focus'))
     await selectMachine('Lab')
-    expect(await screen.findByLabelText('Lab')).toBeTruthy()
+    const guest = await screen.findByLabelText('Lab')
     account = null
     fireEvent(window, new Event('focus'))
-    await waitFor(() => expect(document.querySelector('webview')).toBeNull())
+    await expectReleased(guest)
+    expect(document.querySelector('webview')).toBeNull()
     expect(screen.queryByRole('button', { name: 'remote.switcher' })).toBeNull()
-    expect(invokeSpy).toHaveBeenCalledWith('release_browser_guest', { lease: 'test-lease' })
   })
 })
 
 describe('remoteSwitcher 渲染', () => {
-  it('空态：本地项 + 空态引导 + 管理入口（打开壳层管理面板）', async () => {
-    renderSwitcher()
+  it('空态显示本地和引导，管理与同步分别触发，缺回调时置灰', async () => {
+    const syncSpy = vi.fn()
+    const { unmount } = renderSwitcher({ onSync: syncSpy })
     const menu = await openMenu()
     expect(within(menu).getByText('remote.local')).toBeTruthy()
     expect(within(menu).getByText('remote.empty')).toBeTruthy()
     expect(changeSpy).toHaveBeenLastCalledWith('', null)
-
-    fireEvent.click(within(menu).getByText('remote.manage'))
-    await waitFor(() => expect(manageSpy).toHaveBeenCalledOnce())
-  })
-
-  it('操作区：管理机器与同步到远端同级且各自回调；缺回调时双双置灰', async () => {
-    const syncSpy = vi.fn()
-    const { unmount } = renderSwitcher({ onSync: syncSpy })
-    const menu = await openMenu()
     expect(within(menu).getByText('remote.manage')).toBeTruthy()
     fireEvent.click(within(menu).getByText('remote.sync'))
     await waitFor(() => expect(syncSpy).toHaveBeenCalledOnce())
@@ -257,18 +251,24 @@ describe('remoteSwitcher 渲染', () => {
     expect(within(bare).getByText('remote.sync').closest('[role="menuitem"]')?.getAttribute('aria-disabled')).toBe('true')
   })
 
-  it('机器项：不再缀连接状态文案，失败原因留在 title 里', async () => {
+  it('未选机时不显示断开、状态、倒计时或凭据，地址与失败原因只在悬停时显示', async () => {
     engineMachines = [
-      machineOf({ id: 'colored', name: 'colored', color: '#ff00ff', state: 'reconnecting' }),
-      machineOf({ id: 'green', name: 'green', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' }),
-      machineOf({ id: 'amber', name: 'amber', state: 'connecting' }),
+      machineOf({ id: 'alpha', name: 'alpha', host: '10.1.1.1', port: 22, user: 'root' }),
+      machineOf({ id: 'retry', name: 'retry', state: 'reconnecting', nextRetryAt: Date.now() + 42_000 }),
+      machineOf({ id: 'green', name: 'green', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001', authMethod: 'key' }),
       machineOf({ id: 'red', name: 'red', state: 'given-up', lastError: 'connect failed after 3 attempt(s): refused' }),
     ]
     renderSwitcher()
-    const menu = await openMenu()
-
-    expect(within(menu).queryByText('remote.state.connected')).toBeNull()
-    expect(within(menu).getByText('red').closest('[title]')?.getAttribute('title')).toContain('refused')
+    const menu = within(await openMenu())
+    expect(changeSpy).toHaveBeenLastCalledWith('', null)
+    expect(menu.queryByText('remote.disconnect_active')).toBeNull()
+    expect(menu.queryByText('remote.state.connected')).toBeNull()
+    expect(menu.queryByText('remote.retry_in')).toBeNull()
+    expect(menu.queryByText('remote.state.reconnecting')).toBeNull()
+    expect(menu.queryByText('remote.auth.key')).toBeNull()
+    expect(menu.queryByText('root@10.1.1.1:22')).toBeNull()
+    expect(menu.getByText('alpha').closest('[title]')?.getAttribute('title')).toBe('root@10.1.1.1:22')
+    expect(menu.getByText('red').closest('[title]')?.getAttribute('title')).toContain('refused')
   })
 
   it('触发按钮显示活动机器名与标识色点；无活动时显示本地', async () => {
@@ -349,7 +349,7 @@ describe('remoteSwitcher 交互与降级', () => {
     engineUnreachable = true
     await refreshMachines()
     const menu = await openMenu()
-    expect(within(menu).getByText('remote.degraded')).toBeTruthy()
+    expect(await within(menu).findByText('remote.degraded')).toBeTruthy()
     const item = within(menu).getByText('alpha').closest('[role="menuitem"]')
     expect(item?.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(within(menu).getByText('alpha'))
@@ -452,26 +452,6 @@ describe('remoteSwitcher 增强（4.4）', () => {
     })
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toContain('remote.local')
   })
-
-  it('无活动机器时不出现断开项', async () => {
-    engineMachines = [machineOf({ id: 'm1', name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
-    renderSwitcher()
-    const menu = await openMenu()
-    expect(within(menu).queryByText('remote.disconnect_active')).toBeNull()
-    expect(changeSpy).toHaveBeenLastCalledWith('', null)
-  })
-
-  it('机器行不再显示重试倒计时与凭据类型', async () => {
-    engineMachines = [
-      machineOf({ id: 'm1', name: 'alpha', state: 'reconnecting', nextRetryAt: Date.now() + 42_000 }),
-      machineOf({ id: 'm2', name: 'beta', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4002', authMethod: 'key' }),
-    ]
-    renderSwitcher()
-    const menu = await openMenu()
-    expect(within(menu).queryByText('remote.retry_in')).toBeNull()
-    expect(within(menu).queryByText('remote.state.reconnecting')).toBeNull()
-    expect(within(menu).queryByText('remote.auth.key')).toBeNull()
-  })
 })
 
 describe('remoteSwitcher 行内双动作（当前窗口 vs 新窗口）', () => {
@@ -507,13 +487,5 @@ describe('remoteSwitcher 行内双动作（当前窗口 vs 新窗口）', () => 
     expect(changeSpy).toHaveBeenLastCalledWith('', null)
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toContain('remote.local')
     expect(screen.queryByRole('dialog')).toBeNull()
-  })
-
-  it('机器行把 user@host:port 收进 hover 才显示的 title', async () => {
-    engineMachines = [machineOf({ id: 'm1', name: 'alpha', host: '10.1.1.1', port: 22, user: 'root', state: 'disconnected' })]
-    renderSwitcher()
-    const menu = await openMenu()
-    expect(within(menu).queryByText('root@10.1.1.1:22')).toBeNull()
-    expect(within(menu).getByText('alpha').closest('[title]')?.getAttribute('title')).toBe('root@10.1.1.1:22')
   })
 })
