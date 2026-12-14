@@ -34,7 +34,7 @@ let queryClient: QueryClient
 let engineMachines: RemoteMachineRow[]
 let engineEnabled: boolean
 let engineUnreachable: boolean
-let account: string | null
+let account: string | null | Error
 let eventItems: { seq: number, line: string }[]
 
 function switcherElement(props: Partial<ComponentProps<typeof RemoteSwitcher>> = {}) {
@@ -91,6 +91,8 @@ beforeEach(() => {
   eventItems = []
   invokeSpy.mockImplementation(async (command, args) => {
     if (command === 'get_remote_devices') {
+      if (account instanceof Error)
+        throw account
       return account && {
         scope: account,
         devices: args?.list
@@ -209,6 +211,36 @@ describe('账号设备联动 DS Harness Remote', () => {
     expect(screen.queryByLabelText('Studio')).toBeNull()
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toBe('remote.local')
     expect(toastSpy).toHaveBeenCalledWith('remote.connect_failed', {})
+  })
+
+  it('账号刷新失败和恢复保留原网页，确认换号后才释放旧会话', async () => {
+    account = 'one'
+    render(<DeviceSwitcher />)
+    await selectMachine('Studio')
+    const guest = await screen.findByLabelText('Studio')
+    vi.useFakeTimers()
+    async function refreshAccount() {
+      await act(async () => {
+        await queryClient.refetchQueries({ queryKey: queryKeys.remoteAccount })
+        await vi.advanceTimersByTimeAsync(0)
+      })
+    }
+
+    account = new Error('offline')
+    await refreshAccount()
+    expect(queryClient.getQueryState(queryKeys.remoteAccount)?.status).toBe('error')
+    expect(screen.queryByLabelText('Studio')).toBe(guest)
+    account = 'one'
+    await refreshAccount()
+    expect(queryClient.getQueryState(queryKeys.remoteAccount)?.status).toBe('success')
+    expect(screen.queryByLabelText('Studio')).toBe(guest)
+    expect(invokeSpy).not.toHaveBeenCalledWith('release_browser_guest', expect.anything())
+
+    account = 'two'
+    await refreshAccount()
+    vi.useRealTimers()
+    await expectReleased(guest)
+    expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toBe('remote.local')
   })
 
   it('未启用 SSH 也能登录后选机，退出后销毁网页并隐藏账号设备', async () => {

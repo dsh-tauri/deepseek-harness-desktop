@@ -33,7 +33,7 @@ export function useRemoteDevices(visible: boolean, selection?: DeviceSwitch) {
     retry: false,
     gcTime: 0,
   })
-  const scope = account.isSuccess ? account.data : null
+  const scope = account.data ?? null
   const [login, setLogin] = useState<{ scope: string, workspace: string } | null>(null)
   useWatch([scope], () => {
     setLogin(scope ? { scope, workspace: `ds-harness-remote:${crypto.randomUUID()}` } : null)
