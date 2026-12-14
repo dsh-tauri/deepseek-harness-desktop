@@ -40,6 +40,11 @@ it('按清单顺序把未默认勾选的预设排在后面，NearToken 例外', 
   ])
   const plugins = await preinstall.load()
   expect(plugins.map(p => p.id)).toEqual([
-    'dsh-neartoken', 'dsh-better-sidebar', 'dsh-rewind-plugin', 'ds-bot', 'ds-harness-remote', 'dsh-office-kit',
+    'dsh-neartoken',
+    'dsh-better-sidebar',
+    'dsh-rewind-plugin',
+    'ds-bot',
+    'ds-harness-remote',
+    'dsh-office-kit',
   ])
 })

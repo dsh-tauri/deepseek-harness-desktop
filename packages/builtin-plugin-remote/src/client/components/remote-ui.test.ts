@@ -144,7 +144,7 @@ describe('machinesSection 列表与统一弹窗表单', () => {
     expect(screen.getByTestId('status-build').textContent).toBe('升级 DSH 至 0.3.0-alpha.1 · dsh.zip')
   })
 
-  it('SSH 配置发现的机器升级失败后可直接重装，不开放编辑', async () => {
+  it('从 SSH 配置发现的机器升级失败后可直接重装，不开放编辑', async () => {
     store.machines.setEnabled(true, null)
     store.machines.commitList({
       machines: [],

@@ -125,13 +125,18 @@ function remote(options: {
     localAllowlist: () => ({ allowBuilds: {}, onlyBuiltDependencies: [] }),
   })
   machine.refreshProfiles(new Map([[id, {
-    id, name: 'build', host: 'build.example', user: 'dev', port: 22, remotePort: 3080,
+    id,
+    name: 'build',
+    host: 'build.example',
+    user: 'dev',
+    port: 22,
+    remotePort: 3080,
     ...options.startCommand === undefined ? {} : { startCommand: options.startCommand },
   }]]))
   return { actions, statuses, connect }
 }
 
-describe('SSH 远端版本恢复 #1764', () => {
+describe('远端 SSH 版本恢复 #1764', () => {
   it.each(['Linux 6.8 x86_64', 'Linux 6.8 aarch64'])('%s 的闲置旧内核即使组件齐全也升级，验证实际进程后才建隧道', async (platform) => {
     const { actions, statuses } = remote({ platform })
     await machine.connect(id)
