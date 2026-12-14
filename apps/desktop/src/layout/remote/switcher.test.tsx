@@ -159,7 +159,7 @@ describe('账号设备联动 DS Harness Remote', () => {
     render(<DeviceSwitcher />)
     const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
     const menu = await openMenu(trigger)
-    const device = (await within(menu).findByText('Studio')).closest('[role="menuitem"]')!
+    const device = await within(menu).findByRole('menuitem', { name: 'Studio' })
     const iconOf = (node: Element) => node.querySelector('svg')!.innerHTML
     const local = iconOf(within(menu).getByText('remote.local').closest('[role="menuitem"]')!)
     const ssh = iconOf((await within(menu).findByText('alpha')).closest('[role="menuitem"]')!)
