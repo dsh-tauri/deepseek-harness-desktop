@@ -50,9 +50,12 @@ const PORTAL_ID = 'dsh-shell-portal'
 // 自绘窗沿只能落在 light DOM：壳层样式表在 Shadow root 内，`html` / `body` / `#root`
 // 这类外层文档选择器在里面永远匹配不到。透明窗（Windows 未走材质、Linux）没有
 // DWM 圆角与边框，只能由页面自身裁出圆角并在边缘补一条 1px 线。
+// #1762：壳层默认低于官方弹窗（1000）；DS Bot 全局蒙版在场时，退到其浮层（50）与弹窗（60）之间。
 const FRAME_CSS = `
 :root { --dsh-frame-radius: 10px; --dsh-frame-border: rgba(255,255,255,.14); }
 html[data-theme="light"] { --dsh-frame-border: rgba(0,0,0,.55); }
+body > [data-dsh-shell-host] { z-index: 999; }
+html[data-windows-titlebar] body:has(> [data-bt-dialog-mask]:not([data-local])) > [data-dsh-shell-host] { z-index: 59; }
 html[data-dsh-frame="border"] #root { border-radius: var(--dsh-frame-radius); clip-path: inset(0 round var(--dsh-frame-radius)); box-shadow: inset 0 0 0 1px var(--dsh-frame-border), inset 0 0 18px rgba(0,0,0,.32); }
 html[data-dsh-frame="border"] [data-dsh-shell-host] { border-radius: var(--dsh-frame-radius); overflow: hidden; }
 html[data-dsh-frame="flat"] [data-dsh-shell-host] { border-radius: 0; overflow: visible; }
@@ -180,10 +183,7 @@ function ensureHostRoot(): void {
   const host = document.createElement('div')
   host.setAttribute(HOST_ATTRIBUTE, '')
   host.setAttribute('data-theme', root.dataset.theme === 'dark' ? 'dark' : 'light')
-  // 层级 999：高于 DSH 页面里除弹窗外的所有层（面板 40、遮罩 25、overlay 20 等），
-  // 又低于 DSH 自己的弹窗根（1000），这样参数面板、快捷键等弹窗能正常盖住导航栏，
-  // 不再需要用镜像层去「假装被遮住」。宿主本身铺满视口但整体穿透，交互区域各自声明 auto。
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:999'
+  host.style.cssText = 'position:fixed;inset:0;pointer-events:none'
   const shadow = host.attachShadow({ mode: 'open' })
   const style = document.createElement('style')
   style.textContent = css
