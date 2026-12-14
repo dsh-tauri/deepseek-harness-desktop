@@ -1,4 +1,5 @@
 import type { DshShortcutRow, DshViewCommand } from '@/hooks/use-dsh-shortcuts'
+import type { RemoteSelection } from '@/hooks/use-remote-devices'
 import type { ConfigTab } from '@/ui/dialog/config'
 import { useOverlay } from '@overlastic/react'
 import { deepEqual, useEventListener, useMount, useWatch } from '@reause/core'
@@ -27,6 +28,7 @@ import { HostedContent } from './harness/hosted-content'
 import { MacOSMenuActions } from './macos-menu-actions'
 import { FullSidebarNavbar } from './navbar/full-sidebar-navbar'
 import { Navbar } from './navbar/navbar'
+import { DeviceView } from './remote/device-view'
 import { RemoteViewBridge } from './remote/view-bridge'
 import { PreinstallSetup } from './startup/preinstall'
 import { Setup } from './startup/setup'
@@ -77,6 +79,7 @@ export function Shell() {
   const [fullSidebarRevealed, setFullSidebarRevealed] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [activeTunnelUrl, setActiveTunnelUrl] = useState('')
+  const [device, setDevice] = useState<RemoteSelection | null>(null)
   const [remoteSwitchOpen, setRemoteSwitchOpen] = useState(false)
   const pendingSettingsTabRef = useRef<string | null>(null)
   const navbarOpaque = sidebarOnly ? (!hostedSidebar || sidebarCollapsed) : false
@@ -214,6 +217,7 @@ export function Shell() {
 
   // 远端视图下设置分区需先切回本机，等待插件就绪后再定位。
   function openLocalSettingsTab(tab: string) {
+    setDevice(null)
     if (remoteMode) {
       pendingSettingsTabRef.current = tab
       void invoke('navigate_remote_harness', { machineId: null }).catch(error => console.error('[remote] local settings navigation failed:', error))
@@ -299,7 +303,14 @@ export function Shell() {
         <If
           cond={fullSidebar}
           then={<FullSidebarNavbar />}
-          else={<Navbar onRemoteChange={handleRemoteChange} sidebarCollapsed={sidebarCollapsed} {...controls} />}
+          else={(
+            <Navbar
+              onRemoteChange={handleRemoteChange}
+              selection={{ current: device, select: setDevice }}
+              sidebarCollapsed={sidebarCollapsed}
+              {...(device ? { onOpenMachineManager: controls.onOpenMachineManager, onOpenSyncToRemote: controls.onOpenSyncToRemote } : controls)}
+            />
+          )}
         />
       </If>
       <div className="relative flex min-h-0 flex-1">
@@ -323,6 +334,9 @@ export function Shell() {
         />
         <If cond={fullSidebar && !fullSidebarRevealed && status === 'ready'}>
           <div className="absolute inset-0 z-10" data-testid="dsh-full-sidebar-cover" style={{ background: dshStyle.sidebar?.background }} />
+        </If>
+        <If cond={device !== null && status === 'ready'}>
+          <DeviceView device={device!} onClose={() => setDevice(null)} />
         </If>
       </div>
     </main>

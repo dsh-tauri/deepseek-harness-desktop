@@ -1,4 +1,5 @@
 import type { DshViewCommand } from '@/hooks/use-dsh-shortcuts'
+import type { DeviceSwitch } from '@/hooks/use-remote-devices'
 import type { DshPlugin } from '@/types'
 import type { ConfigTab } from '@/ui/dialog/config'
 import {
@@ -55,6 +56,7 @@ const CONFIG_TABS = [
 
 export interface NavbarProps {
   onRemoteChange: (url: string, tint: string | null) => void
+  selection?: DeviceSwitch
 
   sidebarCollapsed?: boolean
 
@@ -72,7 +74,7 @@ export interface NavbarProps {
   onViewCommand?: (command: DshViewCommand) => void
 }
 
-export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSidebar, onNewChat, onOpenFolder, onOpenShortcuts, onViewCommand, onOpenMachineManager, onOpenSyncToRemote }: NavbarProps) {
+export function Navbar({ onRemoteChange, selection, sidebarCollapsed = false, onToggleSidebar, onNewChat, onOpenFolder, onOpenShortcuts, onViewCommand, onOpenMachineManager, onOpenSyncToRemote }: NavbarProps) {
   const { t } = useTranslation()
   const isFullscreen = useMacOSFullscreen()
   const { data: appIdentifier } = useQuery(APP_IDENTIFIER_QUERY)
@@ -409,8 +411,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
         onPointerDown={onDragRegionPointerDown}
       />
 
-      {/* 右侧控件：本地/远端切换器在 SSH 未启用时自身不渲染。 */}
-      <RemoteSwitcher onChange={onRemoteChange} visible={onToggleSidebar != null} onManage={onOpenMachineManager} onSync={onOpenSyncToRemote} />
+      <RemoteSwitcher onChange={onRemoteChange} selection={selection} visible={onToggleSidebar != null || !!selection?.current} onManage={onOpenMachineManager} onSync={onOpenSyncToRemote} />
 
       <If cond={!IS_MACOS}>
         <WindowControls />

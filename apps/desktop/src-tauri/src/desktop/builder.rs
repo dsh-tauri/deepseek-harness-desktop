@@ -1801,6 +1801,7 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::bridge::set_force_xwayland,
         crate::bridge::remote::remote,
         crate::bridge::remote::navigate_remote_harness,
+        crate::bridge::remote::get_remote_devices,
         crate::bridge::remote::get_remote_shell_state,
         crate::bridge::remote_bridge_ping,
         crate::bridge::remote_open_window,

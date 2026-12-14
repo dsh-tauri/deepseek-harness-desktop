@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react'
 import type { RemoteMachineRow } from '@/hooks/use-remote'
+import type { RemoteSelection } from '@/hooks/use-remote-devices'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '@/config/query-keys'
+import { DeviceView } from './device-view'
 import { RemoteSwitcher } from './switcher'
 
 if (typeof globalThis.CSS === 'undefined') {
@@ -22,7 +25,7 @@ const toastSpy = vi.fn()
 const manageSpy = vi.fn()
 const changeSpy = vi.fn<(url: string, tint: string | null) => void>()
 const { windowInfo } = vi.hoisted(() => ({ windowInfo: { label: 'main' } }))
-const invokeSpy = vi.fn<(command: string, args?: { method?: string, payload?: unknown, machineId?: string, url?: string }) => Promise<unknown>>()
+const invokeSpy = vi.fn<(command: string, args?: { method?: string, payload?: unknown, machineId?: string, url?: string, list?: boolean }) => Promise<unknown>>()
 vi.mock('@/utils/toast', () => ({
   toast: (...args: unknown[]) => { toastSpy(...args) },
 }))
@@ -39,6 +42,7 @@ let queryClient: QueryClient
 let engineMachines: RemoteMachineRow[]
 let engineEnabled: boolean
 let engineUnreachable: boolean
+let account: string | null
 let eventItems: { seq: number, line: string }[]
 
 function switcherElement(props: Partial<ComponentProps<typeof RemoteSwitcher>> = {}) {
@@ -84,8 +88,24 @@ beforeEach(() => {
   engineMachines = []
   engineEnabled = true
   engineUnreachable = false
+  account = null
   eventItems = []
   invokeSpy.mockImplementation(async (command, args) => {
+    if (command === 'get_remote_devices') {
+      return account && {
+        scope: account,
+        devices: args?.list
+          ? [
+              { name: 'Studio', url: 'https://remote.example/app/remote/studio' },
+              { name: 'Lab', url: 'https://remote.example/app/remote/lab' },
+            ]
+          : [],
+      }
+    }
+    if (command === 'acquire_browser_guest')
+      return { partition: 'isolated', lease: 'test-lease' }
+    if (command === 'release_browser_guest')
+      return undefined
     if (command === 'remote_open_window')
       return undefined
     if (command !== 'remote')
@@ -121,6 +141,89 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+function DeviceSwitcher() {
+  const [current, setCurrent] = useState<RemoteSelection | null>(null)
+  return (
+    <QueryClientProvider client={queryClient}>
+      <RemoteSwitcher onChange={changeSpy} selection={{ current, select: setCurrent }} />
+      {current && <DeviceView device={current} onClose={() => setCurrent(null)} />}
+    </QueryClientProvider>
+  )
+}
+
+describe('账号设备联动 DS Harness Remote', () => {
+  it('账号设备只显示名称和图标，切换复用当前窗口，切回 SSH 和本地还原对应图标', async () => {
+    account = 'one'
+    engineMachines = [machineOf({ name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
+    render(<DeviceSwitcher />)
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    const menu = await openMenu()
+    const device = (await within(menu).findByText('Studio')).closest('[role="menuitem"]')!
+    const iconOf = (node: Element) => node.querySelector('svg')!.innerHTML
+    const rowIcon = (name: string) => iconOf(within(menu).getByText(name).closest('[role="menuitem"]')!)
+    const local = rowIcon('remote.local')
+    const ssh = rowIcon('alpha')
+    const iot = iconOf(device)
+    expect(new Set([local, ssh, iot]).size).toBe(3)
+    expect(iconOf(trigger)).toBe(local)
+    expect(device.textContent).toBe('Studio')
+    expect(device.querySelector('[role="button"]')).toBeNull()
+    fireEvent.click(device)
+    const guest = await screen.findByLabelText('Studio')
+    expect(guest.getAttribute('partition')).toBe('isolated')
+    expect(guest.getAttribute('src')).toBe('about:blank#test-lease')
+    const loadURL = vi.fn().mockResolvedValue(undefined)
+    Object.assign(guest, { loadURL })
+    fireEvent(guest, new Event('dom-ready'))
+    fireEvent(guest, new Event('dom-ready'))
+    expect(loadURL).toHaveBeenCalledExactlyOnceWith('https://remote.example/app/remote/studio')
+    expect(iconOf(trigger)).toBe(iot)
+    await selectMachine('Lab')
+    expect(trigger.textContent).toBe('Lab')
+    expect(invokeSpy.mock.calls.map(([command]) => command)).not.toContain('remote_open_window')
+    expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
+    await selectMachine('alpha')
+    expect(document.querySelector('webview')).toBeNull()
+    expect(iconOf(trigger)).toBe(ssh)
+    expect(changeSpy).toHaveBeenLastCalledWith('http://127.0.0.1:4001', null)
+    await selectMachine('Studio')
+    await selectMachine('remote.local')
+    expect(iconOf(trigger)).toBe(local)
+    expect(changeSpy).toHaveBeenLastCalledWith('', null)
+    expect(invokeSpy).toHaveBeenCalledWith('release_browser_guest', { lease: 'test-lease' })
+  })
+
+  it('网页加载失败保留原视图并释放隔离分区的租约', async () => {
+    account = 'one'
+    engineEnabled = false
+    render(<DeviceSwitcher />)
+    await selectMachine('Studio')
+    const guest = await screen.findByLabelText('Studio')
+    Object.assign(guest, { loadURL: vi.fn().mockRejectedValue(new Error('offline')) })
+    fireEvent(guest, new Event('dom-ready'))
+    await waitFor(() => expect(screen.queryByLabelText('Studio')).toBeNull())
+    expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toBe('remote.local')
+    expect(toastSpy).toHaveBeenCalledWith('remote.connect_failed', {})
+    expect(invokeSpy).toHaveBeenCalledWith('release_browser_guest', { lease: 'test-lease' })
+  })
+
+  it('未启用 SSH 也能登录后选机，退出后销毁网页并隐藏账号设备', async () => {
+    engineEnabled = false
+    render(<DeviceSwitcher />)
+    await waitFor(() => expect(queryClient.getQueryData(queryKeys.remoteAccount)).toBeNull())
+    expect(screen.queryByRole('button', { name: 'remote.switcher' })).toBeNull()
+    account = 'one'
+    fireEvent(window, new Event('focus'))
+    await selectMachine('Lab')
+    expect(await screen.findByLabelText('Lab')).toBeTruthy()
+    account = null
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(document.querySelector('webview')).toBeNull())
+    expect(screen.queryByRole('button', { name: 'remote.switcher' })).toBeNull()
+    expect(invokeSpy).toHaveBeenCalledWith('release_browser_guest', { lease: 'test-lease' })
+  })
 })
 
 describe('remoteSwitcher 渲染', () => {

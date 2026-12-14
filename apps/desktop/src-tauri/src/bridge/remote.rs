@@ -43,6 +43,9 @@ fn remote_method(method: &str) -> Result<(reqwest::Method, &str), String> {
 }
 
 fn remote_timeout(method: &reqwest::Method, path: &str) -> Duration {
+    if path.starts_with("/ds-harness-remote/") {
+        return Duration::from_secs(10);
+    }
     if method == reqwest::Method::GET
         && matches!(
             path,
@@ -178,20 +181,95 @@ pub async fn remote(
     payload: Option<Value>,
 ) -> Result<Value, String> {
     let (method, path) = remote_method(&method)?;
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
+    let (service_host, port, cookie) = remote_service(&app_handle, window.label()).await?;
+    remote_request_authenticated(service_host, port, method, path, payload, Some(&cookie)).await
+}
+
+async fn remote_service(app_handle: &AppHandle, label: &str) -> Result<(Option<std::net::IpAddr>, u16, String), String> {
+    let profile = crate::service::workflow::instances::window_profile(app_handle, label);
     let (service_host, port) =
         crate::service::workflow::instances::scope_sync(profile.clone(), || {
             (
-                crate::service::workflow::instances::host(&app_handle),
-                crate::service::workflow::instances::port(&app_handle),
+                crate::service::workflow::instances::host(app_handle),
+                crate::service::workflow::instances::port(app_handle),
             )
         });
     let host = crate::service::workflow::instances::scope(profile,
-        crate::service::workflow::auth::authenticated_host(&app_handle, port),
+        crate::service::workflow::auth::authenticated_host(app_handle, port),
     ).await?;
     let client = app_handle.state::<tauri_runtime_electron::ElectronClient>();
     let cookie = host.cookie_header(client.inner()).await.map_err(|error| format!("REMOTE_AUTH_FAILED: {error}"))?;
-    remote_request_authenticated(service_host, port, method, path, payload, Some(&cookie)).await
+    Ok((service_host, port, cookie))
+}
+
+async fn device_control(host: Option<std::net::IpAddr>, port: u16, cookie: &str, method: &str) -> Result<Value, String> {
+    let payload = serde_json::json!({"type":"client-request", "rpcId":method, "method":method, "payload":{}});
+    let mut response = remote_request_authenticated(
+        host, port, reqwest::Method::POST, &format!("/ds-harness-remote/{method}"), Some(payload), Some(cookie),
+    ).await?;
+    if response["type"] != "server-response" || response["rpcId"] != method || response["result"]["ok"] != true {
+        return Err("REMOTE_CONTROL_FAILED".into());
+    }
+    Ok(response["result"]["value"].take())
+}
+
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct RemoteDevice {
+    name: String,
+    url: String,
+}
+
+fn device_rows(status: &Value, devices: &Value) -> Vec<RemoteDevice> {
+    let Some(mut url) = status["serverUrl"].as_str().and_then(|raw| tauri::Url::parse(raw).ok()) else {
+        return vec![];
+    };
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return vec![];
+    }
+    url.set_query(None);
+    url.set_fragment(None);
+    let mut seen = std::collections::HashSet::new();
+    devices.as_array().into_iter().flatten().filter_map(|row| {
+        let id = row["deviceId"].as_str()?;
+        let name = row["name"].as_str()?.trim();
+        if id.trim().is_empty() || matches!(id, "." | "..") || name.is_empty()
+            || status["deviceId"] == id || status["host"]["deviceId"] == id || !seen.insert(id) {
+            return None;
+        }
+        url.path_segments_mut().ok()?.clear().extend(["app", "remote", id]);
+        Some(RemoteDevice { name: name.into(), url: url.to_string() })
+    }).collect()
+}
+
+#[derive(serde::Serialize)]
+pub struct RemoteDirectory {
+    scope: String,
+    devices: Vec<RemoteDevice>,
+}
+
+#[tauri::command]
+pub async fn get_remote_devices(webview: crate::Webview, list: bool) -> Result<Option<RemoteDirectory>, String> {
+    use sha2::{Digest, Sha256};
+
+    crate::desktop::window::require_shell(&webview)?;
+    let (host, port, cookie) = remote_service(webview.app_handle(), webview.window().label()).await?;
+    let auth = device_control(host, port, &cookie, "client.authorization.status").await?;
+    if auth["hasCredentials"] != true {
+        return Ok(None);
+    }
+    let status = device_control(host, port, &cookie, "status").await?;
+    if status["clientAuthRequired"] == true || status["host"]["accountRequired"] == true {
+        return Ok(None);
+    }
+    let profile = crate::service::workflow::instances::window_profile(webview.app_handle(), webview.window().label());
+    let identity = serde_json::json!([profile, status["serverUrl"], status["deviceId"], status["host"]["account"]]);
+    let scope = format!("{:x}", Sha256::digest(identity.to_string()));
+    let devices = if list {
+        device_rows(&status, &device_control(host, port, &cookie, "devices").await?)
+    } else {
+        vec![]
+    };
+    Ok(Some(RemoteDirectory { scope, devices }))
 }
 
 #[tauri::command]
@@ -345,6 +423,43 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
     const GENERATED_REMOTE_ENDPOINTS: &str = include_str!("../../../../../packages/builtin-plugin-remote/src/shared/remote-endpoints.json");
+
+    #[test]
+    fn device_directory_excludes_both_local_ids_and_builds_only_https_device_links() {
+        let mut status = json!({
+            "serverUrl": "https://remote.example:8443/other?ignored=1#fragment",
+            "deviceId": "client", "host": { "deviceId": "host" }
+        });
+        let devices = json!([
+            {"deviceId":"client","name":"Studio"}, {"deviceId":"host","name":"Studio"},
+            {"deviceId":"a/b?#","name":"Studio","url":"http://untrusted.example/"},
+            {"deviceId":"a/b?#","name":"Duplicate"}, {"deviceId":"..","name":"Invalid"},
+            {"deviceId":"b","name":"  "}, {}, null
+        ]);
+        assert_eq!(super::device_rows(&status, &devices), vec![super::RemoteDevice {
+            name: "Studio".into(), url: "https://remote.example:8443/app/remote/a%2Fb%3F%23".into(),
+        }]);
+        for server in ["javascript:alert(1)", "http://127.0.0.1:3080", "https://user@example.com"] {
+            status["serverUrl"] = server.into();
+            assert!(super::device_rows(&status, &devices).is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn device_control_uses_authenticated_local_rpc_and_rejects_mismatched_responses() {
+        let (port, server) = response_server("200 OK", "", r#"{"type":"server-response","rpcId":"devices","result":{"ok":true,"value":[]}}"#).await;
+        let result = super::device_control(None, port, "session=test", "devices").await.unwrap();
+        let (headers, body) = server.await.unwrap();
+        assert_eq!(result, json!([]));
+        assert!(headers.starts_with("POST /ds-harness-remote/devices HTTP/1.1"));
+        assert!(headers.to_lowercase().contains("cookie: session=test"));
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({
+            "type":"client-request", "rpcId":"devices", "method":"devices", "payload":{}
+        }));
+        let (port, server) = response_server("200 OK", "", r#"{"type":"server-response","rpcId":"status","result":{"ok":true,"value":[]}}"#).await;
+        assert!(super::device_control(None, port, "session=test", "devices").await.is_err());
+        server.await.unwrap();
+    }
 
     #[test]
     fn remote_navigation_uses_only_the_connected_machine_row() {
