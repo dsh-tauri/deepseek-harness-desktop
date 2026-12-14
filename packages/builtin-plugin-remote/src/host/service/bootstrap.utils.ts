@@ -990,6 +990,7 @@ export async function ensureRemoteInstance(
       if (uname.code !== 0)
         throw new Error(`无法探测远端平台: ${describeExecFailure(uname.code, uname.stderr)}`)
       plan = await planRemoteInstall(uname.stdout, config)
+      hooks.assertActive?.()
       onEvent?.('probe', `远端平台 ${plan.os}/${plan.arch}，安装源 ${plan.repo}${plan.dsh.kind === 'pkg-zip' ? ` tag ${plan.dsh.tag}` : ` npm ${plan.dsh.version}`}`)
       for (const note of plan.notes)
         onEvent?.('probe', note)
@@ -1005,6 +1006,7 @@ export async function ensureRemoteInstance(
           onEvent?.('probe', `缺失组件: ${missing.join(', ')}`)
         }
         const version = plan.dshVersion
+        hooks.assertActive?.()
         skips = await runInstallScript(session, plan, config.installTimeoutMs!, {
           ...hooks,
           onProgress: progress => onProgress?.(upgradeFrom === undefined ? progress : { ...progress, item: version }),
@@ -1017,11 +1019,13 @@ export async function ensureRemoteInstance(
       else {
         onEvent?.('probe', '三件套已就绪，跳过安装')
       }
+      hooks.assertActive?.()
       await assertRemoteDshVersion(session)
       skipSummary = skippedVerificationSummary(plan.notes, skips)
     }
     onProgress?.({ phase: 'starting' })
     onEvent?.('launch', `拉起远端实例 (端口 ${profile.remotePort})`)
+    hooks.assertActive?.()
     const started = await session.exec(startCommandFor(profile, plan))
     if (started.code !== 0) {
       throw new Error(started.stdout.includes('REMOTE_NOT_INSTALLED')
@@ -1031,6 +1035,7 @@ export async function ensureRemoteInstance(
     for (let attempt = 0; attempt < config.healthPollAttempts; attempt++) {
       onProgress?.({ phase: 'probing', attempt: attempt + 1, total: config.healthPollAttempts })
       await sleep(config.healthPollIntervalMs)
+      hooks.assertActive?.()
       const verdict = await judgeReadiness(session, profile, config)
       if (verdict !== undefined) {
         emitReady(onEvent, target, verdict, skipSummary)
@@ -1045,6 +1050,7 @@ export async function ensureRemoteInstance(
     )
   }
   catch (error) {
+    hooks.assertActive?.()
     const reason = messageOf(error)
     if (upgradeFrom !== undefined && !reason.startsWith('REMOTE_PLATFORM_UNSUPPORTED:') && !reason.startsWith('REMOTE_INSTANCE_PROFILE_MISMATCH:'))
       return failBootstrap(onEvent, `REMOTE_DSH_UPGRADE_FAILED: DSH ${upgradeFrom} 升级失败：${reason}。请检查远端网络、磁盘空间与目录权限，确认端口 ${profile.remotePort} 上的旧实例已停止，再从机器菜单选择「重装 DSH」。`, '升级失败')

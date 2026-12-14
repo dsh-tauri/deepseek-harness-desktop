@@ -181,11 +181,12 @@ export const machine = defineService({
       const generation = target.generation
       const attempt = performConnect(machineId, profile, signal)
       target.connecting = attempt.finally(() => {
-        delete machineStates.get(machineId)?.connecting
+        if (generation === target.generation)
+          delete target.connecting
       })
       void attempt.catch((error) => {
         const current = machineStates.get(machineId)
-        if (current === undefined || current.generation !== generation)
+        if (current !== target || current.generation !== generation)
           return
         if (terminalConnectFailure(error, current)) {
           giveUp(machineId, current)
@@ -210,6 +211,7 @@ export const machine = defineService({
       return
     target.generation += 1
     stopReconnect(target)
+    delete target.connecting
     delete target.lastError
     delete target.dshMissing
     delete target.gatewayExhausted
@@ -450,42 +452,56 @@ async function performConnect(machineId: MachineId, profile: MachineProfile, sig
   const generation = target.generation
   let bootstrapSettled = false
   let portExhausted = false
-  const onEvent = settlingEventSink(machineId, () => {
+  const append = settlingEventSink(machineId, () => {
     bootstrapSettled = true
   })
+  const onEvent: NonNullable<BootstrapHooks['onEvent']> = (stage, line, options) => {
+    if (generation === target.generation)
+      append(stage, line, options)
+  }
   const session = await openSessionOrFail(machineId, profile, signal)
+  if (generation !== target.generation) {
+    await session.close().catch(() => undefined)
+    throw new RemoteError('machine-connect-failed', machineId, 'connection cancelled by disconnect')
+  }
+  target.session = session
+  function assertActive(): void {
+    if (generation !== target.generation)
+      throw new AttemptCancelled()
+  }
   try {
     await syncBundledPlugins(session, safeProfileName(profile.profileName), profile.remotePort, {
       tree: machineRuntimeDeps().bundledPluginsTree,
-      onEvent: (stage, line) => {
-        if (generation === target.generation)
-          events.append(machineId, stage, line)
-      },
+      onEvent,
     })
   }
   catch (error) {
-    events.append(machineId, 'install', `捆绑插件同步失败（降级原生 UI）: ${messageOf(error)}`)
+    onEvent('install', `捆绑插件同步失败（降级原生 UI）: ${messageOf(error)}`)
   }
   try {
+    assertActive()
     await session.exec(ensurePnpmCommand())
-    events.append(machineId, 'install', '远端 pnpm 垫片就绪（dsh plugin 依赖它）')
+    onEvent('install', '远端 pnpm 垫片就绪（dsh plugin 依赖它）')
   }
   catch (error) {
-    events.append(machineId, 'install', `远端 pnpm 垫片写入失败: ${messageOf(error)}`)
+    onEvent('install', `远端 pnpm 垫片写入失败: ${messageOf(error)}`)
   }
   try {
+    assertActive()
     const added = await carryWorkspaceAllowlist(session, safeProfileName(profile.profileName), machine.localAllowlist())
     if (added.length > 0)
-      events.append(machineId, 'install', `远端构建放行白名单已补齐 ${added.length} 项（git 插件 prepare 门禁）`)
+      onEvent('install', `远端构建放行白名单已补齐 ${added.length} 项（git 插件 prepare 门禁）`)
   }
   catch (error) {
-    events.append(machineId, 'install', `构建放行白名单同步失败: ${messageOf(error)}`)
+    onEvent('install', `构建放行白名单同步失败: ${messageOf(error)}`)
   }
   try {
+    assertActive()
     await bootstrap.provision(
       session,
       profile,
       {
+        assertActive,
         onProgress: (progress) => {
           if (generation === target.generation) {
             target.progress = progress
@@ -495,6 +511,7 @@ async function performConnect(machineId: MachineId, profile: MachineProfile, sig
         onEvent,
       },
     )
+    assertActive()
     const tunnel = await session.stream(profile.remotePort, target.preferredTunnelPort)
     if (generation !== target.generation) {
       await tunnel.close().catch(() => undefined)
@@ -544,7 +561,6 @@ async function performConnect(machineId: MachineId, profile: MachineProfile, sig
     })
     const link: RemoteLink = { machineId, tunnelBaseUrl: `http://127.0.0.1:${entryPort}` }
     const reconnected = target.reconnect !== undefined ? target.reconnect.reasons.length : undefined
-    target.session = session
     target.tunnel = tunnel
     target.gateway = { id: entryId, unsubscribe }
     target.link = link
@@ -580,8 +596,11 @@ async function performConnect(machineId: MachineId, profile: MachineProfile, sig
     return link
   }
   catch (error) {
-    await session.close().catch(() => undefined)
-    if (error instanceof AttemptCancelled)
+    if (target.session === session) {
+      delete target.session
+      await session.close().catch(() => undefined)
+    }
+    if (generation !== target.generation || error instanceof AttemptCancelled)
       throw new RemoteError('machine-connect-failed', machineId, 'connection cancelled by disconnect')
     const message = redacted(machineId, messageOf(error))
     if (generation === target.generation && !bootstrapSettled)

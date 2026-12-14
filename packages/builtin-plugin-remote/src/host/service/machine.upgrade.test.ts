@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearHostRuntime, setHostConfig, setMachineDeps } from '../config/runtime'
 import { MachineId } from '../types/index'
+import { listGithubAssets } from '../utils/version'
 import { events } from './events'
 import { machine } from './machine'
 
@@ -14,7 +15,7 @@ vi.mock('../utils/plugins-sync', () => ({ syncBundledPlugins: async () => false 
 vi.mock('../utils/version', async importOriginal => ({
   ...await importOriginal<typeof import('../utils/version')>(),
   listGithubReleases: async () => [{ tag: 'dsh-0.3.0-alpha.1-100', prerelease: false }],
-  listGithubAssets: async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/dsh.zip' }],
+  listGithubAssets: vi.fn(async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/dsh.zip' }]),
   npmDistMetadata: async () => ({ url: 'https://example.invalid/dsh.tgz', mirrorUrl: 'https://example.invalid/mirror.tgz' }),
 }))
 
@@ -133,10 +134,56 @@ function remote(options: {
     remotePort: 3080,
     ...options.startCommand === undefined ? {} : { startCommand: options.startCommand },
   }]]))
-  return { actions, statuses, connect }
+  return { actions, statuses, connect, session }
 }
 
 describe('远端 SSH 版本恢复 #1764', () => {
+  it('规划升级期间断开立即关闭 SSH，迟到的下载计划不再触发停机重装', async () => {
+    const { actions, session } = remote()
+    const planning = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    vi.mocked(listGithubAssets).mockImplementationOnce(async () => {
+      planning.resolve()
+      await resume.promise
+      return [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/dsh.zip' }]
+    })
+    const attempt = machine.connect(id)
+    await planning.promise
+    await machine.disconnect(id)
+    const closed = vi.mocked(session.close).mock.calls.length
+    const cursor = events.since(id).nextSeq
+    resume.resolve()
+    await expect(attempt).rejects.toThrow('connection cancelled by disconnect')
+    expect(actions).toEqual([`package:${old}`])
+    expect(closed).toBe(1)
+    expect(session.close).toHaveBeenCalledOnce()
+    expect(machine.status(id)).toEqual({ machineId: id, state: 'disconnected' })
+    expect(events.since(id, cursor - 1).events).toEqual([])
+  })
+
+  it('升级后复核包版本时断开，迟到的成功结果不再拉起实例', async () => {
+    const { actions, session } = remote()
+    const verifying = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const exec = session.exec
+    session.exec = async (command, hooks) => {
+      const result = await exec(command, hooks)
+      if (actions.at(-1) === `package:${supported}`) {
+        verifying.resolve()
+        await resume.promise
+      }
+      return result
+    }
+    const attempt = machine.connect(id)
+    await verifying.promise
+    await machine.disconnect(id)
+    resume.resolve()
+    await expect(attempt).rejects.toThrow('connection cancelled by disconnect')
+    expect(actions).toEqual([`package:${old}`, 'install', `package:${supported}`])
+    expect(session.close).toHaveBeenCalledOnce()
+    expect(machine.status(id)).toEqual({ machineId: id, state: 'disconnected' })
+  })
+
   it.each(['Linux 6.8 x86_64', 'Linux 6.8 aarch64'])('%s 的闲置旧内核即使组件齐全也升级，验证实际进程后才建隧道', async (platform) => {
     const { actions, statuses } = remote({ platform })
     await machine.connect(id)

@@ -55,6 +55,7 @@ export interface EnvCredentials {
 }
 
 export interface BootstrapHooks {
+  assertActive?: () => void
   onProgress?: (progress: RemoteProgress) => void
   onEvent?: (stage: RemoteMachineStage, line: string, options?: { terminal?: RemoteMachineTerminal, reason?: string }) => void
 }
