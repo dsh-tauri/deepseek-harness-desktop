@@ -132,6 +132,34 @@ describe('remoteSection 顶层骨架', () => {
 })
 
 describe('machinesSection 列表与统一弹窗表单', () => {
+  it('自动升级期间持续显示版本与最新进度，不被上一次连接的日志覆盖', () => {
+    store.machines.setEnabled(true, null)
+    store.machines.commitList({
+      machines: [{ id: 'build', name: 'Build', host: 'build.example', user: 'dev', port: 22, remotePort: 3080, hasPassword: false, hasPassphrase: false }],
+      discovered: [],
+      statuses: { build: { state: 'connecting', progress: { phase: 'installing', item: '0.3.0-alpha.1', log: '::dsh download dsh.zip' } } },
+    })
+    store.machines.appendLogs({ build: ['SSH timeout'] })
+    render(createElement(MachinesSection, { t, bridge: { probe: async () => {}, openWindow: async () => {} } }))
+    expect(screen.getByTestId('status-build').textContent).toBe('升级 DSH 至 0.3.0-alpha.1 · dsh.zip')
+  })
+
+  it('SSH 配置发现的机器升级失败后可直接重装，不开放编辑', async () => {
+    store.machines.setEnabled(true, null)
+    store.machines.commitList({
+      machines: [],
+      discovered: [{ id: 'build', name: 'Build', host: 'build.example', user: 'dev', port: 22, remotePort: 3080, hasPassword: false, hasPassphrase: false }],
+      statuses: { build: { state: 'given-up', lastError: 'disk full' } },
+    })
+    mocks.getCoreInstance.mockResolvedValue({ item: { verdict: 'match' } })
+    render(createElement(MachinesSection, { t, bridge: { probe: async () => {}, openWindow: async () => {} } }))
+    expect(screen.getByRole('alert').textContent).toBe('disk full')
+    fireEvent.click(screen.getByLabelText(zh['machines.more']))
+    expect(screen.queryByRole('menuitem', { name: zh['machines.edit'] })).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: zh['install.reinstall'] }))
+    await waitFor(() => expect(mocks.postMachinesInstall).toHaveBeenCalledWith({ machineId: 'build', reinstall: true }))
+  })
+
   it('展示等宽 user@host:port 副行，添加机器弹窗默认折叠高级项并可提交保存', async () => {
     store.machines.setEnabled(true, null)
     store.machines.commitList({

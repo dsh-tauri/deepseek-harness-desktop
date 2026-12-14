@@ -92,9 +92,14 @@ function activeStatusOf(
   if (status.state === 'given-up')
     return { kind: 'dot', dot: 'error', label: t('status.givenUp'), tone: 'text-error' }
   const inFlight = status.state === 'connecting' || status.state === 'testing' || status.state === 'reconnecting'
+  const progress = status.progress
+  if (inFlight && progress?.phase === 'installing' && progress.item !== undefined) {
+    const title = t('progress.upgrading').replace('{version}', progress.item)
+    const line = latestLogLineOf([], progress.log)?.replace(/^::dsh \w+ /u, '')
+    return { kind: 'dot', dot: 'ongoing', label: line ? `${title} · ${line}` : title, tone: 'text-tertiary' }
+  }
   if (inFlight && latestLog !== undefined)
     return { kind: 'dot', dot: 'ongoing', label: latestLog, tone: 'text-tertiary' }
-  const progress = status.progress
   if (progress !== undefined) {
     const label = t(`progress.${progress.phase}`)
       .replace('{attempt}', String(progress.attempt ?? '?'))
@@ -197,9 +202,9 @@ export function MachineRowItem({
     ...connected
       ? [{ key: 'disconnect', label: t('machines.disconnect'), icon: PlugConnection, disabled: busy !== undefined, onSelect: () => onDisconnect(row.id) }]
       : [],
+    { key: 'reinstall', label: t('install.reinstall'), icon: ArrowRotateRight, disabled: busy !== undefined || held, onSelect: () => onInstall(row.id, true) },
     ...editable
       ? [
-          { key: 'reinstall', label: t('install.reinstall'), icon: ArrowRotateRight, disabled: busy !== undefined || held, onSelect: () => onInstall(row.id, true) },
           { key: 'edit', label: t('machines.edit'), icon: PersonPencil, disabled: busy !== undefined, onSelect: () => onEdit?.(row) },
           { key: 'remove', label: t('machines.remove'), icon: TrashBin, danger: true, disabled: busy !== undefined, onSelect: () => onRemove?.(row) },
         ]

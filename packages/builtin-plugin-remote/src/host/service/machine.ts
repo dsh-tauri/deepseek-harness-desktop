@@ -674,7 +674,8 @@ function isGatewayPortExhausted(error: unknown): boolean {
 function terminalConnectFailure(error: unknown, target: MachineState): boolean {
   if (target.dshMissing === true || target.gatewayExhausted === true)
     return true
-  return error instanceof RemoteError && error.code === 'machine-dsh-missing'
+  return error instanceof RemoteError && (error.code === 'machine-dsh-missing'
+    || /^(?:REMOTE_DSH_(?:UPGRADE_FAILED|VERSION_UNSUPPORTED|VERSION_UNVERIFIABLE|PACKAGE_INVALID|PACKAGE_UNREADABLE)|REMOTE_INSTANCE_PROFILE_MISMATCH|REMOTE_PLATFORM_UNSUPPORTED):/u.test(error.message))
 }
 
 function noteConnectFailure(machineId: MachineId, message: string): void {
@@ -785,11 +786,11 @@ async function attemptReconnect(machineId: MachineId, expected: ReconnectState):
     const loop = after?.reconnect
     if (after === undefined || loop !== rec || rec.generation !== after.generation)
       return
+    loop.reasons.push(after.lastError ?? describeSshFailure(error))
     if (terminalConnectFailure(error, after)) {
       giveUp(machineId, after)
       return
     }
-    loop.reasons.push(after.lastError ?? describeSshFailure(error))
     scheduleReconnect(machineId)
   }
 }
@@ -888,7 +889,8 @@ async function performInstall(machineId: MachineId, profile: MachineProfile, opt
     onEvent('probe', `远端平台 ${plan.os}/${plan.arch}，安装源 ${plan.repo}${plan.dsh.kind === 'pkg-zip' ? ` tag ${plan.dsh.tag}` : ` npm ${plan.dsh.version}`}`)
     for (const note of plan.notes)
       onEvent('probe', note)
-    await assertRemoteDshVersion(session, true)
+    if (!force)
+      await assertRemoteDshVersion(session, true)
     const profileName = safeProfileName(profile.profileName)
     if (force) {
       // 强装会打断端口上的实例。三态发现：认得出且不符时，先要求显式确认（issue #1600 C 策略），
@@ -912,7 +914,7 @@ async function performInstall(machineId: MachineId, profile: MachineProfile, opt
           target.progress = progress
           emit(machineId)
         },
-      }, { force, failureLine: 'install 失败', profileName, remotePort: profile.remotePort }))
+      }, { force, profileName, remotePort: profile.remotePort }))
       if (generation !== target.generation)
         throw new AttemptCancelled()
     }
@@ -929,7 +931,7 @@ async function performInstall(machineId: MachineId, profile: MachineProfile, opt
         `dsh install finished on "${profile.host}" but the entry ${dshExpr} is not present`,
       )
     }
-    await assertRemoteDshVersion(session)
+    const dshVersion = await assertRemoteDshVersion(session)
     let credentialsCopied = false
     let credentialsError: string | undefined
     try {
@@ -939,7 +941,7 @@ async function performInstall(machineId: MachineId, profile: MachineProfile, opt
       credentialsError = error instanceof Error ? error.message : String(error)
     }
     const dshRef = plan.dsh.kind === 'pkg-zip' ? plan.dsh.tag : `npm:${plan.dsh.version}`
-    onEvent('install', `dsh 安装成功 (${dshRef})${skippedVerificationSummary(plan.notes, skips)}`, { terminal: 'success' })
+    onEvent('install', `dsh 安装成功 (${dshVersion})${skippedVerificationSummary(plan.notes, skips)}`, { terminal: 'success' })
     await session.close().catch(() => undefined)
     if (generation === target.generation) {
       delete target.progress
@@ -952,7 +954,7 @@ async function performInstall(machineId: MachineId, profile: MachineProfile, opt
     return {
       installed: missing,
       dshRef,
-      dshVersion: plan.dshVersion,
+      dshVersion,
       dshPath,
       credentialsCopied,
       ...credentialsError === undefined ? {} : { credentialsError },
