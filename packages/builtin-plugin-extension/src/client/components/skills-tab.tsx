@@ -24,12 +24,11 @@ export interface SkillEditorState {
 export type OpenTarget = { target: 'user-skills' } | { target: 'skill', name: string }
 
 export interface SkillsTabProps {
-  close?: () => void
   t: Translate
   createSkill: () => Promise<void>
 }
 
-export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactElement {
+export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
   const [skills, setSkills] = useState<SkillRowView[] | null>(null)
   const [editor, setEditor] = useState<SkillEditorState | null>(null)
   const [preview, setPreview] = useState(false)
@@ -172,7 +171,6 @@ export function SkillsTab({ close, t, createSkill }: SkillsTabProps): ReactEleme
     setBusy(true)
     try {
       await createSkill()
-      close?.()
     }
     catch (error) { setToast({ text: `${t('skillCreatorFailed')}: ${error instanceof Error ? error.message : String(error)}`, seq: Date.now() }) }
     finally {

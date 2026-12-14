@@ -667,6 +667,25 @@ struct InternalPluginCheck {
     migration_pending: bool,
 }
 
+fn read_profile_manifest(manifest_path: &Path) -> Result<Option<serde_json::Value>, String> {
+    match std::fs::read_to_string(manifest_path) {
+        Ok(raw) => serde_json::from_str(&raw)
+            .map(Some)
+            .map_err(|e| format!("INTERNAL_PLUGIN_MANIFEST_PARSE_FAILED: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("INTERNAL_PLUGIN_MANIFEST_READ_FAILED: {e}")),
+    }
+}
+
+fn seed_installed_connectors(path: &Path) -> Result<(), String> {
+    if let Some(mut value) = read_profile_manifest(path)?
+        && manifest::seed_connectors(&mut value)
+    {
+        write_profile_manifest(path, &value)?;
+    }
+    Ok(())
+}
+
 /// on_entry 在每个条目真正开始核对前被调用（启动页据此指名当前条目，见 issue #1503）；
 /// 只报名字，不参与任何判定。
 fn prepare_internal_plugins(
@@ -678,14 +697,7 @@ fn prepare_internal_plugins(
     resolve_bundle: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<InternalPluginCheck, String> {
     let manifest_path = profile.join("package.json");
-    let mut manifest = match std::fs::read_to_string(&manifest_path) {
-        Ok(raw) => Some(
-            serde_json::from_str::<serde_json::Value>(&raw)
-                .map_err(|e| format!("INTERNAL_PLUGIN_MANIFEST_PARSE_FAILED: {e}"))?,
-        ),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("INTERNAL_PLUGIN_MANIFEST_READ_FAILED: {e}")),
-    };
+    let mut manifest = read_profile_manifest(&manifest_path)?;
     if prepare {
         crate::service::perm::ensure_writable_path(profile, dsh_home, "PROFILE_NOT_WRITABLE")?;
     }
@@ -768,13 +780,15 @@ fn prepare_internal_plugins(
             need.push((preset.id.clone(), name, entry));
         }
     }
-    if let Some(value) = manifest.as_mut()
-        && manifest::remove_internal_plugin_bundles(value, &skipped)
-    {
-        if prepare {
-            write_profile_manifest(&manifest_path, value)?;
-        } else {
-            migration_pending = true;
+    if let Some(value) = manifest.as_mut() {
+        let removed = manifest::remove_internal_plugin_bundles(value, &skipped);
+        let seeded = manifest::seed_connectors(value);
+        if removed || seeded {
+            if prepare {
+                write_profile_manifest(&manifest_path, value)?;
+            } else {
+                migration_pending = true;
+            }
         }
     }
     orphans.sort();
@@ -1030,7 +1044,7 @@ async fn ensure_inner(
                     log::warn!(
                         "INTERNAL_PLUGIN_OFFLINE_LINK_RECOVERED: internal plugin links materialized after pnpm failure: {e}"
                     );
-                    return Ok(());
+                    return seed_installed_connectors(&manifest_path);
                 }
                 Err(fallback) => {
                     log::error!("INTERNAL_PLUGIN_OFFLINE_LINK_FAILED: {fallback}");
@@ -1070,7 +1084,7 @@ async fn ensure_inner(
         );
     }
 
-    Ok(())
+    seed_installed_connectors(&manifest_path)
 }
 
 async fn finish_internal_install(

@@ -1,9 +1,8 @@
 import type { LifecycleController } from '../../../../builtin-plugin-tauri/src/client/controller'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createLifecycleController } from '../../../../builtin-plugin-tauri/src/client/controller'
-import { MCP_SECTION_ID, SKILLS_SECTION_ID, SKILLS_SECTION_ORDER } from '../constants'
-import { mcpSectionFeature } from './mcp-section'
-import { skillsSectionFeature } from './skills-section'
+import { apply } from '../index'
+import { registerSkillsTab } from './skills-tab'
 
 const mocks = vi.hoisted(() => ({
   prefillAdd: vi.fn(),
@@ -12,9 +11,9 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('dsh-tauri/client', () => ({ defineRegister: (setup: unknown) => setup }))
-vi.mock('../locales', () => ({ locale: { text: (key: string) => key } }))
+vi.mock('../locales', () => ({ locale: { text: (key: string) => key, registerLocale: vi.fn() } }))
 vi.mock('../store', () => ({ store: { prefill: { add: mocks.prefillAdd } } }))
-vi.mock('../components/mcp-tab', () => ({ McpTab: () => null }))
+vi.mock('./skill-creator-prefill', () => ({ skillCreatorPrefillFeature: vi.fn() }))
 vi.mock('../components/skills-tab', () => ({ SkillsTab: () => null }))
 
 interface Registration { options: Record<string, unknown>, component: unknown }
@@ -58,39 +57,34 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-it('registers skills and MCP as settings sections and cleans both up', () => {
-  const skillEntries: Registration[] = []
-  const mcpEntries: Registration[] = []
-  const skillsController = run(skillsSectionFeature, host(skillEntries), adapterOf([]))
-  const mcpController = run(mcpSectionFeature, host(mcpEntries), adapterOf([]))
+it('mounts only Skills immediately after the official Connectors tab and withdraws it on disposal', () => {
+  const entries: Registration[] = []
+  const controllers: LifecycleController[] = []
+  const ctx = Object.assign(host(entries) as object, {
+    effect(feature: unknown) {
+      controllers.push(run(feature, ctx, adapterOf([])))
+    },
+  })
   try {
-    expect(skillEntries[0].options).toMatchObject({
-      name: 'settings.section',
-      id: SKILLS_SECTION_ID,
-      order: SKILLS_SECTION_ORDER,
-      registrant: SKILLS_SECTION_ID,
+    apply(ctx as unknown as Parameters<typeof apply>[0])
+    expect(entries).toHaveLength(1)
+    expect(entries[0].options).toMatchObject({
+      name: 'plugins.tab',
+      id: 'dsh-tauri-extension-skills',
+      order: 1,
     })
-    expect((skillEntries[0].options.label as () => string)()).toBe('skillsTab')
-    expect(injectOf(skillEntries[0]).t).toBeTypeOf('function')
-    expect(mcpEntries[0].options).toMatchObject({
-      name: 'settings.section',
-      id: MCP_SECTION_ID,
-      registrant: MCP_SECTION_ID,
-    })
-    expect((mcpEntries[0].options.label as () => string)()).toBe('mcpTab')
-    expect(injectOf(mcpEntries[0]).t).toBeTypeOf('function')
+    expect((entries[0].options.label as () => string)()).toBe('skillsTab')
+    expect(injectOf(entries[0]).t).toBeTypeOf('function')
   }
   finally {
-    skillsController.dispose()
-    mcpController.dispose()
+    controllers.forEach(controller => controller.dispose())
   }
-  expect(skillEntries).toHaveLength(0)
-  expect(mcpEntries).toHaveLength(0)
+  expect(entries).toHaveLength(0)
 })
 
 it('starts the skill creator in the current workspace', async () => {
   const entries: Registration[] = []
-  const controller = run(skillsSectionFeature, host(entries), adapterOf([{ workspaceId: 'workspace-1', sessionIds: ['session-1'] }]))
+  const controller = run(registerSkillsTab, host(entries), adapterOf([{ workspaceId: 'workspace-1', sessionIds: ['session-1'] }]))
   try {
     await (injectOf(entries[0]).createSkill as () => Promise<void>)()
     expect(mocks.connectWorkspace).toHaveBeenCalledExactlyOnceWith('workspace-1')
@@ -104,7 +98,7 @@ it('starts the skill creator in the current workspace', async () => {
 
 it('refuses the skill creator when no workspace is catalogued', async () => {
   const entries: Registration[] = []
-  const controller = run(skillsSectionFeature, host(entries), adapterOf([]))
+  const controller = run(registerSkillsTab, host(entries), adapterOf([]))
   try {
     await expect((injectOf(entries[0]).createSkill as () => Promise<void>)()).rejects.toThrow('workspaceUnavailable')
     expect(mocks.connectWorkspace).not.toHaveBeenCalled()

@@ -1,12 +1,14 @@
 import type { ClientContext } from 'dsh-tauri/client'
 import { defineRegister } from 'dsh-tauri/client'
 import { SkillsTab } from '../components/skills-tab'
-import { SETTINGS_SECTION_SLOT, SKILLS_SECTION_ID, SKILLS_SECTION_ORDER } from '../constants'
+import { PLUGIN_ID } from '../constants'
 import { locale } from '../locales'
 import { store } from '../store'
-import { chooseWorkspace, sessionSnapshotOf, workspaceSnapshotOf } from './skills-section.utils'
+import { chooseWorkspace, sessionSnapshotOf, workspaceSnapshotOf } from './skills-tab.utils'
 
-export const skillsSectionFeature = defineRegister<ClientContext>((controller, ctx, adapter) => {
+const PLUGINS_TAB_SLOT = 'plugins.tab'
+
+export const registerSkillsTab = defineRegister<ClientContext>((controller, ctx, adapter) => {
   async function createSkill(): Promise<void> {
     const id = chooseWorkspace(
       sessionSnapshotOf(adapter.sessions.list?.getSnapshot()),
@@ -21,11 +23,11 @@ export const skillsSectionFeature = defineRegister<ClientContext>((controller, c
     adapter.sessions.open?.(sessionId)
   }
 
-  controller.add(ctx.slots.inject(SETTINGS_SECTION_SLOT as never, () => ctx.slots.register({
-    name: SETTINGS_SECTION_SLOT,
-    id: SKILLS_SECTION_ID,
-    order: SKILLS_SECTION_ORDER,
-    registrant: SKILLS_SECTION_ID,
+  controller.add(ctx.slots.inject(PLUGINS_TAB_SLOT as never, () => ctx.slots.register({
+    name: PLUGINS_TAB_SLOT,
+    id: `${PLUGIN_ID}-skills`,
+    order: 1,
+    registrant: PLUGIN_ID,
     label: () => locale.text('skillsTab'),
     inject: () => ({ createSkill, t: locale.text }),
   } as never, SkillsTab)))

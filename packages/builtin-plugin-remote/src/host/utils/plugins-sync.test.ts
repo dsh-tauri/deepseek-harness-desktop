@@ -425,6 +425,26 @@ describe('捆绑插件集合按资源清单收敛', () => {
 })
 
 describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件', () => {
+  it('技能扩展首次接线启用内核连接器，后续接线尊重用户关闭', () => {
+    const root = scratch()
+    const base = join(root, 'plugins')
+    const name = 'dsh-tauri-extension'
+    writePackage(join(base, name), { name, dsh: {} })
+    const profile = join(root, 'profile')
+    writePackage(profile, { dsh: { profile: { bundles: ['custom'] } } })
+    const options = { base, profilePkg: join(profile, 'package.json'), statePath: join(root, 'status'), allowlist: [name] }
+    const first = runWireScript(options)
+    expect(first.status, first.stderr).toBe(0)
+    const doc = JSON.parse(readFileSync(options.profilePkg, 'utf8'))
+    expect(doc.dsh.profile.bundles).toEqual(['custom', name, '@deepseek-ai/dsh-client-ui-connectors'])
+    expect(Object.keys(doc.dependencies)).toEqual([name])
+    doc.dsh.profile.bundles.pop()
+    writePackage(profile, doc)
+    const next = runWireScript(options)
+    expect(next.status, next.stderr).toBe(0)
+    expect(JSON.parse(readFileSync(options.profilePkg, 'utf8')).dsh.profile.bundles).toEqual(['custom', name])
+  })
+
   it('旧版本残留的插件从远端档案解绑', () => {
     const home = ensureDirectory(join(scratch(), 'home'))
     const base = ensureDirectory(join(home, '.dsh-desktop', 'plugins', 'node_modules'))
