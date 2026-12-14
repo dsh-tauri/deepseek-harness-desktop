@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { PreinstallPlugin } from '@/store/modules/preinstall'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readManifest } from '../../../../../scripts/bundle-metadata.mjs'
 import { PreinstallSetup } from './preinstall'
 
 const { preinstall, manager } = vi.hoisted(() => ({
@@ -88,7 +89,28 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('preinstall 推荐卡片的中转标记', () => {
+describe('preinstall 推荐卡片', () => {
+  it.each(['ds-bot', 'ds-harness-remote'])('随包预设 %s 首次引导仍标推荐，但不预选', (id) => {
+    const { preset } = readManifest().plugins as { preset: { id: string, recommended: boolean, checked: boolean }[] }
+    preinstall.plugins = preset.filter(p => p.id === id).map(p => plugin({
+      id: p.id,
+      name: p.id,
+      recommended: p.recommended,
+      defaultUnchecked: !p.checked,
+    }))
+    render(<PreinstallSetup />)
+    expect(screen.getByRole('switch', { name: id }).getAttribute('aria-checked')).toBe('false')
+    expect(chipOf('preinstall.recommend')?.getAttribute('data-color')).toBe('success')
+    expect(screen.queryByText('preinstall.confirm')).toBeNull()
+  })
+
+  it('已安装的非默认推荐项保持勾选，不提示卸载', () => {
+    preinstall.plugins = [plugin({ id: 'ds-bot', name: 'DS Bot', defaultUnchecked: true, installed: true })]
+    render(<PreinstallSetup />)
+    expect(screen.getByRole('switch', { name: 'DS Bot' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByText('preinstall.to_uninstall')).toBeNull()
+  })
+
   it('未安装的 dsh-neartoken 并排显示橙色「中转」与绿色「推荐」', () => {
     preinstall.plugins = [plugin({ id: 'dsh-neartoken', name: 'DSH NearToken' })]
     render(<PreinstallSetup />)
