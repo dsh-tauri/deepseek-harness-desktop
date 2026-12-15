@@ -13,6 +13,42 @@ import { toast } from '@/utils/toast'
 import { ConnectDialog } from './connect-dialog'
 import { remoteMachineSubtitleOf } from './machine.utils'
 
+function WindowActions({ current, opening, disabled, onOpen }: {
+  current: boolean
+  opening: boolean
+  disabled: boolean
+  onOpen: () => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-2">
+      <If cond={current}>
+        <Description>{t('remote.current')}</Description>
+      </If>
+      <span
+        role="button"
+        tabIndex={-1}
+        aria-label={t('remote.open_new_window')}
+        aria-busy={opening}
+        aria-disabled={disabled}
+        className={cn(
+          'inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-panel2 hover:text-ink',
+          opening ? 'cursor-progress opacity-60' : 'cursor-pointer',
+        )}
+        onPointerDown={e => e.stopPropagation()}
+        onPointerUp={e => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          if (!disabled)
+            onOpen()
+        }}
+      >
+        <ArrowUpRightFromSquare className="size-3.5" />
+      </span>
+    </span>
+  )
+}
+
 export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
   onChange: (url: string, tint: string | null) => void
   visible?: boolean
@@ -22,7 +58,8 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
   const { t } = useTranslation()
   const remote = useRemote()
   const { machines, available, enabled, pendingId, activeId } = remote
-  const { devices, current: device, activeId: remoteId, pending, select, onOpenChange } = useRemoteDevices(visible, activeId, remote.backToLocal)
+  const { devices, current: device, activeId: remoteId, pending, select, createWindow, onOpenChange } = useRemoteDevices(visible, activeId, remote.backToLocal)
+  const switching = pending || pendingId !== null
   const local = activeId === null && !remoteId
   const activeMachine = machines.find(machine => machine.id === activeId)
   const Icon = activeMachine ? Server : remoteId ? Globe : House
@@ -126,29 +163,31 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
                   key={item.id}
                   id={`device-${item.id}`}
                   textValue={item.name}
-                  isDisabled={pending || pendingId !== null}
+                  isDisabled={switching}
                   onAction={() => select(item.id)}
                 >
                   <span className="flex w-full items-center gap-2">
                     <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', item.online ? 'bg-success' : 'bg-line-strong')} />
                     <Globe className="size-3.5 shrink-0 text-muted" />
                     <Label className="truncate">{item.name}</Label>
-                    <If cond={device?.id === item.id}>
-                      <Description className="ml-auto">{t('remote.current')}</Description>
-                    </If>
+                    <WindowActions
+                      current={device?.id === item.id}
+                      opening={createWindow.isPending && createWindow.variables === item.id}
+                      disabled={switching || createWindow.isPending}
+                      onOpen={() => createWindow.mutate(item.id)}
+                    />
                   </span>
                 </Dropdown.Item>
               ))}
               {machines.map((machine) => {
                 const connected = machine.state === 'connected' && machine.tunnelBaseUrl !== undefined
                 const subtitle = remoteMachineSubtitleOf(machine)
-                const opening = openingId === machine.id
                 return (
                   <Dropdown.Item
                     key={machine.id}
                     id={`remote-${machine.id}`}
                     textValue={machine.name}
-                    isDisabled={pending || !available || pendingId !== null}
+                    isDisabled={switching || !available}
                     onAction={() => remote.switchTo(machine.id)}
                   >
                     <span
@@ -165,33 +204,12 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
                       />
                       <Server className="size-3.5 shrink-0 text-muted" />
                       <Label className="truncate">{machine.name}</Label>
-                      <span className="ml-auto flex shrink-0 items-center gap-2">
-                        <If cond={machine.id === activeId}>
-                          <Description>{t('remote.current')}</Description>
-                        </If>
-                        {/* 行尾双动作：行本体=当前窗口切换；图标=新窗口打开。未连接时先等连接成功再开窗。
-                          RAC 菜单项的 press 由原生事件冒泡驱动（其 PressEvent 无
-                          stopPropagation），故图标用原生 span + 事件阻断：
-                          点击只发 remote_open_window，本窗口不跟着切换 */}
-                        <span
-                          role="button"
-                          tabIndex={-1}
-                          aria-label={t('remote.open_new_window')}
-                          aria-busy={opening}
-                          className={cn(
-                            'inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-panel2 hover:text-ink',
-                            opening ? 'cursor-progress opacity-60' : 'cursor-pointer',
-                          )}
-                          onPointerDown={e => e.stopPropagation()}
-                          onPointerUp={e => e.stopPropagation()}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void openMachineWindow(machine)
-                          }}
-                        >
-                          <ArrowUpRightFromSquare className="size-3.5" />
-                        </span>
-                      </span>
+                      <WindowActions
+                        current={machine.id === activeId}
+                        opening={openingId === machine.id}
+                        disabled={switching || !available || openingId !== null}
+                        onOpen={() => void openMachineWindow(machine)}
+                      />
                     </span>
                   </Dropdown.Item>
                 )

@@ -1804,6 +1804,9 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::bridge::remote::navigate_remote_harness,
         crate::bridge::remote::get_remote_devices,
         crate::bridge::remote::switch_remote_device,
+        crate::bridge::remote::open_remote_device_window,
+        crate::bridge::remote::connect_remote_device_window,
+        crate::bridge::remote::close_remote_device_window,
         crate::bridge::remote::get_remote_shell_state,
         crate::bridge::remote_bridge_ping,
         crate::bridge::remote_open_window,
@@ -1883,6 +1886,7 @@ fn menu_action_window_label<'a>(
 
 pub fn builder() -> tauri::Builder<ElectronRuntime> {
     let builder = tauri::Builder::<tauri_runtime_electron::ElectronRuntime>::new()
+        .manage(crate::bridge::remote::DeviceWindows::default())
         .plugin(tauri_runtime_electron::init())
         .plugin(tauri_runtime_electron::window::init());
 
@@ -2012,6 +2016,7 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
                 let _ = window.hide();
             }
             tauri::WindowEvent::Destroyed => {
+                crate::bridge::remote::forget_device_window(window.app_handle(), window.label());
                 crate::desktop::window::forget_harness_documents(
                     window.app_handle(),
                     window.label(),

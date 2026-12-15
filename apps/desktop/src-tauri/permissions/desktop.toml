@@ -11,6 +11,7 @@ commands.allow = [
   "navigate_remote_harness",
   "get_remote_devices",
   "switch_remote_device",
+  "open_remote_device_window",
   "get_remote_shell_state",
   "prepare_harness_webview",
   "release_harness_webview",
@@ -133,6 +134,16 @@ commands.allow = [
   "shortcuts_edit",
   "shortcuts_recording",
   "shortcuts_close_window",
+]
+
+[[permission]]
+identifier = "allow-device-window"
+description = "Authorize and dispose the local Remote device window and its isolated guest."
+commands.allow = [
+  "acquire_browser_guest",
+  "release_browser_guest",
+  "connect_remote_device_window",
+  "close_remote_device_window",
 ]
 
 [[permission]]

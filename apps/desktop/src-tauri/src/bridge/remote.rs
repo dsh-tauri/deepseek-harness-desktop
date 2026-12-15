@@ -4,6 +4,11 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tauri::Manager;
 
+mod device_window;
+mod lease;
+
+pub use device_window::*;
+
 const REMOTE_CORE_READ_TIMEOUT_SECS: u64 = 60;
 
 const REMOTE_ENDPOINTS: &[&str] = &[
@@ -43,6 +48,9 @@ fn remote_method(method: &str) -> Result<(reqwest::Method, &str), String> {
 }
 
 fn remote_timeout(method: &reqwest::Method, path: &str) -> Duration {
+    if path == "/ds-harness-remote/desktop.window.open" {
+        return Duration::from_secs(70);
+    }
     if path == "/ds-harness-remote/mode.set" {
         return Duration::from_secs(60);
     }
@@ -151,18 +159,19 @@ async fn remote_request_authenticated(
             request = request.json(&payload);
         }
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|error| format!("REMOTE_REQUEST_FAILED: {error}"))?;
+    let request_error = |error: reqwest::Error| {
+        if error.is_timeout() && path.starts_with("/ds-harness-remote/desktop.window.") {
+            "RPC_TIMEOUT".to_string()
+        } else {
+            format!("REMOTE_REQUEST_FAILED: {error}")
+        }
+    };
+    let response = request.send().await.map_err(request_error)?;
     let status = response.status();
     if matches!(status.as_u16(), 404 | 405) {
         return Err(format!("REMOTE_API_MISSING: {}", status.as_u16()));
     }
-    let body = response
-        .bytes()
-        .await
-        .map_err(|error| format!("REMOTE_REQUEST_FAILED: {error}"))?;
+    let body = response.bytes().await.map_err(request_error)?;
     let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if !status.is_success() {
         let message = value
@@ -188,6 +197,7 @@ pub async fn remote(
     remote_request_authenticated(service.host, service.port, method, path, payload, Some(&service.cookie)).await
 }
 
+#[derive(Clone)]
 struct RemoteService {
     profile: String,
     host: Option<std::net::IpAddr>,
@@ -249,13 +259,22 @@ pub struct RemoteDirectory {
 impl RemoteService {
     async fn device_control(&self, method: &str, payload: Value) -> Result<Value, String> {
         let request = json!({"type":"client-request", "rpcId":method, "method":method, "payload":payload});
+        let window = method.starts_with("desktop.window.");
         let mut response = remote_request_authenticated(
             self.host, self.port, reqwest::Method::POST, &format!("/ds-harness-remote/{method}"), Some(request), Some(&self.cookie),
-        ).await?;
-        if response["type"] != "server-response" || response["rpcId"] != method || response["result"]["ok"] != true {
+        ).await.map_err(|error| if window { lease::window_error(&error) } else { error })?;
+        if response["type"] != "server-response" || response["rpcId"] != method {
             return Err("REMOTE_CONTROL_FAILED".into());
         }
-        Ok(response["result"]["value"].take())
+        let result = &mut response["result"];
+        match result["ok"].as_bool() {
+            Some(true) => Ok(result["value"].take()),
+            Some(false) if window => {
+                let code = result["error"]["details"]["remoteCode"].as_str().unwrap_or_default();
+                Err(lease::window_error(code))
+            }
+            _ => Err("REMOTE_CONTROL_FAILED".into()),
+        }
     }
 
     async fn directory(&self, list: bool) -> Result<Option<RemoteDirectory>, String> {
@@ -322,7 +341,7 @@ pub async fn switch_remote_device(webview: crate::Webview, scope: String, device
     if !instances::window_uses_profile(window.label(), &service.profile) {
         return Err("REMOTE_ACCOUNT_CHANGED".into());
     }
-    if instances::attached_elsewhere(&service.profile, window.label()) {
+    if instances::shares_remote_mode(&service.profile, window.label()) {
         return Err("REMOTE_PROFILE_SHARED".into());
     }
     let endpoint = instances::scope_sync(service.profile.clone(), || (instances::host(app), instances::port(app)));
@@ -501,7 +520,7 @@ mod tests {
         ]);
     }
 
-    fn test_service(port: u16) -> super::RemoteService {
+    pub(super) fn test_service(port: u16) -> super::RemoteService {
         super::RemoteService { profile: "test".into(), host: None, port, cookie: "session=test".into() }
     }
 
@@ -634,40 +653,46 @@ mod tests {
     ) -> (u16, tokio::task::JoinHandle<(String, Vec<u8>)>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
+        let (status, headers, body) = (status.to_owned(), headers.to_owned(), body.to_owned());
+        let server = tokio::spawn(async move {
+            respond(&listener, &status, &headers, &body).await
+        });
+        (port, server)
+    }
+
+    pub(super) async fn respond(
+        listener: &tokio::net::TcpListener,
+        status: &str,
+        headers: &str,
+        body: &str,
+    ) -> (String, Vec<u8>) {
         let response = format!(
             "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
             body.len()
         );
-        let server = tokio::spawn(async move {
-            tokio::time::timeout(Duration::from_secs(3), async move {
-                let (socket, _) = listener.accept().await.unwrap();
-                let mut socket = BufReader::new(socket);
-                let mut headers = String::new();
-                let mut length = 0;
-                loop {
-                    let mut line = String::new();
-                    assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-                    if line == "\r\n" {
-                        break;
-                    }
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap();
-                    }
-                    headers.push_str(&line);
+        tokio::time::timeout(Duration::from_secs(3), async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let mut headers = String::new();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
                 }
-                let mut body = vec![0; length];
-                socket.read_exact(&mut body).await.unwrap();
-                socket
-                    .get_mut()
-                    .write_all(response.as_bytes())
-                    .await
-                    .unwrap();
-                (headers, body)
-            })
-            .await
-            .expect("isolated loopback server must finish within three seconds")
-        });
-        (port, server)
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                headers.push_str(&line);
+            }
+            let mut body = vec![0; length];
+            socket.read_exact(&mut body).await.unwrap();
+            socket.get_mut().write_all(response.as_bytes()).await.unwrap();
+            (headers, body)
+        })
+        .await
+        .expect("isolated loopback server must finish within three seconds")
     }
 
     #[test]
