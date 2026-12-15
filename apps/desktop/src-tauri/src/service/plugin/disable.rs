@@ -8,7 +8,7 @@
 //! 不同（`dshmarket` → `dsh-market`），按包名写的覆盖命中不了任何条目，禁用看起来
 //! 成功、运行时却照旧加载。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -32,24 +32,26 @@ fn collect_disabled_targets(doc: &serde_yaml::Value) -> HashSet<String> {
     let Some(entries) = doc.as_sequence() else {
         return HashSet::new();
     };
-    let mut targets = HashSet::new();
+    let disabled_key = serde_yaml::Value::String(DISABLED_KEY.to_string());
+    let mut states: HashMap<String, bool> = HashMap::new();
     for entry in entries {
         let Some(map) = entry.as_mapping() else {
             continue;
         };
-        if !patch_entry_disabled(map) {
+        if !map.contains_key(&disabled_key) {
             continue;
         }
-        for (key, value) in map {
-            if let Some(s) = key.as_str() {
-                targets.insert(s.to_string());
-            }
-            if let Some(s) = value.as_str() {
-                targets.insert(s.to_string());
+        let disabled = patch_entry_disabled(map);
+        for field in ["id", "name"] {
+            if let Some(target) = map.get(field).and_then(|value| value.as_str()) {
+                states.insert(target.to_string(), disabled);
             }
         }
     }
-    targets
+    states
+        .into_iter()
+        .filter_map(|(target, disabled)| disabled.then_some(target))
+        .collect()
 }
 
 #[cfg(test)]
@@ -157,6 +159,30 @@ fn collect_entry_ids(doc: &serde_yaml::Value, names: &[String], ids: &mut Vec<St
     }
 }
 
+fn entry_ids_from_path(path: &Path, names: &[String]) -> Vec<String> {
+    let mut ids = Vec::new();
+    let Some(content) = fs::read_to_string(path).ok() else {
+        return ids;
+    };
+    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&content) else {
+        return ids;
+    };
+    collect_entry_ids(&doc, names, &mut ids);
+    ids
+}
+
+fn bundle_entry_ids(profile: &Path, id: &str) -> Vec<String> {
+    let names = plugin_target_names(profile, id);
+    bundle_patch_file(profile, id)
+        .map(|path| entry_ids_from_path(&path, &names))
+        .unwrap_or_default()
+}
+
+fn profile_entry_ids(profile: &Path, id: &str) -> Vec<String> {
+    let names = plugin_target_names(profile, id);
+    entry_ids_from_path(&profile.join(PATCH_FILE), &names)
+}
+
 /// 插件在 loader 组合树里的条目 id（官方 `PluginInfo.patchId`）。
 ///
 /// 来源是插件自带的 bundle patch 与 profile patch 里手工插入的同模块条目；只收
@@ -164,21 +190,11 @@ fn collect_entry_ids(doc: &serde_yaml::Value, names: &[String], ids: &mut Vec<St
 /// （插件自带的 bundle patch 常顺带插入 skill-filesystem 等其它模块）。
 fn plugin_entry_ids(profile: &Path, id: &str) -> Vec<String> {
     let names = plugin_target_names(profile, id);
-    let mut ids = Vec::new();
-    for path in [
-        bundle_patch_file(profile, id),
-        Some(profile.join(PATCH_FILE)),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let Some(content) = fs::read_to_string(path).ok() else {
-            continue;
-        };
-        let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&content) else {
-            continue;
-        };
-        collect_entry_ids(&doc, &names, &mut ids);
+    let mut ids = bundle_entry_ids(profile, id);
+    for entry_id in entry_ids_from_path(&profile.join(PATCH_FILE), &names) {
+        if !ids.contains(&entry_id) {
+            ids.push(entry_id);
+        }
     }
     ids
 }
@@ -246,6 +262,17 @@ pub(crate) fn has_patch_disable(profile: &Path, id: &str) -> bool {
 /// 已知条目 id 时不再按 npm 包名追加：官方 loader 只按 entry id 命中，包名覆盖
 /// 等于空写。已是禁用态时返回 `Ok(false)` 且不写盘。
 pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String> {
+    let names = plugin_target_names(profile, id);
+    let entry_ids = plugin_entry_ids(profile, id);
+    set_patch_disable(profile, id, &names, &entry_ids)
+}
+
+fn set_patch_disable(
+    profile: &Path,
+    id: &str,
+    names: &[String],
+    entry_ids: &[String],
+) -> Result<bool, String> {
     let path = profile.join(PATCH_FILE);
     let content = match fs::read_to_string(&path) {
         Ok(content) => content,
@@ -267,7 +294,6 @@ pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String
             }
         }
     };
-    let names = plugin_target_names(profile, id);
     let disabled_key = || serde_yaml::Value::String(DISABLED_KEY.to_string());
     let disable_entry = |entry_id: &str| {
         let mut map = serde_yaml::Mapping::new();
@@ -279,7 +305,6 @@ pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String
         serde_yaml::Value::Mapping(map)
     };
     let mut changed = false;
-    let entry_ids = plugin_entry_ids(profile, id);
     if entry_ids.is_empty() {
         let mut hit: Option<&mut serde_yaml::Mapping> = None;
         for entry in entries.iter_mut().rev() {
@@ -307,11 +332,12 @@ pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String
         for entry_id in entry_ids {
             let hit = entries.iter_mut().rev().find_map(|entry| {
                 let map = entry.as_mapping_mut()?;
-                let same_id = map.get("id").and_then(|value| value.as_str()) == Some(&entry_id);
+                let same_id =
+                    map.get("id").and_then(|value| value.as_str()) == Some(entry_id.as_str());
                 let same_module = map
                     .get("name")
                     .and_then(|value| value.as_str())
-                    .is_none_or(|name| module_targets(name, &names));
+                    .is_none_or(|name| module_targets(name, names));
                 (same_id && same_module && !map.contains_key("insert")).then_some(map)
             });
             match hit {
@@ -322,7 +348,7 @@ pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String
                     }
                 }
                 None => {
-                    entries.push(disable_entry(&entry_id));
+                    entries.push(disable_entry(entry_id));
                     changed = true;
                 }
             }
@@ -391,6 +417,52 @@ pub(crate) fn strip_patch_disable(profile: &Path, id: &str) -> Result<bool, Stri
     Ok(true)
 }
 
+fn strip_patch_disable_ids(profile: &Path, entry_ids: &[String]) -> Result<bool, String> {
+    if entry_ids.is_empty() {
+        return Ok(false);
+    }
+    let path = profile.join(PATCH_FILE);
+    let content = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("DISABLE_PATCH_READ_FAILED: {error}")),
+    };
+    let mut doc =
+        parse_patch_layer(&content).map_err(|e| format!("DISABLE_PATCH_PARSE_FAILED: {e}"))?;
+    let Some(entries) = doc.as_sequence_mut() else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    let mut kept: Vec<serde_yaml::Value> = Vec::with_capacity(entries.len());
+    for entry in entries.drain(..) {
+        let Some(mut map) = entry.as_mapping().cloned() else {
+            kept.push(entry);
+            continue;
+        };
+        let targeted = entry_ids
+            .iter()
+            .any(|entry_id| map.get("id").and_then(|value| value.as_str()) == Some(entry_id.as_str()));
+        if !targeted || !patch_entry_disabled(&map) {
+            kept.push(entry);
+            continue;
+        }
+        changed = true;
+        map.remove(serde_yaml::Value::String(DISABLED_KEY.to_string()));
+        let keeps_other_config = map.iter().any(|(k, _)| k.as_str() != Some("id"));
+        if keeps_other_config {
+            kept.push(serde_yaml::Value::Mapping(map));
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    let rendered = render_patch_layer(&serde_yaml::Value::Sequence(kept))
+        .map_err(|e| format!("DISABLE_PATCH_RENDER_FAILED: {e}"))?;
+    super::atomic_write::write_patch_layer_atomically(&path, &rendered)
+        .map_err(|e| format!("DISABLE_PATCH_WRITE_FAILED: {e}"))?;
+    Ok(true)
+}
+
 /// 检查插件是否已安装（dependencies 中存在）。
 fn is_in_dependencies(manifest: &serde_json::Value, id: &str) -> bool {
     manifest
@@ -435,8 +507,18 @@ pub(crate) fn disable_plugin_at(profile: &Path, id: &str) -> Result<(), String> 
         ));
     }
     if declares_bundle(profile, id) && bundles_include(&manifest, id).is_some() {
+        let names = plugin_target_names(profile, id);
+        let bundle_ids = bundle_entry_ids(profile, id);
+        let profile_ids = profile_entry_ids(profile, id);
         deselect_bundles(profile, &[id], "DISABLE")?;
-        strip_patch_disable(profile, id)?;
+        if !profile_ids.is_empty() {
+            set_patch_disable(profile, id, &names, &profile_ids)?;
+        }
+        let bundle_only: Vec<String> = bundle_ids
+            .into_iter()
+            .filter(|entry_id| !profile_ids.contains(entry_id))
+            .collect();
+        strip_patch_disable_ids(profile, &bundle_only)?;
         return Ok(());
     }
     add_patch_disable(profile, id)?;
@@ -562,6 +644,7 @@ pub(crate) fn reconcile_disabled_bundles(profile: &Path) -> Result<Vec<String>, 
         return Ok(Vec::new());
     }
     let mut repaired = Vec::new();
+    let mut bundle_only_ids: Vec<String> = Vec::new();
     for bundle in bundles {
         let Some(id) = bundle.as_str() else {
             continue;
@@ -571,6 +654,12 @@ pub(crate) fn reconcile_disabled_bundles(profile: &Path) -> Result<Vec<String>, 
         }
         let pkg_name = plugin_package_name(profile, id);
         if state.is_disabled(profile, id, pkg_name.as_deref()) {
+            let profile_ids = profile_entry_ids(profile, id);
+            for entry_id in bundle_entry_ids(profile, id) {
+                if !profile_ids.contains(&entry_id) && !bundle_only_ids.contains(&entry_id) {
+                    bundle_only_ids.push(entry_id);
+                }
+            }
             repaired.push(id.to_string());
         }
     }
@@ -579,9 +668,7 @@ pub(crate) fn reconcile_disabled_bundles(profile: &Path) -> Result<Vec<String>, 
     }
     let ids: Vec<&str> = repaired.iter().map(String::as_str).collect();
     deselect_bundles(profile, &ids, "RECONCILE")?;
-    for id in &repaired {
-        strip_patch_disable(profile, id)?;
-    }
+    strip_patch_disable_ids(profile, &bundle_only_ids)?;
     Ok(repaired)
 }
 
@@ -928,6 +1015,93 @@ mod tests {
         assert!(load_patch_disabled(&broken).is_empty());
         fs::remove_dir_all(&broken).ok();
 
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn load_patch_disabled_respects_last_disabled_value() {
+        let profile = build_profile("patch-order", "t");
+        write_patch(
+            &profile,
+            "- id: dshmarket\n  disabled: true\n- id: dshmarket\n  disabled: false\n",
+        );
+        let targets = load_patch_disabled(&profile);
+        assert!(!targets.contains("dshmarket"));
+
+        write_patch(
+            &profile,
+            "- id: dshmarket\n  disabled: false\n- id: dshmarket\n  disabled: true\n",
+        );
+        assert!(load_patch_disabled(&profile).contains("dshmarket"));
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn reconcile_skips_bundle_with_later_enabled_override() {
+        let profile = build_bundle_profile(
+            "reconcile-order",
+            &[(
+                "dsh-ops",
+                "dsh-ops",
+                "- insert:\n    - id: dsh-ops-shell\n      name: dsh-ops/shell\n    - id: dsh-ops-file\n      name: dsh-ops/file\n",
+            )],
+        );
+        write_patch(
+            &profile,
+            "- id: dsh-ops-shell\n  disabled: true\n- id: dsh-ops-file\n  disabled: true\n- id: dsh-ops-file\n  disabled: false\n",
+        );
+        assert!(reconcile_disabled_bundles(&profile).unwrap().is_empty());
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(bundles_include(&manifest, "dsh-ops").unwrap());
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn disable_bundle_preserves_disabled_user_insert() {
+        let profile = build_bundle_profile(
+            "disable-manual-insert",
+            &[(
+                "ds-bot",
+                "ds-bot",
+                "- id: ui-settings-general\n  disabled: true\n- insert:\n    - id: bot\n      name: ds-bot\n",
+            )],
+        );
+        write_patch(
+            &profile,
+            "- insert:\n    - id: bot-dev\n      name: ds-bot\n",
+        );
+        disable_plugin_at(&profile, "ds-bot").unwrap();
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(!bundles_include(&manifest, "ds-bot").unwrap());
+        let targets = load_patch_disabled(&profile);
+        assert!(targets.contains("bot-dev"));
+        assert!(!targets.contains("bot"));
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn reconcile_keeps_disabled_user_insert() {
+        let profile = build_bundle_profile(
+            "reconcile-manual-insert",
+            &[(
+                "ds-bot",
+                "ds-bot",
+                "- id: ui-settings-general\n  disabled: true\n- insert:\n    - id: bot\n      name: ds-bot\n",
+            )],
+        );
+        write_patch(
+            &profile,
+            "- insert:\n    - id: bot-dev\n      name: ds-bot\n- id: bot\n  disabled: true\n- id: bot-dev\n  disabled: true\n",
+        );
+        assert_eq!(
+            reconcile_disabled_bundles(&profile).unwrap(),
+            vec!["ds-bot".to_string()]
+        );
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(!bundles_include(&manifest, "ds-bot").unwrap());
+        let targets = load_patch_disabled(&profile);
+        assert!(targets.contains("bot-dev"));
+        assert!(!targets.contains("bot"));
         fs::remove_dir_all(&profile).ok();
     }
 
