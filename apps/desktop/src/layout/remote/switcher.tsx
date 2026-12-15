@@ -1,4 +1,3 @@
-import type { DeviceSwitch } from '@/hooks/use-remote-devices'
 import { ArrowUpRightFromSquare, ArrowUpToLine, Gear, Globe, House, Power, Server } from '@gravity-ui/icons'
 import { Button, Description, Dropdown, Label } from '@heroui/react'
 import { useWatch } from '@reause/core'
@@ -9,25 +8,24 @@ import { If } from 'react-if-lite'
 import { cn } from 'tailwind-variants'
 import { dotClassOf, remoteViewOf, useRemote } from '@/hooks/use-remote'
 import { useRemoteDevices } from '@/hooks/use-remote-devices'
+import { Loadable } from '@/layout/startup/loadable'
 import { toast } from '@/utils/toast'
 import { ConnectDialog } from './connect-dialog'
 import { remoteMachineSubtitleOf } from './machine.utils'
 
-export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, selection }: {
+export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
   onChange: (url: string, tint: string | null) => void
-  selection?: DeviceSwitch
   visible?: boolean
   onManage?: () => void
   onSync?: () => void
 }) {
   const { t } = useTranslation()
   const remote = useRemote()
-  const { machines, available, enabled, pendingId } = remote
-  const { devices, session, onOpenChange } = useRemoteDevices(visible, selection)
-  const device = selection?.current
-  const activeId = device ? null : remote.activeId
+  const { machines, available, enabled, pendingId, activeId } = remote
+  const { devices, current: device, activeId: remoteId, pending, select, onOpenChange } = useRemoteDevices(visible, activeId, remote.backToLocal)
+  const local = activeId === null && !remoteId
   const activeMachine = machines.find(machine => machine.id === activeId)
-  const Icon = device ? Globe : activeMachine ? Server : House
+  const Icon = activeMachine ? Server : remoteId ? Globe : House
   const activeColor = activeMachine?.color
   const view = remoteViewOf(remote)
   useWatch([view.url, view.tint], () => onChange(view.url, view.tint), { immediate: true })
@@ -62,12 +60,17 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
     }
   }
 
-  if (!visible || (!enabled && !devices.length && !device))
+  if (!visible || (!enabled && !devices.length && !remoteId && !pending))
     return null
 
   return (
     <>
       <ConnectDialog remote={remote} />
+      <If cond={pending}>
+        <div className="pointer-events-auto fixed inset-x-0 top-11 bottom-0 z-10">
+          <Loadable subtitle={t('remote.loading')} />
+        </div>
+      </If>
       <Dropdown onOpenChange={onOpenChange}>
         <Button
           className="h-7 text-[12.5px] px-1.5 ml-1 gap-1.5"
@@ -76,7 +79,7 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
           aria-label={t('remote.switcher')}
         >
           <Icon className={cn(!device && !available && 'text-warning')} />
-          <span className="max-w-28 truncate">{device?.name ?? activeMachine?.name ?? t('remote.local')}</span>
+          <span className="max-w-28 truncate">{activeMachine?.name ?? device?.name ?? (remoteId ? 'Remote' : t('remote.local'))}</span>
           <If cond={activeColor !== undefined}>
             <span
               aria-hidden="true"
@@ -96,19 +99,17 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
               <Dropdown.Item
                 id="remote-local"
                 textValue={t('remote.local')}
-                onAction={() => {
-                  selection?.select(null)
-                  remote.backToLocal()
-                }}
+                isDisabled={pending}
+                onAction={() => select(null)}
               >
                 <span className="flex w-full items-center gap-2">
                   <span
                     aria-hidden="true"
-                    className={cn('size-1.5 rounded-full', !device && activeId === null ? 'bg-success' : 'bg-line-strong')}
+                    className={cn('size-1.5 rounded-full', local ? 'bg-success' : 'bg-line-strong')}
                   />
                   <House className="size-3.5 text-muted" />
                   <Label>{t('remote.local')}</Label>
-                  <If cond={!device && activeId === null}>
+                  <If cond={local}>
                     <Description className="ml-auto">{t('remote.current')}</Description>
                   </If>
                 </span>
@@ -122,20 +123,17 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
               </If>
               {devices.map(item => (
                 <Dropdown.Item
-                  key={item.url}
-                  id={`device-${item.url}`}
+                  key={item.id}
+                  id={`device-${item.id}`}
                   textValue={item.name}
-                  isDisabled={pendingId !== null}
-                  onAction={() => {
-                    if (device?.url !== item.url)
-                      selection?.select({ ...item, workspace: session })
-                  }}
+                  isDisabled={pending || pendingId !== null}
+                  onAction={() => select(item.id)}
                 >
                   <span className="flex w-full items-center gap-2">
                     <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', item.online ? 'bg-success' : 'bg-line-strong')} />
                     <Globe className="size-3.5 shrink-0 text-muted" />
                     <Label className="truncate">{item.name}</Label>
-                    <If cond={device?.url === item.url}>
+                    <If cond={device?.id === item.id}>
                       <Description className="ml-auto">{t('remote.current')}</Description>
                     </If>
                   </span>
@@ -150,11 +148,8 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
                     key={machine.id}
                     id={`remote-${machine.id}`}
                     textValue={machine.name}
-                    isDisabled={!available || pendingId !== null}
-                    onAction={() => {
-                      selection?.select(null)
-                      remote.switchTo(machine.id)
-                    }}
+                    isDisabled={pending || !available || pendingId !== null}
+                    onAction={() => remote.switchTo(machine.id)}
                   >
                     <span
                       title={subtitle ?? machine.lastError}

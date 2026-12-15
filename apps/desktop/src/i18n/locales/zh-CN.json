@@ -612,6 +612,7 @@
   "remote.connect_failed": "连接失败，未打开新窗口",
   "remote.unsupported": "暂不支持远程 SSH",
   "remote.connect.failed_title": "连接失败",
+  "remote.profile_shared": "请先关闭使用同一档案的其他窗口，再切换 Remote 设备。",
   "remote.connect.retry": "重试",
   "remote.connect.cancel": "取消连接",
   "buttons.close": "关闭",

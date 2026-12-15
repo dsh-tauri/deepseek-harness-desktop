@@ -1,17 +1,14 @@
 // @vitest-environment jsdom
 import type { ComponentProps } from 'react'
 import type { RemoteMachineRow } from '@/hooks/use-remote'
-import type { RemoteSelection } from '@/hooks/use-remote-devices'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
-import { useState } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '@/config/query-keys'
-import { useDshStyle } from '@/hooks/use-dsh-style'
-import { DeviceView } from './device-view'
 import { RemoteSwitcher } from './switcher'
 
-vi.mock('@/store', () => ({ store: { harness: {} } }))
+const { reloadWebview, windowInfo } = vi.hoisted(() => ({ reloadWebview: vi.fn(), windowInfo: { label: 'main' } }))
+vi.mock('@/store', () => ({ store: { harness: { reloadWebview } } }))
 vi.mock('valtio-define', () => ({ useStore: (value: unknown) => value }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => params?.name !== undefined ? `${key}:${String(params.name)}` : key }),
@@ -19,8 +16,8 @@ vi.mock('react-i18next', () => ({
 const toastSpy = vi.fn()
 const manageSpy = vi.fn()
 const changeSpy = vi.fn<(url: string, tint: string | null) => void>()
-const { windowInfo } = vi.hoisted(() => ({ windowInfo: { label: 'main' } }))
-const invokeSpy = vi.fn<(command: string, args?: { method?: string, payload?: unknown, machineId?: string, url?: string, list?: boolean }) => Promise<unknown>>()
+const switchDevice = vi.fn<() => Promise<void>>()
+const invokeSpy = vi.fn<(command: string, args?: { method?: string, payload?: unknown, machineId?: string, list?: boolean, scope?: string, deviceId?: string | null }) => Promise<unknown>>()
 vi.mock('@/utils/toast', () => ({
   toast: (...args: unknown[]) => { toastSpy(...args) },
 }))
@@ -38,6 +35,7 @@ let engineMachines: RemoteMachineRow[]
 let engineEnabled: boolean
 let engineUnreachable: boolean
 let account: string | null | Error
+let activeDeviceId: string | null
 let studioName: string
 let eventItems: { seq: number, line: string }[]
 
@@ -64,13 +62,6 @@ async function selectMachine(name: string) {
   await waitFor(() => expect(menu.isConnected).toBe(false))
 }
 
-async function expectReleased(guest: HTMLElement) {
-  await waitFor(() => {
-    expect(guest.isConnected).toBe(false)
-    expect(invokeSpy).toHaveBeenCalledWith('release_browser_guest', { lease: 'test-lease' })
-  })
-}
-
 async function refreshMachines() {
   await act(async () => {
     await queryClient.invalidateQueries({ queryKey: queryKeys.remoteMachines })
@@ -86,12 +77,15 @@ beforeEach(() => {
   toastSpy.mockClear()
   manageSpy.mockClear()
   changeSpy.mockClear()
+  reloadWebview.mockClear()
+  switchDevice.mockReset().mockResolvedValue(undefined)
   invokeSpy.mockReset()
   windowInfo.label = 'main'
   engineMachines = []
   engineEnabled = true
   engineUnreachable = false
   account = null
+  activeDeviceId = null
   studioName = 'Studio'
   eventItems = []
   invokeSpy.mockImplementation(async (command, args) => {
@@ -100,19 +94,21 @@ beforeEach(() => {
         throw account
       return account && {
         scope: account,
+        activeId: activeDeviceId,
         devices: args?.list
           ? [
-              { name: studioName, url: 'https://remote.example/app/remote/studio', online: true },
-              { name: 'Lab', url: 'https://remote.example/app/remote/lab', online: false },
+              { id: 'studio', name: studioName, online: true },
+              { id: 'lab', name: 'Lab', online: false },
             ]
           : [],
       }
     }
-    if (command === 'acquire_browser_guest')
-      return { partition: 'isolated', lease: 'test-lease' }
-    if (command === 'release_browser_guest')
+    if (command === 'switch_remote_device') {
+      await switchDevice()
+      activeDeviceId = args?.deviceId ?? null
       return undefined
-    if (command === 'remote_open_window')
+    }
+    if (command === 'remote_open_window' || command === 'navigate_remote_harness')
       return undefined
     if (command !== 'remote')
       throw new Error(`Unexpected native command: ${command}`)
@@ -149,21 +145,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function DeviceSwitcher() {
-  const [current, setCurrent] = useState<RemoteSelection | null>(null)
-  return (
-    <QueryClientProvider client={queryClient}>
-      <RemoteSwitcher onChange={changeSpy} selection={{ current, select: setCurrent }} />
-      {current && <DeviceView device={current} onClose={() => setCurrent(null)} />}
-    </QueryClientProvider>
-  )
-}
-
 describe('账号设备联动 DS Harness Remote', () => {
-  it('账号设备排在本地与 SSH 之间并显示在线状态，同窗切换时同步图标', async () => {
+  it('账号设备排在本地与 SSH 之间，复用插件授权切换并刷新当前窗口', async () => {
     account = 'one'
     engineMachines = [machineOf({ name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
-    render(<DeviceSwitcher />)
+    const createElement = vi.spyOn(document, 'createElement')
+    renderSwitcher()
     const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
     const menu = await openMenu(trigger)
     const device = await within(menu).findByRole('menuitem', { name: 'Studio' })
@@ -182,96 +169,93 @@ describe('账号设备联动 DS Harness Remote', () => {
     expect(device.textContent).toBe('Studio')
     expect(within(device).queryByRole('button')).toBeNull()
     fireEvent.click(device)
-    const guest = await screen.findByLabelText('Studio')
-    expect(guest.getAttribute('partition')).toBe('isolated')
-    expect(guest.getAttribute('src')).toBe('about:blank#test-lease')
-    expect(screen.getByText('remote.loading')).toBeTruthy()
-    const navigation = Promise.withResolvers<void>()
-    const loadURL = vi.fn(() => navigation.promise)
-    const initialTheme = Promise.withResolvers<void>()
-    const executeJavaScript = vi.fn(() => initialTheme.promise)
-    Object.assign(guest, { loadURL, executeJavaScript })
-    fireEvent(guest, new Event('dom-ready'))
-    fireEvent(guest, new Event('dom-ready'))
-    expect(loadURL).toHaveBeenCalledExactlyOnceWith('https://remote.example/app/remote/studio')
-    expect(screen.getByText('remote.loading')).toBeTruthy()
-    expect(executeJavaScript).not.toHaveBeenCalled()
-    const style = renderHook(() => useDshStyle())
-    act(() => style.result.current[1]({ colorScheme: 'dark' }))
-    await act(async () => navigation.resolve())
-    expect(executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('dsh.remote.theme'))
-    expect(executeJavaScript).toHaveBeenLastCalledWith(expect.stringContaining('newValue: \'dark\''))
-    act(() => style.result.current[1]({ colorScheme: 'light' }))
-    expect(screen.getByText('remote.loading')).toBeTruthy()
-    await act(async () => initialTheme.resolve())
-    expect(screen.queryByText('remote.loading')).toBeNull()
-    expect(executeJavaScript).toHaveBeenLastCalledWith(expect.stringContaining('newValue: \'light\''))
-    expect(screen.getByLabelText('Studio')).toBe(guest)
-    act(() => style.result.current[1]({}))
+    await waitFor(() => {
+      expect(menu.isConnected).toBe(false)
+      expect(reloadWebview).toHaveBeenCalledOnce()
+    })
+    expect(invokeSpy).toHaveBeenCalledWith('switch_remote_device', { scope: 'one', deviceId: 'studio' })
+    await waitFor(() => expect(trigger.textContent).toBe('Studio'))
     expect(iconOf(trigger)).toBe(iot)
     const updated = await openMenu(trigger)
     expect(within(updated).getByText('remote.current').closest('[role="menuitem"]')?.textContent).toContain('Studio')
-    fireEvent.click(within(updated).getByText('Lab'))
-    expect(await screen.findByLabelText('Lab')).not.toBe(guest)
-    expect(screen.getByText('remote.loading')).toBeTruthy()
-    await expectReleased(guest)
-    expect(trigger.textContent).toBe('Lab')
-    expect(invokeSpy.mock.calls.map(([command]) => command)).not.toContain('remote_open_window')
+    fireEvent.click(within(updated).getByText('remote.local'))
+    await waitFor(() => expect(reloadWebview).toHaveBeenCalledTimes(2))
+    expect(invokeSpy).toHaveBeenCalledWith('switch_remote_device', { scope: 'one', deviceId: null })
+    await waitFor(() => expect(iconOf(trigger)).toBe(local))
+    expect(createElement.mock.calls.map(([tag]) => tag)).not.toContain('webview')
+    expect(invokeSpy).not.toHaveBeenCalledWith('acquire_browser_guest', expect.anything())
+    expect(invokeSpy).not.toHaveBeenCalledWith('remote_open_window', expect.anything())
     expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
+  })
+
+  it('从插件活动设备直接切到 SSH，优先显示 SSH 名称、图标与选中标记', async () => {
+    account = 'one'
+    activeDeviceId = 'studio'
+    engineMachines = [machineOf({ name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
+    renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('Studio'))
     await selectMachine('alpha')
-    expect(document.querySelector('webview')).toBeNull()
-    expect(iconOf(trigger)).toBe(ssh)
-    expect(changeSpy).toHaveBeenLastCalledWith('http://127.0.0.1:4001', null)
-    await selectMachine('Studio')
-    const lastGuest = await screen.findByLabelText('Studio')
-    invokeSpy.mockClear()
-    await selectMachine('remote.local')
-    await expectReleased(lastGuest)
-    expect(iconOf(trigger)).toBe(local)
-    expect(changeSpy).toHaveBeenLastCalledWith('', null)
-  })
-
-  it('主题同步失败后仍显示网页，目录改名和重选只更新名称，不重建网页', async () => {
-    account = 'one'
-    render(<DeviceSwitcher />)
-    await selectMachine('Studio')
-    const guest = await screen.findByLabelText('Studio')
-    const loadURL = vi.fn().mockResolvedValue(undefined)
-    Object.assign(guest, { loadURL, executeJavaScript: vi.fn().mockRejectedValue(new Error('theme unavailable')) })
-    fireEvent(guest, new Event('dom-ready'))
-    await waitFor(() => expect(screen.queryByText('remote.loading')).toBeNull())
-    studioName = 'Renamed'
-    const trigger = screen.getByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(changeSpy).toHaveBeenLastCalledWith('http://127.0.0.1:4001', null))
     const menu = await openMenu(trigger)
-    const item = await within(menu).findByText('Renamed')
-    await waitFor(() => expect(trigger.textContent).toBe('Renamed'))
+    const current = within(menu).getByText('remote.current').closest('[role="menuitem"]')!
+    expect(current.textContent).toContain('alpha')
+    expect(trigger.textContent).toBe('alpha')
+    expect(trigger.querySelector('svg')!.innerHTML).toBe(current.querySelector('svg')!.innerHTML)
+    expect(switchDevice).not.toHaveBeenCalled()
+    expect(reloadWebview).not.toHaveBeenCalled()
+  })
+
+  it('从 SSH 文档切到 Remote：共享档案时留在 SSH，授权成功后才回到插件所在文档', async () => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    vi.stubGlobal('__DSH_HOSTED__', true)
+    vi.stubGlobal('__DSH_BOOT__', { entries: [] })
+    account = 'one'
+    engineMachines = [machineOf({ name: 'alpha', state: 'connected', tunnelBaseUrl: location.origin })]
+    switchDevice.mockRejectedValueOnce('REMOTE_PROFILE_SHARED')
+    renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('alpha'))
+    await selectMachine('Studio')
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledExactlyOnceWith('remote.profile_shared', { variant: 'danger' }))
+    expect(trigger.textContent).toBe('alpha')
+    expect(invokeSpy).not.toHaveBeenCalledWith('navigate_remote_harness', expect.anything())
+    await selectMachine('Studio')
+    await waitFor(() => expect(invokeSpy).toHaveBeenCalledWith('navigate_remote_harness', { machineId: null }))
+    expect(activeDeviceId).toBe('studio')
+    expect(reloadWebview).not.toHaveBeenCalled()
+  })
+
+  it('切换期间阻止重复请求，失败提示一次并保留原设备', async () => {
+    account = 'one'
+    activeDeviceId = 'lab'
+    const switching = Promise.withResolvers<void>()
+    switchDevice.mockReturnValueOnce(switching.promise)
+    renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('Lab'))
+    await selectMachine('Studio')
+    await screen.findByText('remote.loading')
+    expect(switchDevice).toHaveBeenCalledOnce()
+    expect(reloadWebview).not.toHaveBeenCalled()
+    const menu = await openMenu(trigger)
+    const item = within(menu).getByRole('menuitem', { name: 'Studio' })
+    expect(item.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(item)
-    await waitFor(() => expect(menu.isConnected).toBe(false))
-    expect(screen.getByLabelText('Renamed')).toBe(guest)
-    expect(loadURL).toHaveBeenCalledTimes(1)
-    expect(invokeSpy).not.toHaveBeenCalledWith('release_browser_guest', expect.anything())
+    switching.reject(new Error('offline'))
+    await waitFor(() => expect(screen.queryByText('remote.loading')).toBeNull())
+    expect(toastSpy).toHaveBeenCalledExactlyOnceWith('remote.connect.failed_title', { variant: 'danger' })
+    expect(switchDevice).toHaveBeenCalledOnce()
+    expect(reloadWebview).not.toHaveBeenCalled()
+    expect(trigger.textContent).toBe('Lab')
   })
 
-  it('网页加载失败保留原视图并释放隔离分区的租约', async () => {
+  it('账号刷新失败与恢复保留活动设备，确认换号后回到本地', async () => {
     account = 'one'
-    engineEnabled = false
-    render(<DeviceSwitcher />)
-    await selectMachine('Studio')
-    const guest = await screen.findByLabelText('Studio')
-    Object.assign(guest, { loadURL: vi.fn().mockRejectedValue(new Error('offline')) })
-    fireEvent(guest, new Event('dom-ready'))
-    await expectReleased(guest)
-    expect(screen.queryByLabelText('Studio')).toBeNull()
-    expect(screen.queryByText('remote.loading')).toBeNull()
-    expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toBe('remote.local')
-    expect(toastSpy).toHaveBeenCalledWith('remote.connect_failed', {})
-  })
-
-  it('账号刷新失败和恢复保留原网页，确认换号后才释放旧会话', async () => {
-    account = 'one'
-    render(<DeviceSwitcher />)
-    await selectMachine('Studio')
-    const guest = await screen.findByLabelText('Studio')
+    activeDeviceId = 'studio'
+    renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('Studio'))
     vi.useFakeTimers()
     async function refreshAccount() {
       await act(async () => {
@@ -283,34 +267,37 @@ describe('账号设备联动 DS Harness Remote', () => {
     account = new Error('offline')
     await refreshAccount()
     expect(queryClient.getQueryState(queryKeys.remoteAccount)?.status).toBe('error')
-    expect(screen.queryByLabelText('Studio')).toBe(guest)
+    expect(trigger.textContent).toBe('Studio')
     account = 'one'
     await refreshAccount()
     expect(queryClient.getQueryState(queryKeys.remoteAccount)?.status).toBe('success')
-    expect(screen.queryByLabelText('Studio')).toBe(guest)
-    expect(invokeSpy).not.toHaveBeenCalledWith('release_browser_guest', expect.anything())
+    expect(trigger.textContent).toBe('Studio')
 
     account = 'two'
+    activeDeviceId = null
     await refreshAccount()
     vi.useRealTimers()
-    await expectReleased(guest)
-    expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toBe('remote.local')
+    await waitFor(() => expect(trigger.textContent).toBe('remote.local'))
+    expect(switchDevice).not.toHaveBeenCalled()
   })
 
-  it('未启用 SSH 也能登录后选机，退出后销毁网页并隐藏账号设备', async () => {
+  it('未启用 SSH 时登录即显示活动设备，改名后按 ID 保持选择，退出后隐藏', async () => {
     engineEnabled = false
-    render(<DeviceSwitcher />)
+    renderSwitcher()
     await waitFor(() => expect(queryClient.getQueryData(queryKeys.remoteAccount)).toBeNull())
     expect(screen.queryByRole('button', { name: 'remote.switcher' })).toBeNull()
     account = 'one'
+    activeDeviceId = 'studio'
     fireEvent(window, new Event('focus'))
-    await selectMachine('Lab')
-    const guest = await screen.findByLabelText('Lab')
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('Studio'))
+    studioName = 'Renamed'
+    await selectMachine('Renamed')
+    expect(trigger.textContent).toBe('Renamed')
+    expect(switchDevice).not.toHaveBeenCalled()
     account = null
     fireEvent(window, new Event('focus'))
-    await expectReleased(guest)
-    expect(document.querySelector('webview')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'remote.switcher' })).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'remote.switcher' })).toBeNull())
   })
 })
 
@@ -511,6 +498,7 @@ describe('remoteSwitcher 交互与降级', () => {
       await vi.advanceTimersByTimeAsync(2000)
     })
     expect(requests('GET /api/tauri/remote/machines')).toHaveLength(2)
+    expect(invokeSpy).not.toHaveBeenCalledWith('get_remote_devices', expect.anything())
     expect(changeSpy).toHaveBeenLastCalledWith('http://127.0.0.1:4002', '#654321')
     rerender(switcherElement())
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toContain('alpha')

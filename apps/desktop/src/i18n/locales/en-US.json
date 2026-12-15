@@ -649,6 +649,7 @@
   "remote.connect.title": "Connecting to {{name}}",
   "remote.connect.working": "Connecting in progress; you may close this dialog and it continues in background.",
   "remote.connect.failed_title": "Connection failed",
+  "remote.profile_shared": "Close other windows using this profile before switching Remote devices.",
   "remote.connect.retry": "Retry",
   "remote.connect.cancel": "Cancel",
   "buttons.close": "Close",

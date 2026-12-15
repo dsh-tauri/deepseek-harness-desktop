@@ -612,6 +612,7 @@
   "remote.connect_failed": "فشل الاتصال؛ لم تُفتح النافذة الجديدة",
   "remote.unsupported": "SSH البعيد غير مدعوم هنا بعد",
   "remote.connect.failed_title": "فشل الاتصال",
+  "remote.profile_shared": "أغلق النوافذ الأخرى التي تستخدم هذا الملف الشخصي قبل تبديل أجهزة Remote.",
   "remote.connect.retry": "إعادة المحاولة",
   "remote.connect.cancel": "إلغاء",
   "buttons.close": "إغلاق",

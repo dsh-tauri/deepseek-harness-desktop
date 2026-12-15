@@ -1,79 +1,84 @@
-import { useEventListener, useToggle, useWatch } from '@reause/core'
-import { useQuery } from '@tanstack/react-query'
+import { useEventListener, useToggle } from '@reause/core'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
-import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { queryKeys } from '@/config/query-keys'
-
-interface Device {
-  name: string
-  url: string
-  online: boolean
-}
+import { store } from '@/store'
+import { toast } from '@/utils/toast'
+import { isHostedDocument } from '@/utils/window-presentation'
 
 interface Directory {
   scope: string
-  devices: Device[]
+  activeId: string | null
+  devices: { id: string, name: string, online: boolean }[]
 }
 
-export interface RemoteSelection extends Device {
-  workspace: string
-}
-
-export interface DeviceSwitch {
-  current: RemoteSelection | null
-  select: (device: RemoteSelection | null) => void
-}
-
-export function useRemoteDevices(visible: boolean, selection?: DeviceSwitch) {
+export function useRemoteDevices(visible: boolean, sshId: string | null, backToLocal: () => void) {
+  const { t } = useTranslation()
   const [open, setOpen] = useToggle()
   const account = useQuery({
     queryKey: queryKeys.remoteAccount,
-    enabled: visible && selection !== undefined,
-    queryFn: async () => (await invoke<Directory | null>('get_remote_devices', { list: false }))?.scope ?? null,
+    enabled: visible,
+    queryFn: () => invoke<Directory | null>('get_remote_devices', { list: false }),
     refetchInterval: 5000,
     retry: false,
     gcTime: 0,
   })
-  const scope = account.data ?? null
-  const [login, setLogin] = useState<{ scope: string, workspace: string } | null>(null)
-  useWatch([scope], () => {
-    setLogin(scope ? { scope, workspace: `ds-harness-remote:${crypto.randomUUID()}` } : null)
-  }, { immediate: true })
-  const session = login?.scope === scope ? login.workspace : ''
+  const scope = account.data?.scope
+  const activeId = account.data?.activeId ?? null
   const directory = useQuery({
-    queryKey: queryKeys.remoteDevices(session),
-    enabled: !!session,
+    queryKey: queryKeys.remoteDevices(scope ?? ''),
+    enabled: visible && !!scope,
     queryFn: async () => {
       const result = await invoke<Directory | null>('get_remote_devices', { list: true })
-      return result?.scope === scope ? result.devices : []
+      return result && result.scope === scope ? result.devices : []
     },
-    refetchInterval: query => open || selection?.current || !query.state.data?.length ? 30000 : false,
+    refetchInterval: query => open || activeId || !query.state.data?.length ? 30000 : false,
     retry: false,
     gcTime: 0,
   })
-  const devices = scope && directory.isSuccess ? directory.data : []
-  const current = selection?.current
-  useWatch([scope, session, directory.data, current], () => {
-    if (!current)
-      return
-    const latest = directory.data?.find(device => device.url === current.url)
-    if (!scope || session !== current.workspace || !latest)
-      selection?.select(null)
-    else if (latest.name !== current.name || latest.online !== current.online)
-      selection?.select({ ...latest, workspace: session })
+  const devices = scope ? directory.data ?? [] : []
+  const current = sshId === null && activeId ? devices.find(item => item.id === activeId) : undefined
+  const change = useMutation({
+    mutationFn: async (deviceId: string | null) => {
+      if (deviceId !== activeId)
+        await invoke('switch_remote_device', { scope, deviceId })
+      if (sshId !== null && isHostedDocument())
+        await invoke('navigate_remote_harness', { machineId: null })
+      else if (sshId !== null)
+        backToLocal()
+      else
+        store.harness.reloadWebview()
+    },
+    onError: (error) => {
+      toast(t(String(error).includes('REMOTE_PROFILE_SHARED') ? 'remote.profile_shared' : 'remote.connect.failed_title'), { variant: 'danger' })
+    },
+    onSettled: () => { void account.refetch() },
+    retry: false,
   })
+
+  function select(deviceId: string | null) {
+    if (change.isPending)
+      return
+    if (deviceId === null && !activeId)
+      backToLocal()
+    else if (scope && (deviceId !== activeId || sshId !== null))
+      change.mutate(deviceId)
+  }
+
   useEventListener('focus', () => {
-    if (visible && selection && !document.hidden)
+    if (visible && !document.hidden)
       void account.refetch({ cancelRefetch: false })
   })
 
   function onOpenChange(next: boolean) {
     setOpen(next)
-    if (next && selection && !session)
+    if (next) {
       void account.refetch({ cancelRefetch: false })
-    if (next && session)
-      void directory.refetch({ cancelRefetch: false })
+      if (scope)
+        void directory.refetch({ cancelRefetch: false })
+    }
   }
 
-  return { devices, session, onOpenChange }
+  return { devices, current, activeId, pending: change.isPending, select, onOpenChange }
 }
