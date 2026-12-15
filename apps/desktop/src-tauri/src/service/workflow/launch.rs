@@ -795,7 +795,6 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     if let Err(e) = crate::service::profile::ensure_active_profile_core_bundles(&app_handle) {
         log::warn!("ensure active profile core bundles failed: {e}");
     }
-
     mark_phase("profile_prepare", &mut phase_started);
 
     // Linux 起步前探测 inotify 监视上限：harness 服务（dsh web）用 chokidar 递归
@@ -1089,6 +1088,21 @@ pub(super) async fn launch_prepared(
     // 是「补丁文件存在却应用不了就大声失败」，这里不改变契约，只把同一结果提前成
     // 一条可操作的错误（哪个文件、哪一行、哪个包），错误页据此给出「移除悬空条目」
     // 的一键恢复。必须在所有插件自愈之后：那些步骤会改变安装状态。
+    // 旧版桌面端禁用 bundle 时只写 patch，可能留下「bundle 仍选中但条目全部禁用」的
+    // 状态；在插件依赖自愈后修复，避免组合包的 UI 覆盖层继续生效。
+    let reconciliation = async {
+        let _operation = crate::service::plugin::acquire_operation_lock().await?;
+        let _process = crate::service::plugin::acquire_process_lock().await?;
+        crate::service::plugin::disable::reconcile_disabled_bundles(&profile_root)
+    }
+    .await;
+    match reconciliation {
+        Ok(repaired) if !repaired.is_empty() => {
+            log::info!("reconciled disabled plugin bundles: {}", repaired.join(", "));
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!("reconcile disabled plugin bundles failed: {e}"),
+    }
     if let Err(e) = crate::service::plugin::preflight_patch_entries_at(
         &profile_root,
         &dsh_home,

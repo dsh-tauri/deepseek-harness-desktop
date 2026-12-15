@@ -1,13 +1,14 @@
-//! 插件禁用/启用：改写 profile 的 `cordis.patch.yml` 顶层覆盖项的 `disabled` 字段。
+//! 插件禁用/启用：bundle 包通过移出 `dsh.profile.bundles` 停用整个组合包，避免其
+//! bundle patch 在插件条目禁用后继续覆盖核心 UI；其余插件改写 profile 的
+//! `cordis.patch.yml` 顶层覆盖项的 `disabled` 字段。
 //!
-//! 与官方 Plugins 页 / dshmarket 共用同一处状态（patch 层），桌面壳不再维护第二份
-//! 记录。禁用只写 patch 覆盖（保留 node_modules 包体与 bundles 选择）；启用撤掉覆盖，
-//! 并在插件是被官方包级开关移出 `dsh.profile.bundles` 的 bundle 包时补回 bundles。
+//! 与官方 Plugins 页 / dshmarket 共用同一处状态（bundles 与 patch 层），桌面壳不维护
+//! 第二份记录。启用会撤掉 patch 覆盖，并在 bundle 包不在 `dsh.profile.bundles` 时补回。
 //! 覆盖项必须用 loader 的 entry id（官方 `patchId`），而不是 npm 包名：两者经常
 //! 不同（`dshmarket` → `dsh-market`），按包名写的覆盖命中不了任何条目，禁用看起来
 //! 成功、运行时却照旧加载。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -27,35 +28,53 @@ fn load_patch_doc(profile: &Path) -> Option<serde_yaml::Value> {
     serde_yaml::from_str::<serde_yaml::Value>(&content).ok()
 }
 
-fn collect_disabled_targets(doc: &serde_yaml::Value) -> HashSet<String> {
+#[derive(Default)]
+struct DisabledOverrides {
+    ids: HashSet<String>,
+    names: HashSet<String>,
+}
+
+fn collect_disabled_overrides(doc: &serde_yaml::Value) -> DisabledOverrides {
     let Some(entries) = doc.as_sequence() else {
-        return HashSet::new();
+        return DisabledOverrides::default();
     };
-    let mut targets = HashSet::new();
+    let disabled_key = serde_yaml::Value::String(DISABLED_KEY.to_string());
+    let mut id_states: HashMap<String, bool> = HashMap::new();
+    let mut name_states: HashMap<String, bool> = HashMap::new();
     for entry in entries {
         let Some(map) = entry.as_mapping() else {
             continue;
         };
-        if !patch_entry_disabled(map) {
+        if !map.contains_key(&disabled_key) {
             continue;
         }
-        for (key, value) in map {
-            if let Some(s) = key.as_str() {
-                targets.insert(s.to_string());
-            }
-            if let Some(s) = value.as_str() {
-                targets.insert(s.to_string());
-            }
+        let disabled = patch_entry_disabled(map);
+        if let Some(target) = map.get("id").and_then(|value| value.as_str()) {
+            id_states.insert(target.to_string(), disabled);
+        } else if let Some(target) = map.get("name").and_then(|value| value.as_str()) {
+            name_states.insert(target.to_string(), disabled);
         }
     }
-    targets
+    DisabledOverrides {
+        ids: id_states
+            .into_iter()
+            .filter_map(|(target, disabled)| disabled.then_some(target))
+            .collect(),
+        names: name_states
+            .into_iter()
+            .filter_map(|(target, disabled)| disabled.then_some(target))
+            .collect(),
+    }
 }
 
 #[cfg(test)]
 pub(crate) fn load_patch_disabled(profile: &Path) -> HashSet<String> {
     load_patch_doc(profile)
         .as_ref()
-        .map(collect_disabled_targets)
+        .map(|doc| {
+            let overrides = collect_disabled_overrides(doc);
+            overrides.ids.into_iter().chain(overrides.names).collect()
+        })
         .unwrap_or_default()
 }
 
@@ -88,6 +107,13 @@ fn plugin_target_names(profile: &Path, id: &str) -> Vec<String> {
         names.push(name.to_string());
     }
     names
+}
+
+fn plugin_package_name(profile: &Path, id: &str) -> Option<String> {
+    fs::read_to_string(profile.join("node_modules").join(id).join("package.json"))
+        .ok()
+        .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+        .and_then(|json| json.get("name").and_then(|n| n.as_str()).map(str::to_owned))
 }
 
 /// 条目模块名是否属于该插件（同时覆盖 `dsh-ops/shell` 这类子路径导出）。
@@ -149,6 +175,30 @@ fn collect_entry_ids(doc: &serde_yaml::Value, names: &[String], ids: &mut Vec<St
     }
 }
 
+fn entry_ids_from_path(path: &Path, names: &[String]) -> Vec<String> {
+    let mut ids = Vec::new();
+    let Some(content) = fs::read_to_string(path).ok() else {
+        return ids;
+    };
+    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&content) else {
+        return ids;
+    };
+    collect_entry_ids(&doc, names, &mut ids);
+    ids
+}
+
+fn bundle_entry_ids(profile: &Path, id: &str) -> Vec<String> {
+    let names = plugin_target_names(profile, id);
+    bundle_patch_file(profile, id)
+        .map(|path| entry_ids_from_path(&path, &names))
+        .unwrap_or_default()
+}
+
+fn profile_entry_ids(profile: &Path, id: &str) -> Vec<String> {
+    let names = plugin_target_names(profile, id);
+    entry_ids_from_path(&profile.join(PATCH_FILE), &names)
+}
+
 /// 插件在 loader 组合树里的条目 id（官方 `PluginInfo.patchId`）。
 ///
 /// 来源是插件自带的 bundle patch 与 profile patch 里手工插入的同模块条目；只收
@@ -156,45 +206,41 @@ fn collect_entry_ids(doc: &serde_yaml::Value, names: &[String], ids: &mut Vec<St
 /// （插件自带的 bundle patch 常顺带插入 skill-filesystem 等其它模块）。
 fn plugin_entry_ids(profile: &Path, id: &str) -> Vec<String> {
     let names = plugin_target_names(profile, id);
-    let mut ids = Vec::new();
-    for path in [
-        bundle_patch_file(profile, id),
-        Some(profile.join(PATCH_FILE)),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let Some(content) = fs::read_to_string(path).ok() else {
-            continue;
-        };
-        let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&content) else {
-            continue;
-        };
-        collect_entry_ids(&doc, &names, &mut ids);
+    let mut ids = bundle_entry_ids(profile, id);
+    for entry_id in entry_ids_from_path(&profile.join(PATCH_FILE), &names) {
+        if !ids.contains(&entry_id) {
+            ids.push(entry_id);
+        }
     }
     ids
 }
 
 pub(crate) struct PatchDisableState {
-    disabled: HashSet<String>,
+    disabled_ids: HashSet<String>,
+    disabled_names: HashSet<String>,
     profile_doc: Option<serde_yaml::Value>,
 }
 
 impl PatchDisableState {
     pub(crate) fn load(profile: &Path) -> Self {
         let profile_doc = load_patch_doc(profile);
-        let disabled = profile_doc
+        let overrides = profile_doc
             .as_ref()
-            .map(collect_disabled_targets)
+            .map(collect_disabled_overrides)
             .unwrap_or_default();
         Self {
-            disabled,
+            disabled_ids: overrides.ids,
+            disabled_names: overrides.names,
             profile_doc,
         }
     }
 
+    fn is_empty(&self) -> bool {
+        self.disabled_ids.is_empty() && self.disabled_names.is_empty()
+    }
+
     pub(crate) fn is_disabled(&self, profile: &Path, id: &str, pkg_name: Option<&str>) -> bool {
-        if self.disabled.is_empty() {
+        if self.is_empty() {
             return false;
         }
         let mut names = Vec::with_capacity(2);
@@ -213,15 +259,19 @@ impl PatchDisableState {
             collect_entry_ids(doc, &names, &mut entry_ids);
         }
         if !entry_ids.is_empty() {
-            return entry_ids.iter().all(|entry_id| self.disabled.contains(entry_id));
+            return entry_ids
+                .iter()
+                .all(|entry_id| self.disabled_ids.contains(entry_id));
         }
-        names.iter().any(|name| self.disabled.contains(name))
+        names.iter().any(|name| {
+            self.disabled_ids.contains(name) || self.disabled_names.contains(name)
+        })
     }
 }
 
 pub(crate) fn has_patch_disable(profile: &Path, id: &str) -> bool {
     let state = PatchDisableState::load(profile);
-    if state.disabled.is_empty() {
+    if state.is_empty() {
         return false;
     }
     let pkg_name = fs::read_to_string(profile.join("node_modules").join(id).join("package.json"))
@@ -238,6 +288,17 @@ pub(crate) fn has_patch_disable(profile: &Path, id: &str) -> bool {
 /// 已知条目 id 时不再按 npm 包名追加：官方 loader 只按 entry id 命中，包名覆盖
 /// 等于空写。已是禁用态时返回 `Ok(false)` 且不写盘。
 pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String> {
+    let names = plugin_target_names(profile, id);
+    let entry_ids = plugin_entry_ids(profile, id);
+    set_patch_disable(profile, id, &names, &entry_ids)
+}
+
+fn set_patch_disable(
+    profile: &Path,
+    id: &str,
+    names: &[String],
+    entry_ids: &[String],
+) -> Result<bool, String> {
     let path = profile.join(PATCH_FILE);
     let content = match fs::read_to_string(&path) {
         Ok(content) => content,
@@ -259,7 +320,6 @@ pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String
             }
         }
     };
-    let names = plugin_target_names(profile, id);
     let disabled_key = || serde_yaml::Value::String(DISABLED_KEY.to_string());
     let disable_entry = |entry_id: &str| {
         let mut map = serde_yaml::Mapping::new();
@@ -271,7 +331,6 @@ pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String
         serde_yaml::Value::Mapping(map)
     };
     let mut changed = false;
-    let entry_ids = plugin_entry_ids(profile, id);
     if entry_ids.is_empty() {
         let mut hit: Option<&mut serde_yaml::Mapping> = None;
         for entry in entries.iter_mut().rev() {
@@ -299,11 +358,12 @@ pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String
         for entry_id in entry_ids {
             let hit = entries.iter_mut().rev().find_map(|entry| {
                 let map = entry.as_mapping_mut()?;
-                let same_id = map.get("id").and_then(|value| value.as_str()) == Some(&entry_id);
+                let same_id =
+                    map.get("id").and_then(|value| value.as_str()) == Some(entry_id.as_str());
                 let same_module = map
                     .get("name")
                     .and_then(|value| value.as_str())
-                    .is_none_or(|name| module_targets(name, &names));
+                    .is_none_or(|name| module_targets(name, names));
                 (same_id && same_module && !map.contains_key("insert")).then_some(map)
             });
             match hit {
@@ -314,7 +374,7 @@ pub(crate) fn add_patch_disable(profile: &Path, id: &str) -> Result<bool, String
                     }
                 }
                 None => {
-                    entries.push(disable_entry(&entry_id));
+                    entries.push(disable_entry(entry_id));
                     changed = true;
                 }
             }
@@ -383,6 +443,52 @@ pub(crate) fn strip_patch_disable(profile: &Path, id: &str) -> Result<bool, Stri
     Ok(true)
 }
 
+fn strip_patch_disable_ids(profile: &Path, entry_ids: &[String]) -> Result<bool, String> {
+    if entry_ids.is_empty() {
+        return Ok(false);
+    }
+    let path = profile.join(PATCH_FILE);
+    let content = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(format!("DISABLE_PATCH_READ_FAILED: {error}")),
+    };
+    let mut doc =
+        parse_patch_layer(&content).map_err(|e| format!("DISABLE_PATCH_PARSE_FAILED: {e}"))?;
+    let Some(entries) = doc.as_sequence_mut() else {
+        return Ok(false);
+    };
+    let mut changed = false;
+    let mut kept: Vec<serde_yaml::Value> = Vec::with_capacity(entries.len());
+    for entry in entries.drain(..) {
+        let Some(mut map) = entry.as_mapping().cloned() else {
+            kept.push(entry);
+            continue;
+        };
+        let targeted = entry_ids
+            .iter()
+            .any(|entry_id| map.get("id").and_then(|value| value.as_str()) == Some(entry_id.as_str()));
+        if !targeted || !patch_entry_disabled(&map) {
+            kept.push(entry);
+            continue;
+        }
+        changed = true;
+        map.remove(serde_yaml::Value::String(DISABLED_KEY.to_string()));
+        let keeps_other_config = map.iter().any(|(k, _)| k.as_str() != Some("id"));
+        if keeps_other_config {
+            kept.push(serde_yaml::Value::Mapping(map));
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    let rendered = render_patch_layer(&serde_yaml::Value::Sequence(kept))
+        .map_err(|e| format!("DISABLE_PATCH_RENDER_FAILED: {e}"))?;
+    super::atomic_write::write_patch_layer_atomically(&path, &rendered)
+        .map_err(|e| format!("DISABLE_PATCH_WRITE_FAILED: {e}"))?;
+    Ok(true)
+}
+
 /// 检查插件是否已安装（dependencies 中存在）。
 fn is_in_dependencies(manifest: &serde_json::Value, id: &str) -> bool {
     manifest
@@ -411,8 +517,8 @@ fn validate_plugin_id(id: &str) -> Result<(), String> {
 
 /// 禁用插件的纯逻辑（不依赖 AppHandle，便于单元测试）。
 ///
-/// 只写 patch 覆盖：不再改 `dsh.profile.bundles`（组合包开关归官方插件页），也不写任何
-/// 桌面侧清单。
+/// bundle 包从 `dsh.profile.bundles` 移除并清掉遗留的 patch 禁用，防止其 bundle patch
+/// 在插件停用后继续禁用核心 UI；其余插件写 patch 覆盖，不改 bundles。
 pub(crate) fn disable_plugin_at(profile: &Path, id: &str) -> Result<(), String> {
     if is_core_package(id) {
         return Err(format!(
@@ -425,6 +531,21 @@ pub(crate) fn disable_plugin_at(profile: &Path, id: &str) -> Result<(), String> 
         return Err(format!(
             "DISABLE_NOT_INSTALLED: plugin {id} is not installed"
         ));
+    }
+    if declares_bundle(profile, id) && bundles_include(&manifest, id).is_some() {
+        let names = plugin_target_names(profile, id);
+        let bundle_ids = bundle_entry_ids(profile, id);
+        let profile_ids = profile_entry_ids(profile, id);
+        if !profile_ids.is_empty() {
+            set_patch_disable(profile, id, &names, &profile_ids)?;
+        }
+        deselect_bundles(profile, &[id], "DISABLE")?;
+        let bundle_only: Vec<String> = bundle_ids
+            .into_iter()
+            .filter(|entry_id| !profile_ids.contains(entry_id))
+            .collect();
+        strip_patch_disable_ids(profile, &bundle_only)?;
+        return Ok(());
     }
     add_patch_disable(profile, id)?;
     Ok(())
@@ -443,7 +564,7 @@ fn declares_bundle(profile: &Path, id: &str) -> bool {
         .is_some()
 }
 
-/// 把插件补回 profile 的 `dsh.profile.bundles`（官方包级禁用的反向操作）。
+/// 把插件补回 profile 的 `dsh.profile.bundles`。
 fn add_bundle(profile: &Path, id: &str, manifest: &mut serde_json::Value) -> Result<bool, String> {
     let Some(bundles) = manifest
         .pointer_mut("/dsh/profile/bundles")
@@ -465,6 +586,31 @@ fn add_bundle(profile: &Path, id: &str, manifest: &mut serde_json::Value) -> Res
     Ok(true)
 }
 
+fn deselect_bundles(profile: &Path, ids: &[&str], prefix: &str) -> Result<usize, String> {
+    let _lock = process::acquire_plugin_writer_lock(profile)?;
+    let mut manifest = read_manifest(profile, prefix)?;
+    let Some(bundles) = manifest
+        .pointer_mut("/dsh/profile/bundles")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return Ok(0);
+    };
+    let before = bundles.len();
+    bundles.retain(|bundle| bundle.as_str().is_none_or(|id| !ids.contains(&id)));
+    let removed = before - bundles.len();
+    if removed == 0 {
+        return Ok(0);
+    }
+    let rendered = serde_json::to_string_pretty(&manifest)
+        .map_err(|e| format!("{prefix}_MANIFEST_RENDER_FAILED: {e}"))?;
+    super::atomic_write::write_file_atomically(
+        &profile.join("package.json"),
+        &format!("{rendered}\n"),
+    )
+    .map_err(|e| format!("{prefix}_MANIFEST_WRITE_FAILED: {e}"))?;
+    Ok(removed)
+}
+
 /// 插件是否在 `dsh.profile.bundles` 里；bundle 列表缺失/非数组时返回 `None`。
 fn bundles_include(manifest: &serde_json::Value, id: &str) -> Option<bool> {
     manifest
@@ -474,7 +620,7 @@ fn bundles_include(manifest: &serde_json::Value, id: &str) -> Option<bool> {
 }
 
 /// 启用插件的纯逻辑（不依赖 AppHandle，便于单元测试）：撤掉 patch 禁用覆盖；
-/// 若插件是被官方包级开关移出 `dsh.profile.bundles` 的 bundle 包，补回 bundles。
+/// 若 bundle 包不在 `dsh.profile.bundles`，补回 bundles。
 ///
 /// 清单读-改-写持 `dsh-atomic-write` 的跨进程写锁（官方插件管理器同款），并在锁内
 /// 重新读取，避免把并发切换的结果覆盖回旧快照。先补 bundles 再撤 patch：任一步失败
@@ -506,6 +652,51 @@ pub(crate) fn enable_plugin_at(profile: &Path, id: &str) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// 启动前修复旧版桌面端遗留状态：bundle 包仍在 `dsh.profile.bundles` 中，但它的全部
+/// 条目已被 profile patch 禁用。旧版禁用只写 patch，导致 bundle 自带的 UI 覆盖层在插件
+/// 本体停用后继续生效；这里把该 bundle 移出并清掉对应 patch 禁用。调用方需持有 plugin
+/// operation lock。
+pub(crate) fn reconcile_disabled_bundles(profile: &Path) -> Result<Vec<String>, String> {
+    let manifest = read_manifest(profile, "RECONCILE")?;
+    let Some(bundles) = manifest
+        .pointer("/dsh/profile/bundles")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Ok(Vec::new());
+    };
+    let state = PatchDisableState::load(profile);
+    if state.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut repaired = Vec::new();
+    let mut bundle_only_ids: Vec<String> = Vec::new();
+    for bundle in bundles {
+        let Some(id) = bundle.as_str() else {
+            continue;
+        };
+        if is_core_package(id) || !declares_bundle(profile, id) {
+            continue;
+        }
+        let pkg_name = plugin_package_name(profile, id);
+        if state.is_disabled(profile, id, pkg_name.as_deref()) {
+            let profile_ids = profile_entry_ids(profile, id);
+            for entry_id in bundle_entry_ids(profile, id) {
+                if !profile_ids.contains(&entry_id) && !bundle_only_ids.contains(&entry_id) {
+                    bundle_only_ids.push(entry_id);
+                }
+            }
+            repaired.push(id.to_string());
+        }
+    }
+    if repaired.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<&str> = repaired.iter().map(String::as_str).collect();
+    deselect_bundles(profile, &ids, "RECONCILE")?;
+    strip_patch_disable_ids(profile, &bundle_only_ids)?;
+    Ok(repaired)
 }
 
 pub fn disable(app_handle: &AppHandle, id: &str) -> Result<(), String> {
@@ -855,6 +1046,155 @@ mod tests {
     }
 
     #[test]
+    fn load_patch_disabled_respects_last_disabled_value() {
+        let profile = build_profile("patch-order", "t");
+        write_patch(
+            &profile,
+            "- id: dshmarket\n  disabled: true\n- id: dshmarket\n  disabled: false\n",
+        );
+        let targets = load_patch_disabled(&profile);
+        assert!(!targets.contains("dshmarket"));
+
+        write_patch(
+            &profile,
+            "- id: dshmarket\n  disabled: false\n- id: dshmarket\n  disabled: true\n",
+        );
+        assert!(load_patch_disabled(&profile).contains("dshmarket"));
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn reconcile_skips_bundle_with_later_enabled_override() {
+        let profile = build_bundle_profile(
+            "reconcile-order",
+            &[(
+                "dsh-ops",
+                "dsh-ops",
+                "- insert:\n    - id: dsh-ops-shell\n      name: dsh-ops/shell\n    - id: dsh-ops-file\n      name: dsh-ops/file\n",
+            )],
+        );
+        write_patch(
+            &profile,
+            "- id: dsh-ops-shell\n  disabled: true\n- id: dsh-ops-file\n  disabled: true\n- id: dsh-ops-file\n  disabled: false\n",
+        );
+        assert!(reconcile_disabled_bundles(&profile).unwrap().is_empty());
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(bundles_include(&manifest, "dsh-ops").unwrap());
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn override_name_does_not_cancel_other_entry_id_state() {
+        let profile = build_bundle_profile(
+            "name-entry-separation",
+            &[(
+                "dsh-ops",
+                "dsh-ops",
+                "- insert:\n    - id: dsh-ops\n      name: dsh-ops/shell\n    - id: file\n      name: dsh-ops/file\n",
+            )],
+        );
+        write_patch(
+            &profile,
+            "- id: dsh-ops\n  disabled: false\n- id: file\n  name: dsh-ops\n  disabled: true\n",
+        );
+        assert!(reconcile_disabled_bundles(&profile).unwrap().is_empty());
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(bundles_include(&manifest, "dsh-ops").unwrap());
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn name_only_override_still_disables_package_without_entry_ids() {
+        let profile = build_profile("name-fallback", "u");
+        let pkg_dir = profile.join("node_modules").join("dsh-better-sidebar");
+        fs::create_dir_all(&pkg_dir).unwrap();
+        fs::write(
+            pkg_dir.join("package.json"),
+            r#"{"name":"better-sidebar","version":"1.0.0"}"#,
+        )
+        .unwrap();
+        write_patch(&profile, "- name: better-sidebar\n  disabled: true\n");
+        assert!(has_patch_disable(&profile, "dsh-better-sidebar"));
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn disable_bundle_keeps_selection_when_patch_write_fails() {
+        let profile = build_bundle_profile(
+            "disable-write-failure",
+            &[(
+                "ds-bot",
+                "ds-bot",
+                "- id: ui-settings-general\n  disabled: true\n- insert:\n    - id: bot\n      name: ds-bot\n",
+            )],
+        );
+        write_patch(
+            &profile,
+            "- insert:\n    - id: bot-dev\n      name: ds-bot\n",
+        );
+        let patch_path = profile.join(PATCH_FILE);
+        let mut permissions = fs::metadata(&patch_path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&patch_path, permissions).unwrap();
+        assert!(disable_plugin_at(&profile, "ds-bot").is_err());
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(bundles_include(&manifest, "ds-bot").unwrap());
+        let mut permissions = fs::metadata(&patch_path).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(&patch_path, permissions).unwrap();
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn disable_bundle_preserves_disabled_user_insert() {
+        let profile = build_bundle_profile(
+            "disable-manual-insert",
+            &[(
+                "ds-bot",
+                "ds-bot",
+                "- id: ui-settings-general\n  disabled: true\n- insert:\n    - id: bot\n      name: ds-bot\n",
+            )],
+        );
+        write_patch(
+            &profile,
+            "- insert:\n    - id: bot-dev\n      name: ds-bot\n",
+        );
+        disable_plugin_at(&profile, "ds-bot").unwrap();
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(!bundles_include(&manifest, "ds-bot").unwrap());
+        let targets = load_patch_disabled(&profile);
+        assert!(targets.contains("bot-dev"));
+        assert!(!targets.contains("bot"));
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn reconcile_keeps_disabled_user_insert() {
+        let profile = build_bundle_profile(
+            "reconcile-manual-insert",
+            &[(
+                "ds-bot",
+                "ds-bot",
+                "- id: ui-settings-general\n  disabled: true\n- insert:\n    - id: bot\n      name: ds-bot\n",
+            )],
+        );
+        write_patch(
+            &profile,
+            "- insert:\n    - id: bot-dev\n      name: ds-bot\n- id: bot\n  disabled: true\n- id: bot-dev\n  disabled: true\n",
+        );
+        assert_eq!(
+            reconcile_disabled_bundles(&profile).unwrap(),
+            vec!["ds-bot".to_string()]
+        );
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(!bundles_include(&manifest, "ds-bot").unwrap());
+        let targets = load_patch_disabled(&profile);
+        assert!(targets.contains("bot-dev"));
+        assert!(!targets.contains("bot"));
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
     fn strip_patch_disable_preserves_non_mapping_and_false_or_nested_targets() {
         let profile = build_profile("patch-boundaries", "k");
         write_patch(
@@ -898,7 +1238,7 @@ mod tests {
     /// 核心回归：覆盖项必须写 loader entry id（官方 `patchId`）；写 npm 包名
     /// 命中不了任何条目，禁用会「成功」但运行时照旧加载。
     #[test]
-    fn disable_writes_loader_entry_id_from_bundle_patch() {
+    fn patch_disable_writes_loader_entry_id_from_bundle_patch() {
         let profile = build_bundle_profile(
             "entry-id",
             &[(
@@ -907,7 +1247,7 @@ mod tests {
                 "- insert:\n    - id: dsh-market\n      name: dshmarket\n",
             )],
         );
-        disable_plugin_at(&profile, "dshmarket").unwrap();
+        assert!(add_patch_disable(&profile, "dshmarket").unwrap());
 
         assert_eq!(patch_ids(&profile), vec!["dsh-market".to_string()]);
         assert!(has_patch_disable(&profile, "dshmarket"));
@@ -924,7 +1264,7 @@ mod tests {
     /// 一个包可能插入多个条目（`dsh-ops/*`）：禁用要覆盖全部，且不误伤同包顺带
     /// 插入的其它模块（同包顺带的 skill-filesystem）。
     #[test]
-    fn disable_covers_every_package_entry_and_ignores_foreign_inserts() {
+    fn patch_disable_covers_every_package_entry_and_ignores_foreign_inserts() {
         let profile = build_bundle_profile(
             "entries",
             &[
@@ -940,7 +1280,7 @@ mod tests {
                 ),
             ],
         );
-        disable_plugin_at(&profile, "dsh-ops").unwrap();
+        assert!(add_patch_disable(&profile, "dsh-ops").unwrap());
 
         let ids = patch_ids(&profile);
         assert!(ids.contains(&"dsh-ops-shell".to_string()));
@@ -968,7 +1308,7 @@ mod tests {
         write_patch(&profile, "- id: dshmarket\n  disabled: true\n");
         assert!(!has_patch_disable(&profile, "dshmarket"));
 
-        disable_plugin_at(&profile, "dshmarket").unwrap();
+        assert!(add_patch_disable(&profile, "dshmarket").unwrap());
         assert!(read_patch(&profile).contains("id: dsh-market"));
         enable_plugin_at(&profile, "dshmarket").unwrap();
         assert!(patch_ids(&profile).is_empty());
@@ -977,7 +1317,7 @@ mod tests {
     }
 
     #[test]
-    fn disable_updates_existing_entry_override_in_place() {
+    fn patch_disable_updates_existing_entry_override_in_place() {
         let profile = build_bundle_profile(
             "existing",
             &[(
@@ -987,7 +1327,7 @@ mod tests {
             )],
         );
         write_patch(&profile, "- id: dsh-market\n  config:\n    theme: dark\n");
-        disable_plugin_at(&profile, "dshmarket").unwrap();
+        assert!(add_patch_disable(&profile, "dshmarket").unwrap());
 
         let content = read_patch(&profile);
         assert_eq!(content.matches("id: dsh-market").count(), 1);
@@ -1025,7 +1365,7 @@ mod tests {
         fs::remove_dir_all(&profile).ok();
     }
 
-    /// 官方包级开关的禁用是把 bundle 移出 `dsh.profile.bundles`；启用要补回。
+    /// 把 bundle 移出 `dsh.profile.bundles` 即关闭整个组合包；启用要补回。
     #[test]
     fn enable_restores_bundle_deselected_by_official_switch() {
         let profile = build_bundle_profile(
@@ -1058,6 +1398,82 @@ mod tests {
         fs::remove_dir_all(&profile).ok();
     }
 
+    #[test]
+    fn disable_bundle_deselects_it_and_enable_restores_it() {
+        let profile = build_bundle_profile(
+            "disable-bundle",
+            &[(
+                "dsh-better-sidebar",
+                "dsh-better-sidebar",
+                "- id: ui-settings-general\n  disabled: true\n- insert:\n    - id: dsh-better-sidebar\n      name: dsh-better-sidebar\n",
+            )],
+        );
+
+        disable_plugin_at(&profile, "dsh-better-sidebar").unwrap();
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(!bundles_include(&manifest, "dsh-better-sidebar").unwrap());
+        assert!(patch_ids(&profile).is_empty());
+
+        enable_plugin_at(&profile, "dsh-better-sidebar").unwrap();
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(bundles_include(&manifest, "dsh-better-sidebar").unwrap());
+        assert!(patch_ids(&profile).is_empty());
+
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn disable_bundle_cleans_legacy_patch_disable() {
+        let profile = build_bundle_profile(
+            "legacy-disable-bundle",
+            &[(
+                "ds-bot",
+                "ds-bot",
+                "- id: ui-settings-general\n  disabled: true\n- insert:\n    - id: bot\n      name: ds-bot\n",
+            )],
+        );
+        write_patch(&profile, "- id: bot\n  disabled: true\n");
+
+        disable_plugin_at(&profile, "ds-bot").unwrap();
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(!bundles_include(&manifest, "ds-bot").unwrap());
+        assert!(patch_ids(&profile).is_empty());
+
+        fs::remove_dir_all(&profile).ok();
+    }
+
+    #[test]
+    fn reconcile_disabled_bundles_repairs_legacy_state() {
+        let profile = build_bundle_profile(
+            "reconcile-bundle",
+            &[
+                (
+                    "ds-bot",
+                    "ds-bot",
+                    "- id: ui-settings-general\n  disabled: true\n- insert:\n    - id: bot\n      name: ds-bot\n",
+                ),
+                (
+                    "dshmarket",
+                    "dshmarket",
+                    "- insert:\n    - id: dsh-market\n      name: dshmarket\n    - id: dsh-market-extra\n      name: dshmarket/extra\n",
+                ),
+            ],
+        );
+        write_patch(&profile, "- id: bot\n  disabled: true\n");
+
+        assert_eq!(
+            reconcile_disabled_bundles(&profile).unwrap(),
+            vec!["ds-bot".to_string()]
+        );
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(!bundles_include(&manifest, "ds-bot").unwrap());
+        assert!(bundles_include(&manifest, "dshmarket").unwrap());
+        assert!(patch_ids(&profile).is_empty());
+        assert!(reconcile_disabled_bundles(&profile).unwrap().is_empty());
+
+        fs::remove_dir_all(&profile).ok();
+    }
+
     /// scoped 包名（含 `/`）同样能禁用/启用：`fs_guard::validate_id` 会拒绝 `/`。
     #[test]
     fn disable_and_enable_scoped_plugin() {
@@ -1070,9 +1486,13 @@ mod tests {
             )],
         );
         disable_plugin_at(&profile, "@wenaixi/dsh-ponytail").unwrap();
-        assert_eq!(patch_ids(&profile), vec!["ponytail".to_string()]);
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(!bundles_include(&manifest, "@wenaixi/dsh-ponytail").unwrap());
+        assert!(patch_ids(&profile).is_empty());
 
         enable_plugin_at(&profile, "@wenaixi/dsh-ponytail").unwrap();
+        let manifest = read_manifest(&profile, "TEST").unwrap();
+        assert!(bundles_include(&manifest, "@wenaixi/dsh-ponytail").unwrap());
         assert!(patch_ids(&profile).is_empty());
 
         fs::remove_dir_all(&profile).ok();
@@ -1092,7 +1512,7 @@ mod tests {
         write_patch(&profile, "- id: dsh-ops-shell\n  disabled: true\n");
         assert!(!has_patch_disable(&profile, "dsh-ops"));
 
-        disable_plugin_at(&profile, "dsh-ops").unwrap();
+        assert!(add_patch_disable(&profile, "dsh-ops").unwrap());
         assert!(has_patch_disable(&profile, "dsh-ops"));
 
         fs::remove_dir_all(&profile).ok();
