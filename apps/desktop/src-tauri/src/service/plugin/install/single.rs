@@ -70,6 +70,60 @@ pub async fn update_many(app_handle: &AppHandle, specs: &[String]) -> Result<(),
     }
 }
 
+fn registry_dependency(spec: &str) -> bool {
+    let spec = spec.trim();
+    spec == "latest"
+        || (!spec.contains([':', '/', '\\'])
+            && super::super::compat::range_matches(spec, "0.0.0").is_some())
+}
+
+pub(crate) async fn upgrade_recovery(app: &AppHandle, ids: &[String]) -> Result<(), String> {
+    use crate::service::plugin::{ProfilePackageJson, compat, watch};
+
+    let _operation = super::acquire_operation_lock().await?;
+    let runtime = core::active_version(app).ok_or("PLUGIN_RECOVERY_NO_RUNTIME")?;
+    let profile = profile_dir(app);
+    let manifest = std::fs::read(profile.join("package.json"))
+        .map_err(|e| format!("PLUGIN_RECOVERY_READ: {e}"))?;
+    let profile_manifest: ProfilePackageJson = serde_json::from_slice(&manifest)
+        .map_err(|e| format!("PLUGIN_RECOVERY_PARSE: {e}"))?;
+    let installed = watch::list(app);
+    let mut targets = Vec::new();
+    for id in ids {
+        let unavailable = || format!("NO_COMPATIBLE_PLUGIN_UPGRADE: {id}");
+        let spec = profile_manifest.dependencies.get(id).ok_or_else(unavailable)?;
+        if !is_actionable_plugin_ref(id) || id.trim() != id || !registry_dependency(spec) {
+            return Err(unavailable());
+        }
+        let current = installed
+            .iter()
+            .find(|p| p.id == *id && p.name == *id && p.bundled && !p.internal)
+            .and_then(|p| semver::Version::parse(&p.version).ok())
+            .ok_or_else(unavailable)?;
+        let registry = super::packument(app, id)
+            .await
+            .ok_or_else(|| format!("PLUGIN_RECOVERY_REGISTRY: {id}"))?;
+        let target = compat::recovery_upgrade(&registry, &runtime, &current).ok_or_else(unavailable)?;
+        targets.push((id.clone(), target.to_string()));
+    }
+    if targets.is_empty()
+        || core::active_version(app).as_ref() != Some(&runtime)
+        || profile_dir(app) != profile
+        || std::fs::read(profile.join("package.json")).ok() != Some(manifest)
+    {
+        return Err("PLUGIN_RECOVERY_STALE".into());
+    }
+    if let Some(message) = update_failure_payload(install_targets(app, &targets).await) {
+        return Err(message);
+    }
+    for (id, target) in targets {
+        if installed_package_version(&profile, &id).as_deref() != Some(&target) {
+            return Err(format!("PLUGIN_RECOVERY_TARGET_NOT_INSTALLED: {id}@{target}"));
+        }
+    }
+    Ok(())
+}
+
 /// 面板没给出目标版本的条目：宿主自己探一次 registry 再决定精确目标。
 ///
 /// 前端只在探测缓存命中时才知道目标版本，缓存没命中（面板没刷新过、探测被限流或
@@ -850,6 +904,18 @@ enum UpdateVerifyStep {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_upgrade_preserves_non_registry_sources() {
+        for spec in [
+            "link:local", "workspace:*", "file:../foo", "github:foo/bar", "vnd/pkg", "npm:alias@1",
+        ] {
+            assert!(!registry_dependency(spec), "{spec}");
+        }
+        for spec in ["^1.0.0", "1.3.0-rc.1", "latest", "*"] {
+            assert!(registry_dependency(spec), "{spec}");
+        }
+    }
 
     /// 一条 hold 载荷：与 `verify_update_landed` 合成的形状一致。
     fn hold(name: &str, latest: serde_json::Value, retryable: bool) -> String {

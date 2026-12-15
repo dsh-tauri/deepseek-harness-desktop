@@ -6,13 +6,6 @@ import { harness } from '../harness'
 import { MAX_RECOVERY_ATTEMPTS } from './types'
 import { createRecovery } from './utils'
 
-/**
- * 插件异常修复模块：启动崩溃或运行期异常时定位问题插件，并提供
- * 「卸除此插件并继续检测 / 重启 / 暂不处理」。
- *
- * 与 harness 模块的分工：harness 负责服务生命周期，本模块只负责
- * 「哪个插件坏了、怎么修」——修复动作完成后统一回调 harness 重启。
- */
 export const recovery = defineStore({
   state: () => ({
     /** 插件异常修复界面状态（启动崩溃/运行期异常 → 弹出「卸除此插件并继续检测」） */
@@ -79,25 +72,39 @@ export const recovery = defineStore({
       }
     },
 
-    /** 「卸除此插件并继续检测」：离线卸载定位到的插件 → 重启并重新检测；仍有问题会再次触发修复界面。 */
-    async recoverAndRedetect(ids: readonly string[]) {
-      if (this.recovery.busy || ids.length === 0)
+    async recoverAndRedetect(action: 'upgrade' | 'remove') {
+      const current = this.recovery
+      if (current.busy || !current.required || !current.info?.plugins.length)
         return
-      this.recovery = { ...this.recovery, busy: true }
+      const ids = [...new Set(current.info.plugins)]
+      current.busy = action
+      current.upgradeError = undefined
       try {
-        for (const id of ids) {
-          await invoke('recover_plugin', { id })
+        if (action === 'upgrade') {
+          await invoke('upgrade_recovery_plugins', { ids })
         }
-        // 卸载成功：清空恢复态回到启动/就绪；若仍失败，boot 的 catch 会再次定位并弹出。
-        // 保留 attempts：连续失败会累加，达到上限后界面提示「查看日志 / 手动卸载」。
-        this.dismissedRecoveryIds = this.dismissedRecoveryIds.filter(x => !ids.includes(x))
-        this.clear()
-        await harness.restart()
+        else {
+          for (const id of ids) {
+            await invoke('recover_plugin', { id })
+          }
+        }
       }
       catch (err) {
-        console.error('[Harness] recover_plugin failed:', err)
-        this.recovery = { ...this.recovery, busy: false, attempts: this.recovery.attempts + 1 }
+        current.busy = false
+        if (action === 'upgrade') {
+          current.upgradeError = err instanceof Error ? err.message : String(err)
+        }
+        else {
+          console.error('[Harness] recover_plugin failed:', err)
+          current.attempts++
+        }
+        return
       }
+      if (current !== this.recovery)
+        return
+      this.dismissedRecoveryIds = this.dismissedRecoveryIds.filter(x => !ids.includes(x))
+      this.clear()
+      await harness.restart()
     },
 
     /** 「暂不处理」：关闭修复界面并记住这些插件（运行期场景不阻断使用）。 */

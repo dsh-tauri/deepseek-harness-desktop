@@ -62,6 +62,7 @@ pub(crate) use hmr::{status as local_plugin_hmr_status, sync_layer as local_plug
 pub(crate) use install::harness_prefer_bundled_pnpm_from;
 pub(crate) use install::local_spec_from_path;
 pub(crate) use install::packument;
+pub(crate) use install::upgrade_recovery;
 pub use install::{
     IncompatibleVersion, PolicyBlockedVersion, allow_policy_versions, allow_version_exemptions,
     inspect_specs, install, install_specs, remove_many, update_many,

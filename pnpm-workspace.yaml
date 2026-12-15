@@ -105,7 +105,6 @@ minimumReleaseAgeExclude:
 
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 525600
-
 shellEmulator: true
 
 packages:

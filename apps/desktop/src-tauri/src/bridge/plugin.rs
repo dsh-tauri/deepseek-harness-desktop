@@ -283,6 +283,21 @@ pub fn detect_plugin_recovery(
 }
 
 #[tauri::command]
+pub async fn upgrade_recovery_plugins(
+    app_handle: AppHandle,
+    window: Window,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    let profile = instances::window_profile(&app_handle, window.label());
+    instances::scope(profile, async {
+        plugin::upgrade_recovery(&app_handle, &ids).await?;
+        plugin::watch::force_emit(&app_handle);
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn recover_plugin(
     app_handle: AppHandle,
     window: Window,

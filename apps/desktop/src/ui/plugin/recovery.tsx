@@ -12,21 +12,12 @@ const REASON_KEYS: Record<string, { title: string, detail: string }> = {
   cannot_resolve_bundle: { title: 'recovery.reason.cannot_resolve_bundle.title', detail: 'recovery.reason.cannot_resolve_bundle.detail' },
   no_dsh_bundle: { title: 'recovery.reason.no_dsh_bundle.title', detail: 'recovery.reason.no_dsh_bundle.detail' },
   slot_conflict: { title: 'recovery.reason.slot_conflict.title', detail: 'recovery.reason.slot_conflict.detail' },
+  version_incompatible: { title: 'recovery.reason.version_incompatible.title', detail: 'recovery.reason.version_incompatible.detail' },
   load_failed: { title: 'recovery.reason.load_failed.title', detail: 'recovery.reason.load_failed.detail' },
   runtime: { title: 'recovery.reason.runtime.title', detail: 'recovery.reason.runtime.detail' },
   unknown: { title: 'recovery.reason.unknown.title', detail: 'recovery.reason.unknown.detail' },
 }
 
-/**
- * 插件异常修复界面。
- *
- * - 启动崩溃（`fullScreen`）：渲染全屏恢复页（替换 Setup 错误内容），
- *   主按钮「卸除此插件并继续检测」。
- * - 运行期异常（应用仍在运行）：渲染醒目对话框（不阻断使用），可「暂不处理」。
- *
- * 数据全部来自 recovery store 的 `recovery` 状态（`plugin-recovery-required`
- * 事件 / 启动失败检测触发），不在组件内自行拉取。
- */
 export function Recovery({ fullScreen = false }: { fullScreen?: boolean }) {
   const { t } = useTranslation()
   const { recovery, exhausted } = useStore(store.recovery)
@@ -41,12 +32,19 @@ export function Recovery({ fullScreen = false }: { fullScreen?: boolean }) {
   const heading = multiple
     ? t('recovery.heading_many', { count: info.plugins.length })
     : t('recovery.heading_one')
-  const primaryLabel = multiple
+  const removeLabel = multiple
     ? t('recovery.remove_many', { count: info.plugins.length })
     : t('recovery.remove_one')
   const reasonDetail = info.detail
     ? t(reasonKeys.detail, { detail: info.detail })
     : t(reasonKeys.detail)
+  const busy = fullScreen && Boolean(recovery.busy)
+  const upgrading = recovery.busy === 'upgrade'
+  const removing = recovery.busy === 'remove'
+  const unavailable = recovery.upgradeError?.match(/^NO_COMPATIBLE_PLUGIN_UPGRADE: (.+)$/)?.[1]
+  const upgradeFailure = unavailable
+    ? t('recovery.upgrade_unavailable', { name: unavailable })
+    : t('recovery.upgrade_failed', { detail: recovery.upgradeError ?? '' })
 
   return (
     <div
@@ -100,20 +98,32 @@ export function Recovery({ fullScreen = false }: { fullScreen?: boolean }) {
             </pre>
           </div>
 
+          <If cond={fullScreen}>
+            <If cond={recovery.upgradeError !== undefined} else={<p className="mb-3 text-xs text-muted">{t('recovery.upgrade_hint')}</p>}>
+              <p role="alert" className="mb-3 max-h-24 overflow-auto break-words text-sm text-danger">{upgradeFailure}</p>
+            </If>
+          </If>
           <div className="flex flex-wrap items-center gap-2">
+            <If cond={fullScreen}>
+              <Button variant="primary" isDisabled={busy} onPress={() => store.recovery.recoverAndRedetect('upgrade')}>
+                <If cond={upgrading} then={<Spinner size="sm" color="current" />} />
+                {upgrading ? t('recovery.upgrading') : t('recovery.upgrade')}
+              </Button>
+            </If>
             <Button
-              variant="danger"
-              onPress={() => store.recovery.recoverAndRedetect(info.plugins)}
+              variant={fullScreen ? 'danger-soft' : 'danger'}
+              isDisabled={busy}
+              onPress={() => store.recovery.recoverAndRedetect('remove')}
             >
               <span className="flex items-center gap-1">
-                <If cond={recovery.busy} then={<Spinner size="sm" color="current" />} />
-                {recovery.busy ? t('recovery.removing') : primaryLabel}
+                <If cond={removing} then={<Spinner size="sm" color="current" />} />
+                {removing ? t('recovery.removing') : removeLabel}
               </span>
             </Button>
-            <Button variant="tertiary" onPress={() => store.harness.restart()}>
+            <Button variant="tertiary" isDisabled={busy} onPress={() => store.harness.restart()}>
               {t('recovery.restart')}
             </Button>
-            <Button variant="ghost" onPress={() => store.recovery.dismissRecovery()}>
+            <Button variant="ghost" isDisabled={busy} onPress={() => store.recovery.dismissRecovery()}>
               {t('recovery.dismiss')}
             </Button>
           </div>

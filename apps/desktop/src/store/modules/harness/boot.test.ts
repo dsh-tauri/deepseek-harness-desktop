@@ -2,18 +2,20 @@ import { invoke } from '@tauri-apps/api/core'
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { toast } from '@/utils/toast'
+import { harnessUpdater } from '../harness-updater'
+import { preinstall } from '../preinstall'
 import { recovery } from '../recovery'
 import { PLUGIN_INACTIVITY_TIMEOUT } from './constants'
 import { harness } from './store'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }))
+vi.mock('@tauri-apps/plugin-os', () => ({ type: () => 'windows' }))
 vi.mock('@/config/client', () => ({ queryClient: { invalidateQueries: vi.fn() } }))
 vi.mock('@/config/hooks', () => ({ hooks: {} }))
 vi.mock('@/utils/toast', () => ({ toast: Object.assign(vi.fn(() => 'approval'), { close: vi.fn() }) }))
 vi.mock('../harness-updater', () => ({ harnessUpdater: { checkForUpdate: vi.fn() } }))
 vi.mock('../plugins', () => import('../plugins/utils'))
-vi.mock('../preinstall', () => ({ preinstall: {} }))
 vi.mock('../recovery', () => ({ recovery: { clear: vi.fn(), reset: vi.fn(), reviewStartupRecovery: vi.fn() } }))
 vi.mock('../setting', () => ({ setting: { $state: { installed: true }, refresh: vi.fn() } }))
 
@@ -42,6 +44,7 @@ it.each([3221225477, -1073741819, 1])('handles runtime exit %s without blaming s
 
 let ensure: () => Promise<void>
 let cancel: () => Promise<void>
+let launch: () => Promise<void>
 
 beforeEach(async () => {
   vi.useFakeTimers()
@@ -51,10 +54,15 @@ beforeEach(async () => {
   await i18next.init({
     lng: 'en',
     keySeparator: false,
-    resources: { en: { translation: { 'errors.startup_failed': 'Startup failed: {{reason}}' } } },
+    interpolation: { escapeValue: false },
+    resources: { en: { translation: {
+      'errors.startup_failed': 'Startup failed: {{reason}}',
+      'plugins.blocked_incompatible_title': '{{name}} is incompatible with the current core',
+    } } },
   })
   ensure = async () => {}
   cancel = async () => {}
+  launch = async () => {}
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case 'get_runtime_info': return { service_url: 'http://127.0.0.1:3080' }
@@ -63,7 +71,8 @@ beforeEach(async () => {
       case 'ensure_internal_plugins': return ensure()
       case 'cancel_internal_plugins': return cancel()
       case 'get_preinstall_pending': return false
-      case 'launch_harness':
+      case 'launch_harness': return launch()
+      case 'skip_preinstall_plugins':
       case 'harness_ownership': return
       case 'proxy_health_check': return 'healthy'
       case 'read_service_logs': return ''
@@ -84,6 +93,7 @@ afterEach(async () => {
 it.each([
   'INTERNAL_PLUGIN_SOURCE_MISSING: dsh-tauri host entry missing',
   'INTERNAL_PLUGIN_INSTALL_FAILED: pnpm add failed',
+  'INTERNAL_PLUGIN_INSTALL_FAILED: pnpm output mentions PLUGIN_VERSION_INCOMPATIBLE: []',
   'PNPM_INSTALL_FAILED: exit code 1',
   'PNPM_PROBE_LOCK_TIMEOUT: install lock busy',
   'INTERNAL_PLUGIN_INSTALL_TIMEOUT: process tree recycled',
@@ -137,6 +147,77 @@ it('blocks Harness when cancellation cannot confirm process cleanup', async () =
   expect(invoke).not.toHaveBeenCalledWith('launch_harness')
   expect(harness.status).toBe('error')
   expect(harness.errorMsg).toContain('PLUGIN_PROCESS_CLEANUP_FAILED: owner active')
+})
+
+const refusal = 'PLUGIN_VERSION_INCOMPATIBLE: [{"name":"dsh-tauri","version":"1.2.3","runtime_version":"0.2.0"}]'
+
+it.each(['', 'INTERNAL_PLUGIN_INSTALL_FAILED: ', 'INTERNAL_PLUGIN_INSTALL_FAILED: INTERNAL_PLUGIN_INSTALL_FAILED: '])('stops startup on a plugin version mismatch with wrapper "%s"', async (wrapper) => {
+  ensure = () => Promise.reject(new Error(wrapper + refusal))
+  await harness.boot()
+  expect(invoke).not.toHaveBeenCalledWith('launch_harness')
+  expect(harness.status).toBe('error')
+  expect(harness.errorMsg).toContain('dsh-tauri@1.2.3 is incompatible with the current core')
+  expect(harness.errorMsg).toContain('0.2.0')
+  expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith([wrapper + refusal], expect.any(Function))
+  expect(invoke).not.toHaveBeenCalledWith('read_service_logs', expect.anything())
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it.each(['boot', 'skip'])('stops on a launch refusal during %s instead of leaving the shell loading', async (step) => {
+  launch = () => Promise.reject(new Error(`INTERNAL_PLUGIN_INSTALL_FAILED: ${refusal}`))
+  if (step === 'skip') {
+    harness.status = 'preinstall'
+    await preinstall.skip()
+  }
+  else {
+    await harness.boot()
+  }
+  expect(invoke).toHaveBeenCalledWith('launch_harness')
+  expect(harness.status).toBe('error')
+  expect(harness.errorMsg).toContain('dsh-tauri@1.2.3 is incompatible with the current core')
+  expect(harness.errorMsg).toContain('0.2.0')
+  expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith([`INTERNAL_PLUGIN_INSTALL_FAILED: ${refusal}`], expect.any(Function))
+  expect(harnessUpdater.checkForUpdate).not.toHaveBeenCalled()
+})
+
+it('reviews the failing launch message after preinstall even without service logs', async () => {
+  const failure = 'Failed to load plugins\ndsh-docs: failed'
+  launch = () => Promise.reject(new Error(failure))
+  harness.status = 'preinstall'
+  await preinstall.skip()
+  expect(harness.status).toBe('error')
+  expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith(failure.split('\n'), expect.any(Function))
+  expect(harnessUpdater.checkForUpdate).not.toHaveBeenCalled()
+})
+
+it('uses the original plugin failure from a webview recovery probe', async () => {
+  harness.serviceRunning = true
+  const reason = `HARNESS_NOT_OWNED\n${refusal}`
+  vi.mocked(invoke).mockRejectedValueOnce(reason)
+  await harness.recoverWebviewBoot()
+  expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith(reason.split('\n'), expect.any(Function))
+  expect(harness.status).toBe('error')
+})
+
+it('discards a delayed plugin diagnosis when a new boot succeeds', async () => {
+  ensure = () => Promise.reject(new Error(refusal))
+  vi.mocked(recovery.reviewStartupRecovery).mockImplementationOnce(async (_, current) => {
+    ensure = async () => {}
+    await harness.boot()
+    expect(current?.()).toBe(false)
+  })
+  await harness.boot()
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
+})
+
+it('keeps the original diagnosis when the version refusal payload is missing fields', async () => {
+  const incomplete = 'PLUGIN_VERSION_INCOMPATIBLE: [{"name":"dsh-test"}]'
+  ensure = () => Promise.reject(new Error(incomplete))
+  await harness.boot()
+  expect(harness.status).toBe('error')
+  expect(harness.errorMsg).toContain(incomplete)
+  expect(invoke).not.toHaveBeenCalledWith('launch_harness')
 })
 
 it('keeps the version approval prompt while launching without the blocked plugin', async () => {

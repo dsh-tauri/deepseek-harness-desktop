@@ -92,6 +92,21 @@ let restartPhase: 'leaving' | 'stopping' | 'loading' | undefined
 const restoreRestartFlight = new SingleFlight<boolean>()
 const finishRestartFlight = new SingleFlight<boolean>()
 
+const VERSION_FAILURE = /^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )*PLUGIN_VERSION_INCOMPATIBLE:/
+
+function pluginVersionFailure(message: string) {
+  const cause = message.replace(/^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )+/, '')
+  const refusal = parseBlockedRefusal(cause)
+  if (refusal?.kind !== 'incompatible' || !Array.isArray(refusal.versions)
+    || !refusal.versions.every(item => item && [item.name, item.version, item.runtime_version].every(value => typeof value === 'string' && value.trim()))) {
+    return message
+  }
+  return refusal.versions.map(({ name, version, runtime_version }) => {
+    const title = i18next.t('plugins.blocked_incompatible_title', { name: `${name}@${version}` })
+    return `${title} (dsh ${runtime_version})`
+  }).join('\n')
+}
+
 /**
  * 桌面外壳核心业务模块：安装/启动流程、服务生命周期（启动/健康检查/重启/停止）、
  * webview 加载状态与挂起兜底。
@@ -465,6 +480,8 @@ export const harness = defineStore({
 
     async recoverWebviewBoot() {
       const generation = this.webviewKey
+      const token = bootToken
+      const current = () => token === bootToken && generation === this.webviewKey && this.serviceRunning
       const decision = webviewReloadGate.request(generation)
       if (decision === 'duplicate' || decision === 'ready')
         return
@@ -475,11 +492,8 @@ export const harness = defineStore({
         return
       }
 
-      const result = await pollHarnessReadiness(
-        WEBVIEW_RECOVERY_ABSOLUTE_TIMEOUT,
-        () => generation === this.webviewKey && this.serviceRunning,
-      )
-      if (generation !== this.webviewKey || !this.serviceRunning)
+      const result = await pollHarnessReadiness(WEBVIEW_RECOVERY_ABSOLUTE_TIMEOUT, current)
+      if (!current())
         return
       if (result.healthy) {
         this.refreshWebview()
@@ -490,7 +504,10 @@ export const harness = defineStore({
       const reason = result.reason ?? i18next.t('errors.no_readiness_reason')
       const kind = result.notOwned ? 'exited' : result.timeout ?? 'failed'
       const error = startupError(phase, reason, kind)
-      this.fail(error.message, undefined, undefined, undefined, !result.notOwned)
+      if (result.reason)
+        await recovery.reviewStartupRecovery(result.reason.split('\n'), current)
+      if (current())
+        this.fail(error.message, undefined, undefined, undefined, !result.notOwned)
     },
 
     async handleWebviewBootFailure(detail?: string) {
@@ -671,7 +688,7 @@ export const harness = defineStore({
         const readinessToken = launchToken
         readinessCommitToken = readinessToken
         try {
-          await this.completeReadiness(readinessToken, result)
+          return await this.completeReadiness(readinessToken, result)
         }
         finally {
           if (readinessCommitToken === readinessToken)
@@ -679,9 +696,7 @@ export const harness = defineStore({
         }
       }
       catch (err) {
-        // 失败时附上服务日志里的真实错误行，供错误界面展示而不是只显示超时文案
-        const error = err instanceof Error ? err : new Error(String(err))
-        throw await attachStartupDiagnostics(error, error.message.includes('HARNESS_NOT_OWNED') || error.message.includes('Harness exited early'))
+        await this.failStartup(err, launchToken)
       }
     },
 
@@ -789,6 +804,8 @@ export const harness = defineStore({
           if (token !== bootToken)
             return
           const message = err instanceof Error ? err.message : String(err)
+          if (VERSION_FAILURE.test(message))
+            throw err
           if ([
             'PNPM_PROBE_TREE_CLEANUP_FAILED:',
             'PNPM_PROBE_CLEANUP_',
@@ -828,9 +845,8 @@ export const harness = defineStore({
           return
         }
 
-        await this.launchAndWait(token)
-
-        if (token !== bootToken)
+        const launched = await this.launchAndWait(token)
+        if (!launched || token !== bootToken)
           return
         // 已安装时后台静默检查新版，发现后提示用户
         if (config.installed) {
@@ -841,18 +857,7 @@ export const harness = defineStore({
         if (token !== bootToken)
           return
         console.error('[Harness] startup failed:', err)
-        const error = await attachStartupDiagnostics(err)
-        // 尝试从日志定位问题插件：能定位则弹出修复界面（全屏恢复页）
-        await recovery.reviewStartupRecovery(error.logLines ?? error.logs ?? [])
-        this.fail(
-          error.message,
-          error.logs,
-          error.pluginConflictHint,
-          error.inotifyLimitHint,
-          this.serviceRunning,
-          error.patchLayerHint,
-          error.heapOomHint,
-        )
+        await this.failStartup(err, token)
       }
       finally {
         unlistenInstall?.()
@@ -902,6 +907,26 @@ export const harness = defineStore({
     prepareInstall(title: string) {
       this.status = 'installing'
       this.installer = { ...initialInstaller, title }
+    },
+
+    async failStartup(err: unknown, token: number) {
+      const current = () => token === bootToken
+      if (!current())
+        return
+      const message = err instanceof Error ? (err as StartupError).lastReason || err.message : String(err)
+      if (VERSION_FAILURE.test(message)) {
+        await recovery.reviewStartupRecovery([message], current)
+        if (current())
+          this.fail(pluginVersionFailure(message))
+        return
+      }
+      const error = await attachStartupDiagnostics(err, message.includes('HARNESS_NOT_OWNED') || message.includes('Harness exited early'))
+      if (!current())
+        return
+      const lines = [...message.split('\n'), ...(error.logLines ?? error.logs ?? [])]
+      await recovery.reviewStartupRecovery(lines, current)
+      if (current())
+        this.fail(error.message, error.logs, error.pluginConflictHint, error.inotifyLimitHint, this.serviceRunning, error.patchLayerHint, error.heapOomHint)
     },
 
     /** 进入错误态（供本模块与 harness-updater 模块共用） */
