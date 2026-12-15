@@ -3,10 +3,11 @@ import type { ComponentProps } from 'react'
 import type { RemoteMachineRow } from '@/hooks/use-remote'
 import type { RemoteSelection } from '@/hooks/use-remote-devices'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '@/config/query-keys'
+import { useDshStyle } from '@/hooks/use-dsh-style'
 import { DeviceView } from './device-view'
 import { RemoteSwitcher } from './switcher'
 
@@ -195,11 +196,18 @@ describe('账号设备联动 DS Harness Remote', () => {
     expect(loadURL).toHaveBeenCalledExactlyOnceWith('https://remote.example/app/remote/studio')
     expect(screen.getByText('remote.loading')).toBeTruthy()
     expect(executeJavaScript).not.toHaveBeenCalled()
+    const style = renderHook(() => useDshStyle())
+    act(() => style.result.current[1]({ colorScheme: 'dark' }))
     await act(async () => navigation.resolve())
     expect(executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('dsh.remote.theme'))
+    expect(executeJavaScript).toHaveBeenLastCalledWith(expect.stringContaining('newValue: \'dark\''))
+    act(() => style.result.current[1]({ colorScheme: 'light' }))
     expect(screen.getByText('remote.loading')).toBeTruthy()
     await act(async () => initialTheme.resolve())
     expect(screen.queryByText('remote.loading')).toBeNull()
+    expect(executeJavaScript).toHaveBeenLastCalledWith(expect.stringContaining('newValue: \'light\''))
+    expect(screen.getByLabelText('Studio')).toBe(guest)
+    act(() => style.result.current[1]({}))
     expect(iconOf(trigger)).toBe(iot)
     const updated = await openMenu(trigger)
     expect(within(updated).getByText('remote.current').closest('[role="menuitem"]')?.textContent).toContain('Studio')

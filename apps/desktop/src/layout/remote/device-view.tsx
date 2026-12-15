@@ -20,6 +20,7 @@ export function DeviceView({ device, onClose }: { device: RemoteSelection, onClo
   const target = useMemo(() => ({ url, workspace }), [url, workspace])
   const [loaded, setLoaded] = useState<typeof target | null>(null)
   const ready = loaded === target
+  const sentThemeRef = useRef<string | undefined>(undefined)
   const { t } = useTranslation()
   const reportFailure = useEffectEvent(() => {
     onClose()
@@ -27,6 +28,9 @@ export function DeviceView({ device, onClose }: { device: RemoteSelection, onClo
   })
   async function syncTheme(guest: BrowserGuest) {
     const theme = (colorScheme ?? document.documentElement.dataset.theme) === 'light' ? 'light' : 'dark'
+    if (sentThemeRef.current === theme)
+      return
+    sentThemeRef.current = theme
     const origin = JSON.stringify(new URL(url).origin)
     return guest.executeJavaScript(`
       if (location.origin === ${origin} && (location.pathname === '/app' || location.pathname.startsWith('/app/'))) {
@@ -37,7 +41,7 @@ export function DeviceView({ device, onClose }: { device: RemoteSelection, onClo
   const initialTheme = useEffectEvent(syncTheme)
   const currentName = useEffectEvent(() => name)
   useWatch([name], () => hostRef.current?.firstElementChild?.setAttribute('aria-label', name))
-  useWatch([colorScheme], () => {
+  useWatch([ready, colorScheme], () => {
     const guest = hostRef.current?.querySelector<BrowserGuest>('webview')
     if (ready && guest)
       void syncTheme(guest).catch(() => {})
@@ -66,6 +70,7 @@ export function DeviceView({ device, onClose }: { device: RemoteSelection, onClo
         await guest.loadURL(target.url)
         if (disposed)
           return
+        sentThemeRef.current = undefined
         await Promise.race([initialTheme(guest), promiseTimeout(1500)]).catch(() => {})
         if (!disposed)
           setLoaded(target)
