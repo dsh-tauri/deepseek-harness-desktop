@@ -7,22 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '@/config/query-keys'
 import { RemoteSwitcher } from './switcher'
 
-if (typeof globalThis.CSS === 'undefined') {
-  Object.assign(globalThis, {
-    CSS: {
-      escape: (value: string) => value.replace(/[^\w-]/g, c => `\\${c}`),
-    },
-  })
-}
-
+const { reloadWebview, windowInfo } = vi.hoisted(() => ({ reloadWebview: vi.fn(), windowInfo: { label: 'main' } }))
+vi.mock('@/store', () => ({ store: { harness: { reloadWebview } } }))
+vi.mock('valtio-define', () => ({ useStore: (value: unknown) => value }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => params?.name !== undefined ? `${key}:${String(params.name)}` : key }),
 }))
 const toastSpy = vi.fn()
 const manageSpy = vi.fn()
 const changeSpy = vi.fn<(url: string, tint: string | null) => void>()
-const { windowInfo } = vi.hoisted(() => ({ windowInfo: { label: 'main' } }))
-const invokeSpy = vi.fn<(command: string, args?: { method?: string, payload?: unknown, machineId?: string, url?: string }) => Promise<unknown>>()
+const switchDevice = vi.fn<() => Promise<void>>()
+const invokeSpy = vi.fn<(command: string, args?: { method?: string, payload?: unknown, machineId?: string, list?: boolean, scope?: string, deviceId?: string | null }) => Promise<unknown>>()
 vi.mock('@/utils/toast', () => ({
   toast: (...args: unknown[]) => { toastSpy(...args) },
 }))
@@ -39,6 +34,9 @@ let queryClient: QueryClient
 let engineMachines: RemoteMachineRow[]
 let engineEnabled: boolean
 let engineUnreachable: boolean
+let account: string | null | Error
+let activeDeviceId: string | null
+let studioName: string
 let eventItems: { seq: number, line: string }[]
 
 function switcherElement(props: Partial<ComponentProps<typeof RemoteSwitcher>> = {}) {
@@ -53,15 +51,15 @@ function renderSwitcher(props: Partial<ComponentProps<typeof RemoteSwitcher>> = 
   return render(switcherElement(props))
 }
 
-async function openMenu() {
-  fireEvent.click(await screen.findByRole('button', { name: 'remote.switcher' }))
+async function openMenu(trigger?: HTMLElement) {
+  fireEvent.click(trigger ?? await screen.findByRole('button', { name: 'remote.switcher' }))
   return screen.findByRole('menu')
 }
 
 async function selectMachine(name: string) {
   const menu = await openMenu()
-  fireEvent.click(within(menu).getByText(name))
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  fireEvent.click(await within(menu).findByText(name))
+  await waitFor(() => expect(menu.isConnected).toBe(false))
 }
 
 async function refreshMachines() {
@@ -79,14 +77,38 @@ beforeEach(() => {
   toastSpy.mockClear()
   manageSpy.mockClear()
   changeSpy.mockClear()
+  reloadWebview.mockClear()
+  switchDevice.mockReset().mockResolvedValue(undefined)
   invokeSpy.mockReset()
   windowInfo.label = 'main'
   engineMachines = []
   engineEnabled = true
   engineUnreachable = false
+  account = null
+  activeDeviceId = null
+  studioName = 'Studio'
   eventItems = []
   invokeSpy.mockImplementation(async (command, args) => {
-    if (command === 'remote_open_window')
+    if (command === 'get_remote_devices') {
+      if (account instanceof Error)
+        throw account
+      return account && {
+        scope: account,
+        activeId: activeDeviceId,
+        devices: args?.list
+          ? [
+              { id: 'studio', name: studioName, online: true },
+              { id: 'lab', name: 'Lab', online: false },
+            ]
+          : [],
+      }
+    }
+    if (command === 'switch_remote_device') {
+      await switchDevice()
+      activeDeviceId = args?.deviceId ?? null
+      return undefined
+    }
+    if (command === 'remote_open_window' || command === 'navigate_remote_harness')
       return undefined
     if (command !== 'remote')
       throw new Error(`Unexpected native command: ${command}`)
@@ -123,22 +145,170 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('remoteSwitcher 渲染', () => {
-  it('空态：本地项 + 空态引导 + 管理入口（打开壳层管理面板）', async () => {
+describe('账号设备联动 DS Harness Remote', () => {
+  it('账号设备排在本地与 SSH 之间，复用插件授权切换并刷新当前窗口', async () => {
+    account = 'one'
+    engineMachines = [machineOf({ name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
+    const createElement = vi.spyOn(document, 'createElement')
     renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    const menu = await openMenu(trigger)
+    const device = await within(menu).findByRole('menuitem', { name: 'Studio' })
+    const iconOf = (node: Element) => node.querySelector('svg')!.innerHTML
+    const home = within(menu).getByText('remote.local').closest('[role="menuitem"]')!
+    const server = (await within(menu).findByText('alpha')).closest('[role="menuitem"]')!
+    const lab = within(menu).getByRole('menuitem', { name: 'Lab' })
+    expect(within(menu).getAllByRole('menuitem').slice(0, 4)).toEqual([home, device, lab, server])
+    expect(device.querySelector('.rounded-full')?.classList.contains('bg-success')).toBe(true)
+    expect(lab.querySelector('.rounded-full')?.classList.contains('bg-line-strong')).toBe(true)
+    const local = iconOf(home)
+    const ssh = iconOf(server)
+    const iot = iconOf(device)
+    expect(new Set([local, ssh, iot]).size).toBe(3)
+    expect(iconOf(trigger)).toBe(local)
+    expect(device.textContent).toBe('Studio')
+    expect(within(device).queryByRole('button')).toBeNull()
+    fireEvent.click(device)
+    await waitFor(() => {
+      expect(menu.isConnected).toBe(false)
+      expect(reloadWebview).toHaveBeenCalledOnce()
+    })
+    expect(invokeSpy).toHaveBeenCalledWith('switch_remote_device', { scope: 'one', deviceId: 'studio' })
+    await waitFor(() => expect(trigger.textContent).toBe('Studio'))
+    expect(iconOf(trigger)).toBe(iot)
+    const updated = await openMenu(trigger)
+    expect(within(updated).getByText('remote.current').closest('[role="menuitem"]')?.textContent).toContain('Studio')
+    fireEvent.click(within(updated).getByText('remote.local'))
+    await waitFor(() => expect(reloadWebview).toHaveBeenCalledTimes(2))
+    expect(invokeSpy).toHaveBeenCalledWith('switch_remote_device', { scope: 'one', deviceId: null })
+    await waitFor(() => expect(iconOf(trigger)).toBe(local))
+    expect(createElement.mock.calls.map(([tag]) => tag)).not.toContain('webview')
+    expect(invokeSpy).not.toHaveBeenCalledWith('acquire_browser_guest', expect.anything())
+    expect(invokeSpy).not.toHaveBeenCalledWith('remote_open_window', expect.anything())
+    expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
+  })
+
+  it('从插件活动设备直接切到 SSH，优先显示 SSH 名称、图标与选中标记', async () => {
+    account = 'one'
+    activeDeviceId = 'studio'
+    engineMachines = [machineOf({ name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
+    renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('Studio'))
+    await selectMachine('alpha')
+    await waitFor(() => expect(changeSpy).toHaveBeenLastCalledWith('http://127.0.0.1:4001', null))
+    const menu = await openMenu(trigger)
+    const current = within(menu).getByText('remote.current').closest('[role="menuitem"]')!
+    expect(current.textContent).toContain('alpha')
+    expect(trigger.textContent).toBe('alpha')
+    expect(trigger.querySelector('svg')!.innerHTML).toBe(current.querySelector('svg')!.innerHTML)
+    expect(switchDevice).not.toHaveBeenCalled()
+    expect(reloadWebview).not.toHaveBeenCalled()
+  })
+
+  it('从 SSH 文档切到 Remote：共享档案时留在 SSH，授权成功后才回到插件所在文档', async () => {
+    vi.stubGlobal('__TAURI_INTERNALS__', {})
+    vi.stubGlobal('__DSH_HOSTED__', true)
+    vi.stubGlobal('__DSH_BOOT__', { entries: [] })
+    account = 'one'
+    engineMachines = [machineOf({ name: 'alpha', state: 'connected', tunnelBaseUrl: location.origin })]
+    switchDevice.mockRejectedValueOnce('REMOTE_PROFILE_SHARED')
+    renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('alpha'))
+    await selectMachine('Studio')
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledExactlyOnceWith('remote.profile_shared', { variant: 'danger' }))
+    expect(trigger.textContent).toBe('alpha')
+    expect(invokeSpy).not.toHaveBeenCalledWith('navigate_remote_harness', expect.anything())
+    await selectMachine('Studio')
+    await waitFor(() => expect(invokeSpy).toHaveBeenCalledWith('navigate_remote_harness', { machineId: null }))
+    expect(activeDeviceId).toBe('studio')
+    expect(reloadWebview).not.toHaveBeenCalled()
+  })
+
+  it('切换期间阻止重复请求，失败提示一次并保留原设备', async () => {
+    account = 'one'
+    activeDeviceId = 'lab'
+    const switching = Promise.withResolvers<void>()
+    switchDevice.mockReturnValueOnce(switching.promise)
+    renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('Lab'))
+    await selectMachine('Studio')
+    await screen.findByText('remote.loading')
+    expect(switchDevice).toHaveBeenCalledOnce()
+    expect(reloadWebview).not.toHaveBeenCalled()
+    const menu = await openMenu(trigger)
+    const item = within(menu).getByRole('menuitem', { name: 'Studio' })
+    expect(item.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(item)
+    switching.reject(new Error('offline'))
+    await waitFor(() => expect(screen.queryByText('remote.loading')).toBeNull())
+    expect(toastSpy).toHaveBeenCalledExactlyOnceWith('remote.connect.failed_title', { variant: 'danger' })
+    expect(switchDevice).toHaveBeenCalledOnce()
+    expect(reloadWebview).not.toHaveBeenCalled()
+    expect(trigger.textContent).toBe('Lab')
+  })
+
+  it('账号刷新失败与恢复保留活动设备，确认换号后回到本地', async () => {
+    account = 'one'
+    activeDeviceId = 'studio'
+    renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('Studio'))
+    vi.useFakeTimers()
+    async function refreshAccount() {
+      await act(async () => {
+        await queryClient.refetchQueries({ queryKey: queryKeys.remoteAccount })
+        await vi.advanceTimersByTimeAsync(0)
+      })
+    }
+
+    account = new Error('offline')
+    await refreshAccount()
+    expect(queryClient.getQueryState(queryKeys.remoteAccount)?.status).toBe('error')
+    expect(trigger.textContent).toBe('Studio')
+    account = 'one'
+    await refreshAccount()
+    expect(queryClient.getQueryState(queryKeys.remoteAccount)?.status).toBe('success')
+    expect(trigger.textContent).toBe('Studio')
+
+    account = 'two'
+    activeDeviceId = null
+    await refreshAccount()
+    vi.useRealTimers()
+    await waitFor(() => expect(trigger.textContent).toBe('remote.local'))
+    expect(switchDevice).not.toHaveBeenCalled()
+  })
+
+  it('未启用 SSH 时登录即显示活动设备，改名后按 ID 保持选择，退出后隐藏', async () => {
+    engineEnabled = false
+    renderSwitcher()
+    await waitFor(() => expect(queryClient.getQueryData(queryKeys.remoteAccount)).toBeNull())
+    expect(screen.queryByRole('button', { name: 'remote.switcher' })).toBeNull()
+    account = 'one'
+    activeDeviceId = 'studio'
+    fireEvent(window, new Event('focus'))
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe('Studio'))
+    studioName = 'Renamed'
+    await selectMachine('Renamed')
+    expect(trigger.textContent).toBe('Renamed')
+    expect(switchDevice).not.toHaveBeenCalled()
+    account = null
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'remote.switcher' })).toBeNull())
+  })
+})
+
+describe('remoteSwitcher 渲染', () => {
+  it('空态显示本地和引导，管理与同步分别触发，缺回调时置灰', async () => {
+    const syncSpy = vi.fn()
+    const { unmount } = renderSwitcher({ onSync: syncSpy })
     const menu = await openMenu()
     expect(within(menu).getByText('remote.local')).toBeTruthy()
     expect(within(menu).getByText('remote.empty')).toBeTruthy()
     expect(changeSpy).toHaveBeenLastCalledWith('', null)
-
-    fireEvent.click(within(menu).getByText('remote.manage'))
-    await waitFor(() => expect(manageSpy).toHaveBeenCalledOnce())
-  })
-
-  it('操作区：管理机器与同步到远端同级且各自回调；缺回调时双双置灰', async () => {
-    const syncSpy = vi.fn()
-    const { unmount } = renderSwitcher({ onSync: syncSpy })
-    const menu = await openMenu()
     expect(within(menu).getByText('remote.manage')).toBeTruthy()
     fireEvent.click(within(menu).getByText('remote.sync'))
     await waitFor(() => expect(syncSpy).toHaveBeenCalledOnce())
@@ -154,18 +324,24 @@ describe('remoteSwitcher 渲染', () => {
     expect(within(bare).getByText('remote.sync').closest('[role="menuitem"]')?.getAttribute('aria-disabled')).toBe('true')
   })
 
-  it('机器项：不再缀连接状态文案，失败原因留在 title 里', async () => {
+  it('未选机时不显示断开、状态、倒计时或凭据，地址与失败原因只在悬停时显示', async () => {
     engineMachines = [
-      machineOf({ id: 'colored', name: 'colored', color: '#ff00ff', state: 'reconnecting' }),
-      machineOf({ id: 'green', name: 'green', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' }),
-      machineOf({ id: 'amber', name: 'amber', state: 'connecting' }),
+      machineOf({ id: 'alpha', name: 'alpha', host: '10.1.1.1', port: 22, user: 'root' }),
+      machineOf({ id: 'retry', name: 'retry', state: 'reconnecting', nextRetryAt: Date.now() + 42_000 }),
+      machineOf({ id: 'green', name: 'green', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001', authMethod: 'key' }),
       machineOf({ id: 'red', name: 'red', state: 'given-up', lastError: 'connect failed after 3 attempt(s): refused' }),
     ]
     renderSwitcher()
-    const menu = await openMenu()
-
-    expect(within(menu).queryByText('remote.state.connected')).toBeNull()
-    expect(within(menu).getByText('red').closest('[title]')?.getAttribute('title')).toContain('refused')
+    const menu = within(await openMenu())
+    expect(changeSpy).toHaveBeenLastCalledWith('', null)
+    expect(menu.queryByText('remote.disconnect_active')).toBeNull()
+    expect(menu.queryByText('remote.state.connected')).toBeNull()
+    expect(menu.queryByText('remote.retry_in')).toBeNull()
+    expect(menu.queryByText('remote.state.reconnecting')).toBeNull()
+    expect(menu.queryByText('remote.auth.key')).toBeNull()
+    expect(menu.queryByText('root@10.1.1.1:22')).toBeNull()
+    expect(menu.getByText('alpha').closest('[title]')?.getAttribute('title')).toBe('root@10.1.1.1:22')
+    expect(menu.getByText('red').closest('[title]')?.getAttribute('title')).toContain('refused')
   })
 
   it('触发按钮显示活动机器名与标识色点；无活动时显示本地', async () => {
@@ -246,7 +422,7 @@ describe('remoteSwitcher 交互与降级', () => {
     engineUnreachable = true
     await refreshMachines()
     const menu = await openMenu()
-    expect(within(menu).getByText('remote.degraded')).toBeTruthy()
+    expect(await within(menu).findByText('remote.degraded')).toBeTruthy()
     const item = within(menu).getByText('alpha').closest('[role="menuitem"]')
     expect(item?.getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(within(menu).getByText('alpha'))
@@ -322,6 +498,7 @@ describe('remoteSwitcher 交互与降级', () => {
       await vi.advanceTimersByTimeAsync(2000)
     })
     expect(requests('GET /api/tauri/remote/machines')).toHaveLength(2)
+    expect(invokeSpy).not.toHaveBeenCalledWith('get_remote_devices', expect.anything())
     expect(changeSpy).toHaveBeenLastCalledWith('http://127.0.0.1:4002', '#654321')
     rerender(switcherElement())
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toContain('alpha')
@@ -348,26 +525,6 @@ describe('remoteSwitcher 增强（4.4）', () => {
       expect(changeSpy).toHaveBeenLastCalledWith('', null)
     })
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toContain('remote.local')
-  })
-
-  it('无活动机器时不出现断开项', async () => {
-    engineMachines = [machineOf({ id: 'm1', name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
-    renderSwitcher()
-    const menu = await openMenu()
-    expect(within(menu).queryByText('remote.disconnect_active')).toBeNull()
-    expect(changeSpy).toHaveBeenLastCalledWith('', null)
-  })
-
-  it('机器行不再显示重试倒计时与凭据类型', async () => {
-    engineMachines = [
-      machineOf({ id: 'm1', name: 'alpha', state: 'reconnecting', nextRetryAt: Date.now() + 42_000 }),
-      machineOf({ id: 'm2', name: 'beta', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4002', authMethod: 'key' }),
-    ]
-    renderSwitcher()
-    const menu = await openMenu()
-    expect(within(menu).queryByText('remote.retry_in')).toBeNull()
-    expect(within(menu).queryByText('remote.state.reconnecting')).toBeNull()
-    expect(within(menu).queryByText('remote.auth.key')).toBeNull()
   })
 })
 
@@ -404,13 +561,5 @@ describe('remoteSwitcher 行内双动作（当前窗口 vs 新窗口）', () => 
     expect(changeSpy).toHaveBeenLastCalledWith('', null)
     expect(screen.getByRole('button', { name: 'remote.switcher' }).textContent).toContain('remote.local')
     expect(screen.queryByRole('dialog')).toBeNull()
-  })
-
-  it('机器行把 user@host:port 收进 hover 才显示的 title', async () => {
-    engineMachines = [machineOf({ id: 'm1', name: 'alpha', host: '10.1.1.1', port: 22, user: 'root', state: 'disconnected' })]
-    renderSwitcher()
-    const menu = await openMenu()
-    expect(within(menu).queryByText('root@10.1.1.1:22')).toBeNull()
-    expect(within(menu).getByText('alpha').closest('[title]')?.getAttribute('title')).toBe('root@10.1.1.1:22')
   })
 })

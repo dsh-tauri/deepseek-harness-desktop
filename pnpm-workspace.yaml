@@ -106,9 +106,6 @@ minimumReleaseAgeExclude:
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 525600
 
-trustPolicyExclude:
-  - dsh-taiwind@0.4.0
-
 shellEmulator: true
 
 packages:
@@ -140,7 +137,7 @@ catalog:
   '@tauri-apps/plugin-os': ^2.3.2
   '@tauri-apps/plugin-store': ^2.4.4
   dsh-h3: 0.3.0
-  dsh-taiwind: ^0.4.0
+  dsh-taiwind: ^0.4.1
   fake-indexeddb: ^6.2.6
   h3: 2.0.1
   tauri-runtime-electron: ^0.0.0

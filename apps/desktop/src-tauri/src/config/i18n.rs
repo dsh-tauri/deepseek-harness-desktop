@@ -261,9 +261,6 @@ fn lang() -> Lang {
 
 fn pick(key: &str, lang: Lang) -> String {
     let (zh, en, ko, ru, ar): (&str, &str, &str, &str, &str) = match key {
-        "install.downloading" => ("正在下载", "Downloading", "내려받는 중", "Загрузка", "جارٍ التنزيل"),
-        "install.extracting" => ("正在解压", "Extracting", "압축 푸는 중", "Распаковка", "جارٍ فك الضغط"),
-        "install.done" => ("依赖已安装完毕", "Dependencies installed", "의존성 설치 완료", "Зависимости установлены", "ثُبّتت الاعتماديات"),
         "menu.run" => ("运行与管理", "Run & Manage", "실행 및 관리", "Запуск и управление", "التشغيل والإدارة"),
         "menu.application" => ("应用", "Application", "애플리케이션", "Приложение", "التطبيق"),
         "menu.profiles" => ("档案管理…", "Manage Profiles…", "프로파일 관리…", "Управление профилями…", "إدارة الملفات الشخصية…"),
@@ -486,20 +483,17 @@ mod tests {
     fn korean_labels_are_translated() {
         assert_eq!(pick("menu.file", Lang::Ko), "파일");
         assert_eq!(pick("menu.help", Lang::Ko), "도움말");
-        assert_eq!(pick("install.done", Lang::Ko), "의존성 설치 완료");
     }
 
     #[test]
     fn russian_labels_are_translated() {
         assert_eq!(pick("menu.file", Lang::Ru), "Файл");
         assert_eq!(pick("menu.help", Lang::Ru), "Справка");
-        assert_eq!(pick("install.done", Lang::Ru), "Зависимости установлены");
     }
 
     #[test]
     fn arabic_labels_are_translated() {
         assert_eq!(pick("menu.file", Lang::Ar), "ملف");
         assert_eq!(pick("menu.help", Lang::Ar), "مساعدة");
-        assert_eq!(pick("install.done", Lang::Ar), "ثُبّتت الاعتماديات");
     }
 }

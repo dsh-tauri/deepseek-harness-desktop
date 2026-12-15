@@ -410,11 +410,7 @@ export const harness = defineStore({
         await listen<InternalPluginsPhasePayload>('internal-plugins-phase', (event) => {
           const payload = event.payload
           pluginActivitySequence++
-          pluginActivityReason = internalPluginReason(
-            payload,
-            pluginActivityReason,
-            (key, options) => i18next.t(key, options),
-          )
+          pluginActivityReason = internalPluginReason(payload, pluginActivityReason, key => i18next.t(key))
           if (payload.phase !== 'done') {
             this.startupPhase = 'plugin-install'
             this.startupReason = pluginActivityReason

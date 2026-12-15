@@ -266,30 +266,21 @@ export function notifyPatchEntryStrip(report: PatchEntryStripReport): void {
   }
 }
 
-export type InternalPluginPhaseTranslate = (
-  key: string,
-  options?: Record<string, number | string>,
-) => string
-
 export function internalPluginReason(
   payload: InternalPluginsPhasePayload,
   previousReason: string,
-  translate: InternalPluginPhaseTranslate,
+  translate: (key: string) => string,
 ): string {
-  const withEntry = (text: string) => payload.entry
-    ? `${text} · ${translate('status.internal_current', { entry: payload.entry })}`
-    : text
   switch (payload.detail) {
     case 'waiting':
       return translate('status.internal_waiting')
     case 'checking':
-      return withEntry(translate('status.internal_checking', { total: payload.total }))
     case 'installing':
-      return withEntry(translate('status.internal_installing', { total: payload.total }))
+      return translate('status.internal_installing')
     case 'heartbeat':
       return previousReason
     case 'done':
-      return translate('status.internal_done', { total: payload.total })
+      return ''
     case 'timeout':
       return translate('status.internal_timeout')
     case 'cancelled':

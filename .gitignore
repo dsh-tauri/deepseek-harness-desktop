@@ -14,7 +14,8 @@ __pycache__/
 .agents/skills/
 .claude/skills/
 .trae/skills/
-
+.zcode
+.qoder
 .serena
 
 .worktrees/

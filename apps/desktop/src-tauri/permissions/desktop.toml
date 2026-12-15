@@ -9,6 +9,8 @@ commands.allow = [
   "resume_harness_restart",
   "finish_harness_restart",
   "navigate_remote_harness",
+  "get_remote_devices",
+  "switch_remote_device",
   "get_remote_shell_state",
   "prepare_harness_webview",
   "release_harness_webview",

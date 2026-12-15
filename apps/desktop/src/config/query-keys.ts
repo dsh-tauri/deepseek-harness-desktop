@@ -40,6 +40,8 @@ export const queryKeys = {
   /** 依赖（核心运行时）安装根（issue #1285） */
   dependenciesRoot: ['dependencies_root'] as const,
   remoteMachines: ['remote_machines'] as const,
+  remoteAccount: ['remote_account'] as const,
+  remoteDevices: (scope: string) => ['remote_devices', scope] as const,
   remoteEvents: ['remote_events'] as const,
   remoteCoreVersions: ['remote_core_versions'] as const,
   remoteCoreProfiles: (machineId: string) => ['remote_core_profiles', machineId] as const,
