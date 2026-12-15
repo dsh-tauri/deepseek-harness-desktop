@@ -220,12 +220,31 @@ fn pinned_spec(preset: &PreinstallPluginInfo, core_version: Option<&str>) -> Str
 ///
 /// `git+https://…` / `github:owner/repo` / `link:<路径>` 自带来源，`pkg@1.2.3` 已带
 /// 版本，追加都会破坏 spec。
-fn is_bare_package_spec(spec: &str) -> bool {
+pub(super) fn is_bare_package_spec(spec: &str) -> bool {
     if spec.contains(':') || spec.contains(char::is_whitespace) {
         return false;
     }
     let body = spec.strip_prefix('@').unwrap_or(spec);
     !body.is_empty() && !body.contains('@')
+}
+
+pub(super) fn resolve_bare_spec(
+    spec: &str,
+    runtime: Option<&str>,
+    registry: Option<&serde_json::Value>,
+) -> Result<String, String> {
+    if !is_bare_package_spec(spec) {
+        return Ok(spec.to_string());
+    }
+    let (Some(runtime), Some(registry)) = (runtime, registry) else {
+        return Ok(spec.to_string());
+    };
+    let Some(version) = super::super::compat::install_version(registry, runtime) else {
+        return Err(format!(
+            "PLUGIN_NO_COMPATIBLE_VERSION: {spec} has no version compatible with dsh {runtime}"
+        ));
+    };
+    Ok(format!("{spec}@{version}"))
 }
 
 /// 把 `github:owner/repo[#ref]` 与裸 `git+ssh://git@github.com/...` 一类的
@@ -685,5 +704,66 @@ mod tests {
         assert_eq!(forward_slashes(Path::new("D:\\a\\b\\")), "D:/a/b");
         assert_eq!(forward_slashes(Path::new("D:/a/b/")), "D:/a/b");
         assert_eq!(forward_slashes(Path::new("D:\\a")), "D:/a");
+    }
+
+    #[test]
+    fn resolve_bare_spec_pins_highest_compatible_version() {
+        let registry = serde_json::json!({"versions": {
+            "0.2.1-alpha.2": {"peerDependencies": {"@deepseek-ai/dsh-tools": "0.2.1-alpha.2"}},
+            "0.3.0-rc.1": {"peerDependencies": {"@deepseek-ai/dsh-tools": "0.3.0-rc.1"}},
+            "0.3.0-rc.2": {"peerDependencies": {"@deepseek-ai/dsh-tools": "0.3.0-rc.2"}}
+        }});
+
+        assert_eq!(
+            resolve_bare_spec("@scope/plugin", Some("0.3.0-rc.1"), Some(&registry)).unwrap(),
+            "@scope/plugin@0.3.0-rc.1"
+        );
+    }
+
+    #[test]
+    fn resolve_bare_spec_reports_when_no_version_is_compatible() {
+        let registry = serde_json::json!({"versions": {
+            "1.0.0": {"engines": {"dsh": "^0.2.0"}}
+        }});
+
+        let err =
+            resolve_bare_spec("dsh-plugin", Some("0.3.0-rc.1"), Some(&registry)).unwrap_err();
+
+        assert!(err.starts_with("PLUGIN_NO_COMPATIBLE_VERSION:"), "{err}");
+        assert!(err.contains("dsh-plugin"), "{err}");
+        assert!(err.contains("0.3.0-rc.1"), "{err}");
+    }
+
+    #[test]
+    fn resolve_bare_spec_leaves_explicit_and_non_registry_specs_untouched() {
+        let registry = serde_json::json!({"versions": {
+            "9.0.0": {"engines": {"dsh": "0.3.0-rc.1"}}
+        }});
+
+        for spec in [
+            "dsh-plugin@1.2.3",
+            "dsh-plugin@latest",
+            "github:o/r",
+            "link:C:/plugins/x",
+        ] {
+            assert_eq!(
+                resolve_bare_spec(spec, Some("0.3.0-rc.1"), Some(&registry)).unwrap(),
+                spec
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_bare_spec_keeps_bare_spec_when_registry_or_runtime_unavailable() {
+        let registry = serde_json::json!({"versions": {}});
+
+        assert_eq!(
+            resolve_bare_spec("dsh-plugin", Some("0.3.0-rc.1"), None).unwrap(),
+            "dsh-plugin"
+        );
+        assert_eq!(
+            resolve_bare_spec("dsh-plugin", None, Some(&registry)).unwrap(),
+            "dsh-plugin"
+        );
     }
 }
