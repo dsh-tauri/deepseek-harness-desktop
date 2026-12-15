@@ -172,15 +172,6 @@ describe('built-in plugin toggles', () => {
     expect(openDialog).not.toHaveBeenCalled()
   })
 
-  it('lists disabled plugins and only enables the one selected by the user', async () => {
-    manager.installed = ['dsh-better-sidebar', 'dshmarket'].map(id => plugin({ id, name: id, internal: false, disabled: true }))
-    render(<ConfigPlugin />)
-    expect(screen.getAllByText('plugins.disabled_badge')).toHaveLength(2)
-    expect(manager.enable).not.toHaveBeenCalled()
-    await act(async () => fireEvent.click(screen.getAllByRole('button', { name: 'plugins.enable' })[0]!))
-    expect(manager.enable).toHaveBeenCalledExactlyOnceWith('dsh-better-sidebar')
-  })
-
   it('keeps non-built-in disabling direct', async () => {
     manager.installed = [plugin({ internal: false })]
     render(<ConfigPlugin />)

@@ -21,8 +21,7 @@ vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: [] }),
   useQueryClient: () => ({ ensureQueryData: () => Promise.resolve('dsh-tauri') }),
 }))
-const openDialog = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('@overlastic/react', () => ({ useOverlay: () => openDialog }))
+vi.mock('@overlastic/react', () => ({ useOverlay: () => vi.fn() }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('i18next', () => ({ default: { t: (key: string) => key } }))
 vi.mock('@/hooks/use-dsh-style', () => ({ useDshStyle: () => [{}] }))
@@ -64,16 +63,6 @@ afterAll(() => {
 })
 
 describe('navbar window close', () => {
-  it('shows the plugin recovery entry only when a required settings component is missing', () => {
-    mockWindows('main')
-    openDialog.mockClear()
-    const view = render(<Navbar onRemoteChange={vi.fn()} />)
-    expect(screen.queryByTestId('dsh-navbar-plugin-recovery')).toBeNull()
-    view.rerender(<Navbar onRemoteChange={vi.fn()} pluginRecoveryNeeded />)
-    fireEvent.click(screen.getByTestId('dsh-navbar-plugin-recovery'))
-    expect(openDialog).toHaveBeenCalledWith({ tab: 'recovery' })
-  })
-
   it.each(['window-2', 'remote-2'])('closes the %s attached window instead of hiding it', async (label) => {
     mockWindows(label)
     render(<Navbar onRemoteChange={vi.fn()} />)

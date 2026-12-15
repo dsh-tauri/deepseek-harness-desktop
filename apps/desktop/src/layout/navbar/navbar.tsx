@@ -48,7 +48,6 @@ const CONFIG_TABS = [
   { id: 'appearance', labelKey: 'config.appearance' },
   { id: 'profiles', labelKey: 'config.profiles' },
   { id: 'plugins', labelKey: 'config.plugins' },
-  { id: 'recovery', labelKey: 'config.recovery' },
   { id: 'harness', labelKey: 'config.harness' },
   { id: 'dataDir', labelKey: 'config.dataDir' },
   { id: 'environment', labelKey: 'config.environment' },
@@ -71,10 +70,9 @@ export interface NavbarProps {
 
   onOpenShortcuts?: () => void
   onViewCommand?: (command: DshViewCommand) => void
-  pluginRecoveryNeeded?: boolean
 }
 
-export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSidebar, onNewChat, onOpenFolder, onOpenShortcuts, onViewCommand, onOpenMachineManager, onOpenSyncToRemote, pluginRecoveryNeeded = false }: NavbarProps) {
+export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSidebar, onNewChat, onOpenFolder, onOpenShortcuts, onViewCommand, onOpenMachineManager, onOpenSyncToRemote }: NavbarProps) {
   const { t } = useTranslation()
   const isFullscreen = useMacOSFullscreen()
   const { data: appIdentifier } = useQuery(APP_IDENTIFIER_QUERY)
@@ -358,17 +356,6 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
             shortcutRows={shortcutRows}
             showUpdateAvailable={showUpdateAvailable}
           />
-          <If cond={pluginRecoveryNeeded}>
-            <Button
-              className="h-6 shrink-0 px-1.5 text-[12.5px] text-danger"
-              size="sm"
-              variant="ghost"
-              data-testid="dsh-navbar-plugin-recovery"
-              onClick={() => { handleOpenConfig('recovery') }}
-            >
-              {t('recovery.attention')}
-            </Button>
-          </If>
         </div>
       </If>
 

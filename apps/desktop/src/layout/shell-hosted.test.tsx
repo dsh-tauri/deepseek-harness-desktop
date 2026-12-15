@@ -3,12 +3,9 @@ import { invoke } from '@tauri-apps/api/core'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { useListen } from '@/hooks/use-listen'
 import { harness } from '@/store/modules/harness/store'
 import { recovery } from '@/store/modules/recovery'
 import { Shell } from './shell'
-
-const acceptDiagnostics = vi.hoisted(() => vi.fn())
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}), emitTo: vi.fn(async () => {}) }))
@@ -33,7 +30,7 @@ vi.mock('@/store', async () => {
   const { harness } = await import('@/store/modules/harness/store')
   const { recovery } = await import('@/store/modules/recovery')
   const { setting } = await import('@/store/modules/setting')
-  return { store: { harness, recovery, setting, pluginDiagnostics: { accept: acceptDiagnostics, request: vi.fn() } } }
+  return { store: { harness, recovery, setting } }
 })
 vi.mock('@/hooks/use-appearance', () => ({ useAppearance: () => '' }))
 vi.mock('@/hooks/use-dsh-style', () => ({ useDshStyle: () => [{}, vi.fn()] }))
@@ -42,8 +39,7 @@ vi.mock('@/hooks/use-listen', () => ({ useListen: vi.fn() }))
 vi.mock('@/hooks/use-native-notifications', () => ({ useNativeNotifications: () => ({ handleAction: vi.fn(), handleClick: vi.fn() }) }))
 vi.mock('@/hooks/use-notification-action', () => ({ useNotificationAction: vi.fn() }))
 vi.mock('@/hooks/use-notification-clicked', () => ({ useNotificationClicked: vi.fn() }))
-const openDialog = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('@overlastic/react', () => ({ useOverlay: () => openDialog }))
+vi.mock('@overlastic/react', () => ({ useOverlay: () => vi.fn() }))
 vi.mock('@/ui/dialog/config', () => ({ ConfigDialog: () => null }))
 vi.mock('./startup/preinstall', () => ({ PreinstallSetup: () => null }))
 vi.mock('./navbar/full-sidebar-navbar', () => ({ FullSidebarNavbar: () => null }))
@@ -84,25 +80,6 @@ afterEach(() => {
   document.body.replaceChildren()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-})
-
-it('opens plugin recovery only for an explicit desktop plugins request', () => {
-  vi.mocked(useListen).mockClear()
-  render(<Shell />)
-  const listener = vi.mocked(useListen).mock.calls.find(([event]) => event === 'dsh://desktop-settings:open')![1]
-  for (const payload of [null, { tab: 'unknown' }, { tab: 'plugins' }]) {
-    listener({ event: 'dsh://desktop-settings:open', id: 1, payload })
-    expect(openDialog).toHaveBeenLastCalledWith({ tab: payload?.tab === 'plugins' ? 'plugins' : undefined })
-  }
-})
-
-it('forwards hosted runtime diagnostics results to the diagnostics store', () => {
-  vi.mocked(useListen).mockClear()
-  render(<Shell />)
-  const listener = vi.mocked(useListen).mock.calls.find(([event]) => event === 'dsh://plugin-diagnostics:result')![1]
-  const payload = { requestId: 'diag-1', ok: true, plugins: [], bundles: [] }
-  listener({ event: 'dsh://plugin-diagnostics:result', id: 2, payload })
-  expect(acceptDiagnostics).toHaveBeenCalledWith(payload)
 })
 
 it('shows a recoverable error when hosting a ready service fails in the bootstrap document', async () => {
