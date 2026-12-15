@@ -141,6 +141,38 @@ fn write_shim_file(target: &Path, content: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
+    let target = bin_dir.join(name);
+    if is_dangling_symlink(&target) {
+        let _ = fs::remove_file(&target);
+        return Ok(true);
+    }
+    if !target.is_file() || is_foreign_file(&target) {
+        return Ok(false);
+    }
+    if !is_generated_shim(&target) {
+        return Ok(false);
+    }
+    let ownership = super::super::ownership::read_ownership(bin_dir);
+    if let Some(record) = ownership.shims.get(name)
+        && let Ok(bytes) = fs::read(&target)
+        && super::super::ownership::sha256_hex(&bytes) != record.sha256
+    {
+        super::super::ownership::record_diff(
+            bin_dir,
+            format!(
+                "{} was modified after DSH created it; left untouched",
+                target.display()
+            ),
+        );
+        return Ok(false);
+    }
+    fs::remove_file(&target)
+        .map_err(|e| format!("SHIM_REMOVE_FAILED: remove {} failed: {e}", target.display()))?;
+    super::super::ownership::clear_shim_record(bin_dir, name);
+    Ok(true)
+}
+
 /// 主 `dsh` shim 路径下是否保留了用户自行安装的同名文件（用于状态展示）。
 pub fn user_dsh_preserved(bin_dir: &Path) -> bool {
     let path = {
@@ -178,8 +210,45 @@ pub fn shim_paths<R: Runtime>(
         let _ = bin_dir;
         None
     };
+    let toolchain = crate::service::toolchain::resolve(app_handle, None);
+    let tool_node = toolchain
+        .node
+        .path
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|path| path.is_file());
+    let npm_cli = toolchain
+        .npm
+        .path
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|path| path.is_file());
+    let pnpm_cli = toolchain
+        .pnpm
+        .path
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|path| path.is_file());
     Ok(ShimPaths {
         node_bin,
+        tool_node,
+        npm_cli,
+        pnpm_cli,
+        npm_candidates: toolchain
+            .npm
+            .candidates_checked
+            .iter()
+            .map(|candidate| candidate.path.clone())
+            .collect(),
+        pnpm_candidates: toolchain
+            .pnpm
+            .candidates_checked
+            .iter()
+            .map(|candidate| candidate.path.clone())
+            .collect(),
+        node_takeover: toolchain.node.takeover_enabled,
+        npm_takeover: toolchain.npm.takeover_enabled,
+        pnpm_takeover: toolchain.pnpm.takeover_enabled,
         dsh_bin: config::get_dsh_binary_path(app_handle),
         pnpm_bin: config::get_pnpm_binary_path(app_handle),
         bundled_git_dir: bundled_git_dir(app_handle),
@@ -220,6 +289,7 @@ pub fn write_shims<R: Runtime>(app_handle: &AppHandle<R>, bin_dir: &Path) -> Res
 pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Result<(), String> {
     fs::create_dir_all(bin_dir)
         .map_err(|e| format!("SHIM_MKDIR_FAILED: create bin dir failed: {e}"))?;
+    super::super::ownership::clear_diffs(bin_dir);
 
     if config::asar_ancestor(&paths.dsh_bin).is_some() {
         crate::service::core::prepare_native_bridge(bin_dir)?;
@@ -231,39 +301,104 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
     let mut owned_paths = paths.clone();
     #[cfg(windows)]
     {
-        // 预载没写进去（同名用户文件被保留）就不要挂 --require：否则每次工具启动
-        // 都会执行用户那个文件。
-        if write_shim_file(
-            &bin_dir.join(CONSOLE_PRELOAD_NAME),
-            &build_console_preload(&owned_paths),
-        )? {
+        let preload_content = build_console_preload(&owned_paths);
+        let preload_path = bin_dir.join(CONSOLE_PRELOAD_NAME);
+        if write_shim_file(&preload_path, &preload_content)? {
+            let bytes = encode_shim(&preload_path, &preload_content);
+            super::super::ownership::record_shim(
+                bin_dir,
+                CONSOLE_PRELOAD_NAME,
+                "dsh",
+                None,
+                &bytes,
+            )?;
             owned_paths.hide_console = true;
         }
     }
     let paths = &owned_paths;
 
-    // 写入单个 shim：若目标已存在且非本应用生成，则跳过不覆盖（保留用户文件）。
-    macro_rules! write_if_ours {
-        ($path:expr, $content:expr) => {{
-            let target = bin_dir.join($path);
-            write_shim_file(&target, &$content)?;
-            target
+    #[allow(unused_macros)]
+    macro_rules! write_owned {
+        ($name:expr, $tool:expr, $target:expr, $content:expr) => {{
+            let name = $name;
+            let content = $content;
+            let target_path = bin_dir.join(name);
+            if write_shim_file(&target_path, &content)? {
+                let bytes = encode_shim(&target_path, &content);
+                super::super::ownership::record_shim(
+                    bin_dir,
+                    name,
+                    $tool,
+                    Some($target),
+                    &bytes,
+                )?;
+            } else {
+                super::super::ownership::record_diff(
+                    bin_dir,
+                    format!(
+                        "{} is owned by another program; DSH did not overwrite it",
+                        target_path.display()
+                    ),
+                );
+            }
         }};
     }
 
-    // dsh shim 会在内容里烘焙 $DSH_HOME（生产为 ~/.dsh、开发为 ~/.dsh.dev）。
-    // 开发构建禁止改写用户共享的 dsh shim——改写会让终端 `dsh` 指向开发数据
-    // 目录，并覆盖生产的命令行集成；生产版生成的 dsh shim 原样保留。
+    macro_rules! write_tool_shim {
+        ($enabled:expr, $name:expr, $tool:expr, $target:expr, $content:expr) => {{
+            let name = $name;
+            let path = bin_dir.join(name);
+            if $enabled {
+                let content = $content;
+                if write_shim_file(&path, &content)? {
+                    let bytes = encode_shim(&path, &content);
+                    super::super::ownership::record_shim(
+                        bin_dir,
+                        name,
+                        $tool,
+                        Some($target),
+                        &bytes,
+                    )?;
+                } else {
+                    super::super::ownership::record_diff(
+                        bin_dir,
+                        format!(
+                            "{} is owned by another program; DSH did not overwrite it",
+                            path.display()
+                        ),
+                    );
+                }
+            } else if remove_owned_shim(bin_dir, name)? {
+                log::info!("removed DSH-owned shim {} (takeover inactive)", path.display());
+            }
+        }};
+    }
+
     #[cfg(not(debug_assertions))]
     {
         #[cfg(windows)]
         {
-            write_if_ours!(SHIM_CMD_NAME, build_cmd_shim(paths, dsh_home));
-            write_if_ours!(SHIM_PS1_NAME, build_ps1_shim(paths, dsh_home));
+            write_owned!(
+                SHIM_CMD_NAME,
+                "dsh",
+                paths.dsh_bin.as_path(),
+                build_cmd_shim(paths, dsh_home)
+            );
+            write_owned!(
+                SHIM_PS1_NAME,
+                "dsh",
+                paths.dsh_bin.as_path(),
+                build_ps1_shim(paths, dsh_home)
+            );
         }
         #[cfg(not(windows))]
         {
-            write_if_ours!(SHIM_SH_NAME, build_sh_shim(paths, dsh_home));
+            write_owned!(
+                SHIM_SH_NAME,
+                "dsh",
+                paths.dsh_bin.as_path(),
+                build_sh_shim(paths, dsh_home)
+            );
         }
     }
     #[cfg(debug_assertions)]
@@ -272,27 +407,74 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
         log::debug!("debug build: skip dsh shim write (shared user state kept for release)");
     }
 
-    // node/pnpm/npx/npm shim 不烘焙 $DSH_HOME（仅绑定运行时与“用户命令优先”
-    // 逻辑），内容与生产完全一致，开发构建也可写入——dsh plugin 子进程经 PATH
-    // 解析这些命令依赖它，写它不污染任何共享数据。
-    //
-    // `node` 是关键一项：包脚本与第三方代码仍会按名字 spawn `node`。本机有版本
-    // 兼容的原生 Node 时优先复用它（issue #1739），否则回退随包 Electron；用户
-    // 终端里没有 DSH_NODE，启动器转发系统 node，不再被 Electron 顶替（issue #1486）。
     #[cfg(windows)]
     {
-        write_if_ours!(NODE_SHIM_CMD_NAME, build_node_cmd_shim(paths));
-        write_if_ours!(PNPM_SHIM_CMD_NAME, build_pnpm_cmd_shim(paths));
-        write_if_ours!(PNPM_SHIM_PS1_NAME, build_pnpm_ps1_shim(paths));
-        write_if_ours!(NPX_SHIM_CMD_NAME, build_npx_cmd_shim(paths));
-        write_if_ours!(NPX_SHIM_PS1_NAME, build_npx_ps1_shim(paths));
-        write_if_ours!(NPM_SHIM_CMD_NAME, build_npm_cmd_shim(paths));
-        write_if_ours!(NPM_SHIM_PS1_NAME, build_npm_ps1_shim(paths));
+        write_tool_shim!(
+            paths.node_takeover,
+            NODE_SHIM_CMD_NAME,
+            "node",
+            paths.tool_node_bin(),
+            build_node_cmd_shim(paths)
+        );
+        write_tool_shim!(
+            paths.pnpm_takeover,
+            PNPM_SHIM_CMD_NAME,
+            "pnpm",
+            paths.pnpm_cli.as_deref().unwrap_or(&paths.pnpm_bin),
+            build_pnpm_cmd_shim(paths)
+        );
+        write_tool_shim!(
+            paths.pnpm_takeover,
+            PNPM_SHIM_PS1_NAME,
+            "pnpm",
+            paths.pnpm_cli.as_deref().unwrap_or(&paths.pnpm_bin),
+            build_pnpm_ps1_shim(paths)
+        );
+        write_tool_shim!(
+            paths.npm_takeover,
+            NPX_SHIM_CMD_NAME,
+            "npm",
+            paths.npm_cli.as_deref().unwrap_or(&paths.node_bin),
+            build_npx_cmd_shim(paths)
+        );
+        write_tool_shim!(
+            paths.npm_takeover,
+            NPX_SHIM_PS1_NAME,
+            "npm",
+            paths.npm_cli.as_deref().unwrap_or(&paths.node_bin),
+            build_npx_ps1_shim(paths)
+        );
+        write_tool_shim!(
+            paths.npm_takeover,
+            NPM_SHIM_CMD_NAME,
+            "npm",
+            paths.npm_cli.as_deref().unwrap_or(&paths.node_bin),
+            build_npm_cmd_shim(paths)
+        );
+        write_tool_shim!(
+            paths.npm_takeover,
+            NPM_SHIM_PS1_NAME,
+            "npm",
+            paths.npm_cli.as_deref().unwrap_or(&paths.node_bin),
+            build_npm_ps1_shim(paths)
+        );
     }
     #[cfg(not(windows))]
     {
-        write_if_ours!(NODE_SHIM_SH_NAME, build_node_sh_shim(paths));
-        write_if_ours!(PNPM_SHIM_SH_NAME, build_pnpm_sh_shim(paths));
+        write_tool_shim!(
+            paths.node_takeover,
+            NODE_SHIM_SH_NAME,
+            "node",
+            paths.tool_node_bin(),
+            build_node_sh_shim(paths)
+        );
+        write_tool_shim!(
+            paths.pnpm_takeover,
+            PNPM_SHIM_SH_NAME,
+            "pnpm",
+            paths.pnpm_cli.as_deref().unwrap_or(&paths.pnpm_bin),
+            build_pnpm_sh_shim(paths)
+        );
         // 仅对本应用生成/覆盖过的 shim 设置可执行位；保留的用户文件不动
         let chmod_names: &[&str] = if cfg!(debug_assertions) {
             &[NODE_SHIM_SH_NAME, PNPM_SHIM_SH_NAME]
@@ -337,14 +519,10 @@ pub fn remove_shims(bin_dir: &Path) -> Result<(), String> {
     let names: &[&str] = &[SHIM_SH_NAME, NODE_SHIM_SH_NAME, PNPM_SHIM_SH_NAME];
     let mut failure = None;
     for name in names {
-        let path = bin_dir.join(name);
-        if !is_generated_shim(&path) {
-            continue;
-        }
-        if let Err(error) = fs::remove_file(&path)
+        if let Err(error) = remove_owned_shim(bin_dir, name)
             && failure.is_none()
         {
-            failure = Some(format!("SHIM_REMOVE_FAILED: remove {} failed: {error}", path.display()));
+            failure = Some(error);
         }
     }
     match failure {
@@ -771,6 +949,114 @@ mod tests {
         assert!(
             user_node.is_file(),
             "a user-installed node launcher must survive disabling the CLI integration"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_shims_keeps_generated_shim_modified_after_dsh_wrote_it() {
+        let dir = temp_dir("remove-modified");
+        let bin_dir = dir.join("bin");
+        write_shims_at(
+            &bin_dir,
+            &shim_paths_for(&dir.join("app")),
+            &dir.join("home"),
+        )
+        .unwrap();
+        #[cfg(windows)]
+        let (modified_name, other_name) = (NPM_SHIM_CMD_NAME, NODE_SHIM_CMD_NAME);
+        #[cfg(not(windows))]
+        let (modified_name, other_name) = (PNPM_SHIM_SH_NAME, NODE_SHIM_SH_NAME);
+        let modified = bin_dir.join(modified_name);
+        let original = std::fs::read_to_string(&modified).unwrap();
+        std::fs::write(&modified, format!("{original}\r\nrem user edit\r\n")).unwrap();
+
+        remove_shims(&bin_dir).unwrap();
+
+        assert!(modified.is_file(), "modified shim must not be deleted");
+        assert!(!bin_dir.join(other_name).exists(), "untouched shim must be removed");
+        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        assert!(
+            ownership
+                .diffs
+                .iter()
+                .any(|diff| diff.contains(modified_name))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_shims_deletes_legacy_generated_shim_without_manifest() {
+        let dir = temp_dir("remove-legacy");
+        let bin_dir = dir.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        #[cfg(windows)]
+        let name = NODE_SHIM_CMD_NAME;
+        #[cfg(not(windows))]
+        let name = NODE_SHIM_SH_NAME;
+        std::fs::write(
+            bin_dir.join(name),
+            "@echo off\r\nrem DeepSeek Harness Desktop - node launcher (generated)\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+
+        remove_shims(&bin_dir).unwrap();
+
+        assert!(!bin_dir.join(name).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_shims_at_removes_only_disabled_tool_shims_when_takeover_turns_off() {
+        let dir = temp_dir("takeover-off");
+        let bin_dir = dir.join("bin");
+        let mut paths = shim_paths_for(&dir.join("app"));
+        write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+        paths.npm_takeover = false;
+        write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+
+        #[cfg(windows)]
+        {
+            assert!(!bin_dir.join(NPM_SHIM_CMD_NAME).exists());
+            assert!(!bin_dir.join(NPM_SHIM_PS1_NAME).exists());
+            assert!(!bin_dir.join(NPX_SHIM_CMD_NAME).exists());
+            assert!(bin_dir.join(NODE_SHIM_CMD_NAME).is_file());
+            assert!(bin_dir.join(PNPM_SHIM_CMD_NAME).is_file());
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(bin_dir.join(NODE_SHIM_SH_NAME).is_file());
+            assert!(bin_dir.join(PNPM_SHIM_SH_NAME).is_file());
+        }
+        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        assert!(ownership.last_applied_at.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_shims_at_preserves_user_command_replaced_for_takeover_name() {
+        let dir = temp_dir("foreign-command");
+        let bin_dir = dir.join("bin");
+        let paths = shim_paths_for(&dir.join("app"));
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        #[cfg(windows)]
+        let user_cmd = bin_dir.join(NPM_SHIM_CMD_NAME);
+        #[cfg(not(windows))]
+        let user_cmd = bin_dir.join(PNPM_SHIM_SH_NAME);
+        std::fs::write(&user_cmd, "#!/bin/sh\necho user command\n").unwrap();
+
+        write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&user_cmd).unwrap(),
+            "#!/bin/sh\necho user command\n"
+        );
+        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        assert!(
+            ownership
+                .diffs
+                .iter()
+                .any(|diff| diff.contains("owned by another program"))
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

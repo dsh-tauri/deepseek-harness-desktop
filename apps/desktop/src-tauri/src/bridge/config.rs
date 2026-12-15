@@ -221,6 +221,137 @@ pub fn get_cli_link_status(app_handle: AppHandle) -> Result<cli::CliLinkStatus, 
     Ok(cli::get_status(&app_handle))
 }
 
+/// 工具链状态：实际解析路径、来源、兼容判断、接管开关与命令集成所有权。
+#[tauri::command]
+pub async fn get_toolchain_status(
+    app_handle: AppHandle,
+    scope: Option<String>,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(error) = cli::sync_from_settings(&handle) {
+            log::warn!("toolchain sync on status refresh failed: {error}");
+        }
+        Ok(crate::service::toolchain::resolve(&handle, scope.as_deref()))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_STATUS_FAILED: {error}"))?
+}
+
+/// 切换 Node/npm/pnpm 的接管开关；检测到用户兼容工具时禁止重新开启。
+#[tauri::command]
+pub async fn set_tool_takeover(
+    app_handle: AppHandle,
+    tool: String,
+    enabled: bool,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let current = crate::service::toolchain::resolve(&handle, None);
+        let detected = match tool.as_str() {
+            "node" => current.node.user_detected,
+            "npm" => current.npm.user_detected,
+            "pnpm" => current.pnpm.user_detected,
+            _ => return Err(format!("TOOLCHAIN_TOOL_INVALID: {tool}")),
+        };
+        if detected {
+            if enabled {
+                return Err(format!(
+                    "TOOLCHAIN_SYSTEM_TAKEOVER: {tool} is already provided by the system"
+                ));
+            }
+            return Ok(current);
+        }
+        config::update_store_dat_setting(&handle, |setting| match tool.as_str() {
+            "node" => setting.tool_takeover.node = enabled,
+            "npm" => setting.tool_takeover.npm = enabled,
+            "pnpm" => setting.tool_takeover.pnpm = enabled,
+            _ => {}
+        });
+        cli::sync_from_settings(&handle)?;
+        Ok(crate::service::toolchain::resolve(&handle, None))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
+}
+
+/// 切换工具链模式：自动 / 仅 DSH 使用自带运行时 / 始终使用 DSH 自带运行时。
+#[tauri::command]
+pub async fn set_toolchain_mode(
+    app_handle: AppHandle,
+    mode: String,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let normalized = config::normalize_toolchain_mode(&mode);
+    if normalized != mode {
+        return Err(format!("TOOLCHAIN_MODE_INVALID: {mode}"));
+    }
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        config::update_store_dat_setting(&handle, |setting| {
+            setting.toolchain_mode = normalized;
+        });
+        cli::sync_from_settings(&handle)?;
+        Ok(crate::service::toolchain::resolve(&handle, None))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
+}
+
+/// 设置按任务/插件作用域（`default` 或档案/插件标识）的显式工具链覆盖。
+#[tauri::command]
+pub async fn set_toolchain_override(
+    app_handle: AppHandle,
+    scope: Option<String>,
+    node: Option<String>,
+    npm: Option<String>,
+    pnpm: Option<String>,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let clean = |value: Option<String>| {
+        value
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty())
+    };
+    let override_setting = config::ToolchainOverrideSetting {
+        node: clean(node),
+        npm: clean(npm),
+        pnpm: clean(pnpm),
+    };
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::service::toolchain::remember_selected(
+            &handle,
+            scope.as_deref(),
+            &override_setting,
+        );
+        cli::sync_from_settings(&handle)?;
+        Ok(crate::service::toolchain::resolve(&handle, scope.as_deref()))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
+}
+
+/// 清理 DSH 内部持久 PATH 条目（仅删除有所有权记录的条目），返回剩余差异。
+#[tauri::command]
+pub async fn cleanup_toolchain_path(app_handle: AppHandle) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || cli::cleanup_persistent_path(&app_handle))
+        .await
+        .map_err(|error| format!("TOOLCHAIN_CLEANUP_FAILED: {error}"))?
+}
+
+/// 完整撤销本机命令集成与工具链接管；用户命令保留，重启后不恢复接管。
+#[tauri::command]
+pub async fn revoke_toolchain(
+    app_handle: AppHandle,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        cli::revoke(&handle)?;
+        Ok(crate::service::toolchain::resolve(&handle, None))
+    })
+    .await
+    .map_err(|error| format!("TOOLCHAIN_REVOKE_FAILED: {error}"))?
+}
+
 /// 保存界面语言偏好。
 ///
 /// 落盘统一存完整资源 id（`zh-CN` / `en-US` / `ko-KR` / `ru-RU` / `ar-SA`）：页面注入、

@@ -13,7 +13,7 @@ use super::templates::SH_USER_DSH_PRECEDENCE;
 use super::templates::SH_USER_NODE_PRECEDENCE;
 use super::templates::{
     CMD_USER_DSH_PRECEDENCE, PS1_USER_DSH_PRECEDENCE, SH_NODE_RESOLVE, cmd_node_resolve,
-    cmd_user_node_precedence, ps1_node_resolve,
+    cmd_tool_node_resolve, cmd_user_node_precedence, ps1_node_resolve, ps1_tool_node_resolve,
 };
 
 /// shim 内烘焙的依赖路径：全部来自运行时解析（依赖映射表 + 清单 `entry`），
@@ -23,6 +23,20 @@ use super::templates::{
 pub struct ShimPaths {
     /// node 可执行文件绝对路径
     pub node_bin: PathBuf,
+    /// 选定工具链的 Node 可执行文件（工具 shim 使用；None 时回退 node_bin）
+    pub tool_node: Option<PathBuf>,
+    /// 解析后的 npm CLI 入口（npm-cli.js）
+    pub npm_cli: Option<PathBuf>,
+    /// 解析后的 pnpm CLI 入口（pnpm.cjs 或已验证的原生适配器）
+    pub pnpm_cli: Option<PathBuf>,
+    /// npm 解析时检查过的候选（错误信息用）
+    pub npm_candidates: Vec<String>,
+    /// pnpm 解析时检查过的候选（错误信息用）
+    pub pnpm_candidates: Vec<String>,
+    /// 各工具是否由 DSH 接管（检测到用户兼容工具时为 false）
+    pub node_takeover: bool,
+    pub npm_takeover: bool,
+    pub pnpm_takeover: bool,
     /// dsh `bin.js` 绝对路径
     pub dsh_bin: PathBuf,
     /// pnpm `pnpm.cjs` 绝对路径
@@ -52,6 +66,63 @@ impl ShimPaths {
         self.bundled_git_dir.clone().unwrap_or_default()
     }
 
+    pub fn tool_node_bin(&self) -> &Path {
+        self.tool_node.as_deref().unwrap_or(&self.node_bin)
+    }
+
+    fn tool_node_dir(&self) -> PathBuf {
+        self.tool_node_bin()
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+    }
+
+    fn tool_node_cmd(&self) -> String {
+        portable_path_cmd(self.tool_node_bin())
+    }
+
+    fn tool_node_ps1(&self) -> String {
+        escape_path_ps1(self.tool_node_bin())
+    }
+
+    fn tool_node_dir_cmd(&self) -> String {
+        portable_path_cmd(&self.tool_node_dir())
+    }
+
+    fn tool_node_dir_ps1(&self) -> String {
+        escape_path_ps1(&self.tool_node_dir())
+    }
+
+    fn npm_entry_for(&self, cli_file: &str) -> Option<PathBuf> {
+        let base = self.npm_cli.as_ref()?;
+        if cli_file == "npm-cli.js" {
+            return Some(base.clone());
+        }
+        base.parent().map(|dir| dir.join(cli_file))
+    }
+
+    fn pnpm_cli_cmd(&self) -> String {
+        self.pnpm_cli
+            .as_deref()
+            .map(portable_path_cmd)
+            .unwrap_or_else(|| portable_path_cmd(&self.pnpm_bin))
+    }
+
+    fn pnpm_cli_ps1(&self) -> String {
+        self.pnpm_cli
+            .as_deref()
+            .map(escape_path_ps1)
+            .unwrap_or_else(|| escape_path_ps1(&self.pnpm_bin))
+    }
+
+    #[cfg_attr(windows, allow(dead_code))]
+    fn pnpm_cli_sh(&self) -> String {
+        self.pnpm_cli
+            .as_deref()
+            .map(escape_path_sh)
+            .unwrap_or_else(|| escape_path_sh(&self.pnpm_bin))
+    }
+
     /// 系统信任库开关在 shim 里的内联形态：带前导空格，便于直接接在 `"%NODE%"` /
     /// `$node` / `"$NODE"` 之后；运行时不认识该开关时为空串（不认识会让 node 拒绝启动）。
     fn system_ca_flag(&self) -> &'static str {
@@ -60,10 +131,6 @@ impl ShimPaths {
 
     fn user_node_cmd(&self) -> Option<String> {
         self.user_node.as_deref().map(portable_path_cmd)
-    }
-
-    fn user_node_ps1(&self) -> Option<String> {
-        self.user_node.as_deref().map(escape_path_ps1)
     }
 
     fn console_preload_cmd(&self) -> &'static str {
@@ -92,6 +159,34 @@ impl ShimPaths {
 /// 转换，落盘即与手写的 Windows 批处理一致。
 fn normalize_cmd_line_endings(content: String) -> String {
     content.replace("\r\n", "\n").replace('\n', "\r\n")
+}
+
+fn cmd_echo_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '%' => out.push_str("%%"),
+            '&' | '|' | '<' | '>' | '^' => {
+                out.push('^');
+                out.push(ch);
+            }
+            '\r' | '\n' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn candidates_text(candidates: &[String]) -> String {
+    if candidates.is_empty() {
+        "(none)".to_string()
+    } else {
+        candidates.join("; ")
+    }
+}
+
+fn ps1_single_quote(text: &str) -> String {
+    text.replace('\'', "''")
 }
 
 // ---------------------------------------------------------------------------
@@ -260,9 +355,8 @@ exec "$NODE"{native_bridge}{system_ca} --input-type=module '{carrier}' "$DSH_BIN
 // 用户 pnpm。默认（未设置）行为不变：用户 pnpm 优先。
 // ---------------------------------------------------------------------------
 
-/// Windows `pnpm.cmd` 内容：优先转发用户自己安装的 pnpm（`where pnpm` 遍历、
-/// 跳过本 shim 目录、只收 `.cmd/.exe/.bat`），否则用 node 运行捆绑 pnpm.cjs。
-/// `DSH_PREFER_BUNDLED_PNPM=1` 时捆绑版优先（见模块头注）。
+/// Windows `pnpm.cmd` 内容：用显式交接的 Node + pnpm CLI 入口直接执行，
+/// 不再搜索 PATH 或转发 `.cmd` 包装器；`DSH_PREFER_BUNDLED_PNPM=1` 时捆绑版优先。
 ///
 /// 实现要点：
 /// - 不用 `findstr` 匹配路径（`\` 会被当正则转义导致过滤失效）；
@@ -273,6 +367,10 @@ exec "$NODE"{native_bridge}{system_ca} --input-type=module '{carrier}' "$DSH_BIN
 ///   （issue #715）。Unix 侧用 `exec` 转发本就没有多余层，此处与之一致。
 #[cfg_attr(all(not(windows), not(test)), allow(dead_code))] // 仅 Windows 的 shim 落盘与单测使用
 pub fn build_pnpm_cmd_shim(paths: &ShimPaths) -> String {
+    let pnpm_candidates = cmd_echo_text(&candidates_text(&paths.pnpm_candidates));
+    // When the bundled package exists it is the local fallback; a resolved user
+    // pnpm CLI entry (if any) is baked explicitly and never guessed from PATH.
+    let resolved_cli = paths.pnpm_cli_cmd();
     normalize_cmd_line_endings(format!(
         r#"@echo off
 rem DeepSeek Harness Desktop - pnpm command shim (generated)
@@ -281,6 +379,7 @@ setlocal
 set "NODE_BIN={node_bin}"
 set "NODE_DIR={node_dir}"
 set "PNPM_BIN={pnpm_bin}"
+set "PNPM_CLI={pnpm_cli}"
 rem Tools must not see Electron's asar shim (issue #1739): it reads any path
 rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
 set "ELECTRON_NO_ASAR=1"
@@ -293,110 +392,44 @@ rem Never export it as GIT_DIR: that variable names a repository, not a bin dir.
 set "SYSTEM_GIT_WORKS="
 for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-https.exe" set "SYSTEM_GIT_WORKS=1"
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
-
+rem Explicit toolchain handoff wins; never search PATH or forward through .cmd.
+if defined DSH_TOOLCHAIN_PNPM_CLI set "PNPM_CLI=%DSH_TOOLCHAIN_PNPM_CLI%"
 rem App-internal installs (DSH_PREFER_BUNDLED_PNPM=1) use the bundled pnpm,
 rem falling back to the user's only when the bundled one is missing.
-if "%DSH_PREFER_BUNDLED_PNPM%"=="1" (
-  if exist "%PNPM_BIN%" goto :after_user
-)
-
-if "%DSH_PNPM_SHIM_GUARD%"=="1" if exist "%PNPM_BIN%" goto :after_user
-set "DSH_PNPM_SHIM_GUARD=1"
-
-rem Use the exact user pnpm discovered by the desktop app.
-if defined DSH_PNPM (
-  if exist "%DSH_PNPM%" goto :use_selected
-)
-
-rem Prefer a user-installed pnpm (skip our own shim dir), fall back to bundled.
-rem Accept only executable extensions (.cmd/.exe/.bat), ignore extensionless shell scripts.
-set "SELF_PREFIX=%~dp0"
-set "SELF_PREFIX=%SELF_PREFIX:~0,-1%"
-set "USER_PNPM="
-for /f "delims=" %%p in ('where pnpm 2^>nul') do (
-  if not defined USER_PNPM (
-    if /i not "%%p"=="%SELF_PREFIX%\pnpm.cmd" (
-      if /i not "%%p"=="%SELF_PREFIX%\pnpm.exe" (
-        if /i not "%%p"=="%SELF_PREFIX%\pnpm.bat" (
-          if /i "%%~xp"==".cmd" set "USER_PNPM=%%p"
-          if /i "%%~xp"==".exe" set "USER_PNPM=%%p"
-          if /i "%%~xp"==".bat" set "USER_PNPM=%%p"
-        )
-      )
-    )
-  )
-)
-if defined USER_PNPM goto :use_user
-
-goto :after_user
-
-rem Forward by invoking the target directly, never through `call`. `cmd.exe` hands
-rem the raw `%*` to a batch file, which re-expands it once more, so `call` adds a
-rem second interpretation layer on top of the one the caller already accounted for.
-rem `dsh plugin` starts pnpm through execa, which caret-escapes every argument
-rem exactly once for the single batch hop it resolves (this shim); the extra layer
-rem turned `dsh-better-sidebar@^0.21.1` into `^^0.21.1` (issue #715: pnpm failed
-rem with ERR_PNPM_SPEC_NOT_SUPPORTED_BY_ANY_RESOLVER, so no preset plugin installed)
-rem and mangled `%`/`&` in other arguments as well. Handing `%*` straight to the
-rem target keeps arguments byte-identical. A batch target transfers control, so its
-rem exit code is ours; a `.exe`/`.com` target returns, and `exit /b %ERRORLEVEL%`
-rem still forwards its code (issue #130).
-:use_selected
-if exist "%PNPM_BIN%" goto :forward_selected
-if defined DSH_PNPM_SHIM_CHAIN goto :append_selected
-set "DSH_PNPM_SHIM_CHAIN=1"
-goto :forward_selected
-:append_selected
-if not "%DSH_PNPM_SHIM_CHAIN:~15,1%"=="" goto :reentry_limit
-set "DSH_PNPM_SHIM_CHAIN=%DSH_PNPM_SHIM_CHAIN%1"
-:forward_selected
-"%DSH_PNPM%" %*
-exit /b %ERRORLEVEL%
-
-:use_user
-if exist "%PNPM_BIN%" goto :forward_user
-if defined DSH_PNPM_SHIM_CHAIN goto :append_user
-set "DSH_PNPM_SHIM_CHAIN=1"
-goto :forward_user
-:append_user
-if not "%DSH_PNPM_SHIM_CHAIN:~15,1%"=="" goto :reentry_limit
-set "DSH_PNPM_SHIM_CHAIN=%DSH_PNPM_SHIM_CHAIN%1"
-:forward_user
-"%USER_PNPM%" %*
-exit /b %ERRORLEVEL%
-
-:reentry_limit
-1>&2 echo [pnpm] PNPM_REENTRY_LIMIT: Recursive forwarding exceeded 16 calls.
-exit /b 1
-
-:after_user
+if "%DSH_PREFER_BUNDLED_PNPM%"=="1" if exist "%PNPM_BIN%" set "PNPM_CLI=%PNPM_BIN%"
 {node_resolve}
 :launch
-if not exist "%PNPM_BIN%" goto :no_pnpm
-"%NODE%"{console_preload}{system_ca} "%PNPM_BIN%" %*
+if not exist "%PNPM_CLI%" goto :no_pnpm
+if not defined NODE goto :no_node
+"%NODE%"{console_preload}{system_ca} "%PNPM_CLI%" %*
 exit /b %ERRORLEVEL%
 
 :no_pnpm
-echo [pnpm] pnpm not found. Please run DeepSeek Harness Desktop to install it first. 1>&2
+echo [pnpm] pnpm entry not found: "%PNPM_CLI%" 1>&2
+echo [pnpm] resolved node: "%NODE%" 1>&2
+echo [pnpm] checked candidates: {pnpm_candidates} 1>&2
 exit /b 1
 
 :no_node
 echo [pnpm] Node.js runtime not found. Please run DeepSeek Harness Desktop to install it first. 1>&2
+echo [pnpm] resolved node: "%NODE%" 1>&2
 exit /b 1
 "#,
-        node_bin = portable_path_cmd(&paths.node_bin),
-        node_dir = portable_path_cmd(&paths.node_dir()),
+        node_bin = paths.tool_node_cmd(),
+        node_dir = paths.tool_node_dir_cmd(),
         git_dir = portable_path_cmd(&paths.git_dir()),
         pnpm_bin = portable_path_cmd(&paths.pnpm_bin),
+        pnpm_cli = resolved_cli,
+        pnpm_candidates = pnpm_candidates,
         system_ca = paths.system_ca_flag(),
-        node_resolve = cmd_node_resolve(paths.user_node_cmd().as_deref()),
+        node_resolve = cmd_tool_node_resolve(
+            &paths.tool_node_cmd(),
+            paths.tool_node.is_some(),
+        ),
         console_preload = paths.console_preload_cmd(),
     ))
 }
-
-/// Windows `pnpm.ps1` 内容：优先转发用户 pnpm（`Get-Command pnpm -All`，
-/// 排除本 shim 目录），否则用 node 运行捆绑 pnpm.cjs。
-/// `DSH_PREFER_BUNDLED_PNPM=1` 时捆绑版优先（见模块头注）。
+/// Windows `pnpm.ps1` 内容：与 cmd 版本一致，按显式路径直启 Node + pnpm 入口。
 #[cfg_attr(all(not(windows), not(test)), allow(dead_code))] // 仅 Windows 的 shim 落盘与单测使用
 pub fn build_pnpm_ps1_shim(paths: &ShimPaths) -> String {
     format!(
@@ -407,6 +440,7 @@ $nodeBin = '{node_bin}'
 $nodeDir = '{node_dir}'
 $gitDir = '{git_dir}'
 $pnpmBin = '{pnpm_bin}'
+$pnpmCli = '{pnpm_cli}'
 # Runtime override: the baked literal may be non-ASCII; the desktop app passes the
 # real path in DSH_PNPM_BIN (see the cmd shim note).
 if ($env:DSH_PNPM_BIN -and (Test-Path -LiteralPath $env:DSH_PNPM_BIN -PathType Leaf)) {{ $pnpmBin = $env:DSH_PNPM_BIN }}
@@ -419,85 +453,57 @@ try {{
 if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $gitDir 'git.exe'))) {{
     $env:PATH = $gitDir + ';' + $env:PATH
 }}
-
-$hasBundled = Test-Path -LiteralPath $pnpmBin -PathType Leaf
-$useBundled = $env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and $hasBundled
-
-if (-not $useBundled -and -not ($hasBundled -and $env:DSH_PNPM_SHIM_GUARD -eq '1')) {{
-    # The guard must not outlive this call: `$env:` writes are process-wide, so a
-    # forwarded pnpm would leave DSH_PNPM_SHIM_GUARD set in the caller's shell and
-    # send every later pnpm call straight to the bundled one. The cmd shim is
-    # immune through `setlocal`; PowerShell has no equivalent.
-    $guardBefore = $env:DSH_PNPM_SHIM_GUARD
-    $chainBefore = $env:DSH_PNPM_SHIM_CHAIN
-
-    # Use the exact user pnpm discovered by the desktop app.
-    if ($env:DSH_PNPM -and (Test-Path -LiteralPath $env:DSH_PNPM -PathType Leaf)) {{
-        try {{
-            if (-not $hasBundled) {{
-                if ($chainBefore.Length -ge 16) {{
-                    [Console]::Error.WriteLine('[pnpm] PNPM_REENTRY_LIMIT: Recursive forwarding exceeded 16 calls.')
-                    exit 1
-                }}
-                $env:DSH_PNPM_SHIM_CHAIN = $chainBefore + '1'
-            }}
-            $env:DSH_PNPM_SHIM_GUARD = '1'
-            & $env:DSH_PNPM @args
-        }} finally {{
-            $env:DSH_PNPM_SHIM_GUARD = $guardBefore
-            $env:DSH_PNPM_SHIM_CHAIN = $chainBefore
-        }}
-        exit $LASTEXITCODE
-    }}
-
-    # Prefer a user-installed pnpm (skip our own shim dir), fall back to bundled.
-    $selfDir = $PSScriptRoot.TrimEnd('\') + '\'
-    $userPnpm = Get-Command pnpm -All -ErrorAction SilentlyContinue |
-        Where-Object {{ $_.Source -and -not $_.Source.StartsWith($selfDir, [System.StringComparison]::OrdinalIgnoreCase) }} |
-        Select-Object -First 1
-    if ($userPnpm) {{
-        try {{
-            if (-not $hasBundled) {{
-                if ($chainBefore.Length -ge 16) {{
-                    [Console]::Error.WriteLine('[pnpm] PNPM_REENTRY_LIMIT: Recursive forwarding exceeded 16 calls.')
-                    exit 1
-                }}
-                $env:DSH_PNPM_SHIM_CHAIN = $chainBefore + '1'
-            }}
-            $env:DSH_PNPM_SHIM_GUARD = '1'
-            & $userPnpm.Source @args
-        }} finally {{
-            $env:DSH_PNPM_SHIM_GUARD = $guardBefore
-            $env:DSH_PNPM_SHIM_CHAIN = $chainBefore
-        }}
-        exit $LASTEXITCODE
-    }}
-}}
+# Explicit toolchain handoff wins; never search PATH or forward through .cmd.
+if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_PNPM_CLI -PathType Leaf)) {{ $pnpmCli = $env:DSH_TOOLCHAIN_PNPM_CLI }}
+if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -PathType Leaf)) {{ $pnpmCli = $pnpmBin }}
 
 {node_resolve}
 
-if (-not (Test-Path -LiteralPath $pnpmBin)) {{
-    Write-Error '[pnpm] pnpm not found. Please run DeepSeek Harness Desktop to install it first.'
+if (-not (Test-Path -LiteralPath $pnpmCli -PathType Leaf)) {{
+    [Console]::Error.WriteLine("[pnpm] pnpm entry not found: $pnpmCli")
+    [Console]::Error.WriteLine("[pnpm] resolved node: $node")
+    [Console]::Error.WriteLine("[pnpm] checked candidates: {pnpm_candidates}")
     exit 1
 }}
-Invoke-DshNode{console_preload}{system_ca} $pnpmBin @args
+Invoke-DshNode{console_preload}{system_ca} $pnpmCli @args
 exit $LASTEXITCODE
 "#,
-        node_bin = escape_path_ps1(&paths.node_bin),
-        node_dir = escape_path_ps1(&paths.node_dir()),
+        node_bin = escape_path_ps1(paths.tool_node_bin()),
+        node_dir = paths.tool_node_dir_ps1(),
         git_dir = escape_path_ps1(&paths.git_dir()),
         pnpm_bin = escape_path_ps1(&paths.pnpm_bin),
+        pnpm_cli = paths.pnpm_cli_ps1(),
+        pnpm_candidates = ps1_single_quote(&candidates_text(&paths.pnpm_candidates)),
         system_ca = paths.system_ca_flag(),
-        node_resolve = ps1_node_resolve(paths.user_node_ps1().as_deref()),
+        node_resolve = ps1_tool_node_resolve(&paths.tool_node_ps1(), paths.tool_node.is_some()),
         console_preload = paths.console_preload_ps1(),
     )
 }
-
-/// Unix `pnpm` shell 脚本内容（POSIX sh）：按 PATH 顺序转发第一个非本目录
-/// 的用户 pnpm，否则用 node 运行捆绑 pnpm.cjs。`DSH_PREFER_BUNDLED_PNPM=1`
-/// 时捆绑版优先（见模块头注）。
-#[cfg_attr(all(windows, not(test)), allow(dead_code))]
+/// Unix `pnpm` shell 脚本内容（POSIX sh）：按显式路径直启 Node + pnpm 入口。
+#[allow(dead_code)]
 pub fn build_pnpm_sh_shim(paths: &ShimPaths) -> String {
+    let use_tool_node = paths.tool_node.is_some();
+    let tool_node_baked = escape_path_sh(paths.tool_node_bin());
+    let node_resolve = if use_tool_node {
+        format!(
+            r#"NODE=""
+if [ -n "$DSH_TOOLCHAIN_NODE" ] && [ -x "$DSH_TOOLCHAIN_NODE" ]; then
+  NODE="$DSH_TOOLCHAIN_NODE"
+fi
+if [ -z "$NODE" ] && [ -x '{tool_node_baked}' ]; then
+  NODE='{tool_node_baked}'
+fi
+if [ -z "$NODE" ]; then
+  echo "Runtime not found. Please run DeepSeek Harness Desktop to install it first." >&2
+  exit 1
+fi
+export PATH="$(dirname "$NODE"):$PATH"
+export ELECTRON_RUN_AS_NODE=1
+"#
+        )
+    } else {
+        SH_NODE_RESOLVE.to_string()
+    };
     format!(
         r#"#!/bin/sh
 # DeepSeek Harness Desktop - pnpm command shim (generated)
@@ -505,70 +511,32 @@ pub fn build_pnpm_sh_shim(paths: &ShimPaths) -> String {
 NODE_BIN='{node_bin}'
 NODE_DIR='{node_dir}'
 PNPM_BIN='{pnpm_bin}'
+PNPM_CLI='{pnpm_cli}'
 # Runtime override: the desktop app passes the real bundled pnpm path here.
 if [ -n "$DSH_PNPM_BIN" ] && [ -f "$DSH_PNPM_BIN" ]; then PNPM_BIN="$DSH_PNPM_BIN"; fi
-
-USE_BUNDLED=
-if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then
-  USE_BUNDLED=1
-fi
-
-if [ -z "$USE_BUNDLED" ] && ! {{ [ "$DSH_PNPM_SHIM_GUARD" = "1" ] && [ -f "$PNPM_BIN" ]; }}; then
-  # Use the exact user pnpm discovered by the desktop app unless bundled was requested.
-  if [ -n "$DSH_PNPM" ] && [ -x "$DSH_PNPM" ]; then
-    if [ ! -f "$PNPM_BIN" ]; then
-      if [ "${{#DSH_PNPM_SHIM_CHAIN}}" -ge 16 ]; then
-        echo "[pnpm] PNPM_REENTRY_LIMIT: Recursive forwarding exceeded 16 calls." >&2
-        exit 1
-      fi
-      DSH_PNPM_SHIM_CHAIN="${{DSH_PNPM_SHIM_CHAIN}}1"
-      export DSH_PNPM_SHIM_CHAIN
-    fi
-    DSH_PNPM_SHIM_GUARD=1
-    export DSH_PNPM_SHIM_GUARD
-    exec "$DSH_PNPM" "$@"
-  fi
-
-  # Prefer a user-installed pnpm (skip our own shim dir), fall back to bundled.
-  SELF_DIR=$(cd "$(dirname "$0")" && pwd)
-  IFS=:
-  for dir in $PATH; do
-    if [ "$dir" = "$SELF_DIR" ]; then
-      continue
-    fi
-    if [ -x "$dir/pnpm" ]; then
-      if [ ! -f "$PNPM_BIN" ]; then
-        if [ "${{#DSH_PNPM_SHIM_CHAIN}}" -ge 16 ]; then
-          echo "[pnpm] PNPM_REENTRY_LIMIT: Recursive forwarding exceeded 16 calls." >&2
-          exit 1
-        fi
-        DSH_PNPM_SHIM_CHAIN="${{DSH_PNPM_SHIM_CHAIN}}1"
-        export DSH_PNPM_SHIM_CHAIN
-      fi
-      DSH_PNPM_SHIM_GUARD=1
-      export DSH_PNPM_SHIM_GUARD
-      exec "$dir/pnpm" "$@"
-    fi
-  done
-  unset IFS
-fi
+# Explicit toolchain handoff wins; never search PATH or forward through .cmd.
+if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ]; then PNPM_CLI="$DSH_TOOLCHAIN_PNPM_CLI"; fi
+if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_CLI="$PNPM_BIN"; fi
 
 {node_resolve}
 
-if [ ! -f "$PNPM_BIN" ]; then
-  echo "[pnpm] pnpm not found. Please run DeepSeek Harness Desktop to install it first." >&2
+if [ ! -f "$PNPM_CLI" ]; then
+  echo "[pnpm] pnpm entry not found: $PNPM_CLI" >&2
+  echo "[pnpm] resolved node: $NODE" >&2
+  echo "[pnpm] checked candidates: {pnpm_candidates}" >&2
   exit 1
 fi
-exec "$NODE"{system_ca} "$PNPM_BIN" "$@"
+exec "$NODE"{system_ca} "$PNPM_CLI" "$@"
 "#,
-        node_bin = escape_path_sh(&paths.node_bin),
-        node_dir = escape_path_sh(&paths.node_dir()),
+        node_bin = escape_path_sh(paths.tool_node_bin()),
+        node_dir = escape_path_sh(&paths.tool_node_dir()),
         pnpm_bin = escape_path_sh(&paths.pnpm_bin),
+        pnpm_cli = paths.pnpm_cli_sh(),
+        pnpm_candidates = candidates_text(&paths.pnpm_candidates),
         system_ca = paths.system_ca_flag(),
-        node_resolve = SH_NODE_RESOLVE,
+        node_resolve = node_resolve,
     )
 }
-
 // ---------------------------------------------------------------------------
 // node 启动器（`node` / `node.cmd`）
 //
@@ -610,8 +578,8 @@ exit /b %ERRORLEVEL%
 echo [node] Runtime not found: %NODE_BIN% 1>&2
 exit /b 1
 "#,
-        node_bin = portable_path_cmd(&paths.node_bin),
-        node_dir = portable_path_cmd(&paths.node_dir()),
+        node_bin = paths.tool_node_cmd(),
+        node_dir = paths.tool_node_dir_cmd(),
         user_node = cmd_user_node_precedence(paths.user_node_cmd().as_deref()),
         console_preload = paths.console_preload_cmd(),
     ))
@@ -635,7 +603,7 @@ if [ -n "$NODE" ]; then
 fi
 exec "$NODE_BIN" --expose-internals "$@"
 "#,
-        node_bin = escape_path_sh(&paths.node_bin),
+        node_bin = escape_path_sh(paths.tool_node_bin()),
         user_node = SH_USER_NODE_PRECEDENCE,
     )
 }
@@ -651,6 +619,17 @@ exec "$NODE_BIN" --expose-internals "$@"
 // ---------------------------------------------------------------------------
 
 fn build_npm_cli_cmd_shim(paths: &ShimPaths, shim_name: &str, cli_file: &str) -> String {
+    let baked_cli = paths
+        .npm_entry_for(cli_file)
+        .as_deref()
+        .map(portable_path_cmd)
+        .unwrap_or_default();
+    let cli_display = if baked_cli.is_empty() {
+        format!("(no npm cli resolved for {cli_file})")
+    } else {
+        baked_cli.clone()
+    };
+    let npm_candidates = cmd_echo_text(&candidates_text(&paths.npm_candidates));
     normalize_cmd_line_endings(format!(
         r#"@echo off
 rem DeepSeek Harness Desktop - {shim_name} command shim (generated)
@@ -658,6 +637,7 @@ rem Do not edit: regenerated by the desktop app on install/startup.
 setlocal
 set "NODE_BIN={node_bin}"
 set "NODE_DIR={node_dir}"
+set "NPM_CLI={npm_cli}"
 rem Use bundled MinGit only when system Git lacks its HTTPS transport helper.
 rem Never export it as GIT_DIR: that variable names a repository, not a bin dir.
 set "SYSTEM_GIT_WORKS="
@@ -667,76 +647,40 @@ rem Tools must not see Electron's asar shim (issue #1739): it reads any path
 rem containing ".asar" as an archive, so a directory below one only yields ENOTDIR.
 set "ELECTRON_NO_ASAR=1"
 {node_resolve}
-rem CMD_NODE_RESOLVE jumps here for every node it accepts, so the cli lookup
-rem below must sit at :launch rather than after a separate label.
 :launch
-rem There is no standalone Node runtime, and the bundled Electron distribution
-rem carries no npm: resolve the cli from an npm installation on PATH instead,
-rem then forward to the user's own shim when even that is missing.
-set "NPM_CLI="
-for /f "delims=" %%n in ('where npm 2^>nul') do if not defined NPM_DIR for %%d in ("%%~dpn") do if /i not "%%~dpn"=="%~dp0" set "NPM_DIR=%%~fdpn"
-if defined NPM_DIR for %%c in (
-  "%NPM_DIR%node_modules\npm\bin\{cli_file}"
-  "%NPM_DIR%..\node_modules\npm\bin\{cli_file}"
-  "%NPM_DIR%..\lib\node_modules\npm\bin\{cli_file}"
-) do if not defined NPM_CLI if exist "%%~c" set "NPM_CLI=%%~c"
-if defined NPM_CLI goto :npm_run
-rem No usable npm next to node: forward the user's own {shim_name} instead
-rem (skipping our own shim dir, and only executable extensions).
-set "SELF_PREFIX=%~dp0"
-set "SELF_PREFIX=%SELF_PREFIX:~0,-1%"
-set "USER_NPM="
-for /f "delims=" %%p in ('where {shim_name} 2^>nul') do (
-  if not defined USER_NPM (
-    if /i not "%%p"=="%SELF_PREFIX%\{shim_name}.cmd" (
-      if /i not "%%p"=="%SELF_PREFIX%\{shim_name}.exe" (
-        if /i not "%%p"=="%SELF_PREFIX%\{shim_name}.bat" (
-          if /i "%%~xp"==".cmd" set "USER_NPM=%%p"
-          if /i "%%~xp"==".exe" set "USER_NPM=%%p"
-          if /i "%%~xp"==".bat" set "USER_NPM=%%p"
-        )
-      )
-    )
-  )
-)
-if not defined USER_NPM goto :no_npm
-if not defined DSH_NPM_SHIM_CHAIN goto :npm_forward_user
-for %%c in ("%DSH_NPM_SHIM_CHAIN:;=" "%") do if /i "%%~c"=="%USER_NPM%" goto :npm_reentry_limit
-:npm_forward_user
-set "DSH_NPM_SHIM_CHAIN=%DSH_NPM_SHIM_CHAIN%;%USER_NPM%"
-rem Forward by invoking the target directly, never through `call`: the extra
-rem interpretation layer re-expands %* and mangles already-escaped arguments.
-"%USER_NPM%" %*
-exit /b %ERRORLEVEL%
-
-:npm_run
+rem Resolve the npm CLI from the explicit toolchain handoff; never guess it by
+rem searching PATH or reading a wrapper's text.
+if defined DSH_TOOLCHAIN_NPM_CLI set "NPM_CLI=%DSH_TOOLCHAIN_NPM_CLI%"
 if not exist "%NPM_CLI%" goto :no_npm
+if not defined NODE goto :no_node
 "%NODE%"{console_preload}{system_ca} "%NPM_CLI%" %*
 exit /b %ERRORLEVEL%
 
-:npm_reentry_limit
-1>&2 echo [{shim_name}] NPM_REENTRY_LIMIT: Recursive forwarding revisited the same command.
-exit /b 1
-
 :no_npm
-echo [{shim_name}] npm cli not found. Please run DeepSeek Harness Desktop to install it first. 1>&2
+echo [{shim_name}] npm cli not found: "%NPM_CLI%" 1>&2
+echo [{shim_name}] resolved node: "%NODE%" 1>&2
+echo [{shim_name}] checked candidates: {npm_candidates} 1>&2
 exit /b 1
 
 :no_node
 echo [{shim_name}] Node.js runtime not found. Please run DeepSeek Harness Desktop to install it first. 1>&2
+echo [{shim_name}] resolved node: "%NODE%" 1>&2
 exit /b 1
 "#,
-        node_bin = portable_path_cmd(&paths.node_bin),
-        node_dir = portable_path_cmd(&paths.node_dir()),
+        node_bin = paths.tool_node_cmd(),
+        node_dir = paths.tool_node_dir_cmd(),
         git_dir = portable_path_cmd(&paths.git_dir()),
         shim_name = shim_name,
-        cli_file = cli_file,
+        npm_cli = cli_display,
+        npm_candidates = npm_candidates,
         system_ca = paths.system_ca_flag(),
-        node_resolve = cmd_node_resolve(paths.user_node_cmd().as_deref()),
+        node_resolve = cmd_tool_node_resolve(
+            &paths.tool_node_cmd(),
+            paths.tool_node.is_some(),
+        ),
         console_preload = paths.console_preload_cmd(),
     ))
 }
-
 /// Windows `npx.cmd` 内容（见 npx/npm shim 段注释）。
 #[cfg_attr(all(not(windows), not(test)), allow(dead_code))]
 pub fn build_npx_cmd_shim(paths: &ShimPaths) -> String {
@@ -751,6 +695,16 @@ pub fn build_npm_cmd_shim(paths: &ShimPaths) -> String {
 
 #[cfg(windows)]
 fn build_npm_cli_ps1_shim(paths: &ShimPaths, shim_name: &str, cli_file: &str) -> String {
+    let baked_cli = paths
+        .npm_entry_for(cli_file)
+        .as_deref()
+        .map(escape_path_ps1)
+        .unwrap_or_default();
+    let cli_display = if baked_cli.is_empty() {
+        format!("(no npm cli resolved for {cli_file})")
+    } else {
+        baked_cli.clone()
+    };
     format!(
         r#"# DeepSeek Harness Desktop - {shim_name} command shim (generated)
 # Do not edit: regenerated by the desktop app on install/startup.
@@ -758,6 +712,7 @@ $ErrorActionPreference = "Stop"
 $nodeBin = '{node_bin}'
 $nodeDir = '{node_dir}'
 $gitDir = '{git_dir}'
+$npmCli = '{npm_cli}'
 # Use bundled MinGit only when system Git lacks its HTTPS transport helper.
 $systemGitWorks = $false
 try {{
@@ -767,71 +722,30 @@ try {{
 if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $gitDir 'git.exe'))) {{
     $env:PATH = $gitDir + ';' + $env:PATH
 }}
+# Resolve the npm CLI from the explicit toolchain handoff; never guess it via
+# PATH or a .cmd wrapper's text.
+if ($env:DSH_TOOLCHAIN_NPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NPM_CLI -PathType Leaf)) {{ $npmCli = $env:DSH_TOOLCHAIN_NPM_CLI }}
 {node_resolve}
-# The cli entry ships with npm, so it is looked up next to the node that will run
-# it: a version manager's node directory may hold no npm at all, and a relative
-# wrapper cannot reach one.
-$nodePath = $node
-if ($node -eq 'node') {{
-    $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
-    if ($nodeCommand) {{ $nodePath = $nodeCommand.Source }}
-}}
-# Issue #1042: resolve the installation behind a version-manager launcher.
-try {{
-    $actualNode = & $node -p 'process.execPath' 2>$null | ForEach-Object {{ $_ }}
-    if ($LASTEXITCODE -eq 0 -and $actualNode -is [string] -and (Test-Path -LiteralPath $actualNode -PathType Leaf)) {{ $nodePath = $actualNode }}
-}} catch {{}}
-$npmNodeDir = $null
-if ($nodePath -and $nodePath -ne 'node') {{ $npmNodeDir = Split-Path -Parent $nodePath }}
-$cli = $null
-if ($npmNodeDir) {{
-    foreach ($candidate in @(
-        (Join-Path $npmNodeDir 'node_modules\npm\bin\{cli_file}'),
-        (Join-Path $npmNodeDir 'lib\node_modules\npm\bin\{cli_file}'),
-        (Join-Path $npmNodeDir '..\lib\node_modules\npm\bin\{cli_file}')
-    )) {{
-        if (-not $cli -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {{ $cli = $candidate }}
-    }}
-}}
-if (-not $cli) {{
-    # No usable npm next to node: forward the user's own {shim_name} instead
-    # (skipping our own shim dir).
-    $selfDir = $PSScriptRoot.TrimEnd('\') + '\'
-    $userCommand = Get-Command {shim_name} -All -ErrorAction SilentlyContinue |
-        Where-Object {{ $_.Source -and -not $_.Source.StartsWith($selfDir, [System.StringComparison]::OrdinalIgnoreCase) }} |
-        Select-Object -First 1
-    if ($userCommand) {{
-        $chainBefore = $env:DSH_NPM_SHIM_CHAIN
-        if ($chainBefore -and $chainBefore.Split(';') -contains $userCommand.Source) {{
-            [Console]::Error.WriteLine('[{shim_name}] NPM_REENTRY_LIMIT: Recursive forwarding revisited the same command.')
-            exit 1
-        }}
-        try {{
-            $env:DSH_NPM_SHIM_CHAIN = $chainBefore + ';' + $userCommand.Source
-            & $userCommand.Source @args
-            $forwardExitCode = $LASTEXITCODE
-        }} finally {{
-            $env:DSH_NPM_SHIM_CHAIN = $chainBefore
-        }}
-        exit $forwardExitCode
-    }}
-    Write-Error '[{shim_name}] npm cli not found. Please run DeepSeek Harness Desktop to install it first.'
+if (-not (Test-Path -LiteralPath $npmCli -PathType Leaf)) {{
+    [Console]::Error.WriteLine("[{shim_name}] npm cli not found: $npmCli")
+    [Console]::Error.WriteLine("[{shim_name}] resolved node: $node")
+    [Console]::Error.WriteLine("[{shim_name}] checked candidates: {npm_candidates}")
     exit 1
 }}
-Invoke-DshNode{console_preload}{system_ca} $cli @args
+Invoke-DshNode{console_preload}{system_ca} $npmCli @args
 exit $LASTEXITCODE
 "#,
-        node_bin = escape_path_ps1(&paths.node_bin),
-        node_dir = escape_path_ps1(&paths.node_dir()),
+        node_bin = escape_path_ps1(paths.tool_node_bin()),
+        node_dir = paths.tool_node_dir_ps1(),
         git_dir = escape_path_ps1(&paths.git_dir()),
         shim_name = shim_name,
-        cli_file = cli_file,
+        npm_cli = cli_display,
+        npm_candidates = ps1_single_quote(&candidates_text(&paths.npm_candidates)),
         system_ca = paths.system_ca_flag(),
-        node_resolve = ps1_node_resolve(paths.user_node_ps1().as_deref()),
+        node_resolve = ps1_tool_node_resolve(&paths.tool_node_ps1(), paths.tool_node.is_some()),
         console_preload = paths.console_preload_ps1(),
     )
 }
-
 /// Windows `npx.ps1` 内容（见 npx/npm shim 段注释）。
 #[cfg(windows)]
 pub fn build_npx_ps1_shim(paths: &ShimPaths) -> String {
@@ -946,19 +860,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pnpm_shim_prefers_a_compatible_local_node_over_the_bundled_electron() {
-        let mut paths = sample_shim_paths();
-        let local = sample_local_node();
-        paths.user_node = Some(local.clone());
-        let content = build_pnpm_cmd_shim(&paths);
-        let baked = format!("set \"NODE={}\"", portable_path_cmd(&local));
-        let local_at = content.find(&baked).expect("local node must be baked");
-        let electron_at = content.find("set \"NODE=%NODE_BIN%\"").expect("electron fallback");
-        assert!(local_at < electron_at, "{content}");
-        assert!(content.contains(&baked), "{content}");
-        assert!(content.contains("if exist \"%NODE%\" goto :launch"), "{content}");
-    }
 
     #[test]
     fn dsh_shim_keeps_the_bundled_electron_runtime() {
@@ -1347,371 +1248,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn pnpm_cmd_shim_contains_user_precedence() {
-        let paths = sample_shim_paths();
-        let content = build_pnpm_cmd_shim(&paths);
-        assert!(content.contains("pnpm command shim"));
-        assert!(content.contains(&paths.pnpm_bin.to_string_lossy().to_string()));
-        assert!(content.contains("where pnpm"));
-        assert!(content.contains("SELF_PREFIX"));
-        assert!(content.contains(r#""%USER_PNPM%" %*"#));
-        assert!(content.contains(":use_user"));
-        assert!(content.contains(&paths.node_bin.to_string_lossy().to_string()));
-        // 应用内部安装可经 DSH_PREFER_BUNDLED_PNPM=1 强制捆绑版（须在用户搜索前生效）
-        assert!(content.contains("DSH_PREFER_BUNDLED_PNPM"));
-        let env_at = content.find("DSH_PREFER_BUNDLED_PNPM").unwrap();
-        let exact_at = content.find("if defined DSH_PNPM (").unwrap();
-        let user_at = content.find("where pnpm").unwrap();
-        assert!(env_at < exact_at && exact_at < user_at);
-        assert_eq!(content.matches("if defined DSH_PNPM (").count(), 1);
-    }
 
-    /// 生成的 `npx.cmd` 必须能真正跑起来：所选 node 目录没有 npm 时回落到
-    /// 捆绑运行时的 cli，由替身 node 回报它拿到的 cli 入口与参数。
-    #[cfg(windows)]
-    const NPM_SHIM_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(120);
-
-    #[cfg(windows)]
-    async fn run_npm_shim_fixture(
-        shim: &Path,
-        node: &Path,
-        path: &std::ffi::OsStr,
-    ) -> std::process::Output {
-        std::fs::write(
-            shim.parent().unwrap().join("git.cmd"),
-            "@echo off\r\nexit /b 1\r\n",
-        )
-        .unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap();
-        let system32 = PathBuf::from(system_root).join("System32");
-        let mut command = if shim.extension().unwrap() == "ps1" {
-            let mut command = tokio::process::Command::new(
-                system32.join("WindowsPowerShell/v1.0/powershell.exe"),
-            );
-            command.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]);
-            command
-        } else {
-            let mut command = tokio::process::Command::new(system32.join("cmd.exe"));
-            command.args(["/d", "/c"]);
-            command
-        };
-        use std::os::windows::process::CommandExt;
-        command.as_std_mut().creation_flags(0x08000000);
-        tokio::time::timeout(
-            NPM_SHIM_HANG_GUARD,
-            command
-                .arg(shim)
-                .arg("--version")
-                .current_dir(shim.parent().unwrap())
-                .env("DSH_NODE", node)
-                .env("PATH", path)
-                .env_remove("DSH_NPM_SHIM_CHAIN")
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "{} shim must terminate within {NPM_SHIM_HANG_GUARD:?}",
-                shim.display()
-            )
-        })
-        .unwrap()
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn npm_shims_stop_forwarding_when_the_same_candidate_reenters() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dunce::canonicalize(dir.path()).unwrap();
-        let shim_dir = root.join("desktop bin");
-        let user_dir = root.join("user bin");
-        std::fs::create_dir_all(&shim_dir).unwrap();
-        std::fs::create_dir_all(&user_dir).unwrap();
-        let node = root.join("node.cmd");
-        std::fs::write(&node, "@echo off\r\nexit /b 1\r\n").unwrap();
-        let system32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
-        let path = std::env::join_paths([&shim_dir, &user_dir, &system32]).unwrap();
-        let paths = shim_paths_for(&root.join("missing app"));
-        for (name, cmd, ps1) in [
-            (
-                "npx",
-                build_npx_cmd_shim(&paths),
-                build_npx_ps1_shim(&paths),
-            ),
-            (
-                "npm",
-                build_npm_cmd_shim(&paths),
-                build_npm_ps1_shim(&paths),
-            ),
-        ] {
-            std::fs::write(
-                user_dir.join(format!("{name}.cmd")),
-                format!("@echo off\r\necho FORWARDER\r\n{name} %*\r\n"),
-            )
-            .unwrap();
-            for (extension, content) in [("cmd", cmd), ("ps1", ps1)] {
-                let shim = shim_dir.join(format!("{name}.{extension}"));
-                std::fs::write(&shim, content).unwrap();
-                let output = run_npm_shim_fixture(&shim, &node, &path).await;
-                assert_eq!(
-                    output.status.code(),
-                    Some(1),
-                    "{shim:?}: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                assert_eq!(
-                    String::from_utf8_lossy(&output.stdout)
-                        .matches("FORWARDER")
-                        .count(),
-                    1,
-                    "{shim:?}"
-                );
-                assert!(
-                    String::from_utf8_lossy(&output.stderr).contains("NPM_REENTRY_LIMIT"),
-                    "{shim:?}: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-            }
-        }
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn npm_shims_allow_forwarding_to_a_different_candidate() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dunce::canonicalize(dir.path()).unwrap();
-        let shim_dir = root.join("desktop bin");
-        let first_dir = root.join("first user bin");
-        let second_dir = root.join("second user bin");
-        for path in [&shim_dir, &first_dir, &second_dir] {
-            std::fs::create_dir_all(path).unwrap();
-        }
-        let node = root.join("node.cmd");
-        std::fs::write(&node, "@echo off\r\nexit /b 1\r\n").unwrap();
-        let system32 = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
-        let path = std::env::join_paths([&shim_dir, &first_dir, &second_dir, &system32]).unwrap();
-        let next_path = std::env::join_paths([&shim_dir, &second_dir, &system32]).unwrap();
-        let paths = shim_paths_for(&root.join("missing app"));
-        for (name, cmd, ps1) in [
-            (
-                "npx",
-                build_npx_cmd_shim(&paths),
-                build_npx_ps1_shim(&paths),
-            ),
-            (
-                "npm",
-                build_npm_cmd_shim(&paths),
-                build_npm_ps1_shim(&paths),
-            ),
-        ] {
-            std::fs::write(
-                first_dir.join(format!("{name}.cmd")),
-                format!(
-                    "@echo off\r\nset \"PATH={}\"\r\n{name} %*\r\n",
-                    next_path.to_string_lossy()
-                ),
-            )
-            .unwrap();
-            std::fs::write(
-                second_dir.join(format!("{name}.cmd")),
-                "@echo off\r\necho TARGET=[%~1]\r\nexit /b 37\r\n",
-            )
-            .unwrap();
-            for (extension, content) in [("cmd", cmd), ("ps1", ps1)] {
-                let shim = shim_dir.join(format!("{name}.{extension}"));
-                std::fs::write(&shim, content).unwrap();
-                let output = run_npm_shim_fixture(&shim, &node, &path).await;
-                assert_eq!(
-                    output.status.code(),
-                    Some(37),
-                    "{shim:?}: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                assert_eq!(
-                    String::from_utf8_lossy(&output.stdout).trim(),
-                    "TARGET=[--version]",
-                    "{shim:?}"
-                );
-            }
-        }
-    }
-
-    /// 真实执行生成的 `npx.ps1`：DSH_NODE 指向的目录没有 npm 时回落到捆绑 cli。
-    /// issue #130：真实执行生成的 cmd shim，确保用户 pnpm 的失败码不会因 cmd
-    /// 括号块预展开 `%ERRORLEVEL%` 而被吞成 0。
-    ///
-    /// 临时目录必须取规范长路径：CI（windows-latest）的 TEMP 是 8.3 短路径
-    /// （`C:\Users\RUNNER~1\...`），而 `where pnpm` 一律回长路径，shim 的自身
-    /// 排除比对（`%~dp0` 对 `where` 输出）随即失效、把自身当用户 pnpm 转发一次，
-    /// 本用例断言的「直达用户 pnpm」路径就不会被走到。
-    #[cfg(windows)]
-    #[test]
-    fn pnpm_cmd_shim_propagates_user_exit_code_in_real_cmd() {
-        let dir = dunce::canonicalize(temp_dir("pnpm-exit-code")).unwrap();
-        let shim_dir = dir.join("desktop-bin");
-        let user_dir = dir.join("user-bin");
-        std::fs::create_dir_all(&shim_dir).unwrap();
-        std::fs::create_dir_all(&user_dir).unwrap();
-        let shim = shim_dir.join("pnpm.cmd");
-        std::fs::write(
-            &shim,
-            build_pnpm_cmd_shim(&shim_paths_for(&dir.join("app"))),
-        )
-        .unwrap();
-        std::fs::write(
-            user_dir.join("pnpm.cmd"),
-            "@echo off\r\necho REAL_USER_PNPM\r\nexit /b 37\r\n",
-        )
-        .unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let system32 = PathBuf::from(&system_root).join("System32");
-        let path = std::env::join_paths([&shim_dir, &user_dir, &system32]).unwrap();
-        let output = std::process::Command::new(system32.join("cmd.exe"))
-            .args(["/d", "/c"])
-            .arg(&shim)
-            .arg("--version")
-            .env("PATH", path)
-            .env("SystemRoot", system_root)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(37));
-        assert!(String::from_utf8_lossy(&output.stdout).contains("REAL_USER_PNPM"));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// issue #121：选定 pnpm 即使不在子进程 PATH 中，也必须由 shim 执行。
-    #[cfg(windows)]
-    #[test]
-    fn pnpm_cmd_shim_uses_selected_pnpm_with_restricted_path() {
-        let dir = temp_dir("pnpm-selected");
-        let selected = dir.join("selected pnpm.cmd");
-        std::fs::write(
-            &selected,
-            "@echo off\r\necho SELECTED_PNPM %*\r\nexit /b 37\r\n",
-        )
-        .unwrap();
-        let selected = dunce::canonicalize(&selected).unwrap();
-        assert!(!selected.to_string_lossy().starts_with(r"\\?\"));
-        let shim = dir.join("pnpm.cmd");
-        std::fs::write(
-            &shim,
-            build_pnpm_cmd_shim(&shim_paths_for(&dir.join("app"))),
-        )
-        .unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let system32 = PathBuf::from(&system_root).join("System32");
-        let output = std::process::Command::new(system32.join("cmd.exe"))
-            .args(["/d", "/c"])
-            .arg(&shim)
-            .arg("probe-121")
-            .env("PATH", &system32)
-            .env("SystemRoot", system_root)
-            .env("DSH_PNPM", &selected)
-            .env("DSH_PREFER_BUNDLED_PNPM", "1")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(37));
-        assert!(String::from_utf8_lossy(&output.stdout).contains("SELECTED_PNPM probe-121"));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// 回归：脚本内嵌套的 pnpm（`pnpm run` 再调 pnpm）会继承上一跳置位的重入
-    /// 保护变量。捆绑版缺失时保护无法终止转发链，只有回退用户 pnpm 才对——
-    /// 否则 `pnpm dev:desktop` 里的 `pnpm dev:plugins` 直接报 pnpm not found。
-    #[cfg(windows)]
-    #[test]
-    fn pnpm_cmd_shim_keeps_user_fallback_when_guard_set_without_bundle() {
-        let dir = temp_dir("pnpm-guard-no-bundle");
-        let selected = dir.join("selected pnpm.cmd");
-        std::fs::write(
-            &selected,
-            "@echo off\r\necho SELECTED_PNPM %*\r\nexit /b 37\r\n",
-        )
-        .unwrap();
-        let selected = dunce::canonicalize(&selected).unwrap();
-        let shim = dir.join("pnpm.cmd");
-        std::fs::write(
-            &shim,
-            build_pnpm_cmd_shim(&shim_paths_for(&dir.join("app"))),
-        )
-        .unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let system32 = PathBuf::from(&system_root).join("System32");
-        let output = std::process::Command::new(system32.join("cmd.exe"))
-            .args(["/d", "/c"])
-            .arg(&shim)
-            .arg("probe-guard")
-            .env("PATH", &system32)
-            .env("SystemRoot", system_root)
-            .env("DSH_PNPM", &selected)
-            .env("DSH_PNPM_SHIM_GUARD", "1")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(37));
-        assert!(
-            String::from_utf8_lossy(&output.stdout).contains("SELECTED_PNPM probe-guard"),
-            "unexpected stdout: {}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// 两个变量同时存在且捆绑文件可用时，显式的捆绑策略必须优先。
-    #[cfg(windows)]
-    #[test]
-    fn pnpm_cmd_shim_prefers_existing_bundle_over_selected_path() {
-        let dir = temp_dir("pnpm-both-vars");
-        let app_dir = dir.join("app");
-        let pnpm_bin = app_dir.join("dependencies/pnpm/bin/pnpm.cjs");
-        std::fs::create_dir_all(pnpm_bin.parent().unwrap()).unwrap();
-        std::fs::write(&pnpm_bin, "fixture").unwrap();
-        let selected = dir.join("selected.cmd");
-        let node = dir.join("node.cmd");
-        std::fs::write(&selected, "@echo off\r\necho SELECTED\r\n").unwrap();
-        std::fs::write(&node, "@echo off\r\necho BUNDLED %*\r\nexit /b 0\r\n").unwrap();
-        let shim = dir.join("pnpm.cmd");
-        std::fs::write(&shim, build_pnpm_cmd_shim(&shim_paths_for(&app_dir))).unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let system32 = PathBuf::from(&system_root).join("System32");
-        let output = std::process::Command::new(system32.join("cmd.exe"))
-            .args(["/d", "/c"])
-            .arg(&shim)
-            .arg("both-vars")
-            .env("PATH", &system32)
-            .env("SystemRoot", system_root)
-            .env("DSH_NODE", &node)
-            .env("DSH_PNPM", &selected)
-            .env("DSH_PREFER_BUNDLED_PNPM", "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success());
-        assert!(stdout.contains("BUNDLED"));
-        assert!(!stdout.contains("SELECTED"));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn pnpm_ps1_shim_contains_user_precedence() {
-        let paths = sample_shim_paths();
-        let content = build_pnpm_ps1_shim(&paths);
-        assert!(content.contains("Get-Command pnpm -All"));
-        assert!(content.contains("$PSScriptRoot"));
-        assert!(content.contains("$userPnpm.Source"));
-        assert!(content.contains("@args"));
-        assert!(content.contains(&format!(
-            "$nodeBin = '{}'",
-            paths.node_bin.to_string_lossy()
-        )));
-        assert!(content.contains("$env:DSH_PREFER_BUNDLED_PNPM"));
-        assert!(content.contains("$env:DSH_PNPM"));
-        let bundled_at = content.find("$useBundled =").unwrap();
-        let exact_at = content.find("& $env:DSH_PNPM @args").unwrap();
-        let path_at = content.find("Get-Command pnpm -All").unwrap();
-        assert!(bundled_at < exact_at && exact_at < path_at);
-    }
 
     #[cfg(windows)]
     #[tokio::test]
@@ -1776,366 +1313,17 @@ exit $LASTEXITCODE
         );
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn pnpm_ps1_shim_dispatches_exact_path_with_spaces_args_and_exit_code() {
-        let dir = temp_dir("pnpm-ps1-selected");
-        let selected = dir.join("selected pnpm.cmd");
-        std::fs::write(&selected, "@echo off\r\necho SELECTED:%*\r\nexit /b 37\r\n").unwrap();
-        let shim = dir.join("pnpm.ps1");
-        std::fs::write(
-            &shim,
-            build_pnpm_ps1_shim(&shim_paths_for(&dir.join("app"))),
-        )
-        .unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let powershell =
-            PathBuf::from(&system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        let output = std::process::Command::new(powershell)
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&shim)
-            .args(["alpha beta", "gamma"])
-            .env("DSH_PNPM", &selected)
-            .env("DSH_PREFER_BUNDLED_PNPM", "1")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(37));
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            stdout.contains("SELECTED:\"alpha beta\" gamma"),
-            "unexpected stdout: {stdout:?}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
 
-    #[cfg(windows)]
-    #[test]
-    fn pnpm_ps1_shim_prefers_existing_bundle_over_selected_path() {
-        let dir = temp_dir("pnpm-ps1-both-vars");
-        let app_dir = dir.join("app");
-        let pnpm_bin = app_dir.join("dependencies/pnpm/bin/pnpm.cjs");
-        std::fs::create_dir_all(pnpm_bin.parent().unwrap()).unwrap();
-        std::fs::write(&pnpm_bin, "fixture").unwrap();
-        let selected = dir.join("selected.cmd");
-        let node = dir.join("node.cmd");
-        std::fs::write(&selected, "@echo off\r\necho SELECTED\r\n").unwrap();
-        std::fs::write(&node, "@echo off\r\necho BUNDLED %*\r\nexit /b 0\r\n").unwrap();
-        let shim = dir.join("pnpm.ps1");
-        std::fs::write(&shim, build_pnpm_ps1_shim(&shim_paths_for(&app_dir))).unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let powershell =
-            PathBuf::from(&system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        let output = std::process::Command::new(powershell)
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&shim)
-            .arg("both-vars")
-            .env("DSH_NODE", &node)
-            .env("DSH_PNPM", &selected)
-            .env("DSH_PREFER_BUNDLED_PNPM", "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success(),
-            "stderr: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(stdout.contains("BUNDLED"), "unexpected stdout: {stdout:?}");
-        assert!(!stdout.contains("SELECTED"));
-        let _ = std::fs::remove_dir_all(dir);
-    }
 
-    /// 回归：ps1 侧同样禁止在捆绑版缺失时按重入保护直落捆绑版。
-    #[cfg(windows)]
-    #[test]
-    fn pnpm_ps1_shim_keeps_user_fallback_when_guard_set_without_bundle() {
-        let dir = temp_dir("pnpm-ps1-guard-no-bundle");
-        let selected = dir.join("selected pnpm.cmd");
-        std::fs::write(&selected, "@echo off\r\necho SELECTED:%*\r\nexit /b 37\r\n").unwrap();
-        let shim = dir.join("pnpm.ps1");
-        std::fs::write(
-            &shim,
-            build_pnpm_ps1_shim(&shim_paths_for(&dir.join("app"))),
-        )
-        .unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let powershell =
-            PathBuf::from(&system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        let output = std::process::Command::new(powershell)
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-            .arg(&shim)
-            .arg("probe-guard")
-            .env("DSH_PNPM", &selected)
-            .env("DSH_PNPM_SHIM_GUARD", "1")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(37));
-        assert!(
-            String::from_utf8_lossy(&output.stdout).contains("SELECTED:probe-guard"),
-            "unexpected stdout: {}",
-            String::from_utf8_lossy(&output.stdout)
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
 
-    /// 回归：`$env:` 写入是进程级的，转发后必须还原重入保护——否则同一次
-    /// PowerShell 会话里后续每个 pnpm 都直落捆绑版，捆绑缺失时误报未安装。
-    #[cfg(windows)]
-    #[test]
-    fn pnpm_ps1_shim_restores_reentry_guard_after_forwarding() {
-        let dir = temp_dir("pnpm-ps1-guard-restore");
-        let target = dir.join("target.cmd");
-        std::fs::write(&target, "@echo off\r\nexit /b 0\r\n").unwrap();
-        let shim = dir.join("pnpm.ps1");
-        std::fs::write(
-            &shim,
-            build_pnpm_ps1_shim(&shim_paths_for(&dir.join("app"))),
-        )
-        .unwrap();
-        let driver = dir.join("driver.ps1");
-        std::fs::write(
-            &driver,
-            format!(
-                "& '{}' probe\n'GUARD=[' + $env:DSH_PNPM_SHIM_GUARD + ']'\nexit 0\n",
-                shim.display()
-            ),
-        )
-        .unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let powershell =
-            PathBuf::from(&system_root).join("System32/WindowsPowerShell/v1.0/powershell.exe");
-        let run = |guard: Option<&str>| {
-            let mut command = std::process::Command::new(&powershell);
-            command
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-                .arg(&driver)
-                .env("DSH_PNPM", &target)
-                .env_remove("DSH_PNPM_SHIM_GUARD");
-            if let Some(guard) = guard {
-                command.env("DSH_PNPM_SHIM_GUARD", guard);
-            }
-            String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned()
-        };
-        assert!(run(None).contains("GUARD=[]"), "guard not dropped");
-        assert!(run(Some("0")).contains("GUARD=[0]"), "guard not restored");
-        let _ = std::fs::remove_dir_all(dir);
-    }
 
-    #[test]
-    fn pnpm_sh_shim_contains_user_precedence() {
-        let paths = sample_shim_paths();
-        let content = build_pnpm_sh_shim(&paths);
-        assert!(content.starts_with("#!/bin/sh"));
-        assert!(content.contains(r#"exec "$dir/pnpm" "$@""#));
-        assert!(content.contains("SELF_DIR"));
-        assert!(content.contains(r#"exec "$NODE" "$PNPM_BIN" "$@""#));
-        assert!(content.contains(&format!("NODE_BIN='{}'", paths.node_bin.to_string_lossy())));
-        assert!(content.contains("DSH_PREFER_BUNDLED_PNPM"));
-        assert!(content.contains(r#"exec "$DSH_PNPM" "$@""#));
-        let bundled_at = content.find("USE_BUNDLED=").unwrap();
-        let exact_at = content.find(r#"exec "$DSH_PNPM" "$@""#).unwrap();
-        let path_at = content.find("for dir in $PATH").unwrap();
-        assert!(bundled_at < exact_at && exact_at < path_at);
-    }
 
-    #[cfg(unix)]
-    #[test]
-    fn pnpm_sh_shim_dispatches_exact_path_with_spaces_args_and_exit_code() {
-        use std::os::unix::fs::PermissionsExt;
 
-        let dir = temp_dir("pnpm-sh-selected");
-        let selected = dir.join("selected pnpm");
-        std::fs::write(
-            &selected,
-            "#!/bin/sh\nprintf 'SELECTED:%s\\n' \"$*\"\nexit 37\n",
-        )
-        .unwrap();
-        let mut permissions = std::fs::metadata(&selected).unwrap().permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&selected, permissions).unwrap();
-        let shim = dir.join("pnpm");
-        std::fs::write(&shim, build_pnpm_sh_shim(&shim_paths_for(&dir.join("app")))).unwrap();
-        let mut permissions = std::fs::metadata(&shim).unwrap().permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&shim, permissions).unwrap();
 
-        let output = std::process::Command::new(&shim)
-            .args(["alpha beta", "gamma"])
-            .env("PATH", "/usr/bin:/bin")
-            .env("DSH_PNPM", &selected)
-            .env("DSH_PREFER_BUNDLED_PNPM", "1")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(37));
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            "SELECTED:alpha beta gamma\n"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
 
-    #[cfg(unix)]
-    #[test]
-    fn pnpm_sh_shim_prefers_existing_bundle_over_selected_path() {
-        use std::os::unix::fs::PermissionsExt;
 
-        let dir = temp_dir("pnpm-sh-both-vars");
-        let app_dir = dir.join("app");
-        let pnpm_bin = app_dir.join("dependencies/pnpm/bin/pnpm.cjs");
-        std::fs::create_dir_all(pnpm_bin.parent().unwrap()).unwrap();
-        std::fs::write(&pnpm_bin, "fixture").unwrap();
-        let selected = dir.join("selected");
-        let node = dir.join("node");
-        std::fs::write(&selected, "#!/bin/sh\necho SELECTED\n").unwrap();
-        std::fs::write(&node, "#!/bin/sh\necho BUNDLED \"$@\"\n").unwrap();
-        for path in [&selected, &node] {
-            let mut permissions = std::fs::metadata(path).unwrap().permissions();
-            permissions.set_mode(0o700);
-            std::fs::set_permissions(path, permissions).unwrap();
-        }
-        let shim = dir.join("pnpm");
-        std::fs::write(&shim, build_pnpm_sh_shim(&shim_paths_for(&app_dir))).unwrap();
-        let mut permissions = std::fs::metadata(&shim).unwrap().permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&shim, permissions).unwrap();
 
-        let output = std::process::Command::new(&shim)
-            .arg("both-vars")
-            .env("PATH", "/usr/bin:/bin")
-            .env("DSH_NODE", &node)
-            .env("DSH_PNPM", &selected)
-            .env("DSH_PREFER_BUNDLED_PNPM", "1")
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success());
-        assert!(stdout.contains("BUNDLED"));
-        assert!(!stdout.contains("SELECTED"));
-        let _ = std::fs::remove_dir_all(dir);
-    }
 
-    /// 三个平台的 pnpm shim 都必须带重入保护（见各模板注释）。
-    #[test]
-    fn pnpm_shims_guard_against_reentrant_forwarding() {
-        let app_dir = sample_app_dir();
-        for (name, content) in [
-            ("pnpm.sh", build_pnpm_sh_shim(&shim_paths_for(&app_dir))),
-            ("pnpm.cmd", build_pnpm_cmd_shim(&shim_paths_for(&app_dir))),
-            ("pnpm.ps1", build_pnpm_ps1_shim(&shim_paths_for(&app_dir))),
-        ] {
-            assert!(
-                content.contains("DSH_PNPM_SHIM_GUARD"),
-                "{name}: missing re-entry guard"
-            );
-        }
-        // cmd 在入口一次判断 + 一次置位。
-        let cmd = build_pnpm_cmd_shim(&shim_paths_for(&app_dir));
-        assert_eq!(cmd.matches("DSH_PNPM_SHIM_GUARD").count(), 2);
-        assert_eq!(cmd.matches("set \"DSH_PNPM_SHIM_GUARD=1\"").count(), 1);
-    }
-
-    /// 回归 issue #130：用户 pnpm 的退出码必须原样透出，因此 `exit /b %ERRORLEVEL%`
-    /// 必须紧跟转发语句、且不得落进括号块（块解析会提前展开 `%ERRORLEVEL%`，把失败码
-    /// 吞成 0/1）。
-    ///
-    /// 同时锁死 issue #715 的修复：转发**不得用 `call`**——批处理会把原始 `%*` 再展开
-    /// 一次，`call` 即多出一层解释，使 execa 已按单层转义好的 `^` 翻倍成 `^^`。
-    #[test]
-    fn cmd_shim_forwarding_keeps_exit_code_and_never_uses_call() {
-        let content = build_pnpm_cmd_shim(&sample_shim_paths());
-        for target in [r#""%DSH_PNPM%""#, r#""%USER_PNPM%""#] {
-            let expected = format!("{target} %*\r\nexit /b %ERRORLEVEL%\r\n");
-            assert!(
-                content.contains(&expected),
-                "`{target} %*` must be followed directly by `exit /b %ERRORLEVEL%`"
-            );
-            assert!(
-                !content.contains(&format!("call {target}")),
-                "`call {target}` re-expands %* and doubles carets (issue #715)"
-            );
-        }
-    }
-
-    /// execa 的 `cmd.exe` 元字符转义：每个元字符前缀一个 `^`。
-    /// 见 execa `lib/arguments/command-file.js` 的 `escapeMetaChars`。
-    #[cfg(windows)]
-    fn execa_escape_meta_chars(value: &str) -> String {
-        const META_CHARS: &str = "()][%!^\"`<>&|;, *?";
-        let mut escaped = String::with_capacity(value.len());
-        for character in value.chars() {
-            if META_CHARS.contains(character) {
-                escaped.push('^');
-            }
-            escaped.push(character);
-        }
-        escaped
-    }
-
-    /// execa 对单个参数的转义。目标是 `.cmd`/`.bat` 时它会**双重**转义——只为
-    /// 「批处理会用 `%*` 再展开一次参数」这一层做补偿。测试参数不含反斜杠，
-    /// 故略去 execa 的反斜杠加倍步骤。
-    #[cfg(windows)]
-    fn execa_escape_argument(raw: &str) -> String {
-        execa_escape_meta_chars(&execa_escape_meta_chars(&format!("\"{raw}\"")))
-    }
-
-    /// 回归 issue #715 / #716：`dsh plugin add` 由 `@deepseek-ai/dsh-plugin-manager`
-    /// 经 execa 启动 pnpm，execa 解析到的是本 shim（`.cmd`），因此只按**单层**批处理
-    /// 转义参数。shim 若用 `call` 转发就多出一层 `%*` 再展开，`^` 被翻倍成 `^^`，pnpm
-    /// 报 `ERR_PNPM_SPEC_NOT_SUPPORTED_BY_ANY_RESOLVER`，预设插件整批装不上。
-    /// 这里按 execa 的转义规则构造命令行并真实执行 shim，断言目标收到的参数逐字节不变。
-    #[cfg(windows)]
-    #[test]
-    fn pnpm_cmd_shim_forwards_execa_escaped_caret_spec_unchanged() {
-        use std::os::windows::process::CommandExt;
-
-        let dir = temp_dir("pnpm-caret-forward");
-        let target = dir.join("user pnpm.cmd");
-        std::fs::write(
-            &target,
-            "@echo off\r\necho TARGET_ARGS=[%*]\r\nexit /b 0\r\n",
-        )
-        .unwrap();
-        let shim = dir.join("pnpm.cmd");
-        std::fs::write(
-            &shim,
-            build_pnpm_cmd_shim(&shim_paths_for(&dir.join("app"))),
-        )
-        .unwrap();
-
-        let spec = "dsh-better-sidebar@^0.21.1";
-        // execa 的命令行形如 `"<转义后的文件> <转义后的参数...>"`（整体再包一层引号）
-        let command_line = format!(
-            "\"{}\"",
-            [
-                execa_escape_meta_chars(&shim.to_string_lossy()),
-                execa_escape_argument("add"),
-                execa_escape_argument(spec),
-            ]
-            .join(" ")
-        );
-
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let system32 = PathBuf::from(&system_root).join("System32");
-        let output = std::process::Command::new(system32.join("cmd.exe"))
-            .args(["/d", "/s", "/c"])
-            .raw_arg(&command_line)
-            .env("DSH_PNPM", &target)
-            .env("SystemRoot", &system_root)
-            .output()
-            .unwrap();
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            stdout.contains(spec),
-            "forwarded arguments must keep the single caret, got: {stdout:?}"
-        );
-        assert!(
-            !stdout.contains("^^"),
-            "the shim must not re-expand %* into a doubled caret, got: {stdout:?}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
 
     /// 回归：`DSH_PNPM` 指向的 shim 若按 PATH 解析回本 shim（mise shims 的真实
     /// 行为，见 `cli::path::pnpm` 的 mise 目录回退），没有重入保护时两者会互相
@@ -2375,7 +1563,7 @@ exit $LASTEXITCODE
             ),
             (
                 build_pnpm_cmd_shim(&paths),
-                r#""%NODE%" --use-system-ca "%PNPM_BIN%" %*"#,
+                r#""%NODE%" --use-system-ca "%PNPM_CLI%" %*"#,
             ),
             (
                 build_npm_cli_cmd_shim(&paths, "npm", "npm-cli.js"),
@@ -2387,12 +1575,12 @@ exit $LASTEXITCODE
             ),
             (
                 build_pnpm_ps1_shim(&paths),
-                "Invoke-DshNode --use-system-ca $pnpmBin @args",
+                "Invoke-DshNode --use-system-ca $pnpmCli @args",
             ),
             #[cfg(windows)]
             (
                 build_npm_cli_ps1_shim(&paths, "npm", "npm-cli.js"),
-                "Invoke-DshNode --use-system-ca $cli @args",
+                "Invoke-DshNode --use-system-ca $npmCli @args",
             ),
             #[cfg(not(windows))]
             (
@@ -2488,12 +1676,14 @@ exit $LASTEXITCODE
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
         assert!(
             stdout.contains(&format!(
                 "NODE_ARGV=--use-system-ca \"{}\" install",
                 paths.pnpm_bin.display()
             )),
-            "unexpected stdout: {stdout:?}"
+            "unexpected stdout: {stdout:?} stderr: {stderr:?} status: {:?}",
+            output.status
         );
         assert!(
             stdout.contains("NODE_OPTIONS=[]"),
@@ -2502,120 +1692,139 @@ exit $LASTEXITCODE
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// 真实执行生成的 npm cmd shim：转发到用户自己的 npm 时，调用者原来的
-    /// NODE_OPTIONS 必须原样送达——既不能带上我们注入的开关，也不能被改写（路径里
-    /// 可能恰好含同名片段的文件名，见 #1534 的评审意见）。
     #[cfg(windows)]
-    #[test]
-    fn npm_cmd_shim_hands_the_callers_node_options_to_the_user_npm() {
-        let dir = dunce::canonicalize(temp_dir("npm-node-options")).unwrap();
-        let shim_dir = dir.join("desktop-bin");
-        let user_dir = dir.join("user-bin");
-        std::fs::create_dir_all(&shim_dir).unwrap();
-        std::fs::create_dir_all(&user_dir).unwrap();
-        let mut paths = shim_paths_for(&dir.join("app"));
-        paths.node_bin = dir.join("node-stub.cmd");
-        std::fs::write(&paths.node_bin, "@echo off\r\nexit /b 0\r\n").unwrap();
+    fn npm_shim_fixture(root: &std::path::Path) -> (ShimPaths, PathBuf, PathBuf) {
+        let node = root.join("node-stub.cmd");
         std::fs::write(
-            shim_dir.join("npm.cmd"),
-            build_npm_cli_cmd_shim(&paths, "npm", "npm-cli.js"),
+            &node,
+            "@echo off\r\necho NODE_ARGS=[%*] ELECTRON_RUN_AS_NODE=[%ELECTRON_RUN_AS_NODE%]\r\nexit /b 37\r\n",
         )
         .unwrap();
-        std::fs::write(
-            user_dir.join("npm.cmd"),
-            "@echo off\r\necho USER_NPM_NODE_OPTIONS=[%NODE_OPTIONS%]\r\n",
-        )
-        .unwrap();
-        let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let system32 = PathBuf::from(&system_root).join("System32");
-        let path = std::env::join_paths([&shim_dir, &user_dir, &system32]).unwrap();
-        let run = |node_options: Option<&str>| {
-            let mut command = std::process::Command::new(system32.join("cmd.exe"));
-            command
-                .args(["/d", "/c"])
-                .arg(shim_dir.join("npm.cmd"))
-                .env("PATH", &path)
-                .env("SystemRoot", &system_root);
-            match node_options {
-                Some(value) => {
-                    command.env("NODE_OPTIONS", value);
-                }
-                None => {
-                    command.env_remove("NODE_OPTIONS");
-                }
-            }
-            command.output().unwrap()
-        };
-        let stdout =
-            String::from_utf8_lossy(&run(Some(r"--require=C:\modules\--use-system-ca-hook.js")).stdout)
-                .to_string();
-        assert!(
-            stdout.contains(r"USER_NPM_NODE_OPTIONS=[--require=C:\modules\--use-system-ca-hook.js]"),
-            "unexpected stdout: {stdout:?}"
-        );
-        let stdout = String::from_utf8_lossy(&run(None).stdout).to_string();
-        assert!(
-            stdout.contains("USER_NPM_NODE_OPTIONS=[]"),
-            "unexpected stdout: {stdout:?}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
+        let cli = root.join("npm-cli.js");
+        std::fs::write(&cli, "// fixture").unwrap();
+        let mut paths = shim_paths_for(&root.join("app"));
+        paths.tool_node = Some(node.clone());
+        paths.npm_cli = Some(cli.clone());
+        paths.npm_candidates = vec![
+            cli.to_string_lossy().into_owned(),
+            root.join("missing/npm-cli.js").to_string_lossy().into_owned(),
+        ];
+        (paths, node, cli)
     }
 
-    /// 同上，PowerShell 版本：`$env:` 是进程级的，还原必须同样逐字生效。
     #[cfg(windows)]
-    #[test]
-    fn npm_ps1_shim_hands_the_callers_node_options_to_the_user_npm() {
-        let dir = dunce::canonicalize(temp_dir("npm-ps1-node-options")).unwrap();
-        let shim_dir = dir.join("desktop-bin");
-        let user_dir = dir.join("user-bin");
-        std::fs::create_dir_all(&shim_dir).unwrap();
-        std::fs::create_dir_all(&user_dir).unwrap();
-        let mut paths = shim_paths_for(&dir.join("app"));
-        paths.node_bin = dir.join("node-stub.cmd");
-        std::fs::write(&paths.node_bin, "@echo off\r\nexit /b 0\r\n").unwrap();
-        std::fs::write(
-            shim_dir.join("npm.ps1"),
-            build_npm_cli_ps1_shim(&paths, "npm", "npm-cli.js"),
-        )
-        .unwrap();
-        std::fs::write(
-            user_dir.join("npm.cmd"),
-            "@echo off\r\necho USER_NPM_NODE_OPTIONS=[%NODE_OPTIONS%]\r\n",
-        )
-        .unwrap();
+    fn run_cmd_shim(shim: &Path, extra_env: &[(&str, &std::ffi::OsStr)]) -> std::process::Output {
         let system_root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
         let system32 = PathBuf::from(&system_root).join("System32");
-        let path = std::env::join_paths([&shim_dir, &user_dir, &system32]).unwrap();
-        let powershell = system32.join("WindowsPowerShell/v1.0/powershell.exe");
-        let run = |node_options: Option<&str>| {
-            let mut command = std::process::Command::new(&powershell);
-            command
-                .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-                .arg(shim_dir.join("npm.ps1"))
-                .env("PATH", &path)
-                .env("SystemRoot", &system_root);
-            match node_options {
-                Some(value) => {
-                    command.env("NODE_OPTIONS", value);
-                }
-                None => {
-                    command.env_remove("NODE_OPTIONS");
-                }
-            }
-            command.output().unwrap()
-        };
-        let stdout =
-            String::from_utf8_lossy(&run(Some(r"--require=C:\modules\--use-system-ca-hook.js")).stdout)
-                .to_string();
-        assert!(
-            stdout.contains(r"USER_NPM_NODE_OPTIONS=[--require=C:\modules\--use-system-ca-hook.js]"),
-            "unexpected stdout: {stdout:?}"
-        );
-        let stdout = String::from_utf8_lossy(&run(None).stdout).to_string();
-        assert!(
-            stdout.contains("USER_NPM_NODE_OPTIONS=[]"),
-            "unexpected stdout: {stdout:?}"
-        );
-        let _ = std::fs::remove_dir_all(dir);
+        let mut command = std::process::Command::new(system32.join("cmd.exe"));
+        command
+            .args(["/d", "/c"])
+            .arg(shim)
+            .args(["--version", "arg with space"])
+            .env("PATH", &system32)
+            .env("SystemRoot", &system_root)
+            .env_remove("DSH_TOOLCHAIN_NODE")
+            .env_remove("DSH_TOOLCHAIN_NPM_CLI")
+            .env_remove("DSH_NODE");
+        for (key, value) in extra_env {
+            command.env(key, value);
+        }
+        command.output().unwrap()
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn npm_shim_runs_resolved_node_and_cli_directly_and_forwards_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let (paths, node, cli) = npm_shim_fixture(&root);
+        let shim = root.join("npm.cmd");
+        std::fs::write(&shim, build_npm_cmd_shim(&paths)).unwrap();
+        let content = build_npm_cmd_shim(&paths);
+        assert!(!content.contains("where npm"), "{content}");
+
+        let output = run_cmd_shim(&shim, &[]);
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+        assert_eq!(output.status.code(), Some(37), "{stdout} {stderr}");
+        assert!(
+            stdout.contains(&format!(
+                "NODE_ARGS=[\"{}\" --version \"arg with space\"]",
+                cli.display()
+            )),
+            "unexpected stdout: {stdout:?} stderr: {stderr:?}"
+        );
+        assert!(node.is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn npm_shim_honors_explicit_handoff_and_ignores_legacy_electron_dsh_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let (paths, _node, cli) = npm_shim_fixture(&root);
+        let override_node = root.join("override-node.cmd");
+        std::fs::write(
+            &override_node,
+            "@echo off\r\necho OVERRIDE_NODE=[%*]\r\nexit /b 7\r\n",
+        )
+        .unwrap();
+        let override_cli = root.join("override-npm-cli.js");
+        std::fs::write(&override_cli, "// override").unwrap();
+        let legacy_node = root.join("electron-node.cmd");
+        std::fs::write(
+            &legacy_node,
+            "@echo off\r\necho LEGACY_DSH_NODE_USED\r\nexit /b 9\r\n",
+        )
+        .unwrap();
+        let shim = root.join("npm.cmd");
+        std::fs::write(&shim, build_npm_cmd_shim(&paths)).unwrap();
+
+        let output = run_cmd_shim(
+            &shim,
+            &[
+                ("DSH_TOOLCHAIN_NODE", override_node.as_os_str()),
+                ("DSH_TOOLCHAIN_NPM_CLI", override_cli.as_os_str()),
+                ("DSH_NODE", legacy_node.as_os_str()),
+            ],
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        assert_eq!(output.status.code(), Some(7), "{stdout}");
+        assert!(
+            stdout.contains(&format!(
+                "OVERRIDE_NODE=[\"{}\" --version \"arg with space\"]",
+                override_cli.display()
+            )),
+            "{stdout}"
+        );
+        assert!(!stdout.contains("LEGACY_DSH_NODE_USED"), "{stdout}");
+
+        // 未设置工具链交接时也必须使用烘焙的选定 Node，而不是回退到 DSH_NODE Electron。
+        let output = run_cmd_shim(&shim, &[("DSH_NODE", legacy_node.as_os_str())]);
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        assert_eq!(output.status.code(), Some(37), "{stdout}");
+        assert!(stdout.contains(&cli.display().to_string()), "{stdout}");
+        assert!(!stdout.contains("LEGACY_DSH_NODE_USED"), "{stdout}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn npm_shim_failure_lists_resolved_paths_candidates_and_exit_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let (paths, node, cli) = npm_shim_fixture(&root);
+        std::fs::remove_file(&cli).unwrap();
+        let shim = root.join("npm.cmd");
+        std::fs::write(&shim, build_npm_cmd_shim(&paths)).unwrap();
+
+        let output = run_cmd_shim(&shim, &[]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(&cli.display().to_string()), "{stderr}");
+        assert!(stderr.contains(&node.display().to_string()), "{stderr}");
+        assert!(stderr.contains("checked candidates"), "{stderr}");
+        assert!(stderr.contains("missing/npm-cli.js"), "{stderr}");
+    }
+
+
 }

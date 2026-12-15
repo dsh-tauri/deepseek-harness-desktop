@@ -5,7 +5,13 @@ use serde::Serialize;
 use std::fs;
 use crate::AppHandle;
 
-use super::path::{get_bin_dir, get_shim_path, path_registered, register_path, unregister_path};
+use super::ownership::{
+    self, OwnershipStatus,
+};
+use super::path::{
+    get_bin_dir, get_shim_path, path_registered, register_path, unowned_path_diffs,
+    unregister_path,
+};
 use super::shim::{remove_shims, user_dsh_preserved, write_shims};
 
 /// 命令行集成状态（设置页展示）
@@ -26,7 +32,7 @@ pub struct CliLinkStatus {
 }
 
 /// 当前命令行集成状态
-pub fn get_status(app_handle: &AppHandle) -> CliLinkStatus {
+pub fn get_status<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> CliLinkStatus {
     let setting = config::get_store_dat_setting(app_handle);
     let shim_path = get_shim_path(app_handle);
     let bin_dir = get_bin_dir(app_handle);
@@ -84,7 +90,12 @@ pub fn remove(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
     // 开发（debug）构建不删除 shim、不注销 PATH：这些是共享的用户级状态，
     // 由生产版维护——开发版执行清理会让正在运行的生产版命令行集成失效。
     if cfg!(debug_assertions) {
-        log::info!("cli link removal skipped in debug build (shared user state kept)");
+        let bin_dir = get_bin_dir(app_handle);
+        remove_shims(&bin_dir)?;
+        log::info!(
+            "debug CLI shims removed at {} (shared release PATH state kept)",
+            bin_dir.display()
+        );
         return Ok(get_status(app_handle));
     }
     let bin_dir = get_bin_dir(app_handle);
@@ -95,5 +106,85 @@ pub fn remove(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
     unregister_path(app_handle)?;
 
     log::info!("dsh/pnpm CLI links removed");
+    Ok(get_status(app_handle))
+}
+
+/// 本机命令集成资源所有权状态（供设置页展示与迁移差异报告）。
+pub fn ownership_status<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> OwnershipStatus {
+    let bin_dir = get_bin_dir(app_handle);
+    let file = ownership::read_ownership(&bin_dir);
+    let mut managed = Vec::new();
+    #[cfg(windows)]
+    let command_names: &[(&str, &str)] = &[
+        (super::shim::SHIM_CMD_NAME, "dsh"),
+        (super::shim::NODE_SHIM_CMD_NAME, "node"),
+        (super::shim::NPM_SHIM_CMD_NAME, "npm"),
+        (super::shim::NPX_SHIM_CMD_NAME, "npx"),
+        (super::shim::PNPM_SHIM_CMD_NAME, "pnpm"),
+    ];
+    #[cfg(not(windows))]
+    let command_names: &[(&str, &str)] = &[
+        (super::shim::SHIM_SH_NAME, "dsh"),
+        (super::shim::NODE_SHIM_SH_NAME, "node"),
+        (super::shim::PNPM_SHIM_SH_NAME, "pnpm"),
+    ];
+    for (name, command) in command_names {
+        let path = bin_dir.join(name);
+        if super::shim::is_generated_shim(&path) && !managed.iter().any(|item| item == command) {
+            managed.push((*command).to_string());
+        }
+    }
+    let mut diffs = file.diffs.clone();
+    for diff in unowned_path_diffs(app_handle) {
+        if !diffs.contains(&diff) {
+            diffs.push(diff);
+        }
+    }
+    OwnershipStatus {
+        modified: !managed.is_empty() || path_registered(app_handle),
+        managed_commands: managed,
+        last_applied_at: file.last_applied_at,
+        diffs,
+        path_owned: file.path_registered,
+    }
+}
+
+/// 按当前设置同步命令行集成与工具链接管（启动、环境页刷新、设置变更共用）。
+pub fn sync_from_settings(app_handle: &AppHandle) -> Result<(), String> {
+    let setting = config::get_store_dat_setting(app_handle);
+    if setting.cli_link_enabled {
+        ensure(app_handle)?;
+    } else {
+        remove(app_handle)?;
+    }
+    Ok(())
+}
+
+/// 清理 DSH 内部持久 PATH 条目：只移除有所有权记录的条目，并返回剩余差异。
+pub fn cleanup_persistent_path(app_handle: &AppHandle) -> Result<Vec<String>, String> {
+    unregister_path(app_handle)?;
+    Ok(ownership_status(app_handle).diffs)
+}
+
+/// 完整撤销本机命令集成：删除 DSH 创建且未被他方修改的 shim 与 PATH 条目，
+/// 并落盘关闭接管，重启后不恢复；用户命令与无法确认归属的资源保持不变。
+pub fn revoke(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
+    remove(app_handle)?;
+    config::update_store_dat_setting(app_handle, |setting| {
+        setting.cli_link_enabled = false;
+        setting.tool_takeover = config::ToolTakeoverSetting {
+            node: false,
+            npm: false,
+            pnpm: false,
+        };
+        setting.toolchain_mode = "auto".to_string();
+        setting.toolchain_overrides.clear();
+        setting.toolchain_selected = config::ToolchainOverrideSetting::default();
+    });
+    let bin_dir = get_bin_dir(app_handle);
+    let mut file = ownership::read_ownership(&bin_dir);
+    file.revoked = true;
+    file.last_applied_at = Some(ownership::now_rfc3339());
+    let _ = ownership::write_ownership(&bin_dir, &file);
     Ok(get_status(app_handle))
 }

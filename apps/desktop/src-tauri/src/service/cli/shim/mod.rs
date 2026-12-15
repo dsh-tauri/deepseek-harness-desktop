@@ -144,6 +144,22 @@ mod test_util {
             } else {
                 node_root.join("bin").join("node")
             },
+            tool_node: None,
+            npm_cli: Some(
+                app_dir
+                    .join("dependencies")
+                    .join("node")
+                    .join("node_modules")
+                    .join("npm")
+                    .join("bin")
+                    .join("npm-cli.js"),
+            ),
+            pnpm_cli: None,
+            npm_candidates: Vec::new(),
+            pnpm_candidates: Vec::new(),
+            node_takeover: true,
+            npm_takeover: true,
+            pnpm_takeover: true,
             dsh_bin: app_dir
                 .join("dependencies")
                 .join("dsh")

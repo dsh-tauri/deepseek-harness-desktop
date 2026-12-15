@@ -62,7 +62,7 @@ const UNIX_BIN_DIR: &str = ".local/bin";
 /// bin 目录：
 /// - Windows：`%LOCALAPPDATA%\deepseek-harness\bin`（用户级、不随应用数据目录变动）
 /// - Unix：`~/.local/bin`（XDG 约定，通常已在 PATH 中）
-pub fn get_bin_dir(app_handle: &AppHandle) -> PathBuf {
+pub fn get_bin_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     #[cfg(windows)]
     {
         let local_data_dir = std::env::var_os("LOCALAPPDATA")
@@ -110,7 +110,7 @@ pub(crate) fn get_bin_dir_from(
 }
 
 /// 主 shim 文件路径（状态展示用）
-pub fn get_shim_path(app_handle: &AppHandle) -> PathBuf {
+pub fn get_shim_path<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     let bin_dir = get_bin_dir(app_handle);
     #[cfg(windows)]
     {
@@ -124,7 +124,7 @@ pub fn get_shim_path(app_handle: &AppHandle) -> PathBuf {
 
 /// 当前用户 PATH 中是否已包含 bin 目录（Windows 以注册表为准，
 /// 因为进程内 PATH 在广播 WM_SETTINGCHANGE 后不会自动更新）
-pub fn path_registered(app_handle: &AppHandle) -> bool {
+pub fn path_registered<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
     #[cfg(windows)]
     {
         let bin_dir = get_bin_dir(app_handle);
@@ -163,12 +163,20 @@ pub fn path_registered(app_handle: &AppHandle) -> bool {
 
 /// 注册 bin 目录到用户 PATH（幂等）
 pub fn register_path(app_handle: &AppHandle) -> Result<(), String> {
-    if path_registered(app_handle) {
-        return Ok(());
-    }
     #[cfg(windows)]
     {
         let bin_dir = get_bin_dir(app_handle);
+        if path_registered(app_handle) {
+            let ownership = super::ownership::read_ownership(&bin_dir);
+            if !ownership.path_registered
+                && let Some(bin_str) = bin_dir.to_str()
+                && path_has_generated_shims(&bin_dir)
+            {
+                super::ownership::mark_path_registration(&bin_dir, Some(bin_str), true);
+                log::info!("adopted existing DSH PATH entry with generated shims: {bin_str}");
+            }
+            return Ok(());
+        }
         let bin_str = bin_dir
             .to_str()
             .ok_or_else(|| "PATH_BIN_DIR_NOT_UTF8: bin dir is not valid UTF-8".to_string())?;
@@ -177,6 +185,14 @@ pub fn register_path(app_handle: &AppHandle) -> Result<(), String> {
         // Some("") 才按空串处理。
         let current = read_user_path()
             .ok_or_else(|| "PATH_REG_READ_FAILED: failed to read user PATH".to_string())?;
+        let ownership = super::ownership::read_ownership(&bin_dir);
+        let mut current = current;
+        if let Some(previous) = ownership.path_entry.as_deref()
+            && previous != bin_str
+            && path_contains_token(&current, previous)
+        {
+            current = remove_path_token(&current, previous);
+        }
         let new_value = if current.trim().is_empty() {
             bin_str.to_string()
         } else {
@@ -184,11 +200,14 @@ pub fn register_path(app_handle: &AppHandle) -> Result<(), String> {
         };
         write_user_path(&new_value)?;
         notify_environment_change();
+        super::ownership::mark_path_registration(&bin_dir, Some(bin_str), true);
         log::info!("Registered dsh bin dir in user PATH: {bin_str}");
     }
     #[cfg(not(windows))]
     {
         inject_shell_rc(app_handle)?;
+        let bin_dir = get_bin_dir(app_handle);
+        super::ownership::mark_path_registration(&bin_dir, None, true);
     }
     Ok(())
 }
@@ -201,21 +220,165 @@ pub fn unregister_path(app_handle: &AppHandle) -> Result<(), String> {
         let Some(bin_str) = bin_dir.to_str() else {
             return Ok(());
         };
+        let ownership = super::ownership::read_ownership(&bin_dir);
+        if !ownership.path_registered {
+            if path_registered(app_handle) {
+                log::warn!(
+                    "user PATH contains DSH bin dir without an ownership record; leaving it untouched"
+                );
+            }
+            return Ok(());
+        }
         if let Some(current) = read_user_path() {
-            if !path_contains_token(&current, bin_str) {
+            let mut new_value = current.clone();
+            let mut changed = false;
+            if path_contains_token(&new_value, bin_str) {
+                new_value = remove_path_token(&new_value, bin_str);
+                changed = true;
+            }
+            if let Some(previous) = ownership.path_entry.as_deref()
+                && previous != bin_str
+                && path_contains_token(&new_value, previous)
+            {
+                new_value = remove_path_token(&new_value, previous);
+                changed = true;
+            }
+            if !changed {
+                super::ownership::mark_path_registration(&bin_dir, None, false);
                 return Ok(());
             }
-            let new_value = remove_path_token(&current, bin_str);
             write_user_path(&new_value)?;
             notify_environment_change();
+            super::ownership::mark_path_registration(&bin_dir, None, false);
             log::info!("Removed dsh bin dir from user PATH");
         }
     }
     #[cfg(not(windows))]
     {
-        strip_shell_rc(app_handle)?;
+        let bin_dir = get_bin_dir(app_handle);
+        let ownership = super::ownership::read_ownership(&bin_dir);
+        if ownership.path_registered || rc_markers_present(app_handle) {
+            strip_shell_rc(app_handle)?;
+            super::ownership::mark_path_registration(&bin_dir, None, false);
+        }
     }
     Ok(())
+}
+
+/// Unix shell rc 里是否存在 DSH 写入的 PATH 导出标记块。
+#[cfg(not(windows))]
+fn rc_markers_present<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
+    let home = app_handle
+        .path()
+        .home_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+    RC_FILES.iter().any(|name| {
+        fs::read_to_string(home.join(name))
+            .map(|content| content.contains(RC_MARK_START))
+            .unwrap_or(false)
+    })
+}
+
+/// 当前用户 PATH 中是否存在没有所有权记录的 DSH bin 目录条目（迁移差异）。
+pub fn unowned_path_diff<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<String> {
+    if crate::config::is_e2e_run() {
+        return None;
+    }
+    let bin_dir = get_bin_dir(app_handle);
+    let ownership = super::ownership::read_ownership(&bin_dir);
+    if ownership.path_registered {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        let bin_str = bin_dir.to_str()?;
+        let present = read_user_path()
+            .map(|value| path_contains_token(&value, bin_str))
+            .unwrap_or(false);
+        present.then(|| {
+            format!(
+                "PATH contains {} without a DSH ownership record; not removed automatically",
+                bin_dir.display()
+            )
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let marker_present = rc_markers_present(app_handle);
+        marker_present.then(|| {
+            format!(
+                "shell profile contains a DSH PATH block for {} without an ownership record; not removed automatically",
+                bin_dir.display()
+            )
+        })
+    }
+}
+
+/// 扫描用户持久 PATH 中无法确认归属的 DSH 条目（含路径变化的旧目录），只报告不删除。
+pub fn unowned_path_diffs<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Vec<String> {
+    if crate::config::is_e2e_run() {
+        return Vec::new();
+    }
+    let mut diffs = Vec::new();
+    if let Some(diff) = unowned_path_diff(app_handle) {
+        diffs.push(diff);
+    }
+    #[cfg(windows)]
+    {
+        let bin_dir = get_bin_dir(app_handle);
+        let Some(current) = bin_dir.to_str() else {
+            return diffs;
+        };
+        let current_norm = current.trim_end_matches('\\').to_lowercase();
+        let mut known_dirs = vec![current_norm.clone()];
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            for name in [CLI_ROOT_DIR_NAME, crate::config::CLI_ROOT_DEV_DIR_NAME] {
+                known_dirs.push(
+                    local
+                        .join(name)
+                        .join("bin")
+                        .to_string_lossy()
+                        .trim_end_matches('\\')
+                        .to_lowercase(),
+                );
+            }
+        }
+        if let Some(value) = read_user_path() {
+            for token in expand_env(&value).split(';') {
+                let normalized = token.trim_end_matches('\\').to_lowercase();
+                if normalized.is_empty()
+                    || normalized == current_norm
+                    || known_dirs.contains(&normalized)
+                {
+                    continue;
+                }
+                if normalized.ends_with("\\deepseek-harness\\bin")
+                    || normalized.ends_with("\\dev-dsh\\bin")
+                {
+                    let diff = format!(
+                        "PATH contains a different DSH bin directory ({}); not removed automatically",
+                        token.trim()
+                    );
+                    if !diffs.contains(&diff) {
+                        diffs.push(diff);
+                    }
+                }
+            }
+        }
+    }
+    diffs
+}
+
+#[cfg(windows)]
+fn path_has_generated_shims(bin_dir: &Path) -> bool {
+    super::shim::is_generated_shim(&bin_dir.join(super::shim::SHIM_CMD_NAME))
+        || [
+            super::shim::NODE_SHIM_CMD_NAME,
+            super::shim::NPM_SHIM_CMD_NAME,
+            super::shim::PNPM_SHIM_CMD_NAME,
+        ]
+        .iter()
+        .any(|name| super::shim::is_generated_shim(&bin_dir.join(name)))
 }
 
 #[cfg(test)]

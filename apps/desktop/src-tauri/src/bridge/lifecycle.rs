@@ -71,13 +71,7 @@ fn reset_install_status(app_handle: &AppHandle) {
 ///
 /// 安装/更新流程的收尾步骤，失败只记日志、不阻断主流程。
 fn sync_cli_link(app_handle: &AppHandle) {
-    let setting = config::get_store_dat_setting(app_handle);
-    let result = if setting.cli_link_enabled {
-        cli::ensure(app_handle)
-    } else {
-        cli::remove(app_handle)
-    };
-    if let Err(e) = result {
+    if let Err(e) = cli::sync_from_settings(app_handle) {
         log::warn!("cli link sync failed: {e}");
     }
 }
@@ -110,6 +104,7 @@ pub async fn install_dependencies(
     // 以实际安装状态为准：本地安装与 GitHub 最新 release 的 commit hash
     // 不一致时，说明上游 pkg 有更新/修复，需要自动重新下载。
     let dsh_files_ok = download::Dsh.check_installed(&app_handle);
+    let node_ok = download::Nodejs.check_installed(&app_handle);
     // pnpm 是 dsh plugin 子命令的运行时依赖（v0.3.0 起随环境安装）；老版本
     // 升级后 `installed` 已为 true 会跳过环境安装，捆绑 pnpm 可能从未落盘，
     // 需一并纳入"已就绪"判定，缺失时由 workflow::install 按任务补齐。
@@ -129,7 +124,7 @@ pub async fn install_dependencies(
     // 误判为真更新，而重下整目录在 Windows 上极易破坏 node_modules（历史 issue：
     // 重解压后启动报找不到 @deepseek-ai/dsh-client-ui-settings）。真更新一律由
     // 启动后的 check_dsh_update 提示用户手动安装，启动路径不该自行下载。
-    if dsh_files_ok && pnpm_ok && git_ok {
+    if dsh_files_ok && node_ok && pnpm_ok && git_ok {
         let setting = config::get_store_dat_setting(&app_handle);
         if !setting.installed {
             log::info!(
@@ -146,7 +141,7 @@ pub async fn install_dependencies(
     // 老版本升级后 installed 仍为 true，但可能缺少新版新增的 Windows Git 依赖。
     // 其余三项均就绪时直接走本地任务跳过 + Git 补装，不查询 Harness 最新版本，
     // 避免一次依赖自愈意外触发核心更新。
-    if dsh_files_ok && pnpm_ok && !git_ok {
+    if dsh_files_ok && node_ok && pnpm_ok && !git_ok {
         log::info!("Git dependency missing, provisioning bundled MinGit without core update check");
         workflow::status::set_status(workflow::status::Status::Installing);
         workflow::status::emit_status(&app_handle);
@@ -259,7 +254,7 @@ pub async fn install_dependencies(
         }
     };
 
-    if !dsh_need_install && pnpm_ok && git_ok {
+    if !dsh_need_install && node_ok && pnpm_ok && git_ok {
         log::info!("Dependencies already installed and up to date, skipping installation");
         let mut setting = config::get_store_dat_setting(&app_handle);
         if !setting.installed {
@@ -493,6 +488,7 @@ pub fn get_dsh_status(
 #[tauri::command]
 pub fn runtime_ready(app_handle: AppHandle) -> bool {
     download::Dsh.check_installed(&app_handle)
+        && download::Nodejs.check_installed(&app_handle)
         && download::Pnpm.check_installed(&app_handle)
         && config::git_runtime_ready(&app_handle)
 }

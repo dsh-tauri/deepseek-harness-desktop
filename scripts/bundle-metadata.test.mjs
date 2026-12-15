@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
-import { applyBundleManifest, bundleAssets, dshArchiveName, dshAssetName, readBuildConstants, readManifest, resolveLatestStableDshTag, toAssetTable } from './bundle-metadata.mjs'
+import { applyBundleManifest, bundleAssets, dshArchiveName, dshAssetName, nodeAssetName, readBuildConstants, readManifest, resolveLatestStableDshTag, toAssetTable } from './bundle-metadata.mjs'
 
 it('loads remote build engine definitions from the repository manifest without building plugins', async () => {
   const { default: configure } = await import('../packages/builtin-plugin-remote/tsdown.config.ts')
@@ -97,11 +97,24 @@ it.each([
   expect(dshArchiveName()).toBe('core.asar')
 })
 
-it('generates offline assets from current Electron build constants without standalone Node', () => {
+it('generates offline assets including the private Node/npm runtime', () => {
   const assets = bundleAssets({ platform: 'windows', arch: 'arm64', constants: readBuildConstants(repoRoot), dshTag: `dsh-${CORE_BASELINE}-100`, withGit: true })
-  expect(Object.keys(assets)).toEqual(['pnpm', 'dsh', 'git'])
+  expect(Object.keys(assets)).toEqual(['node', 'pnpm', 'dsh', 'git'])
+  expect(assets.node.name).toBe('node-v22.22.0-win-arm64.zip')
+  expect(assets.node.sha256).toMatch(/^[a-f0-9]{64}$/)
   expect(assets.dsh.url).toBe(`https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-${CORE_BASELINE}-100/deepseek-harness-pkg-windows-arm64.asar.zip`)
   expect(assets.git.name).toBe('MinGit-2.53.0.2-arm64.zip')
+})
+
+it.each([
+  ['windows', 'x64', 'node-v22.22.0-win-x64.zip'],
+  ['windows', 'arm64', 'node-v22.22.0-win-arm64.zip'],
+  ['linux', 'x64', 'node-v22.22.0-linux-x64.tar.gz'],
+  ['linux', 'arm64', 'node-v22.22.0-linux-arm64.tar.gz'],
+  ['macos', 'x64', 'node-v22.22.0-darwin-x64.tar.gz'],
+  ['macos', 'arm64', 'node-v22.22.0-darwin-arm64.tar.gz'],
+])('names the Node.js bundle asset for %s %s', (platform, arch, expected) => {
+  expect(nodeAssetName(platform, arch, 'v22.22.0')).toBe(expected)
 })
 
 it('rejects unsupported explicitly selected bundle tags', () => {
@@ -125,10 +138,11 @@ it.each([
     mkdirSync(resources, { recursive: true })
     const file = path.join(resources, 'manifest.jsonc')
     writeFileSync(file, JSON.stringify({
-      dependencies: { pnpm: {}, dsh: {}, git: { managedRoot: 'unchanged' } },
+      dependencies: { node: {}, pnpm: {}, dsh: {}, git: { managedRoot: 'unchanged' } },
     }))
     expect(applyBundleManifest({ repo, platform, withGit }).file).toBe(file)
     expect(JSON.parse(readFileSync(file, 'utf8')).dependencies).toEqual({
+      node: { managedRoot: '$Resources/node', overridable: false },
       pnpm: { managedRoot: '$Resources/pnpm', overridable: false },
       dsh: { managedRoot: '$Resources/dsh', overridable: true },
       git: platform === 'windows' && withGit ? { managedRoot: '$Resources/git', overridable: false } : { managedRoot: 'unchanged' },

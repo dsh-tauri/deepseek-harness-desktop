@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   settingState: { proxy_url: '', port: 3080, host: '', zoom_factor: 1, harness_max_heap_mb: null } as Record<string, unknown>,
   proxyTestResult: { ok: true, reason: null, status: 200, latency_ms: 12 } as Record<string, unknown>,
   heapLimit: null as Record<string, unknown> | null,
+  toolchainStatus: null as Record<string, unknown> | null,
   heapLimitDeferred: false,
   resolveHeapLimit: null as ((value: unknown) => void) | null,
 }))
@@ -71,6 +72,47 @@ function renderEnvironment() {
   )
 }
 
+function makeToolchain(overrides: Record<string, unknown> = {}) {
+  const tool = (name: string, path: string, version: string, extra: Record<string, unknown> = {}) => ({
+    tool: name,
+    path,
+    node_path: '/opt/node/bin/node',
+    version,
+    source: 'bundled',
+    compatible: true,
+    reason: null,
+    user_detected: false,
+    user_path: null,
+    takeover_enabled: true,
+    takeover_available: true,
+    takeover_disabled: false,
+    takeover_reason: null,
+    candidates_checked: [],
+    stderr: null,
+    last_effective_at: null,
+    ...extra,
+  })
+  return {
+    mode: 'auto',
+    node: tool('node', 'C:/DSH/node/node.exe', '22.22.0'),
+    npm: tool('npm', 'C:/DSH/node/npm-cli.js', '10.9.4'),
+    pnpm: tool('pnpm', 'C:/DSH/pnpm/pnpm.cjs', '11.7.0'),
+    node_path: 'C:/DSH/node/node.exe',
+    npm_cli: 'C:/DSH/node/npm-cli.js',
+    pnpm_cli: 'C:/DSH/pnpm/pnpm.cjs',
+    compatible: true,
+    modified_local_commands: true,
+    bin_dir: 'C:/Users/test/AppData/Local/deepseek-harness/bin',
+    cli_link_enabled: true,
+    path_registered: true,
+    managed_commands: ['dsh', 'node', 'npm', 'pnpm'],
+    last_applied_at: '2026-12-15T15:00:00Z',
+    migration_diffs: [],
+    diagnostics: {},
+    ...overrides,
+  }
+}
+
 function proxyInput(): HTMLInputElement {
   return screen.getByTestId('dsh-proxy-url') as HTMLInputElement
 }
@@ -87,6 +129,7 @@ beforeEach(() => {
   mocks.settingState.harness_max_heap_mb = null
   mocks.proxyTestResult = { ok: true, reason: null, status: 200, latency_ms: 12 }
   mocks.heapLimit = null
+  mocks.toolchainStatus = null
   mocks.heapLimitDeferred = false
   mocks.resolveHeapLimit = null
   mocks.invoke.mockImplementation((command: string) => {
@@ -94,6 +137,12 @@ beforeEach(() => {
       return Promise.resolve({ app_version: '1.0.0', dsh_version: '1.0.0', node_version: '22.0.0', platform: 'linux', arch: 'x64', service_url: 'http://127.0.0.1:3080', harness_path: '', data_dir: '', node_path: '', pnpm_path: '' })
     if (command === 'get_cli_link_status')
       return Promise.resolve({ enabled: false, shim_exists: false, path_registered: false, user_dsh_preserved: false, bin_dir: '', shim_path: '' })
+    if (command === 'get_toolchain_status')
+      return Promise.resolve(mocks.toolchainStatus)
+    if (command === 'set_tool_takeover' || command === 'set_toolchain_mode' || command === 'set_toolchain_override' || command === 'revoke_toolchain')
+      return Promise.resolve(mocks.toolchainStatus)
+    if (command === 'cleanup_toolchain_path')
+      return Promise.resolve([])
     if (command === 'test_proxy')
       return Promise.resolve({ ...mocks.proxyTestResult })
     if (command === 'get_heap_limit_info')
@@ -127,11 +176,14 @@ describe('环境面板布局', () => {
     const divider = screen.getByTestId('dsh-config-environment-divider')
     expect(environment.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
-    // 启用 dsh 命令排在代理地址之前，两者之间也有一条分隔线。
+    // 代理地址、服务内存上限排在启用 dsh 命令之前。
     const cliLabel = screen.getByText('ui.cli_link_enabled')
     const proxy = screen.getByTestId('dsh-proxy-url')
+    const heap = screen.getByTestId('dsh-config-heap-input')
     expect(divider.compareDocumentPosition(cliLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(cliLabel.compareDocumentPosition(proxy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(divider.compareDocumentPosition(proxy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(proxy.compareDocumentPosition(heap) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(heap.compareDocumentPosition(cliLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByTestId('dsh-config-heap-input')).toBeTruthy()
   })
 
@@ -410,5 +462,116 @@ describe('环境面板代理连通性测试', () => {
     fireEvent.change(proxyInput(), { target: { value: '   ' } })
 
     expect((screen.getByTestId('dsh-proxy-test') as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('环境面板工具接管开关', () => {
+  it('在启用 dsh 命令下方显示 Node/npm/pnpm 三行及右侧 Switch', async () => {
+    mocks.toolchainStatus = makeToolchain()
+    renderEnvironment()
+
+    await waitFor(() => expect(screen.getByTestId('dsh-tool-takeover-node-path').textContent).toBe('C:/DSH/node/node.exe'))
+
+    const cliLabel = screen.getByText('ui.cli_link_enabled')
+    const nodeRow = screen.getByTestId('dsh-tool-takeover-node')
+    const npmRow = screen.getByTestId('dsh-tool-takeover-npm')
+    const pnpmRow = screen.getByTestId('dsh-tool-takeover-pnpm')
+    const proxy = screen.getByTestId('dsh-proxy-url')
+
+    expect(nodeRow.textContent).toContain('ui.toolchain_node')
+    expect(npmRow.textContent).toContain('ui.toolchain_npm')
+    expect(pnpmRow.textContent).toContain('ui.toolchain_pnpm')
+    expect(cliLabel.compareDocumentPosition(nodeRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(nodeRow.compareDocumentPosition(npmRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(npmRow.compareDocumentPosition(pnpmRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(proxy.compareDocumentPosition(cliLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    for (const tool of ['node', 'npm', 'pnpm']) {
+      const row = screen.getByTestId(`dsh-tool-takeover-${tool}`)
+      const toggle = row.querySelector('input[role="switch"]') as HTMLInputElement
+      expect(toggle).toBeTruthy()
+      expect(toggle.checked).toBe(true)
+      expect(toggle.disabled).toBe(false)
+      expect(row.querySelector('[data-testid$="-system"]')).toBeNull()
+    }
+    expect(screen.getByTestId('dsh-tool-takeover-node-detail').textContent).toContain('ui.toolchain_source_bundled')
+    expect(screen.getByTestId('dsh-tool-takeover-node-detail').textContent).toContain('ui.toolchain_compatible')
+  })
+
+  it('检测到用户已安装对应工具时关闭并禁用 Switch 且提示已被系统接管', async () => {
+    mocks.toolchainStatus = makeToolchain({
+      node: {
+        ...makeToolchain().node,
+        path: 'C:/nvm4w/nodejs/node.exe',
+        source: 'user_env',
+        user_detected: true,
+        user_path: 'C:/nvm4w/nodejs/node.exe',
+        takeover_enabled: false,
+        takeover_available: false,
+        takeover_disabled: true,
+        takeover_reason: 'system_takeover',
+      },
+    })
+    renderEnvironment()
+
+    await waitFor(() => expect(screen.getByTestId('dsh-tool-takeover-node-path').textContent).toBe('C:/nvm4w/nodejs/node.exe'))
+    const nodeRow = screen.getByTestId('dsh-tool-takeover-node')
+    const nodeSwitch = nodeRow.querySelector('input[role="switch"]') as HTMLInputElement
+    expect(nodeSwitch.checked).toBe(false)
+    expect(nodeSwitch.disabled).toBe(true)
+    expect(screen.getByTestId('dsh-tool-takeover-node-system').textContent).toBe('ui.toolchain_system_takeover')
+    expect(screen.getByTestId('dsh-tool-takeover-node-source').textContent).toBe('ui.toolchain_source_user_env')
+
+    const npmSwitch = screen.getByTestId('dsh-tool-takeover-npm').querySelector('input[role="switch"]') as HTMLInputElement
+    expect(npmSwitch.checked).toBe(true)
+    expect(npmSwitch.disabled).toBe(false)
+  })
+
+  it('超过显示长度的路径用省略号缩短，完整路径保留在提示中', async () => {
+    const longPath = 'C:/Users/someone/AppData/Local/Programs/node-v24.24.0/very/deep/directory/node_modules/npm/bin/npm-cli.js'
+    mocks.toolchainStatus = makeToolchain({
+      npm: { ...makeToolchain().npm, path: longPath },
+    })
+    renderEnvironment()
+
+    await waitFor(() => expect(screen.getByTestId('dsh-tool-takeover-npm-path')).toBeTruthy())
+    const path = screen.getByTestId('dsh-tool-takeover-npm-path')
+    expect(path.textContent).not.toBe(longPath)
+    expect(path.textContent).toContain('…')
+    expect(path.getAttribute('title')).toBe(longPath)
+    expect(screen.getByTestId('dsh-tool-takeover-npm-detail').getAttribute('title')).toBe(longPath)
+  })
+
+  it('点击 Switch 调用 set_tool_takeover 并用返回状态更新界面', async () => {
+    const initial = makeToolchain()
+    const updated = makeToolchain({
+      npm: {
+        ...initial.npm,
+        takeover_enabled: false,
+        takeover_available: true,
+        takeover_disabled: false,
+      },
+    })
+    mocks.toolchainStatus = initial
+    const fallback = mocks.invoke.getMockImplementation()!
+    mocks.invoke.mockImplementation((command: string, payload?: unknown) =>
+      command === 'set_tool_takeover' ? Promise.resolve(updated) : fallback(command, payload))
+    renderEnvironment()
+    await waitFor(() => expect(screen.getByTestId('dsh-tool-takeover-npm-path').textContent).toBe('C:/DSH/node/npm-cli.js'))
+
+    const npmToggle = screen.getByTestId('dsh-tool-takeover-npm').querySelector('input[role="switch"]') as HTMLInputElement
+    fireEvent.click(npmToggle)
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_tool_takeover', { tool: 'npm', enabled: false }))
+    expect((screen.getByTestId('dsh-tool-takeover-npm').querySelector('input[role="switch"]') as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('工具链模式使用选择器并在切换时调用对应命令', async () => {
+    mocks.toolchainStatus = makeToolchain()
+    renderEnvironment()
+    await waitFor(() => expect(screen.getByTestId('dsh-toolchain-mode')).toBeTruthy())
+    const select = screen.getByTestId('dsh-toolchain-mode').closest('[data-slot="select"]')!.querySelector('select')!
+    fireEvent.change(select, { target: { value: 'always_bundled' } })
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_toolchain_mode', { mode: 'always_bundled' }))
   })
 })

@@ -1,7 +1,7 @@
-import type { HeapLimitInfo, RuntimeInfo } from '@/types'
+import type { HeapLimitInfo, RuntimeInfo, ToolchainStatus, ToolchainToolInfo, ToolSource } from '@/types'
 import { CircleInfo, Copy, TriangleExclamation } from '@gravity-ui/icons'
-import { Button, Description, Input, InputGroup, Spinner, Switch, Tooltip } from '@heroui/react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { Button, Description, Input, InputGroup, ListBox, Select, Spinner, Switch, Tooltip } from '@heroui/react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -39,9 +39,55 @@ const PROXY_TEST_MESSAGE: Record<string, string> = {
   status: 'network.test_status',
 }
 
+const TOOL_LABEL_KEY: Record<'node' | 'npm' | 'pnpm', string> = {
+  node: 'ui.toolchain_node',
+  npm: 'ui.toolchain_npm',
+  pnpm: 'ui.toolchain_pnpm',
+}
+
+const TOOL_ORDER: Array<'node' | 'npm' | 'pnpm'> = ['node', 'npm', 'pnpm']
+
+const TOOLCHAIN_MODES: Array<{ id: string, labelKey: string }> = [
+  { id: 'auto', labelKey: 'ui.toolchain_mode_auto' },
+  { id: 'dsh_only_bundled', labelKey: 'ui.toolchain_mode_dsh_only' },
+  { id: 'always_bundled', labelKey: 'ui.toolchain_mode_always' },
+]
+
+const SOURCE_KEY: Record<ToolSource, string> = {
+  override: 'ui.toolchain_source_override',
+  user_env: 'ui.toolchain_source_user_env',
+  user_selected: 'ui.toolchain_source_user_selected',
+  bundled: 'ui.toolchain_source_bundled',
+  missing: 'ui.toolchain_source_missing',
+}
+
+function toolCompatibleKey(info: ToolchainToolInfo | undefined): string {
+  return info?.compatible ? 'ui.toolchain_compatible' : 'ui.toolchain_incompatible'
+}
+
+function toolSourceKey(info: ToolchainToolInfo | undefined): string {
+  return SOURCE_KEY[info?.source ?? 'missing'] ?? 'ui.toolchain_source_missing'
+}
+
+function shortenPath(value: string): string {
+  if (value.length <= 48) {
+    return value
+  }
+  const separator = value.includes('\\') ? '\\' : '/'
+  const parts = value.split(separator).filter(Boolean)
+  if (parts.length <= 3) {
+    return value
+  }
+  const isAbsoluteUnix = value.startsWith(separator)
+  const root = isAbsoluteUnix ? separator : `${parts[0]}${separator}`
+  const segments = isAbsoluteUnix ? parts : parts.slice(1)
+  return `${root}…${separator}${segments.slice(-2).join(separator)}`
+}
+
 /** 「环境」面板：版本环境信息，以及代理、内存上限与命令行集成 */
 export function ConfigEnvironment() {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
   const [proxyInput, setProxyInput] = useState<string>()
   const [heapInput, setHeapInput] = useState<string>()
 
@@ -61,10 +107,16 @@ export function ConfigEnvironment() {
     queryFn: () => invoke<CliLinkStatus>('get_cli_link_status'),
   })
 
-  // 设置变更（如端口避让后服务地址变化、内存上限改动）会让这两份数据过期，重拉一次
+  const { data: toolchain, refetch: refreshToolchain } = useQuery({
+    queryKey: queryKeys.toolchainStatus,
+    queryFn: () => invoke<ToolchainStatus>('get_toolchain_status', { scope: null }).catch(() => null),
+  })
+
+  // 设置变更（如端口避让后服务地址变化、内存上限改动）会让这些数据过期，重拉一次
   useListen('setting_updated', () => {
     void refreshHeapLimit()
     void refreshCliStatus()
+    void refreshToolchain()
   })
 
   // 4. 派生数据提取与 Map 索引构造
@@ -77,6 +129,11 @@ export function ConfigEnvironment() {
   const parsedHeap = heapValue.trim() === '' ? null : Number(heapValue)
   /** 运行时实测上限；探测失败时退回设置允许的绝对上限，保持原有范围 */
   const runtimeMaxMb = heapLimit?.runtime_max_mb ?? HARNESS_HEAP_MAX_MB
+  const takeoverTools = TOOL_ORDER.map(tool => ({
+    tool,
+    info: toolchain?.[tool],
+    labelKey: TOOL_LABEL_KEY[tool],
+  }))
 
   // 5. 使用 useMutation 封装各提交流程
   const { mutate: onCopyEnvironment, isPending: copyingEnvironment } = useMutation({
@@ -194,6 +251,30 @@ export function ConfigEnvironment() {
     },
   })
 
+  const { mutate: onToggleToolTakeover, isPending: togglingTool } = useMutation({
+    mutationFn: (payload: { tool: 'node' | 'npm' | 'pnpm', enabled: boolean }) =>
+      invoke<ToolchainStatus>('set_tool_takeover', payload),
+    onSuccess: (status) => {
+      queryClient.setQueryData(queryKeys.toolchainStatus, status)
+    },
+    onError: (err: unknown) => {
+      console.error('[ConfigEnvironment] toggle tool takeover failed:', err)
+      toast(t('messages.toolchain_update_failed'), { variant: 'danger' })
+    },
+  })
+
+  const { mutate: onSetToolchainMode, isPending: settingMode } = useMutation({
+    mutationFn: (mode: string) => invoke<ToolchainStatus>('set_toolchain_mode', { mode }),
+    onSuccess: (status) => {
+      queryClient.setQueryData(queryKeys.toolchainStatus, status)
+      toast(t('messages.toolchain_mode_saved'))
+    },
+    onError: (err: unknown) => {
+      console.error('[ConfigEnvironment] set toolchain mode failed:', err)
+      toast(t('messages.toolchain_update_failed'), { variant: 'danger' })
+    },
+  })
+
   return (
     <div className="space-y-3">
       <Panel.Header
@@ -222,47 +303,12 @@ export function ConfigEnvironment() {
       </div>
       <div className="border-t border-line/60" data-testid="dsh-config-environment-divider" />
       <div className="space-y-1.5">
-        <div>
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1 text-xs font-medium text-ink">
-              {t('ui.cli_link_enabled')}
-              <Tooltip delay={0}>
-                <Button isIconOnly size="sm" variant="ghost" className="size-5 text-muted" aria-label={t('ui.cli_link_hint')}>
-                  <CircleInfo className="size-3.5" />
-                </Button>
-                <Tooltip.Content>{t('ui.cli_link_hint')}</Tooltip.Content>
-              </Tooltip>
-            </span>
-            <Switch
-              isSelected={cliStatus?.enabled ?? false}
-              onChange={onToggleCliLink}
-              aria-label={t('ui.cli_link_enabled')}
-            >
-              <Switch.Content>
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-              </Switch.Content>
-            </Switch>
-          </div>
-          <If cond={cliStatus != null}>
-            <div className="flex flex-col">
-              <If
-                cond={!cliStatus?.user_dsh_preserved}
-                else={<Description className="text-[10px] text-muted/70">{t('ui.cli_link_user_dsh_preserved')}</Description>}
-              >
-                <Description className="text-[10px] text-muted/70">{cliStatus?.bin_dir}</Description>
-              </If>
-            </div>
-          </If>
-        </div>
-        <div className="border-t border-line/60" />
         <div className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1 text-xs font-medium text-ink">
+          <span className="flex items-center gap-1 text-xs font-medium leading-none text-ink">
             {t('network.proxy_url')}
             <Tooltip delay={0}>
-              <Button isIconOnly size="sm" variant="ghost" className="size-5 text-muted" aria-label={t('network.description')}>
-                <CircleInfo className="size-3.5" />
+              <Button isIconOnly size="sm" variant="ghost" className="inline-flex size-5 min-h-0! min-w-0! shrink-0 items-center justify-center p-0! text-muted" aria-label={t('network.description')}>
+                <CircleInfo className="block size-3.5" />
               </Button>
               <Tooltip.Content className="max-w-[320px]">{`${t('network.description')} ${t('network.formats')}`}</Tooltip.Content>
             </Tooltip>
@@ -365,6 +411,127 @@ export function ConfigEnvironment() {
               </Description>
             </div>
           </If>
+        </div>
+        <div className="border-t border-line/60" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="flex items-center gap-1 text-xs font-medium leading-none text-ink">
+              {t('ui.cli_link_enabled')}
+              <Tooltip delay={0}>
+                <Button isIconOnly size="sm" variant="ghost" className="inline-flex size-5 min-h-0! min-w-0! shrink-0 items-center justify-center p-0! text-muted" aria-label={t('ui.cli_link_hint')}>
+                  <CircleInfo className="block size-3.5" />
+                </Button>
+                <Tooltip.Content>{t('ui.cli_link_hint')}</Tooltip.Content>
+              </Tooltip>
+            </span>
+            <If cond={cliStatus != null}>
+              <div className="flex flex-col">
+                <If
+                  cond={!cliStatus?.user_dsh_preserved}
+                  else={<Description className="text-[10px] text-muted/70">{t('ui.cli_link_user_dsh_preserved')}</Description>}
+                >
+                  <Description className="block truncate text-[10px] text-muted/70" title={cliStatus?.bin_dir}>{shortenPath(cliStatus?.bin_dir ?? '')}</Description>
+                </If>
+              </div>
+            </If>
+          </div>
+          <Switch
+            className="shrink-0"
+            isSelected={cliStatus?.enabled ?? false}
+            onChange={onToggleCliLink}
+            aria-label={t('ui.cli_link_enabled')}
+          >
+            <Switch.Content>
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+            </Switch.Content>
+          </Switch>
+        </div>
+        <div className="space-y-1.5" data-testid="dsh-tool-takeover-list">
+          <div className="border-t border-line/60" />
+          {takeoverTools.map(({ tool, info, labelKey }) => {
+            const systemTakeover = info?.user_detected === true
+            return (
+              <div key={tool} className="flex items-center justify-between gap-2" data-testid={`dsh-tool-takeover-${tool}`}>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex items-center gap-1 text-xs font-medium text-ink">
+                    {t(labelKey)}
+                    <If cond={systemTakeover}>
+                      <span className="text-[10px] text-muted/70" data-testid={`dsh-tool-takeover-${tool}-system`}>
+                        {t('ui.toolchain_system_takeover')}
+                      </span>
+                    </If>
+                  </span>
+                  <Description className="block truncate text-[10px] text-muted/70" title={info?.path ?? undefined} data-testid={`dsh-tool-takeover-${tool}-detail`}>
+                    <If
+                      cond={info != null}
+                      else={<span data-testid={`dsh-tool-takeover-${tool}-missing`}>{t('ui.toolchain_unavailable')}</span>}
+                    >
+                      <span data-testid={`dsh-tool-takeover-${tool}-path`} title={info?.path ?? undefined}>{info?.path ? shortenPath(info.path) : t('ui.toolchain_missing')}</span>
+                      {' · '}
+                      <span data-testid={`dsh-tool-takeover-${tool}-source`}>{t(toolSourceKey(info))}</span>
+                      {' · '}
+                      <span data-testid={`dsh-tool-takeover-${tool}-compat`}>{t(toolCompatibleKey(info))}</span>
+                      <If cond={info?.version != null}>
+                        <span>{` · v${info?.version}`}</span>
+                      </If>
+                    </If>
+                  </Description>
+                </div>
+                <Switch
+                  className="shrink-0"
+                  isSelected={systemTakeover ? false : (info?.takeover_enabled ?? false)}
+                  isDisabled={systemTakeover || togglingTool}
+                  onChange={enabled => onToggleToolTakeover({ tool, enabled })}
+                  aria-label={t(labelKey)}
+                  data-testid={`dsh-tool-takeover-${tool}-switch`}
+                >
+                  <Switch.Content>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                  </Switch.Content>
+                </Switch>
+              </div>
+            )
+          })}
+          <div className="border-t border-line/60" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1 text-xs font-medium text-ink">{t('ui.toolchain_mode')}</span>
+            <Select
+              variant="secondary"
+              aria-label={t('ui.toolchain_mode')}
+              selectedKey={toolchain?.mode ?? 'auto'}
+              onSelectionChange={(key) => {
+                if (typeof key === 'string' && key !== toolchain?.mode) {
+                  onSetToolchainMode(key)
+                }
+              }}
+              isDisabled={settingMode || toolchain == null}
+              className="w-[240px]"
+            >
+              <Select.Trigger data-testid="dsh-toolchain-mode" className="min-h-8! h-8 py-0 items-center">
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover>
+                <ListBox>
+                  {TOOLCHAIN_MODES.map(mode => (
+                    <ListBox.Item
+                      key={mode.id}
+                      id={mode.id}
+                      textValue={t(mode.labelKey)}
+                      className="min-h-8!"
+                      data-testid={`dsh-toolchain-mode-${mode.id}`}
+                    >
+                      {t(mode.labelKey)}
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
+          </div>
         </div>
       </div>
     </div>

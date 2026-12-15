@@ -1013,6 +1013,9 @@ pub(super) async fn launch_prepared(
             envs.insert("DSH_PNPM".to_string(), pnpm_value);
         }
     }
+    if let Some(handle) = notifications.get() {
+        crate::service::toolchain::apply_to_env(handle, Some(&active_profile), &mut envs);
+    }
 
     // 让市场子进程的 pnpm 与桌面端同一套受控策略（store 主版本感知、避免落到系统
     // homebrew pnpm）。与插件安装路径的 ensure_pnpm 版本感知一致，但启动阶段绝不

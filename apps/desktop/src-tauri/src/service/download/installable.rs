@@ -7,6 +7,7 @@ use std::path::PathBuf;
 /// 而不是按任务在 `tasks` 向量里的位置索引（重排向量不应改变行为）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallKind {
+    Node,
     Dsh,
     Pnpm,
     /// 仅 Windows 构造：`Git` 安装任务按 `#[cfg(windows)]` 加入任务列表。
@@ -18,6 +19,7 @@ impl InstallKind {
     /// 对应的依赖映射键（见 `config::dependencies`）
     pub fn dependency_key(self) -> &'static str {
         match self {
+            InstallKind::Node => config::dependencies::DEP_NODE,
             InstallKind::Dsh => config::dependencies::DEP_DSH,
             InstallKind::Pnpm => config::dependencies::DEP_PNPM,
             InstallKind::Git => config::dependencies::DEP_GIT,
@@ -38,6 +40,10 @@ pub trait Installable: Send + Sync {
             self.title()
         ))
     }
+    /// 多个下载源：默认只有固定单源，Node 等依赖返回官方源 + 镜像兜底。
+    fn get_download_urls(&self) -> Result<Vec<String>, String> {
+        self.get_download_url().map(|url| vec![url])
+    }
     fn get_install_path(&self, app: &AppHandle) -> PathBuf;
     /// 把该依赖当前解析出的安装根写回映射表（系统环境满足 → `null`）。
     ///
@@ -49,10 +55,47 @@ pub trait Installable: Send + Sync {
 /// 依赖任务清单（唯一构造点：安装流程与映射回写共用同一组任务）。
 pub fn tasks() -> Vec<Box<dyn Installable>> {
     #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut tasks: Vec<Box<dyn Installable>> = vec![Box::new(Dsh), Box::new(Pnpm)];
+    let mut tasks: Vec<Box<dyn Installable>> =
+        vec![Box::new(Nodejs), Box::new(Dsh), Box::new(Pnpm)];
     #[cfg(windows)]
     tasks.push(Box::new(Git));
     tasks
+}
+
+// --- 随包 Node.js 实现（提供 Node/npm 私有兜底运行时） ---
+pub struct Nodejs;
+
+#[async_trait]
+impl Installable for Nodejs {
+    fn kind(&self) -> InstallKind {
+        InstallKind::Node
+    }
+    fn title(&self) -> &str {
+        "Node runtime"
+    }
+    fn get_download_url(&self) -> Result<String, String> {
+        config::get_node_download_urls().map(|urls| urls.into_iter().next().unwrap_or_default())
+    }
+    fn get_download_urls(&self) -> Result<Vec<String>, String> {
+        config::get_node_download_urls()
+    }
+    fn get_install_path(&self, app: &AppHandle) -> PathBuf {
+        config::get_node_install_path(app)
+    }
+    fn check_installed(&self, app: &AppHandle) -> bool {
+        let node = config::get_node_binary_path(app);
+        node.is_file()
+            && config::get_node_version_of_path(&node)
+                .is_some_and(|version| config::node_version_compatible(&version))
+            && config::get_bundled_npm_cli_path(app).is_some()
+    }
+    fn record_mapping(&self, app: &AppHandle) {
+        config::dependencies::record(
+            app,
+            InstallKind::Node.dependency_key(),
+            Some(config::get_node_install_path(app)),
+        );
+    }
 }
 
 /// 回写全部依赖的映射（幂等；内容未变化时不落盘）。
@@ -132,18 +175,12 @@ impl Installable for Pnpm {
         config::get_pnpm_install_path(app)
     }
     fn check_installed(&self, app: &AppHandle) -> bool {
-        // "有则跳过"：用户 PATH 中已有 pnpm 时不再安装捆绑版
-        if crate::service::cli::find_user_pnpm(app).is_some() {
-            log::info!("Detected user-installed pnpm, skipping bundled pnpm");
-            return true;
-        }
+        // 自带 pnpm 始终安装：用户运行时缺失/失败时兜底，也支持终端接管开关
         config::get_pnpm_binary_path(app).exists()
     }
     fn record_mapping(&self, app: &AppHandle) {
         let managed = config::get_pnpm_install_path(app);
         let bundled_present = config::get_pnpm_binary_path(app).exists();
-        // 捆绑版优先（`dsh plugin` 需要可校验的 pnpm）：只有捆绑版缺失、且系统确有
-        // 用户 pnpm 时才把该依赖记为「系统环境满足」；两者都缺失时不写，等下载后记录。
         if bundled_present {
             config::dependencies::record(app, InstallKind::Pnpm.dependency_key(), Some(managed));
         } else if crate::service::cli::find_user_pnpm(app).is_some() {

@@ -124,7 +124,7 @@ pub fn setup(app_handle: crate::AppHandle) {
         if !setting.installed || !setting.cli_link_enabled {
             return;
         }
-        if let Err(e) = crate::service::cli::ensure(&app_handle) {
+        if let Err(e) = crate::service::cli::sync_from_settings(&app_handle) {
             log::warn!("cli link self-heal failed: {e}");
         }
     });
@@ -1762,6 +1762,12 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::bridge::get_launch_on_login,
         crate::bridge::set_launch_on_login,
         crate::bridge::get_cli_link_status,
+        crate::bridge::get_toolchain_status,
+        crate::bridge::set_tool_takeover,
+        crate::bridge::set_toolchain_mode,
+        crate::bridge::set_toolchain_override,
+        crate::bridge::cleanup_toolchain_path,
+        crate::bridge::revoke_toolchain,
         crate::bridge::open_in_browser,
         crate::bridge::copy_service_url,
         crate::bridge::reveal_data_dir,

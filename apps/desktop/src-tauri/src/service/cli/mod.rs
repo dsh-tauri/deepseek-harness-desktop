@@ -23,10 +23,14 @@
 //! - [`core`]：对外接口（状态 / 启用 / 清理）
 
 mod core;
+pub mod ownership;
 mod path;
 mod shim;
 
-pub use core::{ensure, ensure_shims, get_status, remove, CliLinkStatus};
+pub use core::{
+    cleanup_persistent_path, ensure, ensure_shims, get_status, ownership_status, remove, revoke,
+    sync_from_settings, CliLinkStatus,
+};
 // 数据目录（issue #871）在 Unix 上复用同一套「标记块 + 备份写回」原语，
 // 免得再抄一份 rc 文件读写的实现。
 #[cfg(windows)]

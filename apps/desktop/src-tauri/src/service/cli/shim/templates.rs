@@ -69,14 +69,50 @@ set "PATH=%NODE_DIR%;%PATH%"
 /// Windows PowerShell 侧 node 解析（规则与 [`cmd_node_resolve`] 一致）。
 pub(super) fn ps1_node_resolve(user_node: Option<&str>) -> String {
     let mut block = String::from("$node = $null\n");
+    block.push_str("if ($env:DSH_TOOLCHAIN_NODE -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NODE -PathType Leaf)) { $node = $env:DSH_TOOLCHAIN_NODE }\n");
     if let Some(node) = user_node {
         block.push_str("# A compatible Node runtime on this machine keeps the tool tree\n# on the caller's console (issue #1739).\n");
         block.push_str(&format!(
-            "if (Test-Path -LiteralPath '{node}') {{ $node = '{node}' }}\n"
+            "if (-not $node -and (Test-Path -LiteralPath '{node}')) {{ $node = '{node}' }}\n"
         ));
     }
     block.push_str(PS1_NODE_RESOLVE_REST);
+    block.push_str(PS1_INVOKE_DSH_NODE);
     block.push_str("$env:ELECTRON_RUN_AS_NODE = '1'\n");
+    block
+}
+
+/// Windows PowerShell 工具 shim 的 Node 解析：DSH_TOOLCHAIN_NODE 显式交接优先，
+/// 其次烘焙的选定工具链 Node；不再回退到 PATH 上随包的 Electron。
+pub(super) fn ps1_tool_node_resolve(tool_node_baked: &str, use_tool_node: bool) -> String {
+    if !use_tool_node {
+        return ps1_node_resolve(None);
+    }
+    let mut block = String::from("$node = $null\n");
+    block.push_str("if ($env:DSH_TOOLCHAIN_NODE -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NODE -PathType Leaf)) { $node = $env:DSH_TOOLCHAIN_NODE }\n");
+    block.push_str(&format!(
+        "if (-not $node -and (Test-Path -LiteralPath '{tool_node_baked}')) {{ $node = '{tool_node_baked}' }}\n"
+    ));
+    block.push_str(
+        "if (-not $node) {\n    Write-Error 'Runtime not found. Please run DeepSeek Harness Desktop to install it first.'\n    exit 1\n}\n",
+    );
+    block.push_str("$env:PATH = (Split-Path -Parent $node) + ';' + $env:PATH\n");
+    block.push_str(PS1_INVOKE_DSH_NODE);
+    block.push_str("$env:ELECTRON_RUN_AS_NODE = '1'\n");
+    block
+}
+
+/// Windows cmd 工具 shim 的 Node 解析（与 [`ps1_tool_node_resolve`] 同规则）。
+pub(super) fn cmd_tool_node_resolve(tool_node: &str, use_tool_node: bool) -> String {
+    if !use_tool_node {
+        return std::iter::once(CMD_NODE_RESOLVE_REST.to_string()).collect();
+    }
+    let mut block = String::from("set \"NODE=\"\n");
+    block.push_str("if not defined DSH_TOOLCHAIN_NODE goto :tool_after_override\nset \"NODE=%DSH_TOOLCHAIN_NODE%\"\nif \"%NODE:~0,4%\"==\"\\\\?\\\" set \"NODE=%NODE:~4%\"\nif not exist \"%NODE%\" set \"NODE=\"\n:tool_after_override\n");
+    block.push_str(&format!(
+        "if defined NODE goto :tool_node_ready\nif exist \"{tool_node}\" set \"NODE={tool_node}\"\n:tool_node_ready\n"
+    ));
+    block.push_str("if not defined NODE goto :no_node\nfor %%d in (\"%NODE%\") do set \"PATH=%%~dpd;%PATH%\"\n");
     block
 }
 
@@ -101,7 +137,9 @@ if (-not $node) {
     Write-Error 'Runtime not found. Please run DeepSeekRuntime Desktop to install it first.'
     exit 1
 }
+"#;
 
+const PS1_INVOKE_DSH_NODE: &str = r#"
 # A console host makes PowerShell wait and route output for GUI Electron (issue #1751).
 function Invoke-DshNode {
     if ($node -eq $localNode -or $node -notlike '*.exe') {
@@ -142,6 +180,7 @@ try {
 }
 "#;
 
+#[allow(dead_code)]
 pub(super) const SH_NODE_RESOLVE: &str = r#"
 NODE=""
 # The only runtime is the bundled Electron in Node mode — see the CMD shim for
@@ -173,6 +212,7 @@ export ELECTRON_RUN_AS_NODE=1
 
 pub(super) fn cmd_user_node_precedence(user_node: Option<&str>) -> String {
     let mut block = String::from("set \"NODE=\"\n");
+    block.push_str("if defined DSH_TOOLCHAIN_NODE set \"NODE=%DSH_TOOLCHAIN_NODE%\"\nif not defined NODE goto :after_toolchain_node\nif \"%NODE:~0,4%\"==\"\\\\?\\\" set \"NODE=%NODE:~4%\"\nif not exist \"%NODE%\" set \"NODE=\"\nif defined NODE goto :launch\n:after_toolchain_node\n");
     if let Some(node) = user_node {
         block.push_str(&format!("rem A compatible Node runtime on this machine keeps the\nrem tool tree on the caller's console (issue #1739).\nset \"NODE={node}\"\nif not exist \"%NODE%\" set \"NODE=\"\nif not defined NODE goto :after_baked_node\n\"%NODE%\" %*\nexit /b %ERRORLEVEL%\n:after_baked_node\n"));
     }
@@ -216,8 +256,13 @@ exit /b %ERRORLEVEL%
 #[cfg_attr(windows, allow(dead_code))] // 仅 Unix node 启动器使用
 pub(super) const SH_USER_NODE_PRECEDENCE: &str = r#"
 NODE=""
+if [ -n "$DSH_TOOLCHAIN_NODE" ] && [ -x "$DSH_TOOLCHAIN_NODE" ]; then
+  NODE="$DSH_TOOLCHAIN_NODE"
+fi
+if [ -z "$NODE" ]; then
 if [ -n "$DSH_NODE" ] && [ -x "$DSH_NODE" ]; then
   NODE="$DSH_NODE"
+fi
 fi
 if [ -z "$NODE" ]; then
   remaining_path=${PATH-}:

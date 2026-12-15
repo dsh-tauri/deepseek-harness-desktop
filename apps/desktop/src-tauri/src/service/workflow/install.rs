@@ -155,9 +155,13 @@ pub async fn install(
             urls.extend(config::mirror_download_urls(&primary));
             (urls, name)
         } else {
-            let url = task.get_download_url()?;
-            let name = url.rsplit('/').next().unwrap_or("").to_string();
-            (vec![url], name)
+            let urls = task.get_download_urls()?;
+            let name = urls
+                .first()
+                .and_then(|url| url.rsplit('/').next())
+                .unwrap_or("")
+                .to_string();
+            (urls, name)
         };
         // 取文件名用于解压类型判定；下载 URL 正常必含 '/'，但这里不 panic，
         // 防御性兜底为空串（后续 ensure_extract 会因无法判定类型而报错返回，
@@ -176,6 +180,7 @@ pub async fn install(
                         "DSH_INTEGRITY_UNAVAILABLE: trusted release digest is required".to_string()
                     })?
             }
+            download::InstallKind::Node => config::get_node_sha256()?.to_string(),
             download::InstallKind::Pnpm => config::PNPM_SHA256.to_string(),
             #[cfg(windows)]
             download::InstallKind::Git => config::get_mingit_sha256()?.to_string(),
