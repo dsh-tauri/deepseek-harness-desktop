@@ -866,6 +866,10 @@ mod tests {
         path
     }
 
+    fn touch_node(root: &Path, dir: &str) -> PathBuf {
+        touch(root, &format!("{dir}/{}", node_file_name()))
+    }
+
     fn base_inputs(root: &Path) -> ToolchainInputs {
         ToolchainInputs {
             mode: "auto".to_string(),
@@ -888,10 +892,10 @@ mod tests {
     fn selection_order_prefers_override_then_user_then_selected_then_bundled() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let override_node = touch(root, "override/node.exe");
-        let user_node = touch(root, "user-bin/node.exe");
-        let selected_node = touch(root, "selected/node.exe");
-        let bundled_node = touch(root, "bundled/node.exe");
+        let override_node = touch_node(root, "override");
+        let user_node = touch_node(root, "user-bin");
+        let selected_node = touch_node(root, "selected");
+        let bundled_node = touch_node(root, "bundled");
         let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
         let bundled_pnpm = touch(root, "bundled-pnpm/bin/pnpm.cjs");
         let probe = FakeProbe::default()
@@ -940,8 +944,8 @@ mod tests {
     fn always_bundled_mode_uses_bundled_runtime_even_when_user_env_exists() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
-        let bundled_node = touch(root, "bundled/node.exe");
+        let user_node = touch_node(root, "user-bin");
+        let bundled_node = touch_node(root, "bundled");
         let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
         let bundled_pnpm = touch(root, "bundled-pnpm/bin/pnpm.cjs");
         let probe = FakeProbe::default()
@@ -969,8 +973,8 @@ mod tests {
     fn incompatible_user_node_falls_back_to_bundled_and_keeps_details() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
-        let bundled_node = touch(root, "bundled/node.exe");
+        let user_node = touch_node(root, "user-bin");
+        let bundled_node = touch_node(root, "bundled");
         let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
         let probe = FakeProbe::default()
             .node_outcome(
@@ -1003,7 +1007,7 @@ mod tests {
     fn compatible_user_tool_disables_takeover_switch_and_reports_system_takeover() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let user_npm = touch(root, "user-bin/node_modules/npm/bin/npm-cli.js");
         let probe = FakeProbe::default()
             .node_ok(&user_node, "24.24.0")
@@ -1027,7 +1031,7 @@ mod tests {
     fn npm_cmd_wrapper_without_cli_entry_is_not_accepted_as_user_install() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let _npm_wrapper = touch(root, "user-bin/npm.cmd");
         let probe = FakeProbe::default().node_ok(&user_node, "24.24.0");
         let inputs = base_inputs(root);
@@ -1045,7 +1049,7 @@ mod tests {
     fn dsh_generated_directory_is_skipped_during_user_detection() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let shim_node = touch(root, "dsh-bin/node.exe");
+        let shim_node = touch_node(root, "dsh-bin");
         let probe = FakeProbe::default().node_ok(&shim_node, "24.24.0");
         let mut inputs = base_inputs(root);
         inputs.path_dirs = vec![root.join("dsh-bin")];
@@ -1059,7 +1063,7 @@ mod tests {
     fn user_pnpm_resolves_global_cli_layout_and_rejects_outdated_major() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let pnpm_cli = touch(root, "user-bin/node_modules/pnpm/bin/pnpm.cjs");
         let probe = FakeProbe::default()
             .node_ok(&user_node, "24.24.0")
@@ -1095,7 +1099,7 @@ mod tests {
     fn structured_env_contains_matching_paths_versions_sources_and_compatibility() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let user_node = touch(root, "user-bin/node.exe");
+        let user_node = touch_node(root, "user-bin");
         let user_npm = touch(root, "user-bin/node_modules/npm/bin/npm-cli.js");
         let probe = FakeProbe::default()
             .node_ok(&user_node, "24.24.0")

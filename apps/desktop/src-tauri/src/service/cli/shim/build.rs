@@ -1590,7 +1590,7 @@ exit $LASTEXITCODE
             #[cfg(not(windows))]
             (
                 build_pnpm_sh_shim(&paths),
-                r#"exec "$NODE" --use-system-ca "$PNPM_BIN" "$@""#,
+                r#"exec "$NODE" --use-system-ca "$PNPM_CLI" "$@""#,
             ),
         ] {
             assert!(content.contains(launch), "{content}");
