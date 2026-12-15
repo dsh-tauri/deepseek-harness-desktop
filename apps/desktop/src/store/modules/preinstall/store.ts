@@ -2,7 +2,6 @@ import type { UnlistenFn } from '@tauri-apps/api/event'
 import type { IncompatibleVersion, PolicyBlockedVersion, PreinstallLogPayload, PreinstallPlugin, PreinstallSelection } from './types'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { type as osType } from '@tauri-apps/plugin-os'
 import i18next from 'i18next'
 import { defineStore } from 'valtio-define'
 import { hooks } from '@/config/hooks'
@@ -60,12 +59,9 @@ export const preinstall = defineStore({
       this.loading = true
       try {
         const plugins = await invoke<PreinstallPlugin[]>('get_preinstall_plugins')
-        const macOS = osType() === 'macos'
         const primary: PreinstallPlugin[] = []
         const optional: PreinstallPlugin[] = []
         for (const plugin of plugins) {
-          if (macOS && plugin.id === 'dsh-ops')
-            continue
           if (plugin.defaultUnchecked && plugin.id !== 'dsh-neartoken')
             optional.push(plugin)
           else

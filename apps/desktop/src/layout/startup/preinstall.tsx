@@ -59,7 +59,7 @@ const PLUGIN_ICONS: Record<string, IconComponent | undefined> = {
   'dsh-rewind-plugin': ArrowUturnCcwLeft,
   'billion-context': Cubes3Overlap,
   'dsh-office-kit': FileText,
-  'dsh-ops': Gear,
+  'dsh-niub': Gear,
   'dsh-third-kernel': BranchesRightArrowRight,
   '@xmanrui/dsh-im': Comments,
   '@changfenhuang/dsh-genui': Sparkles,

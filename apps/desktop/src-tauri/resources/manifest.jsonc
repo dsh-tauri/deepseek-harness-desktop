@@ -194,13 +194,14 @@
         "version": "latest"
       },
       {
-        "id": "dsh-ops",
-        "spec": "dsh-ops",
-        "name": "DSH Optimize",
-        "description": "dsh-ops 底层操作工具插件，旨在减少 Token 消耗与任务耗时。 ｜ A toolkit for low-level operations in DSH, designed to reduce token usage and task execution time.",
-        "repo": "https://github.com/T-Auto/dsh-ops",
+        "id": "dsh-niub",
+        "spec": "dsh-niub",
+        "name": "DSH Niubash",
+        "description": "隐藏 Windows 上的 pwsh 并添加原生 Niubash Bash 工具。 ｜ Hide Windows pwsh and add a native Niubash Bash tool to DeepSeek Harness.",
+        "repo": "https://github.com/hairyf/dsh-niub",
         "recommended": true,
-        "checked": false,
+        "checked": true,
+        "winOnly": true,
         "version": "latest"
       },
       {
