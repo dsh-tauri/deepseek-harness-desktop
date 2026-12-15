@@ -144,20 +144,12 @@ pub fn release_window(label: &str) -> Option<String> {
 }
 
 pub fn attached_elsewhere(profile: &str, label: &str) -> bool {
-    other_window(profile, label, |_| true)
-}
-
-pub fn shares_remote_mode(profile: &str, label: &str) -> bool {
-    other_window(profile, label, |other| !other.starts_with("window-device-"))
-}
-
-fn other_window(profile: &str, label: &str, include: impl Fn(&str) -> bool) -> bool {
     registry()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .windows
         .iter()
-        .any(|(window, value)| window != label && value == profile && include(window))
+        .any(|(window, value)| window != label && value == profile)
 }
 
 pub fn require_exclusive_profile() -> Result<(), String> {
@@ -351,18 +343,6 @@ mod tests {
         })
         .await;
         assert_eq!(current_profile(), None);
-    }
-
-    #[test]
-    fn device_windows_retain_the_profile_but_not_its_foreground_mode() {
-        let profile = "independent-device-test";
-        bind_window("window-device-test", profile);
-        assert!(attached_elsewhere(profile, "source"));
-        assert!(!shares_remote_mode(profile, "source"));
-        bind_window("remote-shared-test", profile);
-        assert!(shares_remote_mode(profile, "source"));
-        assert_eq!(release_window("remote-shared-test"), None);
-        assert_eq!(release_window("window-device-test").as_deref(), Some(profile));
     }
 
     #[test]

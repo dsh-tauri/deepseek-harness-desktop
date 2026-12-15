@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import { OverlaysProvider } from '@overlastic/react'
 import { useMount } from '@reause/core'
 import { QueryClientProvider } from '@tanstack/react-query'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import { createElement, useState } from 'react'
 import { UNSAFE_PortalProvider } from 'react-aria'
 import { createRoot } from 'react-dom/client'
@@ -12,8 +11,6 @@ import { ToastProvider } from '@/components/toast-provider'
 import { queryClient } from '@/config/client'
 import { getInitialTheme } from '@/hooks/use-theme-adaptive'
 import { App } from '@/layout'
-import { DeviceWindow } from '@/layout/remote/device-window'
-import { hasNativeWindow } from '@/utils/window-frame'
 import '@/utils/logger'
 import './styles/main.css'
 
@@ -87,8 +84,6 @@ function ShellRoot() {
   useMount(() => {
     setContainer(document.querySelector(`[${HOST_ATTRIBUTE}]`)?.shadowRoot?.getElementById(PORTAL_ID) ?? null)
   })
-  if (hasNativeWindow() && getCurrentWindow().label.startsWith('window-device-'))
-    return <QueryClientProvider client={queryClient}><DeviceWindow /></QueryClientProvider>
   return (
     <QueryClientProvider client={queryClient}>
       <PortalTarget container={container}>

@@ -4,12 +4,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tauri::Manager;
 
-mod device_window;
-mod lease;
-
-pub use device_window::*;
-
 const REMOTE_CORE_READ_TIMEOUT_SECS: u64 = 60;
+const REMOTE_PLUGIN_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
+const REMOTE_PLUGIN_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 const REMOTE_ENDPOINTS: &[&str] = &[
     "GET /api/tauri/remote/machines",
@@ -48,9 +45,6 @@ fn remote_method(method: &str) -> Result<(reqwest::Method, &str), String> {
 }
 
 fn remote_timeout(method: &reqwest::Method, path: &str) -> Duration {
-    if path == "/ds-harness-remote/desktop.window.open" {
-        return Duration::from_secs(70);
-    }
     if path == "/ds-harness-remote/mode.set" {
         return Duration::from_secs(60);
     }
@@ -159,19 +153,18 @@ async fn remote_request_authenticated(
             request = request.json(&payload);
         }
     }
-    let request_error = |error: reqwest::Error| {
-        if error.is_timeout() && path.starts_with("/ds-harness-remote/desktop.window.") {
-            "RPC_TIMEOUT".to_string()
-        } else {
-            format!("REMOTE_REQUEST_FAILED: {error}")
-        }
-    };
-    let response = request.send().await.map_err(request_error)?;
+    let response = request
+        .send()
+        .await
+        .map_err(|error| format!("REMOTE_REQUEST_FAILED: {error}"))?;
     let status = response.status();
     if matches!(status.as_u16(), 404 | 405) {
         return Err(format!("REMOTE_API_MISSING: {}", status.as_u16()));
     }
-    let body = response.bytes().await.map_err(request_error)?;
+    let body = response
+        .bytes()
+        .await
+        .map_err(|error| format!("REMOTE_REQUEST_FAILED: {error}"))?;
     let value: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     if !status.is_success() {
         let message = value
@@ -197,7 +190,6 @@ pub async fn remote(
     remote_request_authenticated(service.host, service.port, method, path, payload, Some(&service.cookie)).await
 }
 
-#[derive(Clone)]
 struct RemoteService {
     profile: String,
     host: Option<std::net::IpAddr>,
@@ -228,6 +220,16 @@ fn active_device(status: &Value) -> Option<&str> {
         .find(|id| !id.trim().is_empty())
 }
 
+fn remote_plugin_retryable(error: &str) -> bool {
+    error.starts_with("REMOTE_API_MISSING:")
+        || error.starts_with("REMOTE_REQUEST_FAILED:")
+        || error.starts_with("REMOTE_AUTH_FAILED:")
+        || error.starts_with("HARNESS_NOT_READY")
+        || error.starts_with("HARNESS_NOT_OWNED")
+        || error.starts_with("HARNESS_AUTH_")
+        || error == "REMOTE_CONTROL_FAILED"
+}
+
 #[derive(serde::Serialize, Debug, PartialEq)]
 pub struct RemoteDevice {
     name: String,
@@ -248,7 +250,7 @@ fn device_rows(status: &Value, devices: &Value) -> Vec<RemoteDevice> {
     }).collect()
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDirectory {
     scope: String,
@@ -259,22 +261,13 @@ pub struct RemoteDirectory {
 impl RemoteService {
     async fn device_control(&self, method: &str, payload: Value) -> Result<Value, String> {
         let request = json!({"type":"client-request", "rpcId":method, "method":method, "payload":payload});
-        let window = method.starts_with("desktop.window.");
         let mut response = remote_request_authenticated(
             self.host, self.port, reqwest::Method::POST, &format!("/ds-harness-remote/{method}"), Some(request), Some(&self.cookie),
-        ).await.map_err(|error| if window { lease::window_error(&error) } else { error })?;
-        if response["type"] != "server-response" || response["rpcId"] != method {
+        ).await?;
+        if response["type"] != "server-response" || response["rpcId"] != method || response["result"]["ok"] != true {
             return Err("REMOTE_CONTROL_FAILED".into());
         }
-        let result = &mut response["result"];
-        match result["ok"].as_bool() {
-            Some(true) => Ok(result["value"].take()),
-            Some(false) if window => {
-                let code = result["error"]["details"]["remoteCode"].as_str().unwrap_or_default();
-                Err(lease::window_error(code))
-            }
-            _ => Err("REMOTE_CONTROL_FAILED".into()),
-        }
+        Ok(response["result"]["value"].take())
     }
 
     async fn directory(&self, list: bool) -> Result<Option<RemoteDirectory>, String> {
@@ -322,6 +315,41 @@ impl RemoteService {
         }
         Ok(())
     }
+
+    async fn wait_device_directory(&self, scope: &str, device_id: &str, timeout: Duration) -> Result<RemoteDirectory, String> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            match self.directory(true).await {
+                Ok(Some(directory)) => {
+                    if directory.scope != scope {
+                        return Err("REMOTE_ACCOUNT_CHANGED".into());
+                    }
+                    if !directory.devices.iter().any(|device| device.id == device_id) {
+                        return Err("REMOTE_DEVICE_NOT_FOUND".into());
+                    }
+                    return Ok(directory);
+                }
+                Ok(None) => return Err("REMOTE_AUTH_REQUIRED".into()),
+                Err(error) if remote_plugin_retryable(&error) && tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(REMOTE_PLUGIN_POLL_INTERVAL).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+async fn remote_service_when_ready(app_handle: &AppHandle, label: &str, timeout: Duration) -> Result<RemoteService, String> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        match remote_service(app_handle, label).await {
+            Ok(service) => return Ok(service),
+            Err(error) if remote_plugin_retryable(&error) && tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(REMOTE_PLUGIN_POLL_INTERVAL).await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[tauri::command]
@@ -341,7 +369,7 @@ pub async fn switch_remote_device(webview: crate::Webview, scope: String, device
     if !instances::window_uses_profile(window.label(), &service.profile) {
         return Err("REMOTE_ACCOUNT_CHANGED".into());
     }
-    if instances::shares_remote_mode(&service.profile, window.label()) {
+    if instances::attached_elsewhere(&service.profile, window.label()) {
         return Err("REMOTE_PROFILE_SHARED".into());
     }
     let endpoint = instances::scope_sync(service.profile.clone(), || (instances::host(app), instances::port(app)));
@@ -349,6 +377,24 @@ pub async fn switch_remote_device(webview: crate::Webview, scope: String, device
         return Err("REMOTE_ACCOUNT_CHANGED".into());
     }
     service.set_mode(&directory, &scope, device_id.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn switch_remote_device_window(webview: crate::Webview, scope: String, device_id: String) -> Result<(), String> {
+    crate::desktop::window::require_shell(&webview)?;
+    let window = webview.window();
+    let app = webview.app_handle();
+    let service = remote_service_when_ready(app, window.label(), REMOTE_PLUGIN_WAIT_TIMEOUT).await?;
+    let directory = service.wait_device_directory(&scope, &device_id, REMOTE_PLUGIN_WAIT_TIMEOUT).await?;
+    let _transition = crate::service::workflow::acquire_core_transition().await?;
+    if !instances::window_uses_profile(window.label(), &service.profile) {
+        return Err("REMOTE_ACCOUNT_CHANGED".into());
+    }
+    let endpoint = instances::scope_sync(service.profile.clone(), || (instances::host(app), instances::port(app)));
+    if endpoint != (service.host, service.port) {
+        return Err("REMOTE_ACCOUNT_CHANGED".into());
+    }
+    service.set_mode(&directory, &directory.scope, Some(&device_id)).await
 }
 
 #[tauri::command]
@@ -437,15 +483,72 @@ pub fn remote_bridge_ping() -> String {
 }
 
 fn profile_window_label(profile: &str, machine_id: &str) -> String {
-    let profile: String = profile
+    format!(
+        "{REMOTE_WINDOW_LABEL_PREFIX}{}--{}",
+        profile_label_token(profile),
+        sanitize_label_part(machine_id)
+    )
+}
+
+fn profile_label_token(profile: &str) -> String {
+    profile
         .as_bytes()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect();
+        .collect()
+}
+
+fn device_window_label(profile: &str, device_id: &str) -> String {
     format!(
-        "{REMOTE_WINDOW_LABEL_PREFIX}{profile}--{}",
-        sanitize_label_part(machine_id)
+        "window-device-{}--{}",
+        profile_label_token(profile),
+        sanitize_label_part(device_id)
     )
+}
+
+fn device_window_path(scope: &str, device_id: &str) -> Result<std::path::PathBuf, String> {
+    if scope.trim().is_empty() || device_id.trim().is_empty() {
+        return Err("REMOTE_WINDOW_FAILED: scope and deviceId must not be empty".into());
+    }
+    let mut route = tauri::Url::parse("http://localhost/").expect("static URL");
+    route
+        .query_pairs_mut()
+        .append_pair("remoteDeviceScope", scope)
+        .append_pair("remoteDeviceId", device_id);
+    Ok(format!("index.html#{}", route.query().unwrap_or_default()).into())
+}
+
+/// 打开（已开则聚焦）当前档案的目标 Remote 设备窗口。
+#[tauri::command]
+pub async fn open_remote_device_window(
+    webview: crate::Webview,
+    scope: String,
+    device_id: String,
+) -> Result<(), String> {
+    crate::desktop::window::require_shell(&webview)?;
+    let path = device_window_path(&scope, &device_id)?;
+    let app = webview.app_handle();
+    let profile = instances::window_profile(app, webview.label());
+    let label = device_window_label(&profile, &device_id);
+    if let Some(existing) = app.get_window(&label) {
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let _transition = crate::service::workflow::acquire_core_transition().await?;
+    let profile = instances::window_profile(app, webview.label());
+    let label = device_window_label(&profile, &device_id);
+    if let Some(existing) = app.get_window(&label) {
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+    let title = format!("DSH Remote · {device_id}");
+    instances::bind_window(&label, &profile);
+    crate::desktop::builder::build_shell_window(app, label.clone(), &title, path, None)
+        .map(|_| ())
+        .inspect_err(|_| {
+            instances::release_window(&label);
+        })
+        .map_err(|err| format!("REMOTE_WINDOW_FAILED: {err}"))
 }
 
 /// 打开（已开则聚焦）当前档案的远端窗口。
@@ -496,7 +599,7 @@ pub async fn remote_open_window(
 
 #[cfg(test)]
 mod tests {
-    use super::{machine_tunnel_url, remote_method, remote_request, remote_timeout, sanitize_label_part, validate_loopback_http_url, REMOTE_ENDPOINTS};
+    use super::{device_window_label, device_window_path, machine_tunnel_url, remote_method, remote_request, remote_timeout, sanitize_label_part, validate_loopback_http_url, REMOTE_ENDPOINTS};
     use serde_json::{json, Value};
     use std::time::Duration;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -520,7 +623,7 @@ mod tests {
         ]);
     }
 
-    pub(super) fn test_service(port: u16) -> super::RemoteService {
+    fn test_service(port: u16) -> super::RemoteService {
         super::RemoteService { profile: "test".into(), host: None, port, cookie: "session=test".into() }
     }
 
@@ -646,6 +749,106 @@ mod tests {
         );
     }
 
+    #[test]
+    fn remote_device_windows_are_profile_scoped_and_carry_the_target() {
+        assert_eq!(
+            device_window_label("a", "studio x"),
+            "window-device-61--studio-x"
+        );
+        assert_ne!(
+            device_window_label("a", "studio"),
+            device_window_label("b", "studio")
+        );
+        assert_eq!(
+            device_window_path("scope one", "studio/x").unwrap(),
+            std::path::PathBuf::from("index.html#remoteDeviceScope=scope+one&remoteDeviceId=studio%2Fx")
+        );
+        assert!(device_window_path("", "studio").is_err());
+        assert!(device_window_path("scope", " ").is_err());
+    }
+
+    fn directory_responses(devices: Value) -> Vec<(u16, String)> {
+        vec![
+            (200, r#"{"type":"server-response","rpcId":"client.authorization.status","result":{"ok":true,"value":{"hasCredentials":true}}}"#.into()),
+            (200, r#"{"type":"server-response","rpcId":"status","result":{"ok":true,"value":{"mode":"local","deviceId":"client","serverUrl":"https://server.example","host":{"account":"owner","deviceId":"host"}}}}"#.into()),
+            (200, json!({"type":"server-response","rpcId":"devices","result":{"ok":true,"value":devices}}).to_string()),
+        ]
+    }
+
+    async fn sequence_server(responses: Vec<(u16, String)>) -> (u16, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            for (status, body) in responses {
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let mut socket = BufReader::new(socket);
+                    let mut length = 0;
+                    loop {
+                        let mut line = String::new();
+                        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    let mut request_body = vec![0; length];
+                    socket.read_exact(&mut request_body).await.unwrap();
+                    let reason = if status == 404 { "404 Not Found" } else { "200 OK" };
+                    let response = format!(
+                        "HTTP/1.1 {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    socket.get_mut().write_all(response.as_bytes()).await.unwrap();
+                })
+                .await
+                .expect("isolated loopback server must finish within three seconds");
+            }
+        });
+        (port, server)
+    }
+
+    #[tokio::test]
+    async fn device_window_waits_for_the_remote_plugin_and_rejects_other_accounts_or_devices() {
+        use sha2::{Digest, Sha256};
+
+        let scope = format!("{:x}", Sha256::digest(json!(["test", "https://server.example", "client", "owner"]).to_string()));
+        let mut responses = vec![(404, String::new())];
+        responses.extend(directory_responses(json!([
+            {"deviceId": "studio", "name": "Studio", "online": true}
+        ])));
+        let (port, server) = sequence_server(responses).await;
+        let directory = test_service(port)
+            .wait_device_directory(&scope, "studio", Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert_eq!(directory.scope, scope);
+        assert_eq!(directory.devices.len(), 1);
+        server.await.unwrap();
+
+        let (port, server) = sequence_server(directory_responses(json!([]))).await;
+        assert_eq!(
+            test_service(port)
+                .wait_device_directory(&scope, "studio", Duration::from_secs(1))
+                .await
+                .unwrap_err(),
+            "REMOTE_DEVICE_NOT_FOUND"
+        );
+        server.await.unwrap();
+
+        let (port, server) = sequence_server(directory_responses(json!([]))).await;
+        assert_eq!(
+            test_service(port)
+                .wait_device_directory("other", "studio", Duration::from_secs(1))
+                .await
+                .unwrap_err(),
+            "REMOTE_ACCOUNT_CHANGED"
+        );
+        server.await.unwrap();
+    }
+
     async fn response_server(
         status: &str,
         headers: &str,
@@ -653,46 +856,40 @@ mod tests {
     ) -> (u16, tokio::task::JoinHandle<(String, Vec<u8>)>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let (status, headers, body) = (status.to_owned(), headers.to_owned(), body.to_owned());
-        let server = tokio::spawn(async move {
-            respond(&listener, &status, &headers, &body).await
-        });
-        (port, server)
-    }
-
-    pub(super) async fn respond(
-        listener: &tokio::net::TcpListener,
-        status: &str,
-        headers: &str,
-        body: &str,
-    ) -> (String, Vec<u8>) {
         let response = format!(
             "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
             body.len()
         );
-        tokio::time::timeout(Duration::from_secs(3), async move {
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut socket = BufReader::new(socket);
-            let mut headers = String::new();
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-                if line == "\r\n" {
-                    break;
+        let server = tokio::spawn(async move {
+            tokio::time::timeout(Duration::from_secs(3), async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut socket = BufReader::new(socket);
+                let mut headers = String::new();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    headers.push_str(&line);
                 }
-                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    length = value.trim().parse().unwrap();
-                }
-                headers.push_str(&line);
-            }
-            let mut body = vec![0; length];
-            socket.read_exact(&mut body).await.unwrap();
-            socket.get_mut().write_all(response.as_bytes()).await.unwrap();
-            (headers, body)
-        })
-        .await
-        .expect("isolated loopback server must finish within three seconds")
+                let mut body = vec![0; length];
+                socket.read_exact(&mut body).await.unwrap();
+                socket
+                    .get_mut()
+                    .write_all(response.as_bytes())
+                    .await
+                    .unwrap();
+                (headers, body)
+            })
+            .await
+            .expect("isolated loopback server must finish within three seconds")
+        });
+        (port, server)
     }
 
     #[test]
