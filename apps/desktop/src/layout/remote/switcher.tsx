@@ -1,4 +1,4 @@
-import { ArrowUpRightFromSquare, ArrowUpToLine, Gear, House, Power, Server } from '@gravity-ui/icons'
+import { ArrowUpRightFromSquare, ArrowUpToLine, Gear, Globe, House, Power, Server } from '@gravity-ui/icons'
 import { Button, Description, Dropdown, Label } from '@heroui/react'
 import { useWatch } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { cn } from 'tailwind-variants'
 import { dotClassOf, remoteViewOf, useRemote } from '@/hooks/use-remote'
+import { useRemoteDevices } from '@/hooks/use-remote-devices'
+import { Loadable } from '@/layout/startup/loadable'
 import { toast } from '@/utils/toast'
 import { ConnectDialog } from './connect-dialog'
 import { remoteMachineSubtitleOf } from './machine.utils'
@@ -19,9 +21,11 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
 }) {
   const { t } = useTranslation()
   const remote = useRemote()
-  const { machines, activeId, available, enabled, pendingId } = remote
-
+  const { machines, available, enabled, pendingId, activeId } = remote
+  const { devices, current: device, activeId: remoteId, pending, select, onOpenChange } = useRemoteDevices(visible, activeId, remote.backToLocal)
+  const local = activeId === null && !remoteId
   const activeMachine = machines.find(machine => machine.id === activeId)
+  const Icon = activeMachine ? Server : remoteId ? Globe : House
   const activeColor = activeMachine?.color
   const view = remoteViewOf(remote)
   useWatch([view.url, view.tint], () => onChange(view.url, view.tint), { immediate: true })
@@ -56,21 +60,26 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
     }
   }
 
-  if (!visible || !enabled)
+  if (!visible || (!enabled && !devices.length && !remoteId && !pending))
     return null
 
   return (
     <>
       <ConnectDialog remote={remote} />
-      <Dropdown>
+      <If cond={pending}>
+        <div className="pointer-events-auto fixed inset-x-0 top-11 bottom-0 z-10">
+          <Loadable subtitle={t('remote.loading')} />
+        </div>
+      </If>
+      <Dropdown onOpenChange={onOpenChange}>
         <Button
           className="h-7 text-[12.5px] px-1.5 ml-1 gap-1.5"
           size="sm"
           variant="ghost"
           aria-label={t('remote.switcher')}
         >
-          <Server className={cn(!available && 'text-warning')} />
-          <span className="max-w-28 truncate">{activeMachine ? activeMachine.name : t('remote.local')}</span>
+          <Icon className={cn(!device && !available && 'text-warning')} />
+          <span className="max-w-28 truncate">{activeMachine?.name ?? device?.name ?? (remoteId ? 'Remote' : t('remote.local'))}</span>
           <If cond={activeColor !== undefined}>
             <span
               aria-hidden="true"
@@ -90,27 +99,46 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
               <Dropdown.Item
                 id="remote-local"
                 textValue={t('remote.local')}
-                onAction={() => { remote.backToLocal() }}
+                isDisabled={pending}
+                onAction={() => select(null)}
               >
                 <span className="flex w-full items-center gap-2">
                   <span
                     aria-hidden="true"
-                    className={cn('size-1.5 rounded-full', activeMachine === undefined ? 'bg-success' : 'bg-line-strong')}
+                    className={cn('size-1.5 rounded-full', local ? 'bg-success' : 'bg-line-strong')}
                   />
                   <House className="size-3.5 text-muted" />
                   <Label>{t('remote.local')}</Label>
-                  <If cond={activeId === null}>
+                  <If cond={local}>
                     <Description className="ml-auto">{t('remote.current')}</Description>
                   </If>
                 </span>
               </Dropdown.Item>
             </Dropdown.Section>
             <Dropdown.Section aria-label={t('remote.section_machines')}>
-              <If cond={machines.length === 0}>
+              <If cond={machines.length === 0 && devices.length === 0}>
                 <Dropdown.Item id="remote-empty" isDisabled textValue={t('remote.empty')}>
                   <Description>{t('remote.empty')}</Description>
                 </Dropdown.Item>
               </If>
+              {devices.map(item => (
+                <Dropdown.Item
+                  key={item.id}
+                  id={`device-${item.id}`}
+                  textValue={item.name}
+                  isDisabled={pending || pendingId !== null}
+                  onAction={() => select(item.id)}
+                >
+                  <span className="flex w-full items-center gap-2">
+                    <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', item.online ? 'bg-success' : 'bg-line-strong')} />
+                    <Globe className="size-3.5 shrink-0 text-muted" />
+                    <Label className="truncate">{item.name}</Label>
+                    <If cond={device?.id === item.id}>
+                      <Description className="ml-auto">{t('remote.current')}</Description>
+                    </If>
+                  </span>
+                </Dropdown.Item>
+              ))}
               {machines.map((machine) => {
                 const connected = machine.state === 'connected' && machine.tunnelBaseUrl !== undefined
                 const subtitle = remoteMachineSubtitleOf(machine)
@@ -120,8 +148,8 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync }: {
                     key={machine.id}
                     id={`remote-${machine.id}`}
                     textValue={machine.name}
-                    isDisabled={!available || pendingId !== null}
-                    onAction={() => { remote.switchTo(machine.id) }}
+                    isDisabled={pending || !available || pendingId !== null}
+                    onAction={() => remote.switchTo(machine.id)}
                   >
                     <span
                       title={subtitle ?? machine.lastError}

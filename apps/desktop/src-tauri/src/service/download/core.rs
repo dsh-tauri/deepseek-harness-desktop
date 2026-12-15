@@ -56,7 +56,7 @@ pub async fn download_file_from_sources<'a, R: Runtime>(
             );
             tracker.update(
                 0.0,
-                format!("主下载源不可用，已切换镜像源重试（{host}）"),
+                format!("Primary source unavailable. Retrying via {host}…"),
                 format!("Switch to fallback download source: {url}"),
             );
         }
@@ -231,7 +231,7 @@ async fn download_attempt<'a, R: Runtime>(
         tracker.update(
             progress_pct,
             format!(
-                "已下载 {:.1} MB / {:.1} MB",
+                "Downloaded {:.1} MB / {:.1} MB",
                 received_total as f64 / 1_000_000.0,
                 total_size as f64 / 1_000_000.0
             ),
@@ -601,7 +601,7 @@ async fn stage_and_publish<'a, R: Runtime>(
         })?;
         tracker.update(
             100.0,
-            format!("已写入: {}", "100%"),
+            "Written: 100%".into(),
             format!("File written: {}", staging.display()),
         );
         commit_staged_install(staging, dest, backup).await?;

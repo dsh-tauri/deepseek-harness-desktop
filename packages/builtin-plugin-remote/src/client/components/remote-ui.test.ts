@@ -141,7 +141,7 @@ describe('machinesSection 列表与统一弹窗表单', () => {
     })
     store.machines.appendLogs({ build: ['SSH timeout'] })
     render(createElement(MachinesSection, { t, bridge: { probe: async () => {}, openWindow: async () => {} } }))
-    expect(screen.getByTestId('status-build').textContent).toBe('升级 DSH 至 0.3.0-alpha.1 · dsh.zip')
+    expect(screen.getByTestId('status-build').textContent).toBe('Upgrading DSH to 0.3.0-alpha.1 · dsh.zip')
   })
 
   it('从 SSH 配置发现的机器升级失败后可直接重装，不开放编辑', async () => {

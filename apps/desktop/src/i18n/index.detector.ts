@@ -1,7 +1,6 @@
 import type { LanguageDetectorModule } from 'i18next'
-import type { resources } from './index.resource'
 
-export type BundledLanguage = keyof typeof resources
+export type BundledLanguage = typeof BUNDLED_PREFIXES[number][1]
 
 /** 用户显式选择语言的持久化 key。 */
 export const LANGUAGE_STORAGE_KEY = 'deepseek-harness-desktop-language'
@@ -15,13 +14,13 @@ export interface DesktopLocaleInjection {
 }
 
 /** 语言主标签 → 已打包资源 id，顺序即探测顺序。 */
-const BUNDLED_PREFIXES: ReadonlyArray<readonly [string, BundledLanguage]> = [
+const BUNDLED_PREFIXES = [
   ['zh', 'zh-CN'],
   ['en', 'en-US'],
   ['ko', 'ko-KR'],
   ['ru', 'ru-RU'],
   ['ar', 'ar-SA'],
-]
+] as const
 
 /**
  * 把任意来源的语言标记收敛到已打包的资源 id。

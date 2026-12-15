@@ -409,7 +409,6 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
         onPointerDown={onDragRegionPointerDown}
       />
 
-      {/* 右侧控件：本地/远端切换器在 SSH 未启用时自身不渲染。 */}
       <RemoteSwitcher onChange={onRemoteChange} visible={onToggleSidebar != null} onManage={onOpenMachineManager} onSync={onOpenSyncToRemote} />
 
       <If cond={!IS_MACOS}>

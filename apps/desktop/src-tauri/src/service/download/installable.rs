@@ -81,7 +81,7 @@ impl Installable for Dsh {
         InstallKind::Dsh
     }
     fn title(&self) -> &str {
-        "Harness 核心"
+        "Harness core"
     }
     fn get_install_path(&self, app: &AppHandle) -> PathBuf {
         let root = config::get_dsh_install_path(app);
@@ -123,7 +123,7 @@ impl Installable for Pnpm {
         InstallKind::Pnpm
     }
     fn title(&self) -> &str {
-        "pnpm 包管理器"
+        "pnpm"
     }
     fn get_download_url(&self) -> Result<String, String> {
         Ok(config::get_pnpm_download_url())
@@ -163,7 +163,7 @@ impl Installable for Git {
         InstallKind::Git
     }
     fn title(&self) -> &str {
-        "Git 环境"
+        "Git"
     }
 
     fn get_download_url(&self) -> Result<String, String> {

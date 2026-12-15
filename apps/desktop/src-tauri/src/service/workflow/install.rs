@@ -133,14 +133,7 @@ pub async fn install(
         log::info!("Task {} not installed, starting installation", index + 1);
 
         // 1. 下载
-        tracker.start_phase(
-            "download",
-            &format!(
-                "{} {}",
-                config::i18n::t("install.downloading"),
-                task.title()
-            ),
-        );
+        tracker.start_phase("download", &format!("Downloading {}", task.title()));
         // 下载 URL 对 dsh 也是完全确定可算的（DSH_CORE_URL + 平台文件名），
         // 无需依赖 GitHub API 元数据；api.github.com 限流/被代理拦截时
         // （mac 首次启动常见）仍能拿到真实下载地址，避免整次安装被瞬时失败卡死。
@@ -198,10 +191,7 @@ pub async fn install(
         tracker.end_phase();
 
         // 2. 解压
-        tracker.start_phase(
-            "extract",
-            &format!("{} {}", config::i18n::t("install.extracting"), task.title()),
-        );
+        tracker.start_phase("extract", &format!("Extracting {}", task.title()));
         let dest = task.get_install_path(app_handle);
         log::debug!("Installation path: {:?}", dest);
         download::ensure_extract(&tracker, name, buffer, dest.clone()).await?;
@@ -225,7 +215,7 @@ pub async fn install(
     log::info!("All installation tasks completed");
     tracker.update(
         100.0,
-        config::i18n::t("install.done"),
+        "Dependencies installed".into(),
         "All tasks completed".into(),
     );
 
