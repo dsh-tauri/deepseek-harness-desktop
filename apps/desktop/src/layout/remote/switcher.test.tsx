@@ -37,6 +37,7 @@ let engineMachines: RemoteMachineRow[]
 let engineEnabled: boolean
 let engineUnreachable: boolean
 let account: string | null | Error
+let studioName: string
 let eventItems: { seq: number, line: string }[]
 
 function switcherElement(props: Partial<ComponentProps<typeof RemoteSwitcher>> = {}) {
@@ -90,6 +91,7 @@ beforeEach(() => {
   engineEnabled = true
   engineUnreachable = false
   account = null
+  studioName = 'Studio'
   eventItems = []
   invokeSpy.mockImplementation(async (command, args) => {
     if (command === 'get_remote_devices') {
@@ -99,7 +101,7 @@ beforeEach(() => {
         scope: account,
         devices: args?.list
           ? [
-              { name: 'Studio', url: 'https://remote.example/app/remote/studio', online: true },
+              { name: studioName, url: 'https://remote.example/app/remote/studio', online: true },
               { name: 'Lab', url: 'https://remote.example/app/remote/lab', online: false },
             ]
           : [],
@@ -185,7 +187,8 @@ describe('账号设备联动 DS Harness Remote', () => {
     expect(screen.getByText('remote.loading')).toBeTruthy()
     const navigation = Promise.withResolvers<void>()
     const loadURL = vi.fn(() => navigation.promise)
-    const executeJavaScript = vi.fn().mockResolvedValue(undefined)
+    const initialTheme = Promise.withResolvers<void>()
+    const executeJavaScript = vi.fn(() => initialTheme.promise)
     Object.assign(guest, { loadURL, executeJavaScript })
     fireEvent(guest, new Event('dom-ready'))
     fireEvent(guest, new Event('dom-ready'))
@@ -193,8 +196,10 @@ describe('账号设备联动 DS Harness Remote', () => {
     expect(screen.getByText('remote.loading')).toBeTruthy()
     expect(executeJavaScript).not.toHaveBeenCalled()
     await act(async () => navigation.resolve())
-    expect(screen.queryByText('remote.loading')).toBeNull()
     expect(executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('dsh.remote.theme'))
+    expect(screen.getByText('remote.loading')).toBeTruthy()
+    await act(async () => initialTheme.resolve())
+    expect(screen.queryByText('remote.loading')).toBeNull()
     expect(iconOf(trigger)).toBe(iot)
     const updated = await openMenu(trigger)
     expect(within(updated).getByText('remote.current').closest('[role="menuitem"]')?.textContent).toContain('Studio')
@@ -216,6 +221,27 @@ describe('账号设备联动 DS Harness Remote', () => {
     await expectReleased(lastGuest)
     expect(iconOf(trigger)).toBe(local)
     expect(changeSpy).toHaveBeenLastCalledWith('', null)
+  })
+
+  it('主题同步失败后仍显示网页，目录改名和重选只更新名称，不重建网页', async () => {
+    account = 'one'
+    render(<DeviceSwitcher />)
+    await selectMachine('Studio')
+    const guest = await screen.findByLabelText('Studio')
+    const loadURL = vi.fn().mockResolvedValue(undefined)
+    Object.assign(guest, { loadURL, executeJavaScript: vi.fn().mockRejectedValue(new Error('theme unavailable')) })
+    fireEvent(guest, new Event('dom-ready'))
+    await waitFor(() => expect(screen.queryByText('remote.loading')).toBeNull())
+    studioName = 'Renamed'
+    const trigger = screen.getByRole('button', { name: 'remote.switcher' })
+    const menu = await openMenu(trigger)
+    const item = await within(menu).findByText('Renamed')
+    await waitFor(() => expect(trigger.textContent).toBe('Renamed'))
+    fireEvent.click(item)
+    await waitFor(() => expect(menu.isConnected).toBe(false))
+    expect(screen.getByLabelText('Renamed')).toBe(guest)
+    expect(loadURL).toHaveBeenCalledTimes(1)
+    expect(invokeSpy).not.toHaveBeenCalledWith('release_browser_guest', expect.anything())
   })
 
   it('网页加载失败保留原视图并释放隔离分区的租约', async () => {

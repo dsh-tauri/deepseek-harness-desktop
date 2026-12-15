@@ -54,8 +54,13 @@ export function useRemoteDevices(visible: boolean, selection?: DeviceSwitch) {
   const devices = scope && directory.isSuccess ? directory.data : []
   const current = selection?.current
   useWatch([scope, session, directory.data, current], () => {
-    if (current && (!scope || session !== current.workspace || !directory.data?.some(device => device.url === current.url)))
+    if (!current)
+      return
+    const latest = directory.data?.find(device => device.url === current.url)
+    if (!scope || session !== current.workspace || !latest)
       selection?.select(null)
+    else if (latest.name !== current.name || latest.online !== current.online)
+      selection?.select({ ...latest, workspace: session })
   })
   useEventListener('focus', () => {
     if (visible && selection && !document.hidden)

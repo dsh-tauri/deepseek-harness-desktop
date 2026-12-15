@@ -1,7 +1,7 @@
 import type { RemoteSelection } from '@/hooks/use-remote-devices'
-import { useWatch } from '@reause/core'
+import { promiseTimeout, useWatch } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { useDshStyle } from '@/hooks/use-dsh-style'
@@ -16,28 +16,35 @@ interface BrowserGuest extends HTMLElement {
 export function DeviceView({ device, onClose }: { device: RemoteSelection, onClose: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [{ colorScheme }] = useDshStyle()
-  const [loaded, setLoaded] = useState<RemoteSelection | null>(null)
+  const { name, url, workspace } = device
+  const target = useMemo(() => ({ url, workspace }), [url, workspace])
+  const [loaded, setLoaded] = useState<typeof target | null>(null)
+  const ready = loaded === target
   const { t } = useTranslation()
   const reportFailure = useEffectEvent(() => {
     onClose()
     toast(t('remote.connect_failed'), {})
   })
-  useWatch([loaded, colorScheme], () => {
-    const guest = hostRef.current?.querySelector<BrowserGuest>('webview')
-    if (!guest || loaded !== device)
-      return
+  async function syncTheme(guest: BrowserGuest) {
     const theme = (colorScheme ?? document.documentElement.dataset.theme) === 'light' ? 'light' : 'dark'
-    const origin = JSON.stringify(new URL(device.url).origin)
-    void guest.executeJavaScript(`
+    const origin = JSON.stringify(new URL(url).origin)
+    return guest.executeJavaScript(`
       if (location.origin === ${origin} && (location.pathname === '/app' || location.pathname.startsWith('/app/'))) {
         window.dispatchEvent(new StorageEvent('storage', { key: 'dsh.remote.theme', newValue: '${theme}' }))
       }
-    `).catch(() => {})
+    `)
+  }
+  const initialTheme = useEffectEvent(syncTheme)
+  const currentName = useEffectEvent(() => name)
+  useWatch([name], () => hostRef.current?.firstElementChild?.setAttribute('aria-label', name))
+  useWatch([colorScheme], () => {
+    const guest = hostRef.current?.querySelector<BrowserGuest>('webview')
+    if (ready && guest)
+      void syncTheme(guest).catch(() => {})
   })
 
   // keep:effect 绑定 Electron guest 的导航事件与分区租约，切换设备时一并释放。
   useEffect(() => {
-    const { name, url, workspace } = device
     let disposed = false
     let guest: BrowserGuest | undefined
     let lease: string | undefined
@@ -56,9 +63,12 @@ export function DeviceView({ device, onClose }: { device: RemoteSelection, onClo
       if (!guest || disposed)
         return
       try {
-        await guest.loadURL(url)
+        await guest.loadURL(target.url)
+        if (disposed)
+          return
+        await Promise.race([initialTheme(guest), promiseTimeout(1500)]).catch(() => {})
         if (!disposed)
-          setLoaded(device)
+          setLoaded(target)
       }
       catch {
         fail()
@@ -66,13 +76,13 @@ export function DeviceView({ device, onClose }: { device: RemoteSelection, onClo
     }
 
     async function attach() {
-      const reservation = await invoke<{ lease: string, partition: string }>('acquire_browser_guest', { workspace })
+      const reservation = await invoke<{ lease: string, partition: string }>('acquire_browser_guest', { workspace: target.workspace })
       if (disposed || !hostRef.current)
         return release(reservation.lease)
       lease = reservation.lease
       guest = document.createElement('webview') as BrowserGuest
       guest.className = 'flex size-full'
-      guest.setAttribute('aria-label', name)
+      guest.setAttribute('aria-label', currentName())
       guest.setAttribute('partition', reservation.partition)
       guest.setAttribute('src', `about:blank#${lease}`)
       guest.addEventListener('dom-ready', navigate, { once: true })
@@ -89,12 +99,12 @@ export function DeviceView({ device, onClose }: { device: RemoteSelection, onClo
       if (lease)
         release(lease)
     }
-  }, [device])
+  }, [target])
 
   return (
     <div className="pointer-events-auto absolute inset-0 z-10 bg-panel">
-      <div ref={hostRef} className={loaded === device ? 'size-full' : 'invisible size-full'} />
-      <If cond={loaded !== device}>
+      <div ref={hostRef} className={ready ? 'size-full' : 'invisible size-full'} />
+      <If cond={!ready}>
         <div className="absolute inset-0">
           <Loadable subtitle={t('remote.loading')} />
         </div>
