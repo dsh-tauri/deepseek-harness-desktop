@@ -38,6 +38,7 @@ export interface ToolchainToolInfo {
   reason: string | null
   user_detected: boolean
   user_path: string | null
+  native?: boolean
   takeover_enabled: boolean
   takeover_available: boolean
   takeover_disabled: boolean

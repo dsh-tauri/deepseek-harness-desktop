@@ -589,10 +589,12 @@ pub fn resolve_with_probe(
     // --- pnpm 最终解析 ---
     let mut pnpm_failure_reason = None;
     let mut pnpm_stderr = None;
-    let mut pnpm: Option<(PathBuf, String, ToolSource)> = None;
+    let mut pnpm: Option<(PathBuf, String, ToolSource, bool)> = None;
     if let Some(override_path) = inputs.override_setting.pnpm.as_deref().map(Path::new) {
         match probe_override_pnpm(override_path, probe_node_for_cli, probe, &mut pnpm_candidates) {
-            Ok((path, version, _)) => pnpm = Some((path, version, ToolSource::Override)),
+            Ok((path, version, native)) => {
+                pnpm = Some((path, version, ToolSource::Override, native))
+            }
             Err(failure) => {
                 pnpm_failure_reason = Some(failure.reason);
                 pnpm_stderr = failure.stderr;
@@ -611,6 +613,7 @@ pub fn resolve_with_probe(
                         .or_else(|| inputs.bundled_pnpm_version.clone())
                         .unwrap_or_default(),
                     ToolSource::Bundled,
+                    false,
                 ));
             } else if pnpm_failure_reason.is_none() {
                 pnpm_failure_reason = outcome.reason;
@@ -619,15 +622,17 @@ pub fn resolve_with_probe(
         }
     }
     if pnpm.is_none()
-        && let Some((path, version, _native)) = &user_pnpm
+        && let Some((path, version, native)) = &user_pnpm
     {
-        pnpm = Some((path.clone(), version.clone(), ToolSource::UserEnv));
+        pnpm = Some((path.clone(), version.clone(), ToolSource::UserEnv, *native));
     }
     if pnpm.is_none()
         && let Some(selected) = inputs.selected.pnpm.as_deref().map(Path::new)
     {
         match probe_override_pnpm(selected, probe_node_for_cli, probe, &mut pnpm_candidates) {
-            Ok((path, version, _)) => pnpm = Some((path, version, ToolSource::UserSelected)),
+            Ok((path, version, native)) => {
+                pnpm = Some((path, version, ToolSource::UserSelected, native))
+            }
             Err(failure) => {
                 if pnpm_failure_reason.is_none() {
                     pnpm_failure_reason = Some(failure.reason);
@@ -649,6 +654,7 @@ pub fn resolve_with_probe(
                     .or_else(|| inputs.bundled_pnpm_version.clone())
                     .unwrap_or_default(),
                 ToolSource::Bundled,
+                false,
             ));
         } else if pnpm_failure_reason.is_none() {
             pnpm_failure_reason = outcome.reason;
@@ -680,10 +686,10 @@ pub fn resolve_with_probe(
         npm_failure_reason,
         npm_stderr,
     );
-    let pnpm_info = make_tool_info(
+    let mut pnpm_info = make_tool_info(
         "pnpm",
         pnpm.as_ref()
-            .map(|(path, version, source)| (path.as_path(), version.as_str(), *source)),
+            .map(|(path, version, source, _)| (path.as_path(), version.as_str(), *source)),
         selected_node_path.map(|path| path.to_path_buf()),
         inputs.override_setting.pnpm.is_some(),
         user_pnpm_present,
@@ -692,6 +698,7 @@ pub fn resolve_with_probe(
         pnpm_failure_reason,
         pnpm_stderr,
     );
+    pnpm_info.native = pnpm.as_ref().is_some_and(|(_, _, _, native)| *native);
 
     let node_path = node_info.path.clone();
     let npm_cli = npm_info.path.clone();
@@ -771,6 +778,7 @@ fn make_tool_info(
         },
         user_detected,
         user_path: user_path.map(|path| path.to_string_lossy().into_owned()),
+        native: false,
         takeover_enabled,
         takeover_available,
         takeover_disabled,

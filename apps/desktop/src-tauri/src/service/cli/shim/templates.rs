@@ -69,7 +69,6 @@ set "PATH=%NODE_DIR%;%PATH%"
 /// Windows PowerShell 侧 node 解析（规则与 [`cmd_node_resolve`] 一致）。
 pub(super) fn ps1_node_resolve(user_node: Option<&str>) -> String {
     let mut block = String::from("$node = $null\n");
-    block.push_str("if ($env:DSH_TOOLCHAIN_NODE -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_NODE -PathType Leaf)) { $node = $env:DSH_TOOLCHAIN_NODE }\n");
     if let Some(node) = user_node {
         block.push_str("# A compatible Node runtime on this machine keeps the tool tree\n# on the caller's console (issue #1739).\n");
         block.push_str(&format!(

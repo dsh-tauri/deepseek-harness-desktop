@@ -167,14 +167,6 @@ pub fn register_path(app_handle: &AppHandle) -> Result<(), String> {
     {
         let bin_dir = get_bin_dir(app_handle);
         if path_registered(app_handle) {
-            let ownership = super::ownership::read_ownership(&bin_dir);
-            if !ownership.path_registered
-                && let Some(bin_str) = bin_dir.to_str()
-                && path_has_generated_shims(&bin_dir)
-            {
-                super::ownership::mark_path_registration(&bin_dir, Some(bin_str), true);
-                log::info!("adopted existing DSH PATH entry with generated shims: {bin_str}");
-            }
             return Ok(());
         }
         let bin_str = bin_dir
@@ -200,14 +192,25 @@ pub fn register_path(app_handle: &AppHandle) -> Result<(), String> {
         };
         write_user_path(&new_value)?;
         notify_environment_change();
-        super::ownership::mark_path_registration(&bin_dir, Some(bin_str), true);
+        super::ownership::mark_path_registration(&bin_dir, Some(bin_str), true)?;
         log::info!("Registered dsh bin dir in user PATH: {bin_str}");
     }
     #[cfg(not(windows))]
     {
-        inject_shell_rc(app_handle)?;
         let bin_dir = get_bin_dir(app_handle);
-        super::ownership::mark_path_registration(&bin_dir, None, true);
+        let ownership = super::ownership::read_ownership(&bin_dir);
+        if !ownership.path_registered && rc_markers_present(app_handle) {
+            log::warn!(
+                "shell profile already contains a DSH PATH block without an ownership record; leaving it unclaimed"
+            );
+            super::ownership::record_diff(
+                &bin_dir,
+                "shell profile already contains a DSH PATH block without a DSH ownership record; not claimed automatically".to_string(),
+            );
+            return Ok(());
+        }
+        inject_shell_rc(app_handle)?;
+        super::ownership::mark_path_registration(&bin_dir, None, true)?;
     }
     Ok(())
 }
@@ -244,12 +247,12 @@ pub fn unregister_path(app_handle: &AppHandle) -> Result<(), String> {
                 changed = true;
             }
             if !changed {
-                super::ownership::mark_path_registration(&bin_dir, None, false);
+                let _ = super::ownership::mark_path_registration(&bin_dir, None, false);
                 return Ok(());
             }
             write_user_path(&new_value)?;
             notify_environment_change();
-            super::ownership::mark_path_registration(&bin_dir, None, false);
+            super::ownership::mark_path_registration(&bin_dir, None, false)?;
             log::info!("Removed dsh bin dir from user PATH");
         }
     }
@@ -259,7 +262,7 @@ pub fn unregister_path(app_handle: &AppHandle) -> Result<(), String> {
         let ownership = super::ownership::read_ownership(&bin_dir);
         if ownership.path_registered || rc_markers_present(app_handle) {
             strip_shell_rc(app_handle)?;
-            super::ownership::mark_path_registration(&bin_dir, None, false);
+            super::ownership::mark_path_registration(&bin_dir, None, false)?;
         }
     }
     Ok(())
@@ -367,18 +370,6 @@ pub fn unowned_path_diffs<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Vec<S
         }
     }
     diffs
-}
-
-#[cfg(windows)]
-fn path_has_generated_shims(bin_dir: &Path) -> bool {
-    super::shim::is_generated_shim(&bin_dir.join(super::shim::SHIM_CMD_NAME))
-        || [
-            super::shim::NODE_SHIM_CMD_NAME,
-            super::shim::NPM_SHIM_CMD_NAME,
-            super::shim::PNPM_SHIM_CMD_NAME,
-        ]
-        .iter()
-        .any(|name| super::shim::is_generated_shim(&bin_dir.join(name)))
 }
 
 #[cfg(test)]

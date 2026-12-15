@@ -508,6 +508,19 @@ pub fn try_update_store_dat_setting<R: Runtime, F>(
 where
     F: FnOnce(&mut Setting),
 {
+    let (setting, value) = try_stage_store_dat_setting(app_handle, update)?;
+    emit_setting(app_handle, &value);
+    Ok(setting)
+}
+
+/// 写入设置但不发送 `setting_updated` 事件：供「先应用资源，成功后再广播」的事务流程使用。
+pub fn try_stage_store_dat_setting<R: Runtime, F>(
+    app_handle: &AppHandle<R>,
+    update: F,
+) -> Result<(Setting, serde_json::Value), String>
+where
+    F: FnOnce(&mut Setting),
+{
     let (setting, value) = {
         let _guard = setting_write_lock()
             .lock()
@@ -518,8 +531,12 @@ where
         let value = write_store_dat_setting(app_handle, &setting)?;
         (setting, value)
     };
-    emit_setting(app_handle, &value);
-    Ok(setting)
+    Ok((setting, value))
+}
+
+/// 广播已经落盘的设置值（配合 [`try_stage_store_dat_setting`]）。
+pub fn emit_staged_setting<R: Runtime>(app_handle: &AppHandle<R>, value: &serde_json::Value) {
+    emit_setting(app_handle, value);
 }
 
 pub fn get_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>) -> Setting {

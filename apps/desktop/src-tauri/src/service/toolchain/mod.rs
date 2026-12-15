@@ -97,6 +97,8 @@ pub struct ToolInfo {
     pub reason: Option<String>,
     pub user_detected: bool,
     pub user_path: Option<String>,
+    #[serde(default)]
+    pub native: bool,
     pub takeover_enabled: bool,
     pub takeover_available: bool,
     pub takeover_disabled: bool,
@@ -142,6 +144,10 @@ impl ToolchainStatus {
         if let Some(pnpm) = &self.pnpm_cli {
             env.insert("DSH_TOOLCHAIN_PNPM_CLI".to_string(), pnpm.clone());
             env.insert("DSH_PNPM_CLI".to_string(), pnpm.clone());
+            env.insert(
+                "DSH_TOOLCHAIN_PNPM_NATIVE".to_string(),
+                if self.pnpm.native { "1" } else { "0" }.to_string(),
+            );
         }
         for (name, tool) in [
             ("NODE", &self.node),
@@ -364,24 +370,25 @@ pub fn apply_to_env<R: tauri::Runtime>(
     status
 }
 
-pub fn remember_selected(
-    app_handle: &AppHandle,
+pub fn apply_override_selection(
+    setting: &mut config::Setting,
     scope: Option<&str>,
     override_setting: &ToolchainOverrideSetting,
 ) {
-    config::update_store_dat_setting(app_handle, |setting| {
-        if let Some(scope) = scope {
-            setting
-                .toolchain_overrides
-                .insert(scope.to_string(), override_setting.clone());
-        } else if override_setting.node.is_some()
-            || override_setting.npm.is_some()
-            || override_setting.pnpm.is_some()
-        {
-            setting
-                .toolchain_overrides
-                .insert("default".to_string(), override_setting.clone());
-        }
+    if let Some(scope) = scope {
+        setting
+            .toolchain_overrides
+            .insert(scope.to_string(), override_setting.clone());
+    } else if override_setting.node.is_some()
+        || override_setting.npm.is_some()
+        || override_setting.pnpm.is_some()
+    {
+        setting
+            .toolchain_overrides
+            .insert("default".to_string(), override_setting.clone());
+    }
+    let is_global = scope.is_none() || scope == Some("default");
+    if is_global {
         if override_setting.node.is_some() {
             setting.toolchain_selected.node = override_setting.node.clone();
         }
@@ -391,5 +398,33 @@ pub fn remember_selected(
         if override_setting.pnpm.is_some() {
             setting.toolchain_selected.pnpm = override_setting.pnpm.clone();
         }
-    });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::apply_override_selection;
+    use crate::config::{Setting, ToolchainOverrideSetting};
+
+    #[test]
+    fn scoped_override_does_not_overwrite_global_selected_tools() {
+        let mut setting = Setting::default();
+        let scoped = ToolchainOverrideSetting {
+            node: Some("D:\\profile-node\\node.exe".into()),
+            npm: None,
+            pnpm: None,
+        };
+        apply_override_selection(&mut setting, Some("profile-demo"), &scoped);
+        assert_eq!(setting.toolchain_selected.node, None);
+        assert!(setting.toolchain_overrides.contains_key("profile-demo"));
+
+        let global = ToolchainOverrideSetting {
+            node: None,
+            npm: Some("D:\\global\\npm-cli.js".into()),
+            pnpm: None,
+        };
+        apply_override_selection(&mut setting, Some("default"), &global);
+        assert_eq!(setting.toolchain_selected.npm.as_deref(), Some("D:\\global\\npm-cli.js"));
+        assert!(setting.toolchain_overrides.contains_key("default"));
+    }
 }

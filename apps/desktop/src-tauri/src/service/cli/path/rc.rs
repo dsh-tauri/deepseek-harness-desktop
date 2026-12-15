@@ -45,6 +45,21 @@ pub(super) fn inject_shell_rc(app_handle: &AppHandle) -> Result<(), String> {
                 ))
             }
         };
+        if has_incomplete_rc_block(&original, RC_MARK_START, RC_MARK_END) {
+            log::warn!(
+                "Skipping rc injection: unterminated DSH marker block in {}",
+                rc_path.display()
+            );
+            let bin_dir = super::get_bin_dir(app_handle);
+            super::super::ownership::record_diff(
+                &bin_dir,
+                format!(
+                    "shell profile {} contains an unterminated DSH marker block; left untouched",
+                    rc_path.display()
+                ),
+            );
+            continue;
+        }
         let next = upsert_rc_block(&original, &block, RC_MARK_START, RC_MARK_END);
         if next == original {
             continue;
@@ -75,6 +90,21 @@ pub(super) fn strip_shell_rc(app_handle: &AppHandle) -> Result<(), String> {
                 ))
             }
         };
+        if has_incomplete_rc_block(&original, RC_MARK_START, RC_MARK_END) {
+            log::warn!(
+                "Skipping rc cleanup: unterminated DSH marker block in {}",
+                rc_path.display()
+            );
+            let bin_dir = super::get_bin_dir(app_handle);
+            super::super::ownership::record_diff(
+                &bin_dir,
+                format!(
+                    "shell profile {} contains an unterminated DSH marker block; left untouched",
+                    rc_path.display()
+                ),
+            );
+            continue;
+        }
         let cleaned = strip_rc_block(&original, RC_MARK_START, RC_MARK_END);
         if cleaned != original {
             write_rc_with_backup(&rc_path, &cleaned)?;
@@ -156,6 +186,9 @@ pub(crate) fn write_rc_with_backup(
 /// 同时被注入（`upsert_rc_block`）与移除路径使用。
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn strip_rc_block(content: &str, mark_start: &str, mark_end: &str) -> String {
+    if has_incomplete_rc_block(content, mark_start, mark_end) {
+        return content.to_string();
+    }
     let lines = content.lines().peekable();
     let mut out = String::with_capacity(content.len());
     let mut skipping = false;
@@ -174,6 +207,28 @@ pub(crate) fn strip_rc_block(content: &str, mark_start: &str, mark_end: &str) ->
         out.push('\n');
     }
     out
+}
+
+/// 是否存在缺少结束标记的残缺 DSH 块：存在时保持原文件不变并单独报告，
+/// 不能把开始标记之后直到文件末尾的用户配置当成 DSH 内容删掉。
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn has_incomplete_rc_block(content: &str, mark_start: &str, mark_end: &str) -> bool {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut index = 0;
+    while index < lines.len() {
+        if lines[index].trim() == mark_start {
+            match lines[index + 1..]
+                .iter()
+                .position(|line| line.trim() == mark_end)
+            {
+                Some(offset) => index += offset + 2,
+                None => return true,
+            }
+        } else {
+            index += 1;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -236,6 +291,15 @@ mod tests {
         let cleaned = strip_rc_block(&content, RC_MARK_START, RC_MARK_END);
         assert_eq!(cleaned, "keep\ntail\n");
         assert_eq!(strip_rc_block(&cleaned, RC_MARK_START, RC_MARK_END), cleaned);
+    }
+
+    #[test]
+    fn strip_rc_block_keeps_content_when_marker_block_is_unterminated() {
+        let content = format!("keep\n{RC_MARK_START}\nexport PATH=\"$HOME/.local/bin:$PATH\"\nalias ll='ls -alF'\n");
+        assert!(has_incomplete_rc_block(&content, RC_MARK_START, RC_MARK_END));
+        assert_eq!(strip_rc_block(&content, RC_MARK_START, RC_MARK_END), content);
+        let cleaned = format!("keep\n{RC_BLOCK}tail\n");
+        assert!(!has_incomplete_rc_block(&cleaned, RC_MARK_START, RC_MARK_END));
     }
 
     /// 写回：备份保留原内容、目标被替换为 new_content

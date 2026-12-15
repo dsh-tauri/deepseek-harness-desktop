@@ -169,8 +169,33 @@ fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
     }
     fs::remove_file(&target)
         .map_err(|e| format!("SHIM_REMOVE_FAILED: remove {} failed: {e}", target.display()))?;
-    super::super::ownership::clear_shim_record(bin_dir, name);
+    super::super::ownership::clear_shim_record(bin_dir, name)?;
     Ok(true)
+}
+
+/// 写入前核验已登记 shim 的哈希：用户改过的 shim 即使仍带生成标记也不能覆盖。
+fn write_managed_shim(bin_dir: &Path, target: &Path, content: &str) -> Result<bool, String> {
+    let name = target
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    if target.exists()
+        && !is_foreign_file(target)
+        && let ownership = super::super::ownership::read_ownership(bin_dir)
+        && let Some(record) = ownership.shims.get(name)
+        && let Ok(bytes) = fs::read(target)
+        && super::super::ownership::sha256_hex(&bytes) != record.sha256
+    {
+        super::super::ownership::record_diff(
+            bin_dir,
+            format!(
+                "{} was modified after DSH created it; DSH did not overwrite it",
+                target.display()
+            ),
+        );
+        return Ok(false);
+    }
+    write_shim_file(target, content)
 }
 
 /// 主 `dsh` shim 路径下是否保留了用户自行安装的同名文件（用于状态展示）。
@@ -229,11 +254,13 @@ pub fn shim_paths<R: Runtime>(
         .as_deref()
         .map(PathBuf::from)
         .filter(|path| path.is_file());
+    let pnpm_native = toolchain.pnpm.native;
     Ok(ShimPaths {
         node_bin,
         tool_node,
         npm_cli,
         pnpm_cli,
+        pnpm_native,
         npm_candidates: toolchain
             .npm
             .candidates_checked
@@ -303,7 +330,7 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
     {
         let preload_content = build_console_preload(&owned_paths);
         let preload_path = bin_dir.join(CONSOLE_PRELOAD_NAME);
-        if write_shim_file(&preload_path, &preload_content)? {
+        if write_managed_shim(bin_dir, &preload_path, &preload_content)? {
             let bytes = encode_shim(&preload_path, &preload_content);
             super::super::ownership::record_shim(
                 bin_dir,
@@ -323,7 +350,7 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
             let name = $name;
             let content = $content;
             let target_path = bin_dir.join(name);
-            if write_shim_file(&target_path, &content)? {
+            if write_managed_shim(bin_dir, &target_path, &content)? {
                 let bytes = encode_shim(&target_path, &content);
                 super::super::ownership::record_shim(
                     bin_dir,
@@ -350,7 +377,7 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
             let path = bin_dir.join(name);
             if $enabled {
                 let content = $content;
-                if write_shim_file(&path, &content)? {
+                if write_managed_shim(bin_dir, &path, &content)? {
                     let bytes = encode_shim(&path, &content);
                     super::super::ownership::record_shim(
                         bin_dir,
@@ -1057,6 +1084,34 @@ mod tests {
                 .diffs
                 .iter()
                 .any(|diff| diff.contains("owned by another program"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_shims_at_does_not_overwrite_modified_registered_shim() {
+        let dir = temp_dir("modified-write");
+        let bin_dir = dir.join("bin");
+        let paths = shim_paths_for(&dir.join("app"));
+        write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+        #[cfg(windows)]
+        let name = NPM_SHIM_CMD_NAME;
+        #[cfg(not(windows))]
+        let name = PNPM_SHIM_SH_NAME;
+        let target = bin_dir.join(name);
+        let original = std::fs::read_to_string(&target).unwrap();
+        let edited = format!("{original}\n# user edit\n");
+        std::fs::write(&target, &edited).unwrap();
+
+        write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), edited);
+        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        assert!(
+            ownership
+                .diffs
+                .iter()
+                .any(|diff| diff.contains("modified after DSH created it"))
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

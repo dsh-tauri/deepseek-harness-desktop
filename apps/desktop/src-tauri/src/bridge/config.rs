@@ -121,59 +121,88 @@ pub async fn update_app_config(
         .map(config::parse_service_host)
         .transpose()?
         .map(|host| config::service_host_value(host));
-    // 命令行集成：先执行文件系统/PATH 操作，成功后再持久化开关，
-    // 失败时配置保持不变，避免"开关已开但 shim 未生成"的不一致状态。
-    if let Some(enabled) = cli_link_enabled {
-        if enabled {
-            cli::ensure(&app_handle)?;
-        } else {
-            cli::remove(&app_handle)?;
-        }
-    }
-    let setting = config::update_store_dat_setting(&app_handle, |setting| {
-        if let Some(proxy_url) = proxy_url {
-            setting.proxy_url = proxy_url;
-        }
-        if let Some(appearance) = appearance {
-            setting.appearance = appearance;
-        }
-        if let Some(port) = port {
-            setting.port = port;
-            // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
-            // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
-            setting.manual_port = Some(port);
-        }
-        if let Some(host) = host {
-            setting.host = host;
-        }
-        if let Some(zoom_factor) = zoom_factor {
-            setting.zoom_factor = zoom_factor;
-        }
-        if let Some(mb) = harness_max_heap_mb {
-            setting.harness_max_heap_mb = (mb != 0).then_some(mb);
-        }
-        if let Some(auto_start) = auto_start {
-            setting.auto_start = auto_start;
-        }
-        if let Some(auto_update) = auto_update {
-            setting.auto_update = auto_update;
-        }
+    // 命令行集成与设置写入在同一个串行化事务内：资源先应用、设置后提交，
+    // 失败时回滚资源；旧的状态刷新不能在这之间用过期设置重新写回 shim。
+    let setting = cli::with_cli_sync(|| -> Result<config::Setting, String> {
+        let old_setting = config::get_store_dat_setting(&app_handle);
         if let Some(enabled) = cli_link_enabled {
-            setting.cli_link_enabled = enabled;
+            if enabled {
+                cli::ensure_locked(&app_handle)?;
+            } else {
+                cli::remove_locked(&app_handle)?;
+            }
         }
-        if let Some(action) = close_action {
-            setting.close_action = action;
-        }
-        if let Some(count) = backup_retention_count {
-            setting.backup_retention_count = count;
-        }
-        if let Some(include) = backup_include_credentials {
-            setting.backup_include_credentials = include;
-        }
-        if let Some(registry) = plugin_registry {
-            setting.plugin_registry = registry;
-        }
-    });
+        let staged = config::try_stage_store_dat_setting(&app_handle, |setting| {
+            if let Some(proxy_url) = proxy_url {
+                setting.proxy_url = proxy_url;
+            }
+            if let Some(appearance) = appearance {
+                setting.appearance = appearance;
+            }
+            if let Some(port) = port {
+                setting.port = port;
+                // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
+                // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
+                setting.manual_port = Some(port);
+            }
+            if let Some(host) = host {
+                setting.host = host;
+            }
+            if let Some(zoom_factor) = zoom_factor {
+                setting.zoom_factor = zoom_factor;
+            }
+            if let Some(mb) = harness_max_heap_mb {
+                setting.harness_max_heap_mb = (mb != 0).then_some(mb);
+            }
+            if let Some(auto_start) = auto_start {
+                setting.auto_start = auto_start;
+            }
+            if let Some(auto_update) = auto_update {
+                setting.auto_update = auto_update;
+            }
+            if let Some(enabled) = cli_link_enabled {
+                setting.cli_link_enabled = enabled;
+            }
+            if let Some(action) = close_action {
+                setting.close_action = action;
+            }
+            if let Some(count) = backup_retention_count {
+                setting.backup_retention_count = count;
+            }
+            if let Some(include) = backup_include_credentials {
+                setting.backup_include_credentials = include;
+            }
+            if let Some(registry) = plugin_registry {
+                setting.plugin_registry = registry;
+            }
+        });
+        let (setting, value) = match staged {
+            Ok(staged) => staged,
+            Err(error) => {
+                if let Err(rollback_error) = config::try_stage_store_dat_setting(
+                    &app_handle,
+                    |setting| *setting = old_setting.clone(),
+                ) {
+                    log::warn!(
+                        "restoring setting after save failure also failed: {rollback_error}"
+                    );
+                }
+                if cli_link_enabled.is_some() {
+                    let rollback = if old_setting.cli_link_enabled {
+                        cli::ensure_locked(&app_handle).map(|_| ())
+                    } else {
+                        cli::remove_locked(&app_handle).map(|_| ())
+                    };
+                    if let Err(rollback_error) = rollback {
+                        log::warn!("CLI integration rollback after setting save failed: {rollback_error}");
+                    }
+                }
+                return Err(error);
+            }
+        };
+        config::emit_staged_setting(&app_handle, &value);
+        Ok(setting)
+    })?;
     if zoom_factor.is_some() {
         for (label, window) in app_handle.webview_windows() {
             if let Err(error) = crate::desktop::zoom::apply_native_zoom(&window, setting.zoom_factor) {
@@ -229,13 +258,51 @@ pub async fn get_toolchain_status(
 ) -> Result<crate::service::toolchain::ToolchainStatus, String> {
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Err(error) = cli::sync_from_settings(&handle) {
-            log::warn!("toolchain sync on status refresh failed: {error}");
-        }
-        Ok(crate::service::toolchain::resolve(&handle, scope.as_deref()))
+        cli::with_cli_sync(|| {
+            if let Err(error) = cli::sync_from_settings_locked(&handle) {
+                log::warn!("toolchain sync on status refresh failed: {error}");
+            }
+            Ok(crate::service::toolchain::resolve(&handle, scope.as_deref()))
+        })
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_STATUS_FAILED: {error}"))?
+}
+
+/// 在 CLI 同步锁内提交工具链设置：先暂存新设置并应用 shim/PATH，成功后再广播；
+/// 应用失败则恢复旧设置并尽量把资源回滚到旧状态。
+fn apply_toolchain_setting_locked(
+    app_handle: &AppHandle,
+    scope: Option<String>,
+    update: impl FnOnce(&mut config::Setting),
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let old_setting = config::get_store_dat_setting(app_handle);
+    let (_, value) = match config::try_stage_store_dat_setting(app_handle, update) {
+        Ok(staged) => staged,
+        Err(error) => {
+            if let Err(rollback_error) = config::try_stage_store_dat_setting(app_handle, |setting| {
+                *setting = old_setting.clone();
+            }) {
+                log::warn!("restoring toolchain setting after save failure failed: {rollback_error}");
+            }
+            return Err(error);
+        }
+    };
+    if let Err(error) = cli::sync_from_settings_locked(app_handle) {
+        if let Err(rollback_error) =
+            config::try_stage_store_dat_setting(app_handle, |setting| {
+                *setting = old_setting;
+            })
+        {
+            log::warn!("restoring toolchain setting after sync failure failed: {rollback_error}");
+        }
+        if let Err(rollback_error) = cli::sync_from_settings_locked(app_handle) {
+            log::warn!("rolling back CLI resources after sync failure failed: {rollback_error}");
+        }
+        return Err(error);
+    }
+    config::emit_staged_setting(app_handle, &value);
+    Ok(crate::service::toolchain::resolve(app_handle, scope.as_deref()))
 }
 
 /// 切换 Node/npm/pnpm 的接管开关；检测到用户兼容工具时禁止重新开启。
@@ -247,29 +314,29 @@ pub async fn set_tool_takeover(
 ) -> Result<crate::service::toolchain::ToolchainStatus, String> {
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let current = crate::service::toolchain::resolve(&handle, None);
-        let detected = match tool.as_str() {
-            "node" => current.node.user_detected,
-            "npm" => current.npm.user_detected,
-            "pnpm" => current.pnpm.user_detected,
-            _ => return Err(format!("TOOLCHAIN_TOOL_INVALID: {tool}")),
-        };
-        if detected {
-            if enabled {
-                return Err(format!(
-                    "TOOLCHAIN_SYSTEM_TAKEOVER: {tool} is already provided by the system"
-                ));
+        cli::with_cli_sync(|| {
+            let current = crate::service::toolchain::resolve(&handle, None);
+            let detected = match tool.as_str() {
+                "node" => current.node.user_detected,
+                "npm" => current.npm.user_detected,
+                "pnpm" => current.pnpm.user_detected,
+                _ => return Err(format!("TOOLCHAIN_TOOL_INVALID: {tool}")),
+            };
+            if detected {
+                if enabled {
+                    return Err(format!(
+                        "TOOLCHAIN_SYSTEM_TAKEOVER: {tool} is already provided by the system"
+                    ));
+                }
+                return Ok(current);
             }
-            return Ok(current);
-        }
-        config::update_store_dat_setting(&handle, |setting| match tool.as_str() {
-            "node" => setting.tool_takeover.node = enabled,
-            "npm" => setting.tool_takeover.npm = enabled,
-            "pnpm" => setting.tool_takeover.pnpm = enabled,
-            _ => {}
-        });
-        cli::sync_from_settings(&handle)?;
-        Ok(crate::service::toolchain::resolve(&handle, None))
+            apply_toolchain_setting_locked(&handle, None, |setting| match tool.as_str() {
+                "node" => setting.tool_takeover.node = enabled,
+                "npm" => setting.tool_takeover.npm = enabled,
+                "pnpm" => setting.tool_takeover.pnpm = enabled,
+                _ => {}
+            })
+        })
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
@@ -287,11 +354,11 @@ pub async fn set_toolchain_mode(
     }
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        config::update_store_dat_setting(&handle, |setting| {
-            setting.toolchain_mode = normalized;
-        });
-        cli::sync_from_settings(&handle)?;
-        Ok(crate::service::toolchain::resolve(&handle, None))
+        cli::with_cli_sync(|| {
+            apply_toolchain_setting_locked(&handle, None, |setting| {
+                setting.toolchain_mode = normalized;
+            })
+        })
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
@@ -318,13 +385,16 @@ pub async fn set_toolchain_override(
     };
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::service::toolchain::remember_selected(
-            &handle,
-            scope.as_deref(),
-            &override_setting,
-        );
-        cli::sync_from_settings(&handle)?;
-        Ok(crate::service::toolchain::resolve(&handle, scope.as_deref()))
+        cli::with_cli_sync(|| {
+            let update_scope = scope.clone();
+            apply_toolchain_setting_locked(&handle, scope, |setting| {
+                crate::service::toolchain::apply_override_selection(
+                    setting,
+                    update_scope.as_deref(),
+                    &override_setting,
+                );
+            })
+        })
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
@@ -345,8 +415,10 @@ pub async fn revoke_toolchain(
 ) -> Result<crate::service::toolchain::ToolchainStatus, String> {
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        cli::revoke(&handle)?;
-        Ok(crate::service::toolchain::resolve(&handle, None))
+        cli::with_cli_sync(|| {
+            cli::revoke_locked(&handle)?;
+            Ok(crate::service::toolchain::resolve(&handle, None))
+        })
     })
     .await
     .map_err(|error| format!("TOOLCHAIN_REVOKE_FAILED: {error}"))?

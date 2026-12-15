@@ -20,7 +20,7 @@ export interface DshPlugin {
   version: string
   description: string
   /** 仓库地址（repository.url / homepage） */
-  repo_url: string
+  repoUrl: string
   /** 是否在 dsh.profile.bundles 中（启动时自动加载） */
   bundled: boolean
   /** 插件开关状态：profile patch 的 disabled 覆盖，或 bundle 包被官方包级开关移出 bundles */

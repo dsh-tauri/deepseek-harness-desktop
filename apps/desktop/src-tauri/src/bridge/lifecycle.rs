@@ -138,15 +138,15 @@ pub async fn install_dependencies(
         }
     }
 
-    // 老版本升级后 installed 仍为 true，但可能缺少新版新增的 Windows Git 依赖。
-    // 其余三项均就绪时直接走本地任务跳过 + Git 补装，不查询 Harness 最新版本，
-    // 避免一次依赖自愈意外触发核心更新。
-    if dsh_files_ok && node_ok && pnpm_ok && !git_ok {
-        log::info!("Git dependency missing, provisioning bundled MinGit without core update check");
+    // 老版本升级后 installed 仍为 true，但可能缺少新版新增的 Windows Git 或 Node
+    // 运行时依赖。核心与 pnpm 就绪时直接走本地任务跳过 + 依赖补装，不查询 Harness
+    // 最新版本，避免一次依赖自愈意外触发核心更新。
+    if dsh_files_ok && pnpm_ok && (!node_ok || !git_ok) {
+        log::info!("Auxiliary dependency missing, provisioning without core update check");
         workflow::status::set_status(workflow::status::Status::Installing);
         workflow::status::emit_status(&app_handle);
         if let Err(e) = workflow::install(&app_handle, None).await {
-            log::error!("Git dependency installation failed, resetting status: {e}");
+            log::error!("Auxiliary dependency installation failed, resetting status: {e}");
             reset_install_status(&app_handle);
             return Err(e);
         }
