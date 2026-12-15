@@ -369,7 +369,7 @@ pub async fn switch_remote_device(webview: crate::Webview, scope: String, device
     if !instances::window_uses_profile(window.label(), &service.profile) {
         return Err("REMOTE_ACCOUNT_CHANGED".into());
     }
-    if instances::attached_elsewhere(&service.profile, window.label()) {
+    if instances::attached_elsewhere_except(&service.profile, window.label(), DEVICE_WINDOW_LABEL_PREFIX) {
         return Err("REMOTE_PROFILE_SHARED".into());
     }
     let endpoint = instances::scope_sync(service.profile.clone(), || (instances::host(app), instances::port(app)));
@@ -490,6 +490,8 @@ fn profile_window_label(profile: &str, machine_id: &str) -> String {
     )
 }
 
+const DEVICE_WINDOW_LABEL_PREFIX: &str = "window-device-";
+
 fn profile_label_token(profile: &str) -> String {
     profile
         .as_bytes()
@@ -500,7 +502,7 @@ fn profile_label_token(profile: &str) -> String {
 
 fn device_window_label(profile: &str, device_id: &str) -> String {
     format!(
-        "window-device-{}--{}",
+        "{DEVICE_WINDOW_LABEL_PREFIX}{}--{}",
         profile_label_token(profile),
         sanitize_label_part(device_id)
     )
