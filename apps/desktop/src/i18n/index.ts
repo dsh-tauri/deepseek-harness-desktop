@@ -3,7 +3,11 @@ import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { store } from '../store'
 import { LANGUAGE_STORAGE_KEY, languageDetector, normalizeLanguage } from './index.detector'
-import { resources } from './index.resource'
+import arSA from './locales/ar-SA.json'
+import enUS from './locales/en-US.json'
+import koKR from './locales/ko-KR.json'
+import ruRU from './locales/ru-RU.json'
+import zhCN from './locales/zh-CN.json'
 
 export const i18n = i18next
 
@@ -11,20 +15,14 @@ void i18next
   .use(languageDetector)
   .use(initReactI18next)
   .init({
-    fallbackLng: {
-      'en': ['en-US'],
-      'zh': ['zh-CN'],
-      'ko': ['ko-KR'],
-      'ru': ['ru-RU'],
-      'ar': ['ar-SA'],
-      'en-*': ['en-US'],
-      'zh-*': ['zh-CN'],
-      'ko-*': ['ko-KR'],
-      'ru-*': ['ru-RU'],
-      'ar-*': ['ar-SA'],
-      'default': ['en-US'],
+    fallbackLng: 'en-US',
+    resources: {
+      'en-US': { translation: enUS },
+      'zh-CN': { translation: zhCN },
+      'ko-KR': { translation: koKR },
+      'ru-RU': { translation: ruRU },
+      'ar-SA': { translation: arSA },
     },
-    resources,
     interpolation: { escapeValue: false },
     react: { useSuspense: false },
     keySeparator: false,

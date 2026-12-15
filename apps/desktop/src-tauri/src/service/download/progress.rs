@@ -31,7 +31,7 @@ impl<'a, R: Runtime> ProgressTracker<'a, R> {
             window,
             total_phases: task_count,
             current_phase: 0,
-            current_title: String::from("准备中..."),
+            current_title: String::from("Preparing…"),
             current_type: String::from(""),
             last_emit_time: Mutex::new(None),
         }

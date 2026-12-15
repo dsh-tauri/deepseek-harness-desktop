@@ -849,7 +849,7 @@ async fn download_core_into(
     let window = crate::utils::operation_window(app_handle)
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let mut tracker = download::ProgressTracker::new(&window, 2);
-    tracker.start_phase("download", &format!("正在下载核心版本 {tag}"));
+    tracker.start_phase("download", &format!("Downloading core version {tag}"));
     let mut urls = vec![info.asset_url.clone()];
     urls.extend(config::mirror_download_urls(&info.asset_url));
     let buffer = download::download_file_from_sources(&tracker, urls)
@@ -864,7 +864,7 @@ async fn download_core_into(
         .next()
         .unwrap_or(&info.asset_url)
         .to_string();
-    tracker.start_phase("extract", &format!("正在解压核心版本 {tag}"));
+    tracker.start_phase("extract", &format!("Extracting core version {tag}"));
     if is_directory_core(dest) {
         preserve_directory_core(
             dest,
