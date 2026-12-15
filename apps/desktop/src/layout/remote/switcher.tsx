@@ -1,5 +1,5 @@
 import type { DeviceSwitch } from '@/hooks/use-remote-devices'
-import { ArrowUpRightFromSquare, ArrowUpToLine, Gear, House, NodesDown, Power, Server } from '@gravity-ui/icons'
+import { ArrowUpRightFromSquare, ArrowUpToLine, Gear, Globe, House, Power, Server } from '@gravity-ui/icons'
 import { Button, Description, Dropdown, Label } from '@heroui/react'
 import { useWatch } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
@@ -27,7 +27,7 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
   const device = selection?.current
   const activeId = device ? null : remote.activeId
   const activeMachine = machines.find(machine => machine.id === activeId)
-  const Icon = device ? NodesDown : activeMachine ? Server : House
+  const Icon = device ? Globe : activeMachine ? Server : House
   const activeColor = activeMachine?.color
   const view = remoteViewOf(remote)
   useWatch([view.url, view.tint], () => onChange(view.url, view.tint), { immediate: true })
@@ -133,7 +133,7 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
                 >
                   <span className="flex w-full items-center gap-2">
                     <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', item.online ? 'bg-success' : 'bg-line-strong')} />
-                    <NodesDown className="size-3.5 shrink-0 text-muted" />
+                    <Globe className="size-3.5 shrink-0 text-muted" />
                     <Label className="truncate">{item.name}</Label>
                     <If cond={device?.url === item.url}>
                       <Description className="ml-auto">{t('remote.current')}</Description>
