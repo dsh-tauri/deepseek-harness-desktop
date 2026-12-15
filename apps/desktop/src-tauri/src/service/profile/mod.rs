@@ -16,6 +16,13 @@ pub const DEFAULT_PROFILE: &str = "desktop";
 
 pub const DESKTOP_PROFILE: &str = DEFAULT_PROFILE;
 
+/// 固定隐藏档案：承载 Remote 设备新窗口的独立 Harness 进程。
+pub const REMOTE_WINDOW_PROFILE: &str = ".remote-window";
+
+pub fn is_remote_window_profile(id: &str) -> bool {
+    id == REMOTE_WINDOW_PROFILE
+}
+
 /// dsh 自身的默认档案（上游模板，桌面端不特殊对待）
 pub const WEB_PROFILE: &str = "web";
 
@@ -295,6 +302,7 @@ pub fn active_profile<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> String {
     let stored = config::get_store_dat_setting(app_handle).active_profile;
     if !stored.is_empty()
         && stored != DEFAULT_PROFILE
+        && stored != REMOTE_WINDOW_PROFILE
         && profile_dir_of(app_handle, &stored).is_dir()
     {
         stored
@@ -449,6 +457,9 @@ pub fn set_active<R: tauri::Runtime>(app_handle: &AppHandle<R>, id: &str) -> Res
 // normalize 产物，但 CLI/配置可能把任意字符串塞进设置），并用
 // fs_guard::join_safe 组装档案根目录下的目标路径。
 fn ensure_selectable<R: tauri::Runtime>(app_handle: &AppHandle<R>, id: &str) -> Result<(), String> {
+    if is_remote_window_profile(id) {
+        return Err("PROFILE_RESERVED: the Remote device window profile is internal".to_string());
+    }
     let profiles_root = config::get_dsh_data_path(app_handle).join("profiles");
     let dir = fs_guard::join_safe(&profiles_root, id)?;
     if id != DEFAULT_PROFILE && !dir.is_dir() {
@@ -480,6 +491,9 @@ pub fn ensure_desktop_profile(app_handle: &AppHandle) {
 
 /// 删除档案（默认档案与使用中的档案不可删除）。
 pub fn remove(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+    if is_remote_window_profile(id) {
+        return Err("PROFILE_RESERVED_NOT_REMOVABLE: the Remote device window profile is internal".to_string());
+    }
     if id == DEFAULT_PROFILE {
         return Err(
             "PROFILE_DEFAULT_NOT_REMOVABLE: the default profile cannot be removed".to_string(),
@@ -505,6 +519,9 @@ pub fn remove(app_handle: &AppHandle, id: &str) -> Result<(), String> {
 /// 目录之外），因此重置不影响任何会话。档案内的插件、补丁与设置随目录一并清除，
 /// 随后由 [`init_profile_dir`] 写回 web 模板清单 —— 即回到「刚新建」的状态。
 pub fn reset(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+    if is_remote_window_profile(id) {
+        return Err("PROFILE_RESERVED_NOT_RESETTABLE: the Remote device window profile is internal".to_string());
+    }
     let profiles_root = config::get_dsh_data_path(app_handle).join("profiles");
     reset_with_root(&profiles_root, id)
 }
@@ -535,6 +552,9 @@ pub fn clone_with_root(
     name: Option<&str>,
 ) -> Result<Profile, String> {
     fs_guard::validate_id(source_id)?;
+    if is_remote_window_profile(source_id) {
+        return Err("PROFILE_RESERVED_SOURCE: the Remote device window profile cannot be cloned".to_string());
+    }
     let src_dir = fs_guard::join_safe(profiles_root, source_id)?;
     if !src_dir.is_dir() {
         return Err(format!(
@@ -583,6 +603,206 @@ pub fn clone_with_root(
     })
 }
 
+fn profile_source_signature(dir: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+
+    let mut hasher = Sha256::new();
+    for name in [
+        "package.json",
+        "pnpm-lock.yaml",
+        "node_modules/ds-harness-remote/package.json",
+    ] {
+        hasher.update(name.as_bytes());
+        hasher.update([0]);
+        let path = dir.join(name);
+        match fs::read(&path) {
+            Ok(bytes) => hasher.update(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => hasher.update(b"missing"),
+            Err(error) => return Err(format!("PROFILE_SOURCE_READ: {}: {error}", path.display())),
+        }
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn remote_profile_current(dst: &Path, source_id: &str, signature: &str) -> bool {
+    let Ok(raw) = fs::read_to_string(dst.join(".remote-source.json")) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    value.get("source").and_then(serde_json::Value::as_str) == Some(source_id)
+        && value.get("signature").and_then(serde_json::Value::as_str) == Some(signature)
+        && dst.join("package.json").is_file()
+}
+
+fn remote_window_patch(source_patch: &str, remote_config: &serde_json::Value) -> Result<String, String> {
+    let object = remote_config
+        .as_object()
+        .ok_or_else(|| "REMOTE_WINDOW_CONFIG_INVALID: Remote plugin config is not an object".to_string())?;
+    let mut config = object.clone();
+    config.insert("hostControl".into(), serde_json::json!({ "enabled": false }));
+    let entry = serde_json::json!([{
+        "id": "ds-harness-remote",
+        "name": "ds-harness-remote",
+        "config": serde_json::Value::Object(config),
+    }]);
+    let yaml = serde_yaml::to_string(&entry).map_err(|e| format!("REMOTE_WINDOW_PATCH_RENDER: {e}"))?;
+    let meaningful = source_patch
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#') && *line != "---")
+        .collect::<Vec<_>>();
+    let parsed_empty = matches!(
+        serde_yaml::from_str::<serde_yaml::Value>(source_patch),
+        Ok(serde_yaml::Value::Sequence(ref items)) if items.is_empty()
+    ) || matches!(
+        serde_yaml::from_str::<serde_yaml::Value>(source_patch),
+        Ok(serde_yaml::Value::Null)
+    );
+    let mut out = if parsed_empty || meaningful.is_empty() || matches!(meaningful.as_slice(), ["[]"]) {
+        String::new()
+    } else {
+        let mut base = source_patch.to_string();
+        if !base.ends_with('\n') {
+            base.push('\n');
+        }
+        base
+    };
+    out.push_str(&yaml);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+pub(crate) fn ensure_remote_window_profile_at(
+    profiles_root: &Path,
+    source_id: &str,
+    remote_config: &serde_json::Value,
+) -> Result<(), String> {
+    fs_guard::validate_id(source_id)?;
+    if is_remote_window_profile(source_id) {
+        return Err("REMOTE_WINDOW_SOURCE_INVALID: cannot clone the Remote device window profile".to_string());
+    }
+    let src_dir = fs_guard::join_safe(profiles_root, source_id)?;
+    if !src_dir.is_dir() {
+        return Err(format!("PROFILE_NOT_FOUND: profile {source_id} does not exist"));
+    }
+    let dst_dir = profiles_root.join(REMOTE_WINDOW_PROFILE);
+    let signature = profile_source_signature(&src_dir)?;
+    if !remote_profile_current(&dst_dir, source_id, &signature) {
+        if dst_dir.exists() {
+            let target = fs_guard::safe_remove_target(profiles_root, REMOTE_WINDOW_PROFILE)?;
+            fs::remove_dir_all(&target).map_err(|e| format!("REMOTE_WINDOW_PROFILE_CLEANUP: {e}"))?;
+        }
+        copy_dir_tree(&src_dir, &dst_dir)?;
+        crate::service::migrate::purge_carried_pnpm_metadata(&dst_dir);
+        rewrite_manifest_name(&dst_dir, "remote-window")?;
+        let marker = serde_json::json!({ "source": source_id, "signature": signature });
+        let marker_raw = serde_json::to_string_pretty(&marker)
+            .map_err(|e| format!("REMOTE_WINDOW_MARKER_RENDER: {e}"))?;
+        fs::write(dst_dir.join(".remote-source.json"), marker_raw)
+            .map_err(|e| format!("REMOTE_WINDOW_MARKER_WRITE: {e}"))?;
+    }
+    let source_patch = fs::read_to_string(src_dir.join("cordis.patch.yml")).unwrap_or_default();
+    let patch = remote_window_patch(&source_patch, remote_config)?;
+    fs::write(dst_dir.join("cordis.patch.yml"), patch)
+        .map_err(|e| format!("REMOTE_WINDOW_PATCH_WRITE: {e}"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod remote_window_tests {
+    use super::*;
+
+    fn config() -> serde_json::Value {
+        serde_json::json!({
+            "enabled": true,
+            "role": "host",
+            "serverUrl": "https://server.example",
+            "hostControl": { "enabled": true },
+            "codex": { "enabled": true, "binary": "codex" },
+            "acp": { "enabled": true, "backends": [] }
+        })
+    }
+
+    #[test]
+    fn remote_window_patch_appends_host_control_override_and_preserves_existing_entries() {
+        let patch = remote_window_patch("# empty\n[]\n", &config()).unwrap();
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&patch).unwrap();
+        let rows = parsed.as_sequence().unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = rows[0].as_mapping().unwrap();
+        assert_eq!(row["id"].as_str(), Some("ds-harness-remote"));
+        assert_eq!(row["config"]["hostControl"]["enabled"], serde_yaml::Value::Bool(false));
+        assert_eq!(row["config"]["serverUrl"].as_str(), Some("https://server.example"));
+
+        let inline = remote_window_patch("# empty\n[] # inline comment\n", &config()).unwrap();
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&inline).unwrap();
+        assert_eq!(parsed.as_sequence().unwrap().len(), 1);
+
+        let existing = "- id: other\n  config:\n    keep: true\n";
+        let patch = remote_window_patch(existing, &config()).unwrap();
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&patch).unwrap();
+        let rows = parsed.as_sequence().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"].as_str(), Some("other"));
+        assert_eq!(rows[0]["config"]["keep"], serde_yaml::Value::Bool(true));
+        assert_eq!(rows[1]["id"].as_str(), Some("ds-harness-remote"));
+    }
+
+    #[test]
+    fn remote_window_profile_clones_source_and_refreshes_when_source_changes() {
+        let root = std::env::temp_dir().join(format!("dsh-remote-window-profile-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let profiles_root = root.join("profiles");
+        let source = profiles_root.join("desktop");
+        fs::create_dir_all(source.join("node_modules/ds-harness-remote")).unwrap();
+        fs::write(
+            source.join("package.json"),
+            r#"{"name":"dsh-profile-desktop","private":true}"#,
+        )
+        .unwrap();
+        fs::write(source.join("cordis.patch.yml"), "[]\n").unwrap();
+        fs::write(
+            source.join("node_modules/ds-harness-remote/package.json"),
+            r#"{"name":"ds-harness-remote","version":"1.0.0"}"#,
+        )
+        .unwrap();
+
+        ensure_remote_window_profile_at(&profiles_root, "desktop", &config()).unwrap();
+        let dst = profiles_root.join(REMOTE_WINDOW_PROFILE);
+        assert!(dst.join("package.json").is_file());
+        assert!(dst.join(".remote-source.json").is_file());
+        let manifest = fs::read_to_string(dst.join("package.json")).unwrap();
+        assert!(manifest.contains("dsh-profile-remote-window"));
+        let patch = fs::read_to_string(dst.join("cordis.patch.yml")).unwrap();
+        assert!(patch.contains("ds-harness-remote"));
+        assert!(patch.contains("hostControl"));
+
+        fs::write(
+            source.join("package.json"),
+            r#"{"name":"dsh-profile-desktop","private":true,"dependencies":{"new":"1"}}"#,
+        )
+        .unwrap();
+        fs::write(source.join("node_modules/new.txt"), "copied\n").unwrap();
+        ensure_remote_window_profile_at(&profiles_root, "desktop", &config()).unwrap();
+        assert!(dst.join("node_modules/new.txt").is_file());
+        let manifest: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(dst.join("package.json")).unwrap()).unwrap();
+        assert_eq!(manifest["dependencies"]["new"], "1");
+
+        assert!(ensure_remote_window_profile_at(
+            &profiles_root,
+            REMOTE_WINDOW_PROFILE,
+            &config()
+        )
+        .is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
 /// 解析下一个未占用的自动递增 id（base → base-1 → base-2 …，上限 1000）。
 fn next_profile_id(profiles_root: &Path, base: &str) -> Result<String, String> {
     let mut n = 1;
@@ -625,7 +845,7 @@ fn copy_dir_tree(src: &Path, dst: &Path) -> Result<(), String> {
                 // 保留符号链接原样（如 node_modules/.bin 下的可执行链接）
                 let target =
                     std::fs::read_link(&src_path).map_err(|e| format!("COPY_LINK_READ: {e}"))?;
-                copy_symlink(&target, &dst_path)?;
+                copy_symlink(&src_path, &target, &dst_path)?;
             } else if ty.is_dir() {
                 copy_dir_tree(&src_path, &dst_path)?;
             } else if ty.is_file() {
@@ -638,20 +858,51 @@ fn copy_dir_tree(src: &Path, dst: &Path) -> Result<(), String> {
 
 /// 在目标位置重建一条符号链接（指向原链接相同的目标）。
 #[cfg(unix)]
-fn copy_symlink(target: &std::path::Path, dst: &Path) -> Result<(), String> {
+fn copy_symlink(_src: &Path, target: &Path, dst: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(target, dst).map_err(|e| format!("COPY_LINK_CREATE: {e}"))
 }
 
-/// 在目标位置重建一条符号链接（Windows 下需要权限，best-effort）。
+/// 在目标位置重建符号链接；无 symlink 权限时用目录联接或复制目标文件兜底。
 #[cfg(windows)]
-fn copy_symlink(target: &std::path::Path, dst: &Path) -> Result<(), String> {
-    // Windows 符号链接需要管理员权限，目录联接不需要但仅限目录。
-    // best-effort：失败不阻断克隆，仅记录告警。
-    if dst.parent().is_some() {
-        let _ = std::os::windows::fs::symlink_dir(target, dst)
-            .or_else(|_| std::os::windows::fs::symlink_file(target, dst))
-            .map_err(|e| log::warn!("copy_symlink failed for {}: {e}", dst.display()));
+fn copy_symlink(src: &Path, target: &Path, dst: &Path) -> Result<(), String> {
+    let resolved = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        src.parent().unwrap_or_else(|| Path::new("")).join(target)
+    };
+    if resolved.is_dir() {
+        if std::os::windows::fs::symlink_dir(&resolved, dst).is_ok() {
+            return Ok(());
+        }
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(dst)
+            .arg(&resolved)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if matches!(status, Ok(status) if status.success()) {
+            return Ok(());
+        }
+        log::warn!(
+            "copy_symlink junction failed for {} -> {}",
+            dst.display(),
+            resolved.display()
+        );
+        return Ok(());
     }
+    if resolved.is_file() {
+        if std::os::windows::fs::symlink_file(&resolved, dst).is_ok() {
+            return Ok(());
+        }
+        if fs::copy(&resolved, dst).is_ok() {
+            return Ok(());
+        }
+    }
+    let _ = std::os::windows::fs::symlink_dir(&resolved, dst)
+        .or_else(|_| std::os::windows::fs::symlink_file(&resolved, dst))
+        .map_err(|e| log::warn!("copy_symlink failed for {}: {e}", dst.display()));
     Ok(())
 }
 

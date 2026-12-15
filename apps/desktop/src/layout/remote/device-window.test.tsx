@@ -29,7 +29,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ close: mocks.close }),
 }))
 
-const target = { scope: 'scope-one', deviceId: 'studio' }
+const target = { deviceId: 'studio' }
 let queryClient: QueryClient
 
 function renderWindow() {
@@ -58,12 +58,10 @@ afterEach(() => {
 })
 
 describe('remoteDeviceWindowTargetOf', () => {
-  it('解析新窗口哈希中的设备与账号作用域', () => {
-    expect(remoteDeviceWindowTargetOf('#remoteDeviceScope=one&remoteDeviceId=studio%20mac')).toEqual({
-      scope: 'one',
+  it('解析新窗口哈希中的目标设备', () => {
+    expect(remoteDeviceWindowTargetOf('#remoteDeviceId=studio%20mac')).toEqual({
       deviceId: 'studio mac',
     })
-    expect(remoteDeviceWindowTargetOf('#remoteDeviceId=studio')).toBeNull()
     expect(remoteDeviceWindowTargetOf('#remoteDeviceScope=one')).toBeNull()
     expect(remoteDeviceWindowTargetOf('')).toBeNull()
   })
@@ -81,7 +79,6 @@ describe('remoteDeviceWindow', () => {
     await screen.findByTestId('dsh-remote-device-window')
     expect(screen.getByText('remote.loading')).toBeTruthy()
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('switch_remote_device_window', {
-      scope: 'scope-one',
       deviceId: 'studio',
     }))
     expect(mocks.invoke).not.toHaveBeenCalledWith('host_harness_document', expect.anything())

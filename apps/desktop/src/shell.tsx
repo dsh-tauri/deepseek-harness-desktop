@@ -82,6 +82,8 @@ enableShadowDOM()
 function ShellRoot() {
   const [container, setContainer] = useState<HTMLElement | null>(null)
   useMount(() => {
+    document.getElementById('dsh-startup-splash')?.remove()
+    document.getElementById('dsh-startup-splash-style')?.remove()
     setContainer(document.querySelector(`[${HOST_ATTRIBUTE}]`)?.shadowRoot?.getElementById(PORTAL_ID) ?? null)
   })
   return (

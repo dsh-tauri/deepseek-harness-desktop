@@ -547,7 +547,7 @@ describe('remoteSwitcher 行内双动作（当前窗口 vs 新窗口）', () => 
     fireEvent.keyDown(button, { key })
     fireEvent.keyUp(button, { key })
     await waitFor(() => expect(openDeviceWindow).toHaveBeenCalledOnce())
-    expect(invokeSpy).toHaveBeenCalledWith('open_remote_device_window', { scope: 'one', deviceId: 'studio' })
+    expect(invokeSpy).toHaveBeenCalledWith('open_remote_device_window', { deviceId: 'studio' })
     expect(switchDevice).not.toHaveBeenCalled()
     expect(reloadWebview).not.toHaveBeenCalled()
     expect(menu.isConnected).toBe(true)
@@ -594,7 +594,7 @@ describe('remoteSwitcher 行内双动作（当前窗口 vs 新窗口）', () => 
     opening.resolve()
     await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('false'))
     expect(openDeviceWindow).toHaveBeenCalledOnce()
-    expect(invokeSpy).toHaveBeenCalledWith('open_remote_device_window', { scope: 'two', deviceId })
+    expect(invokeSpy).toHaveBeenCalledWith('open_remote_device_window', { deviceId })
     expect(switchDevice).not.toHaveBeenCalled()
     expect(reloadWebview).not.toHaveBeenCalled()
     expect(invokeSpy).not.toHaveBeenCalledWith('navigate_remote_harness', expect.anything())
@@ -619,6 +619,18 @@ describe('remoteSwitcher 行内双动作（当前窗口 vs 新窗口）', () => 
     expect(switchDevice).not.toHaveBeenCalled()
     expect(reloadWebview).not.toHaveBeenCalled()
     expect(within(menu).getByRole('menuitem', { description: 'remote.current' })).toBe(studio)
+  })
+
+  it('固定 remote 档案被占用时提示先关闭窗口', async () => {
+    account = 'one'
+    openDeviceWindow.mockRejectedValueOnce(new Error('REMOTE_WINDOW_IN_USE'))
+    renderSwitcher()
+    const menu = await openMenu()
+    const studio = await within(menu).findByRole('menuitem', { name: /Studio/ })
+    fireEvent.click(within(studio).getByRole('button', { name: 'remote.open_new_window' }))
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledExactlyOnceWith('remote.window.in_use', {}))
+    expect(switchDevice).not.toHaveBeenCalled()
+    expect(reloadWebview).not.toHaveBeenCalled()
   })
 
   it('新窗口按钮常驻所有机器行：点击只发 remote_open_window，不触发切换', async () => {

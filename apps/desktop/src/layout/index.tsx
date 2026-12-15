@@ -15,7 +15,6 @@ import { useFrameChrome } from '@/hooks/use-window-chrome'
 import { toast } from '@/utils/toast'
 import { store } from '../store'
 import { Recovery } from '../ui/plugin/recovery'
-import { RemoteDeviceWindow } from './remote/device-window'
 import { remoteDeviceWindowTargetOf } from './remote/device-window.utils'
 import { Shell } from './shell'
 import '../i18n'
@@ -151,7 +150,5 @@ export function App() {
 }
 
 function WindowContent({ target }: { target: ReturnType<typeof remoteDeviceWindowTargetOf> }) {
-  if (target !== null)
-    return <RemoteDeviceWindow target={target} />
-  return <Shell />
+  return <Shell remoteDeviceTarget={target ?? undefined} />
 }

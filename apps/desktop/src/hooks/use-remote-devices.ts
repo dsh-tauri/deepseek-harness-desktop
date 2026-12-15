@@ -40,8 +40,13 @@ export function useRemoteDevices(visible: boolean, sshId: string | null, backToL
   const devices = scope ? directory.data ?? [] : []
   const current = sshId === null && activeId ? devices.find(item => item.id === activeId) : undefined
   const createWindow = useMutation({
-    mutationFn: (deviceId: string) => invoke('open_remote_device_window', { scope, deviceId }),
-    onError: () => { toast(t('remote.open_window_failed'), { variant: 'danger' }) },
+    mutationFn: (deviceId: string) => invoke('open_remote_device_window', { deviceId }),
+    onError: (error) => {
+      if (String(error).includes('REMOTE_WINDOW_IN_USE'))
+        toast(t('remote.window.in_use'), {})
+      else
+        toast(t('remote.open_window_failed'), { variant: 'danger' })
+    },
     retry: false,
   })
   const change = useMutation({

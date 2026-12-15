@@ -616,6 +616,8 @@
   "remote.current": "Текущий",
   "remote.open_new_window": "Открыть в новом окне",
   "remote.open_window_failed": "Не удалось открыть новое окно",
+  "remote.window.in_use": "Окно устройства Remote уже открыто. Закройте его, прежде чем открывать новое.",
+  "remote.loading": "Загрузка удалённого интерфейса…",
   "remote.connect_failed": "Не удалось подключиться; новое окно не открыто",
   "remote.unsupported": "Удалённый SSH здесь пока не поддерживается",
   "remote.connect.failed_title": "Не удалось подключиться",

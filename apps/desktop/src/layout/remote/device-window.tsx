@@ -16,7 +16,7 @@ export function RemoteDeviceWindow({ target }: { target: RemoteDeviceWindowTarge
   const ready = status === 'ready' && serviceHealthy && webviewSrc !== ''
   const switchDevice = useMutation({
     mutationFn: async () => {
-      await invoke('switch_remote_device_window', { scope: target.scope, deviceId: target.deviceId })
+      await invoke('switch_remote_device_window', { deviceId: target.deviceId })
       await invoke('host_harness_document', { url: webviewSrc })
     },
     onError: (error) => {
@@ -43,24 +43,22 @@ export function RemoteDeviceWindow({ target }: { target: RemoteDeviceWindowTarge
   }
 
   return (
-    <main className="pointer-events-auto relative flex min-h-0 flex-1 flex-col">
-      <Loadable
-        subtitle={t('remote.loading')}
-        errorMsg={failure === '' ? undefined : failure}
-        onRetry={failure === '' ? undefined : retry}
-        testId="dsh-remote-device-window"
-      >
-        <If cond={failure !== ''}>
-          <button
-            className={button({ tone: 'ghost', size: 'sm' })}
-            onClick={() => {
-              void getCurrentWindow().close()
-            }}
-          >
-            {t('buttons.close')}
-          </button>
-        </If>
-      </Loadable>
-    </main>
+    <Loadable
+      subtitle={t('remote.loading')}
+      errorMsg={failure === '' ? undefined : failure}
+      onRetry={failure === '' ? undefined : retry}
+      testId="dsh-remote-device-window"
+    >
+      <If cond={failure !== ''}>
+        <button
+          className={button({ tone: 'ghost', size: 'sm' })}
+          onClick={() => {
+            void getCurrentWindow().close()
+          }}
+        >
+          {t('buttons.close')}
+        </button>
+      </If>
+    </Loadable>
   )
 }

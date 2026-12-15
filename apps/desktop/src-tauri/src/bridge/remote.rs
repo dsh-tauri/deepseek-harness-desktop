@@ -316,14 +316,11 @@ impl RemoteService {
         Ok(())
     }
 
-    async fn wait_device_directory(&self, scope: &str, device_id: &str, timeout: Duration) -> Result<RemoteDirectory, String> {
+    async fn wait_device_directory(&self, device_id: &str, timeout: Duration) -> Result<RemoteDirectory, String> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             match self.directory(true).await {
                 Ok(Some(directory)) => {
-                    if directory.scope != scope {
-                        return Err("REMOTE_ACCOUNT_CHANGED".into());
-                    }
                     if !directory.devices.iter().any(|device| device.id == device_id) {
                         return Err("REMOTE_DEVICE_NOT_FOUND".into());
                     }
@@ -380,12 +377,15 @@ pub async fn switch_remote_device(webview: crate::Webview, scope: String, device
 }
 
 #[tauri::command]
-pub async fn switch_remote_device_window(webview: crate::Webview, scope: String, device_id: String) -> Result<(), String> {
+pub async fn switch_remote_device_window(webview: crate::Webview, device_id: String) -> Result<(), String> {
     crate::desktop::window::require_shell(&webview)?;
     let window = webview.window();
     let app = webview.app_handle();
     let service = remote_service_when_ready(app, window.label(), REMOTE_PLUGIN_WAIT_TIMEOUT).await?;
-    let directory = service.wait_device_directory(&scope, &device_id, REMOTE_PLUGIN_WAIT_TIMEOUT).await?;
+    if service.profile != crate::service::profile::REMOTE_WINDOW_PROFILE {
+        return Err("REMOTE_WINDOW_PROFILE_REQUIRED".into());
+    }
+    let directory = service.wait_device_directory(&device_id, REMOTE_PLUGIN_WAIT_TIMEOUT).await?;
     let _transition = crate::service::workflow::acquire_core_transition().await?;
     if !instances::window_uses_profile(window.label(), &service.profile) {
         return Err("REMOTE_ACCOUNT_CHANGED".into());
@@ -508,43 +508,55 @@ fn device_window_label(profile: &str, device_id: &str) -> String {
     )
 }
 
-fn device_window_path(scope: &str, device_id: &str) -> Result<std::path::PathBuf, String> {
-    if scope.trim().is_empty() || device_id.trim().is_empty() {
-        return Err("REMOTE_WINDOW_FAILED: scope and deviceId must not be empty".into());
+fn device_window_path(device_id: &str) -> Result<std::path::PathBuf, String> {
+    if device_id.trim().is_empty() {
+        return Err("REMOTE_WINDOW_FAILED: deviceId must not be empty".into());
     }
     let mut route = tauri::Url::parse("http://localhost/").expect("static URL");
     route
         .query_pairs_mut()
-        .append_pair("remoteDeviceScope", scope)
         .append_pair("remoteDeviceId", device_id);
     Ok(format!("index.html#{}", route.query().unwrap_or_default()).into())
 }
 
-/// 打开（已开则聚焦）当前档案的目标 Remote 设备窗口。
+/// 在固定隐藏档案的独立 Harness 进程中打开目标 Remote 设备窗口；同一时间只允许一个。
 #[tauri::command]
 pub async fn open_remote_device_window(
     webview: crate::Webview,
-    scope: String,
     device_id: String,
 ) -> Result<(), String> {
     crate::desktop::window::require_shell(&webview)?;
-    let path = device_window_path(&scope, &device_id)?;
+    let path = device_window_path(&device_id)?;
     let app = webview.app_handle();
-    let profile = instances::window_profile(app, webview.label());
-    let label = device_window_label(&profile, &device_id);
-    if let Some(existing) = app.get_window(&label) {
-        let _ = existing.set_focus();
-        return Ok(());
+    let source_profile = instances::window_profile(app, webview.label());
+    if source_profile == crate::service::profile::REMOTE_WINDOW_PROFILE
+        || instances::is_attached(crate::service::profile::REMOTE_WINDOW_PROFILE) {
+        return Err("REMOTE_WINDOW_IN_USE".into());
     }
+    let service = remote_service(app, webview.label()).await?;
+    let settings = service.device_control("settings.get", json!({})).await
+        .map_err(|error| format!("REMOTE_WINDOW_CONFIG_UNAVAILABLE: {error}"))?;
+    let remote_config = settings.get("config").cloned()
+        .filter(Value::is_object)
+        .ok_or_else(|| "REMOTE_WINDOW_CONFIG_UNAVAILABLE: missing Remote plugin config".to_string())?;
     let _transition = crate::service::workflow::acquire_core_transition().await?;
-    let profile = instances::window_profile(app, webview.label());
-    let label = device_window_label(&profile, &device_id);
-    if let Some(existing) = app.get_window(&label) {
-        let _ = existing.set_focus();
-        return Ok(());
+    if instances::is_attached(crate::service::profile::REMOTE_WINDOW_PROFILE) {
+        return Err("REMOTE_WINDOW_IN_USE".into());
     }
+    let profiles_root = crate::config::get_dsh_data_path(app).join("profiles");
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::service::profile::ensure_remote_window_profile_at(
+            &profiles_root,
+            &source_profile,
+            &remote_config,
+        )
+    })
+    .await
+    .map_err(|error| format!("REMOTE_WINDOW_FAILED: {error}"))??;
+    let profile = crate::service::profile::REMOTE_WINDOW_PROFILE;
+    let label = device_window_label(profile, &device_id);
     let title = format!("DSH Remote · {device_id}");
-    instances::bind_window(&label, &profile);
+    instances::bind_window(&label, profile);
     crate::desktop::builder::build_shell_window(app, label.clone(), &title, path, None)
         .map(|_| ())
         .inspect_err(|_| {
@@ -762,11 +774,10 @@ mod tests {
             device_window_label("b", "studio")
         );
         assert_eq!(
-            device_window_path("scope one", "studio/x").unwrap(),
-            std::path::PathBuf::from("index.html#remoteDeviceScope=scope+one&remoteDeviceId=studio%2Fx")
+            device_window_path("studio/x").unwrap(),
+            std::path::PathBuf::from("index.html#remoteDeviceId=studio%2Fx")
         );
-        assert!(device_window_path("", "studio").is_err());
-        assert!(device_window_path("scope", " ").is_err());
+        assert!(device_window_path(" ").is_err());
     }
 
     fn directory_responses(devices: Value) -> Vec<(u16, String)> {
@@ -813,40 +824,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn device_window_waits_for_the_remote_plugin_and_rejects_other_accounts_or_devices() {
-        use sha2::{Digest, Sha256};
-
-        let scope = format!("{:x}", Sha256::digest(json!(["test", "https://server.example", "client", "owner"]).to_string()));
+    async fn device_window_waits_for_the_remote_plugin_and_rejects_missing_devices() {
         let mut responses = vec![(404, String::new())];
         responses.extend(directory_responses(json!([
             {"deviceId": "studio", "name": "Studio", "online": true}
         ])));
         let (port, server) = sequence_server(responses).await;
         let directory = test_service(port)
-            .wait_device_directory(&scope, "studio", Duration::from_secs(2))
+            .wait_device_directory("studio", Duration::from_secs(2))
             .await
             .unwrap();
-        assert_eq!(directory.scope, scope);
         assert_eq!(directory.devices.len(), 1);
         server.await.unwrap();
 
         let (port, server) = sequence_server(directory_responses(json!([]))).await;
         assert_eq!(
             test_service(port)
-                .wait_device_directory(&scope, "studio", Duration::from_secs(1))
+                .wait_device_directory("studio", Duration::from_secs(1))
                 .await
                 .unwrap_err(),
             "REMOTE_DEVICE_NOT_FOUND"
-        );
-        server.await.unwrap();
-
-        let (port, server) = sequence_server(directory_responses(json!([]))).await;
-        assert_eq!(
-            test_service(port)
-                .wait_device_directory("other", "studio", Duration::from_secs(1))
-                .await
-                .unwrap_err(),
-            "REMOTE_ACCOUNT_CHANGED"
         );
         server.await.unwrap();
     }
