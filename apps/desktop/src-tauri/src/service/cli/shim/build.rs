@@ -374,6 +374,14 @@ pub fn build_pnpm_cmd_shim(paths: &ShimPaths) -> String {
     // pnpm CLI entry (if any) is baked explicitly and never guessed from PATH.
     let resolved_cli = paths.pnpm_cli_cmd();
     let pnpm_native = if paths.pnpm_native { "1" } else { "0" };
+    let node_resolve = if paths.tool_node.is_some() {
+        cmd_tool_node_resolve(&paths.tool_node_cmd(), true)
+    } else {
+        format!(
+            "set \"NODE=\"\nif defined DSH_NODE set \"NODE=%DSH_NODE%\"\nif not defined NODE goto :pnpm_node_ready\nif \"%NODE:~0,4%\"==\"\\\\?\\\" set \"NODE=%NODE:~4%\"\nif not exist \"%NODE%\" set \"NODE=\"\n:pnpm_node_ready\nif not defined NODE if exist \"{node_bin}\" set \"NODE={node_bin}\"\nif not defined NODE goto :no_node\nfor %%d in (\"%NODE%\") do set \"PATH=%%~dpd;%PATH%\"\n",
+            node_bin = paths.tool_node_cmd(),
+        )
+    };
     normalize_cmd_line_endings(format!(
         r#"@echo off
 rem DeepSeek Harness Desktop - pnpm command shim (generated)
@@ -397,16 +405,16 @@ set "SYSTEM_GIT_WORKS="
 for /f "delims=" %%g in ('git --exec-path 2^>nul') do if exist "%%g\git-remote-https.exe" set "SYSTEM_GIT_WORKS=1"
 if not defined SYSTEM_GIT_WORKS if exist "{git_dir}\git.exe" set "PATH={git_dir};%PATH%"
 rem Explicit toolchain handoff wins; never search PATH or forward through .cmd.
-if defined DSH_TOOLCHAIN_PNPM_CLI set "PNPM_CLI=%DSH_TOOLCHAIN_PNPM_CLI%"
-if defined DSH_TOOLCHAIN_PNPM_NATIVE set "PNPM_NATIVE=%DSH_TOOLCHAIN_PNPM_NATIVE%"
+if defined DSH_TOOLCHAIN_PNPM_CLI if exist "%DSH_TOOLCHAIN_PNPM_CLI%" set "PNPM_CLI=%DSH_TOOLCHAIN_PNPM_CLI%"
+if defined DSH_TOOLCHAIN_PNPM_CLI if exist "%DSH_TOOLCHAIN_PNPM_CLI%" if defined DSH_TOOLCHAIN_PNPM_NATIVE set "PNPM_NATIVE=%DSH_TOOLCHAIN_PNPM_NATIVE%"
 rem App-internal installs (DSH_PREFER_BUNDLED_PNPM=1) use the bundled pnpm,
 rem falling back to the user's only when the bundled one is missing.
 if "%DSH_PREFER_BUNDLED_PNPM%"=="1" if exist "%PNPM_BIN%" set "PNPM_CLI=%PNPM_BIN%"
 if "%DSH_PREFER_BUNDLED_PNPM%"=="1" if exist "%PNPM_BIN%" set "PNPM_NATIVE=0"
-{node_resolve}
 :launch
 if not exist "%PNPM_CLI%" goto :no_pnpm
 if "%PNPM_NATIVE%"=="1" goto :launch_native
+{node_resolve}
 if not defined NODE goto :no_node
 "%NODE%"{console_preload}{system_ca} "%PNPM_CLI%" %*
 exit /b %ERRORLEVEL%
@@ -417,7 +425,6 @@ exit /b %ERRORLEVEL%
 
 :no_pnpm
 echo [pnpm] pnpm entry not found: "%PNPM_CLI%" 1>&2
-echo [pnpm] resolved node: "%NODE%" 1>&2
 echo [pnpm] checked candidates: {pnpm_candidates} 1>&2
 exit /b 1
 
@@ -434,10 +441,7 @@ exit /b 1
         pnpm_native = pnpm_native,
         pnpm_candidates = pnpm_candidates,
         system_ca = paths.system_ca_flag(),
-        node_resolve = cmd_tool_node_resolve(
-            &paths.tool_node_cmd(),
-            paths.tool_node.is_some(),
-        ),
+        node_resolve = node_resolve,
         console_preload = paths.console_preload_cmd(),
     ))
 }
@@ -467,16 +471,15 @@ if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $g
     $env:PATH = $gitDir + ';' + $env:PATH
 }}
 # Explicit toolchain handoff wins; never search PATH or forward through .cmd.
-if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_PNPM_CLI -PathType Leaf)) {{ $pnpmCli = $env:DSH_TOOLCHAIN_PNPM_CLI }}
-if ($env:DSH_TOOLCHAIN_PNPM_NATIVE -eq '1') {{ $pnpmNative = $true }}
-if ($env:DSH_TOOLCHAIN_PNPM_NATIVE -eq '0') {{ $pnpmNative = $false }}
+if ($env:DSH_TOOLCHAIN_PNPM_CLI -and (Test-Path -LiteralPath $env:DSH_TOOLCHAIN_PNPM_CLI -PathType Leaf)) {{
+    $pnpmCli = $env:DSH_TOOLCHAIN_PNPM_CLI
+    if ($env:DSH_TOOLCHAIN_PNPM_NATIVE -eq '1') {{ $pnpmNative = $true }}
+    if ($env:DSH_TOOLCHAIN_PNPM_NATIVE -eq '0') {{ $pnpmNative = $false }}
+}}
 if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -PathType Leaf)) {{ $pnpmCli = $pnpmBin; $pnpmNative = $false }}
-
-{node_resolve}
 
 if (-not (Test-Path -LiteralPath $pnpmCli -PathType Leaf)) {{
     [Console]::Error.WriteLine("[pnpm] pnpm entry not found: $pnpmCli")
-    [Console]::Error.WriteLine("[pnpm] resolved node: $node")
     [Console]::Error.WriteLine("[pnpm] checked candidates: {pnpm_candidates}")
     exit 1
 }}
@@ -484,6 +487,7 @@ if ($pnpmNative) {{
     & $pnpmCli @args
     exit $LASTEXITCODE
 }}
+{node_resolve}
 Invoke-DshNode{console_preload}{system_ca} $pnpmCli @args
 exit $LASTEXITCODE
 "#,
@@ -536,21 +540,21 @@ PNPM_NATIVE={pnpm_native}
 # Runtime override: the desktop app passes the real bundled pnpm path here.
 if [ -n "$DSH_PNPM_BIN" ] && [ -f "$DSH_PNPM_BIN" ]; then PNPM_BIN="$DSH_PNPM_BIN"; fi
 # Explicit toolchain handoff wins; never search PATH or forward through .cmd.
-if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ]; then PNPM_CLI="$DSH_TOOLCHAIN_PNPM_CLI"; fi
-if [ -n "$DSH_TOOLCHAIN_PNPM_NATIVE" ]; then PNPM_NATIVE="$DSH_TOOLCHAIN_PNPM_NATIVE"; fi
+if [ -n "$DSH_TOOLCHAIN_PNPM_CLI" ] && [ -f "$DSH_TOOLCHAIN_PNPM_CLI" ]; then
+  PNPM_CLI="$DSH_TOOLCHAIN_PNPM_CLI"
+  if [ -n "$DSH_TOOLCHAIN_PNPM_NATIVE" ]; then PNPM_NATIVE="$DSH_TOOLCHAIN_PNPM_NATIVE"; fi
+fi
 if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_CLI="$PNPM_BIN"; PNPM_NATIVE=0; fi
-
-{node_resolve}
 
 if [ ! -f "$PNPM_CLI" ]; then
   echo "[pnpm] pnpm entry not found: $PNPM_CLI" >&2
-  echo "[pnpm] resolved node: $NODE" >&2
   echo "[pnpm] checked candidates: {pnpm_candidates}" >&2
   exit 1
 fi
 if [ "$PNPM_NATIVE" = "1" ]; then
   exec "$PNPM_CLI" "$@"
 fi
+{node_resolve}
 exec "$NODE"{system_ca} "$PNPM_CLI" "$@"
 "#,
         node_bin = escape_path_sh(paths.tool_node_bin()),
@@ -1549,6 +1553,18 @@ exit $LASTEXITCODE
         let sh = build_pnpm_sh_shim(&paths);
         assert!(sh.contains("PNPM_NATIVE=1"), "{sh}");
         assert!(sh.contains("exec \"$PNPM_CLI\" \"$@\""), "{sh}");
+        assert!(
+            cmd.contains(
+                "if defined DSH_TOOLCHAIN_PNPM_CLI if exist \"%DSH_TOOLCHAIN_PNPM_CLI%\" if defined DSH_TOOLCHAIN_PNPM_NATIVE"
+            ),
+            "{cmd}"
+        );
+        assert!(
+            cmd.find("if \"%PNPM_NATIVE%\"==\"1\" goto :launch_native").unwrap()
+                < cmd.find("if not defined NODE goto :no_node").unwrap()
+        );
+        assert!(ps1.find("if ($pnpmNative)").unwrap() < ps1.find("$node = $null").unwrap());
+        assert!(sh.find("if [ \"$PNPM_NATIVE\" = \"1\" ]; then").unwrap() < sh.find("NODE=\"\"").unwrap());
     }
 
     #[test]

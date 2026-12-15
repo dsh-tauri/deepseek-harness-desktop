@@ -59,14 +59,14 @@ fn run_bounded(mut command: Command) -> Result<Output, String> {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 let stdout = stdout.recv_timeout(remaining).map_err(|_| {
                     format!(
-                        "probe timed out reading output after {} seconds",
+                        "TOOLCHAIN_PROBE_OUTPUT_TIMEOUT: timed out reading output after {} seconds",
                         PROBE_TIMEOUT.as_secs()
                     )
                 })?;
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 let stderr = stderr.recv_timeout(remaining).map_err(|_| {
                     format!(
-                        "probe timed out reading output after {} seconds",
+                        "TOOLCHAIN_PROBE_OUTPUT_TIMEOUT: timed out reading output after {} seconds",
                         PROBE_TIMEOUT.as_secs()
                     )
                 })?;
@@ -83,7 +83,7 @@ fn run_bounded(mut command: Command) -> Result<Output, String> {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!(
-                    "probe timed out after {} seconds",
+                    "TOOLCHAIN_PROBE_TIMEOUT: timed out after {} seconds",
                     PROBE_TIMEOUT.as_secs()
                 ));
             }

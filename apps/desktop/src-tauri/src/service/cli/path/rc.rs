@@ -72,11 +72,12 @@ pub(super) fn inject_shell_rc(app_handle: &AppHandle) -> Result<(), String> {
 
 /// Unix：从 rc 文件中移除注入块（保留用户其余配置，同样走备份 + 回滚写入）
 #[cfg(not(windows))]
-pub(super) fn strip_shell_rc(app_handle: &AppHandle) -> Result<(), String> {
+pub(super) fn strip_shell_rc(app_handle: &AppHandle) -> Result<Vec<std::path::PathBuf>, String> {
     let home = app_handle
         .path()
         .home_dir()
         .map_err(|_| "RC_HOME_RESOLVE_FAILED: failed to resolve home directory".to_string())?;
+    let mut incomplete_files = Vec::new();
     for name in RC_FILES {
         let rc_path = home.join(name);
         let original = match fs::read_to_string(&rc_path) {
@@ -103,6 +104,7 @@ pub(super) fn strip_shell_rc(app_handle: &AppHandle) -> Result<(), String> {
                     rc_path.display()
                 ),
             );
+            incomplete_files.push(rc_path.clone());
             continue;
         }
         let cleaned = strip_rc_block(&original, RC_MARK_START, RC_MARK_END);
@@ -111,7 +113,7 @@ pub(super) fn strip_shell_rc(app_handle: &AppHandle) -> Result<(), String> {
             log::info!("Removed PATH export from {}", rc_path.display());
         }
     }
-    Ok(())
+    Ok(incomplete_files)
 }
 
 /// 将标记块并入 rc 内容：先移除已有标记块，再在文件末尾追加新块，
@@ -231,6 +233,23 @@ pub(crate) fn has_incomplete_rc_block(content: &str, mark_start: &str, mark_end:
     false
 }
 
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn has_complete_rc_block(content: &str, mark_start: &str, mark_end: &str) -> bool {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut index = 0;
+    while index < lines.len() {
+        if lines[index].trim() == mark_start
+            && lines[index + 1..]
+                .iter()
+                .any(|line| line.trim() == mark_end)
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_util::temp_dir;
@@ -300,6 +319,8 @@ mod tests {
         assert_eq!(strip_rc_block(&content, RC_MARK_START, RC_MARK_END), content);
         let cleaned = format!("keep\n{RC_BLOCK}tail\n");
         assert!(!has_incomplete_rc_block(&cleaned, RC_MARK_START, RC_MARK_END));
+        assert!(has_complete_rc_block(&cleaned, RC_MARK_START, RC_MARK_END));
+        assert!(!has_complete_rc_block(&content, RC_MARK_START, RC_MARK_END));
     }
 
     /// 写回：备份保留原内容、目标被替换为 new_content

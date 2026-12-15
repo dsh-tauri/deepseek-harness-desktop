@@ -491,6 +491,15 @@ describe('plugin title link fallback', () => {
     expect(mocks.toast).not.toHaveBeenCalled()
   })
 
+  it('normalizes uppercase http protocol before handing the URL to the backend', async () => {
+    const title = renderManaged({ repoUrl: 'HTTPS://github.com/acme/dsh-demo' })
+    await act(async () => fireEvent.click(title))
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('open_external_url', {
+      url: 'https://github.com/acme/dsh-demo',
+    })
+    expect(mocks.toast).not.toHaveBeenCalled()
+  })
+
   it('ignores non-http repository URLs and falls back to the npm package page', async () => {
     const title = renderManaged({ repoUrl: 'ftp://example.com/plugin' })
     await act(async () => fireEvent.click(title))

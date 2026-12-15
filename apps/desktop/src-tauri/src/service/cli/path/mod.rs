@@ -22,7 +22,7 @@ use super::shim::SHIM_SH_NAME;
 use crate::config::CLI_ROOT_DEV_DIR_NAME;
 
 #[cfg(not(windows))]
-use rc::{inject_shell_rc, strip_shell_rc, RC_FILES, RC_MARK_START};
+use rc::{has_complete_rc_block, inject_shell_rc, strip_shell_rc, RC_FILES, RC_MARK_END, RC_MARK_START};
 #[cfg(windows)]
 use registry::{path_contains_token, read_user_path, remove_path_token, write_user_path};
 
@@ -199,7 +199,7 @@ pub fn register_path(app_handle: &AppHandle) -> Result<(), String> {
     {
         let bin_dir = get_bin_dir(app_handle);
         let ownership = super::ownership::read_ownership(&bin_dir);
-        if !ownership.path_registered && rc_markers_present(app_handle) {
+        if !ownership.path_registered && rc_complete_markers_present(app_handle) {
             log::warn!(
                 "shell profile already contains a DSH PATH block without an ownership record; leaving it unclaimed"
             );
@@ -261,8 +261,14 @@ pub fn unregister_path(app_handle: &AppHandle) -> Result<(), String> {
         let bin_dir = get_bin_dir(app_handle);
         let ownership = super::ownership::read_ownership(&bin_dir);
         if ownership.path_registered || rc_markers_present(app_handle) {
-            strip_shell_rc(app_handle)?;
-            super::ownership::mark_path_registration(&bin_dir, None, false)?;
+            let incomplete_files = strip_shell_rc(app_handle)?;
+            if incomplete_files.is_empty() {
+                super::ownership::mark_path_registration(&bin_dir, None, false)?;
+            } else {
+                log::warn!(
+                    "partial shell rc cleanup left incomplete marker blocks; preserving PATH ownership state"
+                );
+            }
         }
     }
     Ok(())
@@ -278,6 +284,19 @@ fn rc_markers_present<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
     RC_FILES.iter().any(|name| {
         fs::read_to_string(home.join(name))
             .map(|content| content.contains(RC_MARK_START))
+            .unwrap_or(false)
+    })
+}
+
+#[cfg(not(windows))]
+fn rc_complete_markers_present<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
+    let home = app_handle
+        .path()
+        .home_dir()
+        .unwrap_or_else(|_| PathBuf::from("."));
+    RC_FILES.iter().any(|name| {
+        fs::read_to_string(home.join(name))
+            .map(|content| has_complete_rc_block(&content, RC_MARK_START, RC_MARK_END))
             .unwrap_or(false)
     })
 }

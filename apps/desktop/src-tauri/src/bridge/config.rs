@@ -125,6 +125,49 @@ pub async fn update_app_config(
     // 失败时回滚资源；旧的状态刷新不能在这之间用过期设置重新写回 shim。
     let setting = cli::with_cli_sync(|| -> Result<config::Setting, String> {
         let old_setting = config::get_store_dat_setting(&app_handle);
+        let mut attempted = old_setting.clone();
+        if let Some(proxy_url) = proxy_url {
+            attempted.proxy_url = proxy_url;
+        }
+        if let Some(appearance) = appearance {
+            attempted.appearance = appearance;
+        }
+        if let Some(port) = port {
+            attempted.port = port;
+            // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
+            // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
+            attempted.manual_port = Some(port);
+        }
+        if let Some(host) = host {
+            attempted.host = host;
+        }
+        if let Some(zoom_factor) = zoom_factor {
+            attempted.zoom_factor = zoom_factor;
+        }
+        if let Some(mb) = harness_max_heap_mb {
+            attempted.harness_max_heap_mb = (mb != 0).then_some(mb);
+        }
+        if let Some(auto_start) = auto_start {
+            attempted.auto_start = auto_start;
+        }
+        if let Some(auto_update) = auto_update {
+            attempted.auto_update = auto_update;
+        }
+        if let Some(enabled) = cli_link_enabled {
+            attempted.cli_link_enabled = enabled;
+        }
+        if let Some(action) = close_action {
+            attempted.close_action = action;
+        }
+        if let Some(count) = backup_retention_count {
+            attempted.backup_retention_count = count;
+        }
+        if let Some(include) = backup_include_credentials {
+            attempted.backup_include_credentials = include;
+        }
+        if let Some(registry) = plugin_registry {
+            attempted.plugin_registry = registry;
+        }
         if let Some(enabled) = cli_link_enabled {
             if enabled {
                 cli::ensure_locked(&app_handle)?;
@@ -132,56 +175,15 @@ pub async fn update_app_config(
                 cli::remove_locked(&app_handle)?;
             }
         }
-        let staged = config::try_stage_store_dat_setting(&app_handle, |setting| {
-            if let Some(proxy_url) = proxy_url {
-                setting.proxy_url = proxy_url;
-            }
-            if let Some(appearance) = appearance {
-                setting.appearance = appearance;
-            }
-            if let Some(port) = port {
-                setting.port = port;
-                // 记住用户手动选择的端口：自动避让递增后仍能回落回用户值，而不是
-                // 一路顶高（issue #91，见 workflow::launch 的端口自愈逻辑）
-                setting.manual_port = Some(port);
-            }
-            if let Some(host) = host {
-                setting.host = host;
-            }
-            if let Some(zoom_factor) = zoom_factor {
-                setting.zoom_factor = zoom_factor;
-            }
-            if let Some(mb) = harness_max_heap_mb {
-                setting.harness_max_heap_mb = (mb != 0).then_some(mb);
-            }
-            if let Some(auto_start) = auto_start {
-                setting.auto_start = auto_start;
-            }
-            if let Some(auto_update) = auto_update {
-                setting.auto_update = auto_update;
-            }
-            if let Some(enabled) = cli_link_enabled {
-                setting.cli_link_enabled = enabled;
-            }
-            if let Some(action) = close_action {
-                setting.close_action = action;
-            }
-            if let Some(count) = backup_retention_count {
-                setting.backup_retention_count = count;
-            }
-            if let Some(include) = backup_include_credentials {
-                setting.backup_include_credentials = include;
-            }
-            if let Some(registry) = plugin_registry {
-                setting.plugin_registry = registry;
-            }
-        });
+        let staged =
+            config::stage_changed_setting_fields(&app_handle, &old_setting, &attempted);
         let (setting, value) = match staged {
             Ok(staged) => staged,
             Err(error) => {
-                if let Err(rollback_error) = config::try_stage_store_dat_setting(
+                if let Err(rollback_error) = config::rollback_changed_setting_fields(
                     &app_handle,
-                    |setting| *setting = old_setting.clone(),
+                    &old_setting,
+                    &attempted,
                 ) {
                     log::warn!(
                         "restoring setting after save failure also failed: {rollback_error}"
@@ -277,22 +279,26 @@ fn apply_toolchain_setting_locked(
     update: impl FnOnce(&mut config::Setting),
 ) -> Result<crate::service::toolchain::ToolchainStatus, String> {
     let old_setting = config::get_store_dat_setting(app_handle);
-    let (_, value) = match config::try_stage_store_dat_setting(app_handle, update) {
+    let mut attempted = old_setting.clone();
+    update(&mut attempted);
+    let staged = config::stage_changed_setting_fields(app_handle, &old_setting, &attempted);
+    let (_, value) = match staged {
         Ok(staged) => staged,
         Err(error) => {
-            if let Err(rollback_error) = config::try_stage_store_dat_setting(app_handle, |setting| {
-                *setting = old_setting.clone();
-            }) {
+            if let Err(rollback_error) =
+                config::rollback_changed_setting_fields(app_handle, &old_setting, &attempted)
+            {
                 log::warn!("restoring toolchain setting after save failure failed: {rollback_error}");
             }
             return Err(error);
         }
     };
     if let Err(error) = cli::sync_from_settings_locked(app_handle) {
-        if let Err(rollback_error) =
-            config::try_stage_store_dat_setting(app_handle, |setting| {
-                *setting = old_setting;
-            })
+        if let Err(rollback_error) = config::rollback_changed_setting_fields(
+            app_handle,
+            &old_setting,
+            &attempted,
+        )
         {
             log::warn!("restoring toolchain setting after sync failure failed: {rollback_error}");
         }

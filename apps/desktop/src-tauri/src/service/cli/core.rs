@@ -189,30 +189,32 @@ pub fn cleanup_persistent_path(app_handle: &AppHandle) -> Result<Vec<String>, St
 /// 并落盘关闭接管，重启后不恢复；用户命令与无法确认归属的资源保持不变。
 pub(crate) fn revoke_locked(app_handle: &AppHandle) -> Result<CliLinkStatus, String> {
         let old_setting = config::get_store_dat_setting(app_handle);
-        let staged = config::try_stage_store_dat_setting(app_handle, |setting| {
-            setting.cli_link_enabled = false;
-            setting.tool_takeover = config::ToolTakeoverSetting {
-                node: false,
-                npm: false,
-                pnpm: false,
-            };
-            setting.toolchain_mode = "auto".to_string();
-            setting.toolchain_overrides.clear();
-            setting.toolchain_selected = config::ToolchainOverrideSetting::default();
-        });
+        let mut attempted = old_setting.clone();
+        attempted.cli_link_enabled = false;
+        attempted.tool_takeover = config::ToolTakeoverSetting {
+            node: false,
+            npm: false,
+            pnpm: false,
+        };
+        attempted.toolchain_mode = "auto".to_string();
+        attempted.toolchain_overrides.clear();
+        attempted.toolchain_selected = config::ToolchainOverrideSetting::default();
+        let staged =
+            config::stage_changed_setting_fields(app_handle, &old_setting, &attempted);
         let (_, value) = match staged {
             Ok(staged) => staged,
             Err(error) => {
-                let _ = config::try_stage_store_dat_setting(app_handle, |setting| {
-                    *setting = old_setting;
-                });
+                let _ = config::rollback_changed_setting_fields(
+                    app_handle,
+                    &old_setting,
+                    &attempted,
+                );
                 return Err(error);
             }
         };
         if let Err(error) = remove_locked(app_handle) {
-            let _ = config::try_stage_store_dat_setting(app_handle, |setting| {
-                *setting = old_setting;
-            });
+            let _ =
+                config::rollback_changed_setting_fields(app_handle, &old_setting, &attempted);
             return Err(error);
         }
         let bin_dir = get_bin_dir(app_handle);
@@ -220,9 +222,8 @@ pub(crate) fn revoke_locked(app_handle: &AppHandle) -> Result<CliLinkStatus, Str
             file.revoked = true;
             file.last_applied_at = Some(ownership::now_rfc3339());
         }) {
-            let _ = config::try_stage_store_dat_setting(app_handle, |setting| {
-                *setting = old_setting;
-            });
+            let _ =
+                config::rollback_changed_setting_fields(app_handle, &old_setting, &attempted);
             let _ = sync_from_settings_locked(app_handle);
             return Err(error);
         }

@@ -173,29 +173,81 @@ fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// 写入前核验已登记 shim 的哈希：用户改过的 shim 即使仍带生成标记也不能覆盖。
-fn write_managed_shim(bin_dir: &Path, target: &Path, content: &str) -> Result<bool, String> {
-    let name = target
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default();
-    if target.exists()
-        && !is_foreign_file(target)
-        && let ownership = super::super::ownership::read_ownership(bin_dir)
-        && let Some(record) = ownership.shims.get(name)
-        && let Ok(bytes) = fs::read(target)
-        && super::super::ownership::sha256_hex(&bytes) != record.sha256
-    {
+/// 写入 shim 并提交 ownership 记录：写入前核对已登记哈希以保留真实用户修改；
+/// ownership 提交失败时把文件恢复为写入前的字节，避免残留半提交内容。
+fn write_registered_shim(
+    bin_dir: &Path,
+    target: &Path,
+    content: &str,
+    name: &str,
+    tool: &str,
+    recorded_target: Option<&Path>,
+) -> Result<bool, String> {
+    if target.exists() && is_foreign_file(target) {
         super::super::ownership::record_diff(
             bin_dir,
             format!(
-                "{} was modified after DSH created it; DSH did not overwrite it",
+                "{} is owned by another program; DSH did not overwrite it",
                 target.display()
             ),
         );
         return Ok(false);
     }
-    write_shim_file(target, content)
+    if target.exists() {
+        let ownership = super::super::ownership::read_ownership(bin_dir);
+        if let Some(record) = ownership.shims.get(name)
+            && let Ok(bytes) = fs::read(target)
+            && super::super::ownership::sha256_hex(&bytes) != record.sha256
+        {
+            super::super::ownership::record_diff(
+                bin_dir,
+                format!(
+                    "{} was modified after DSH created it; DSH did not overwrite it",
+                    target.display()
+                ),
+            );
+            return Ok(false);
+        }
+    }
+    let previous = if target.is_file() && !is_dangling_symlink(target) {
+        Some(
+            fs::read(target)
+                .map_err(|e| format!("SHIM_READ_FAILED: read {} failed: {e}", target.display()))?,
+        )
+    } else {
+        None
+    };
+    if !write_shim_file(target, content)? {
+        super::super::ownership::record_diff(
+            bin_dir,
+            format!(
+                "{} is owned by another program; DSH did not overwrite it",
+                target.display()
+            ),
+        );
+        return Ok(false);
+    }
+    let bytes = encode_shim(target, content);
+    if let Err(error) =
+        super::super::ownership::record_shim(bin_dir, name, tool, recorded_target, &bytes)
+    {
+        let restore = match previous {
+            Some(previous) => fs::write(target, previous),
+            None => match fs::remove_file(target) {
+                Ok(()) => Ok(()),
+                Err(remove_error) if remove_error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(remove_error) => Err(remove_error),
+            },
+        };
+        if let Err(restore_error) = restore {
+            log::error!(
+                "failed to restore shim {} after ownership commit failure: {restore_error}",
+                target.display()
+            );
+        }
+        return Err(error);
+    }
+    Ok(true)
 }
 
 /// 主 `dsh` shim 路径下是否保留了用户自行安装的同名文件（用于状态展示）。
@@ -254,7 +306,7 @@ pub fn shim_paths<R: Runtime>(
         .as_deref()
         .map(PathBuf::from)
         .filter(|path| path.is_file());
-    let pnpm_native = toolchain.pnpm.native;
+    let pnpm_native = toolchain.pnpm.native && pnpm_cli.is_some();
     Ok(ShimPaths {
         node_bin,
         tool_node,
@@ -330,15 +382,14 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
     {
         let preload_content = build_console_preload(&owned_paths);
         let preload_path = bin_dir.join(CONSOLE_PRELOAD_NAME);
-        if write_managed_shim(bin_dir, &preload_path, &preload_content)? {
-            let bytes = encode_shim(&preload_path, &preload_content);
-            super::super::ownership::record_shim(
-                bin_dir,
-                CONSOLE_PRELOAD_NAME,
-                "dsh",
-                None,
-                &bytes,
-            )?;
+        if write_registered_shim(
+            bin_dir,
+            &preload_path,
+            &preload_content,
+            CONSOLE_PRELOAD_NAME,
+            "dsh",
+            None,
+        )? {
             owned_paths.hide_console = true;
         }
     }
@@ -350,24 +401,14 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
             let name = $name;
             let content = $content;
             let target_path = bin_dir.join(name);
-            if write_managed_shim(bin_dir, &target_path, &content)? {
-                let bytes = encode_shim(&target_path, &content);
-                super::super::ownership::record_shim(
-                    bin_dir,
-                    name,
-                    $tool,
-                    Some($target),
-                    &bytes,
-                )?;
-            } else {
-                super::super::ownership::record_diff(
-                    bin_dir,
-                    format!(
-                        "{} is owned by another program; DSH did not overwrite it",
-                        target_path.display()
-                    ),
-                );
-            }
+            let _ = write_registered_shim(
+                bin_dir,
+                &target_path,
+                &content,
+                name,
+                $tool,
+                Some($target),
+            )?;
         }};
     }
 
@@ -377,24 +418,14 @@ pub fn write_shims_at(bin_dir: &Path, paths: &ShimPaths, dsh_home: &Path) -> Res
             let path = bin_dir.join(name);
             if $enabled {
                 let content = $content;
-                if write_managed_shim(bin_dir, &path, &content)? {
-                    let bytes = encode_shim(&path, &content);
-                    super::super::ownership::record_shim(
-                        bin_dir,
-                        name,
-                        $tool,
-                        Some($target),
-                        &bytes,
-                    )?;
-                } else {
-                    super::super::ownership::record_diff(
-                        bin_dir,
-                        format!(
-                            "{} is owned by another program; DSH did not overwrite it",
-                            path.display()
-                        ),
-                    );
-                }
+                let _ = write_registered_shim(
+                    bin_dir,
+                    &path,
+                    &content,
+                    name,
+                    $tool,
+                    Some($target),
+                )?;
             } else if remove_owned_shim(bin_dir, name)? {
                 log::info!("removed DSH-owned shim {} (takeover inactive)", path.display());
             }
@@ -1113,6 +1144,35 @@ mod tests {
                 .iter()
                 .any(|diff| diff.contains("modified after DSH created it"))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ownership_commit_failure_restores_previous_shim_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("ownership-commit-rollback");
+        let bin_dir = dir.join("bin");
+        let paths = shim_paths_for(&dir.join("app"));
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+        let target = bin_dir.join(PNPM_SHIM_SH_NAME);
+        let before = std::fs::read(&target).unwrap();
+        std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let result = write_registered_shim(
+            &bin_dir,
+            &target,
+            "changed shim\n",
+            PNPM_SHIM_SH_NAME,
+            "pnpm",
+            None,
+        );
+
+        std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
