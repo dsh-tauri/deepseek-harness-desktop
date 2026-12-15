@@ -131,6 +131,15 @@ afterEach(() => {
 })
 
 describe('远端核心清单', () => {
+  it('远端核心加载时显示核心提示，数据就绪后移除提示', async () => {
+    mocks.getCoreCurrent.mockResolvedValue({ item: targetOf('build', { availability: 'absent', slots: [] }) })
+    renderRemoteCoreSection()
+
+    expect(screen.getByText('Loading core').textContent).toBe('Loading core')
+    await screen.findByText('Remote core is not installed')
+    expect(screen.queryByText('Loading core')).toBeNull()
+  })
+
   it('keeps downloadable versions visible when the remote has no core yet', async () => {
     mocks.getCoreCurrent.mockResolvedValue({
       item: targetOf('build', { availability: 'absent', slots: [] }),

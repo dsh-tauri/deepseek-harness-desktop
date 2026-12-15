@@ -107,6 +107,7 @@ export function RemoteCoreList({ machineId }: { machineId: string }) {
   const targetError = targetQuery.error === null ? '' : String(targetQuery.error)
   const profilesError = profilesQuery.error === null ? '' : String(profilesQuery.error)
   const versionsError = versionsQuery.error === null ? '' : String(versionsQuery.error)
+  const loadingLabel = t('core.loading')
   const target = targetQuery.data
   const targetSlots = target?.availability === 'present' ? target.slots : []
   const capabilities = target?.capabilities ?? []
@@ -116,7 +117,7 @@ export function RemoteCoreList({ machineId }: { machineId: string }) {
 
   return (
     <div className="space-y-2" data-testid="dsh-core-remote-list">
-      <Panel.Loadable loading={targetQuery.isPending || profilesQuery.isPending} error={targetError || profilesError}>
+      <Panel.Loadable loading={targetQuery.isPending || profilesQuery.isPending} loadingLabel={loadingLabel} error={targetError || profilesError}>
         <If cond={machine !== undefined}>
           <div className="flex items-center gap-1.5 px-1">
             <Label className="min-w-0 truncate text-sm font-medium text-ink">{machine?.name}</Label>
@@ -128,7 +129,7 @@ export function RemoteCoreList({ machineId }: { machineId: string }) {
             </If>
           </div>
         </If>
-        <Panel.Loadable loading={profilesQuery.isPending} error={profilesError}>
+        <Panel.Loadable loading={profilesQuery.isPending} loadingLabel={loadingLabel} error={profilesError}>
           <If cond={(profilesQuery.data?.length ?? 0) > 0}>
             <div className="flex flex-wrap items-center gap-1.5 px-1">
               <span className="text-xs text-muted">{t('core.remote_profiles')}</span>
@@ -140,7 +141,7 @@ export function RemoteCoreList({ machineId }: { machineId: string }) {
             </div>
           </If>
         </Panel.Loadable>
-        <Panel.Loadable loading={versionsQuery.isPending} error={versionsError}>
+        <Panel.Loadable loading={versionsQuery.isPending} loadingLabel={loadingLabel} error={versionsError}>
           <If cond={target !== undefined && target.availability !== 'unreadable' && targetSlots.length === 0}>
             <Empty>{t('core.remote_missing')}</Empty>
           </If>

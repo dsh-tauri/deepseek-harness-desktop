@@ -45,6 +45,7 @@ function Header({ title, description, className, action, testId }: PanelHeaderPr
 
 export interface PanelLoadableProps {
   loading: boolean
+  loadingLabel?: string
   error: string
   children?: ReactNode
 }
@@ -53,7 +54,7 @@ export interface PanelLoadableProps {
  * 列表三态（加载中 / 加载失败 / 正常内容）。
  * 加载中带 spinner，失败态复用 plugins.error 文案；error 为空且非 loading 时渲染 children。
  */
-function Loadable({ loading, error, children }: PanelLoadableProps) {
+function Loadable({ loading, loadingLabel, error, children }: PanelLoadableProps) {
   const { t } = useTranslation()
   return (
     <If
@@ -71,7 +72,7 @@ function Loadable({ loading, error, children }: PanelLoadableProps) {
         >
           <div className="flex items-center justify-center gap-2 p-4 text-xs text-muted">
             <Spinner size="sm" color="current" />
-            {t('plugins.loading')}
+            {loadingLabel ?? t('plugins.loading')}
           </div>
         </If>
       )}
