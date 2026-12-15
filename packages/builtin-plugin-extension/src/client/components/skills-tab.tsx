@@ -262,7 +262,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                   <Card.Content className="basis-[160px]">
                     <Card.TitleRow>
                       <Card.Title title={skill.name}>{skill.name}</Card.Title>
-                      <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source] ?? 'sourceCustom')}</Tag>
+                      {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
                       {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
                     </Card.TitleRow>
                     <Card.Description title={skill.description}>{skill.description}</Card.Description>
