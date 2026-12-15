@@ -14,6 +14,8 @@ export const queryKeys = {
   info: ['info'] as const,
   /** CLI 链接状态（debug 面板） */
   cliStatus: ['cli_status'] as const,
+  /** 工具链解析与接管状态（环境面板） */
+  toolchainStatus: ['toolchain_status'] as const,
   /** 服务内存上限的实际生效值与运行时实测上限（debug 面板 / 崩溃提示） */
   heapLimit: ['heap_limit'] as const,
   /** 开机自启开关 */

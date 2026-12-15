@@ -46,6 +46,82 @@ pub fn legacy_node_root<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     get_base_dir(app_handle).join(LEGACY_NODE_ROOT_DIR)
 }
 
+/// 随包 Node.js 安装目录（私有依赖目录，不进入用户全局 PATH）。
+pub fn get_node_install_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
+    dependencies::active_root(app_handle, dependencies::DEP_NODE)
+}
+
+/// 随包 Node 可执行文件路径。
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn get_node_binary_path<R: Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
+    dependencies::binary_path(app_handle, dependencies::DEP_NODE)
+}
+
+/// Node 发行包文件名（按平台与架构；纯函数便于测试所有平台）。
+pub(crate) fn node_pkg_filename(os: &str, arch: &str) -> Result<String, String> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok(format!("node-{NODE_VERSION}-win-x64.zip")),
+        ("windows", "aarch64") => Ok(format!("node-{NODE_VERSION}-win-arm64.zip")),
+        ("macos", "aarch64") => Ok(format!("node-{NODE_VERSION}-darwin-arm64.tar.gz")),
+        ("macos", "x86_64") => Ok(format!("node-{NODE_VERSION}-darwin-x64.tar.gz")),
+        ("linux", "x86_64") => Ok(format!("node-{NODE_VERSION}-linux-x64.tar.gz")),
+        ("linux", "aarch64") => Ok(format!("node-{NODE_VERSION}-linux-arm64.tar.gz")),
+        _ => Err(format!("NODE_PLATFORM_UNSUPPORTED: {os} {arch}")),
+    }
+}
+
+/// Node 发行包的固定 SHA-256。
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn node_pkg_sha256(os: &str, arch: &str) -> Result<&'static str, String> {
+    match (os, arch) {
+        ("windows", "x86_64") => Ok(NODE_WIN_X64_SHA256),
+        ("windows", "aarch64") => Ok(NODE_WIN_ARM64_SHA256),
+        ("macos", "x86_64") => Ok(NODE_DARWIN_X64_SHA256),
+        ("macos", "aarch64") => Ok(NODE_DARWIN_ARM64_SHA256),
+        ("linux", "x86_64") => Ok(NODE_LINUX_X64_SHA256),
+        ("linux", "aarch64") => Ok(NODE_LINUX_ARM64_SHA256),
+        _ => Err(format!("NODE_PLATFORM_UNSUPPORTED: {os} {arch}")),
+    }
+}
+
+/// Node.js 下载地址列表：地区首选源在前，另一官方源兜底。
+pub fn get_node_download_urls() -> Result<Vec<String>, String> {
+    let filename = node_pkg_filename(env::consts::OS, env::consts::ARCH)?;
+    let primary = match detect_region() {
+        Region::Domestic => format!("{NODE_MIRROR_BASE_URL}{NODE_VERSION}/{filename}"),
+        Region::Overseas => format!("{NODE_BASE_URL}{NODE_VERSION}/{filename}"),
+    };
+    let fallback = match detect_region() {
+        Region::Domestic => format!("{NODE_BASE_URL}{NODE_VERSION}/{filename}"),
+        Region::Overseas => format!("{NODE_MIRROR_BASE_URL}{NODE_VERSION}/{filename}"),
+    };
+    Ok(vec![primary, fallback])
+}
+
+/// 当前平台 Node 发行包的固定 SHA-256。
+pub fn get_node_sha256() -> Result<&'static str, String> {
+    node_pkg_sha256(env::consts::OS, env::consts::ARCH)
+}
+
+/// 随包 Node 附带的 npm CLI 入口（`npm-cli.js`）。
+pub fn bundled_npm_cli_in(node_root: &Path) -> Option<PathBuf> {
+    let candidates = [
+        node_root.join("node_modules").join("npm").join("bin").join("npm-cli.js"),
+        node_root.join("lib").join("node_modules").join("npm").join("bin").join("npm-cli.js"),
+    ];
+    candidates.into_iter().find(|candidate| candidate.is_file())
+}
+
+/// 随包 Node 附带的 npm CLI 入口路径；不存在时返回默认布局路径（便于诊断展示）。
+pub fn get_bundled_npm_cli_path<R: Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
+    bundled_npm_cli_in(&get_node_install_path(app_handle))
+}
+
+/// 随包 Node 版本号（不带 `v` 前缀）。
+pub fn get_bundled_node_version() -> String {
+    NODE_VERSION.trim_start_matches('v').to_string()
+}
+
 fn dsh_pkg_asset_stem(os: &str, arch: &str) -> Result<String, String> {
     match (os, arch) {
         ("windows", "x86_64") => Ok("deepseek-harness-pkg-windows".to_string()),

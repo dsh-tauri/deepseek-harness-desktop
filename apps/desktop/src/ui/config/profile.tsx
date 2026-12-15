@@ -407,13 +407,13 @@ export function ConfigProfile() {
                 key={profile.id}
                 onClick={() => onActivate(profile.id)}
                 left={(
-                  <div className="flex min-w-0 items-baseline gap-1">
-                    <Label className="min-w-0 truncate text-sm font-medium text-ink">
+                  <div className="flex min-w-0 items-center gap-1">
+                    <Label className="min-w-0 truncate text-sm font-medium leading-5 text-ink">
                       {profile.name}
                     </Label>
                     <If cond={profile.builtin}>
-                      <Description className="min-w-0 text-xs text-muted">
-                        <Ellipsis>{t('profiles.default_desc')}</Ellipsis>
+                      <Description className="min-w-0 text-xs leading-5 text-muted">
+                        <Ellipsis className="leading-5">{t('profiles.default_desc')}</Ellipsis>
                       </Description>
                     </If>
                   </div>

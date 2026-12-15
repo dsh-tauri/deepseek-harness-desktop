@@ -16,9 +16,6 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-/// 旧版独立 Node 运行时在依赖映射表里的键名。
-const LEGACY_NODE_MAPPING_KEY: &str = "node";
-
 /// 已移除的单插件快照目录名（issue #1615 之后仅剩清理职责）。
 const RETIRED_PLUGIN_SNAPSHOT_DIR: &str = ".plugin-backups";
 
@@ -78,8 +75,20 @@ pub fn remove_legacy_node_runtime(app_handle: &crate::AppHandle) -> Result<(), S
             Err(error) => failures.push(format!("{}: {error}", legacy.display())),
         }
     }
-    // 依赖映射的 `node` 键已不再有对应运行时；清空它，免得记录悬空。
-    crate::config::dependencies::record(app_handle, LEGACY_NODE_MAPPING_KEY, None);
+    // 仅清理仍指向旧 `$AppData/runtime` 的悬空映射；新的随包 Node 依赖使用
+    // `dependencies/node`，保留其映射记录。
+    let mapping = crate::config::dependencies::read_mapping(app_handle);
+    if mapping
+        .get(crate::config::dependencies::DEP_NODE)
+        .flatten()
+        .is_some_and(|path| path.starts_with(&legacy))
+    {
+        crate::config::dependencies::record(
+            app_handle,
+            crate::config::dependencies::DEP_NODE,
+            None,
+        );
+    }
     if failures.is_empty() {
         Ok(())
     } else {

@@ -12,13 +12,15 @@ export interface PluginErrorInfo {
 export interface DshPlugin {
   /** 依赖键（npm 包名），列表主键 */
   id: string
+  /** 插件安装目录（profile/node_modules/<id> 的绝对路径） */
+  path: string
   /** 展示名：插件自身 package.json 的 name，缺失时回落预设清单 */
   name: string
   /** 已安装版本（解析失败时为空字符串） */
   version: string
   description: string
   /** 仓库地址（repository.url / homepage） */
-  repo_url: string
+  repoUrl: string
   /** 是否在 dsh.profile.bundles 中（启动时自动加载） */
   bundled: boolean
   /** 插件开关状态：profile patch 的 disabled 覆盖，或 bundle 包被官方包级开关移出 bundles */

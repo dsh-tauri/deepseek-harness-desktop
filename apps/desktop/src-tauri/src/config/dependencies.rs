@@ -32,6 +32,7 @@ pub const MAPPING_FILE: &str = "dependencies.json";
 pub const DEPS_DIR_NAME: &str = "dependencies";
 
 /// 逻辑依赖键
+pub const DEP_NODE: &str = "node";
 pub const DEP_PNPM: &str = "pnpm";
 pub const DEP_DSH: &str = "dsh";
 pub const DEP_GIT: &str = "git";
@@ -401,6 +402,7 @@ fn split_entry(raw: &str) -> PathBuf {
 
 fn default_managed_root(key: &str) -> &'static str {
     match key {
+        DEP_NODE => "dependencies/node",
         DEP_PNPM => "dependencies/pnpm",
         DEP_DSH => "dependencies/dsh",
         DEP_GIT => "dependencies/git",
@@ -410,6 +412,13 @@ fn default_managed_root(key: &str) -> &'static str {
 
 fn default_entry(key: &str) -> &'static str {
     match key {
+        DEP_NODE => {
+            if cfg!(windows) {
+                "node.exe"
+            } else {
+                "bin/node"
+            }
+        }
         DEP_PNPM => "bin/pnpm.cjs",
         DEP_DSH => "node_modules/@deepseek-ai/dsh/lib/bin.js",
         DEP_GIT => {
@@ -646,7 +655,11 @@ mod tests {
 
     #[test]
     fn default_roots_and_entries_match_the_manifest_spec() {
-        assert_eq!(default_managed_root("node"), "dependencies");
+        assert_eq!(default_managed_root(DEP_NODE), "dependencies/node");
+        assert_eq!(
+            default_entry(DEP_NODE),
+            if cfg!(windows) { "node.exe" } else { "bin/node" }
+        );
         assert_eq!(default_managed_root(DEP_PNPM), "dependencies/pnpm");
         assert_eq!(default_managed_root(DEP_DSH), "dependencies/dsh");
         assert_eq!(default_entry(DEP_PNPM), "bin/pnpm.cjs");

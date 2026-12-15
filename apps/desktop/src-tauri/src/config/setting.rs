@@ -1,6 +1,7 @@
 use super::constants::*;
 use crate::AppHandle;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager, Runtime};
 use tauri_plugin_store::StoreExt;
@@ -43,6 +44,18 @@ pub struct Setting {
     /// 命令行集成开关：安装后在用户 PATH 中注册 `dsh` 命令
     #[serde(default = "default_cli_link_enabled")]
     pub cli_link_enabled: bool,
+    /// 工具链接管模式：`auto` / `dsh_only_bundled` / `always_bundled`。
+    #[serde(default = "default_toolchain_mode")]
+    pub toolchain_mode: String,
+    /// 环境页 Node/npm/pnpm 各自的接管开关；检测到用户兼容工具时自动关闭且不落盘。
+    #[serde(default)]
+    pub tool_takeover: ToolTakeoverSetting,
+    /// 按任务/插件作用域保存的显式工具链覆盖（`default` 或档案/插件标识）。
+    #[serde(default)]
+    pub toolchain_overrides: BTreeMap<String, ToolchainOverrideSetting>,
+    /// 用户先前选定且仍可用的工具链路径（覆盖失效后的回退候选）。
+    #[serde(default)]
+    pub toolchain_selected: ToolchainOverrideSetting,
     /// 预装插件引导是否已完成（确认安装或跳过都算完成，之后不再弹出）
     #[serde(default)]
     pub preinstall_done: bool,
@@ -103,6 +116,34 @@ pub struct Setting {
     pub plugin_registry: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ToolTakeoverSetting {
+    pub node: bool,
+    pub npm: bool,
+    pub pnpm: bool,
+}
+
+impl Default for ToolTakeoverSetting {
+    fn default() -> Self {
+        Self {
+            node: true,
+            npm: true,
+            pnpm: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ToolchainOverrideSetting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub npm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pnpm: Option<String>,
+}
+
 impl Setting {
     /// 归一化后的监听地址；`None` = 默认回环。
     pub fn service_host(&self) -> Option<std::net::IpAddr> {
@@ -129,6 +170,23 @@ fn default_active_profile() -> String {
 /// 命令行集成默认开启（开发者工具场景，安装完成即可用）
 fn default_cli_link_enabled() -> bool {
     true
+}
+
+pub const TOOLCHAIN_MODE_AUTO: &str = "auto";
+pub const TOOLCHAIN_MODE_DSH_ONLY_BUNDLED: &str = "dsh_only_bundled";
+pub const TOOLCHAIN_MODE_ALWAYS_BUNDLED: &str = "always_bundled";
+
+fn default_toolchain_mode() -> String {
+    TOOLCHAIN_MODE_AUTO.to_string()
+}
+
+pub fn normalize_toolchain_mode(value: &str) -> String {
+    match value {
+        TOOLCHAIN_MODE_AUTO | TOOLCHAIN_MODE_DSH_ONLY_BUNDLED | TOOLCHAIN_MODE_ALWAYS_BUNDLED => {
+            value.to_string()
+        }
+        _ => default_toolchain_mode(),
+    }
 }
 
 /// 自动更新默认开启：与沿袭下来的「静默下载 + 退出时自动安装」行为一致，
@@ -203,6 +261,7 @@ fn normalize_setting(setting: &mut Setting) {
     setting.harness_max_heap_mb = normalize_harness_max_heap_mb(setting.harness_max_heap_mb);
     setting.close_action = normalize_close_action(&setting.close_action);
     setting.backup_retention_count = normalize_backup_retention(setting.backup_retention_count);
+    setting.toolchain_mode = normalize_toolchain_mode(&setting.toolchain_mode);
     setting.dependencies_root = normalize_dependencies_root(setting.dependencies_root.take());
     setting.plugin_registry = setting
         .plugin_registry
@@ -258,6 +317,10 @@ impl Default for Setting {
             dsh_pkg_commit: None,
             dsh_pkg_tag: None,
             cli_link_enabled: default_cli_link_enabled(),
+            toolchain_mode: default_toolchain_mode(),
+            tool_takeover: ToolTakeoverSetting::default(),
+            toolchain_overrides: BTreeMap::new(),
+            toolchain_selected: ToolchainOverrideSetting::default(),
             preinstall_done: false,
             preset_hash: None,
             active_profile: default_active_profile(),
@@ -409,6 +472,10 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
     replacement.force_xwayland = current.force_xwayland;
     replacement.local_plugin_hmr = current.local_plugin_hmr;
     replacement.core_asar = current.core_asar;
+    replacement.toolchain_mode.clone_from(&current.toolchain_mode);
+    replacement.tool_takeover = current.tool_takeover.clone();
+    replacement.toolchain_overrides = current.toolchain_overrides.clone();
+    replacement.toolchain_selected = current.toolchain_selected.clone();
     replacement.dependencies_root.clone_from(&current.dependencies_root);
     replacement.plugin_registry.clone_from(&current.plugin_registry);
     replacement
@@ -445,6 +512,19 @@ pub fn try_update_store_dat_setting<R: Runtime, F>(
 where
     F: FnOnce(&mut Setting),
 {
+    let (setting, value) = try_stage_store_dat_setting(app_handle, update)?;
+    emit_setting(app_handle, &value);
+    Ok(setting)
+}
+
+/// 写入设置但不发送 `setting_updated` 事件：供「先应用资源，成功后再广播」的事务流程使用。
+pub fn try_stage_store_dat_setting<R: Runtime, F>(
+    app_handle: &AppHandle<R>,
+    update: F,
+) -> Result<(Setting, serde_json::Value), String>
+where
+    F: FnOnce(&mut Setting),
+{
     let (setting, value) = {
         let _guard = setting_write_lock()
             .lock()
@@ -455,8 +535,133 @@ where
         let value = write_store_dat_setting(app_handle, &setting)?;
         (setting, value)
     };
-    emit_setting(app_handle, &value);
-    Ok(setting)
+    Ok((setting, value))
+}
+
+/// 广播已经落盘的设置值（配合 [`try_stage_store_dat_setting`]）。
+pub fn emit_staged_setting<R: Runtime>(app_handle: &AppHandle<R>, value: &serde_json::Value) {
+    emit_setting(app_handle, value);
+}
+
+fn restore_changed_value(current: &mut serde_json::Value, old: &serde_json::Value, attempted: &serde_json::Value) {
+    if old == attempted {
+        return;
+    }
+    if let (Some(current_obj), Some(old_obj), Some(attempted_obj)) = (
+        current.as_object_mut(),
+        old.as_object(),
+        attempted.as_object(),
+    ) {
+        let mut keys: Vec<String> = old_obj.keys().cloned().collect();
+        keys.extend(attempted_obj.keys().cloned());
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            match (old_obj.get(&key), attempted_obj.get(&key)) {
+                (Some(old_value), Some(attempted_value)) if old_value != attempted_value => {
+                    if let Some(current_value) = current_obj.get_mut(&key) {
+                        restore_changed_value(current_value, old_value, attempted_value);
+                    } else {
+                        current_obj.insert(key, old_value.clone());
+                    }
+                }
+                (Some(old_value), None) => {
+                    if !current_obj.contains_key(&key) {
+                        current_obj.insert(key, old_value.clone());
+                    }
+                }
+                (None, Some(attempted_value)) => {
+                    if current_obj.get(&key) == Some(attempted_value) {
+                        current_obj.remove(&key);
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else {
+        *current = old.clone();
+    }
+}
+
+fn apply_changed_value(current: &mut serde_json::Value, base: &serde_json::Value, target: &serde_json::Value) {
+    if base == target {
+        return;
+    }
+    if let (Some(current_obj), Some(base_obj), Some(target_obj)) = (
+        current.as_object_mut(),
+        base.as_object(),
+        target.as_object(),
+    ) {
+        let mut keys: Vec<String> = base_obj.keys().cloned().collect();
+        keys.extend(target_obj.keys().cloned());
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            match (base_obj.get(&key), target_obj.get(&key)) {
+                (Some(base_value), Some(target_value)) if base_value != target_value => {
+                    if let Some(current_value) = current_obj.get_mut(&key) {
+                        apply_changed_value(current_value, base_value, target_value);
+                    } else {
+                        current_obj.insert(key, target_value.clone());
+                    }
+                }
+                (None, Some(target_value)) => {
+                    current_obj.insert(key, target_value.clone());
+                }
+                (Some(_), None) => {
+                    current_obj.remove(&key);
+                }
+                _ => {}
+            }
+        }
+    } else {
+        *current = target.clone();
+    }
+}
+
+/// 只把 old -> attempted 之间变化的字段应用到当前设置，保留并发入口已保存的
+/// 其他字段；用于事务暂存阶段，避免用旧快照整份覆盖设置。
+pub fn stage_changed_setting_fields<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    old: &Setting,
+    attempted: &Setting,
+) -> Result<(Setting, serde_json::Value), String> {
+    let old_value =
+        serde_json::to_value(old).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    let attempted_value =
+        serde_json::to_value(attempted).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    try_stage_store_dat_setting(app_handle, |current| {
+        let Ok(mut current_value) = serde_json::to_value(&*current) else {
+            return;
+        };
+        apply_changed_value(&mut current_value, &old_value, &attempted_value);
+        if let Ok(next) = serde_json::from_value::<Setting>(current_value) {
+            *current = next;
+        }
+    })
+}
+
+/// 只回滚本事务尝试修改的字段：读取当前设置，把 old -> attempted 之间变化的
+/// 字段恢复为 old，其他字段（包括并发入口刚保存的设置）原样保留。
+pub fn rollback_changed_setting_fields<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    old: &Setting,
+    attempted: &Setting,
+) -> Result<Setting, String> {
+    let old_value =
+        serde_json::to_value(old).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    let attempted_value =
+        serde_json::to_value(attempted).map_err(|error| format!("SETTING_SERIALIZE: {error}"))?;
+    try_stage_store_dat_setting(app_handle, |current| {
+        let Ok(mut current_value) = serde_json::to_value(&*current) else {
+            return;
+        };
+        restore_changed_value(&mut current_value, &old_value, &attempted_value);
+        if let Ok(restored) = serde_json::from_value::<Setting>(current_value) {
+            *current = restored;
+        }
+    })
+    .map(|(setting, _)| setting)
 }
 
 pub fn get_store_dat_setting<R: Runtime>(app_handle: &AppHandle<R>) -> Setting {
@@ -489,9 +694,89 @@ mod tests {
         default_close_action, default_zoom_factor, normalize_close_action,
         normalize_plugin_registry, normalize_setting, normalize_zoom_factor,
         preserve_persisted_fields, resolve_e2e_app_data_dir,
-        resolve_store_dat_file, setting_from_value, unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
+        apply_changed_value, resolve_store_dat_file, restore_changed_value, setting_from_value,
+        unwrap_json_value, Setting, STORE_DAT_DEV_FILE,
         STORE_DAT_FILE, STORE_DAT_TEST_FILE, ZOOM_FACTOR_MAX, ZOOM_FACTOR_MIN,
     };
+
+    #[test]
+    fn rollback_restores_only_fields_modified_by_the_transaction() {
+        let old = serde_json::json!({
+            "active_profile": "A",
+            "toolchain_mode": "auto",
+            "local_plugin_hmr": true
+        });
+        let attempted = serde_json::json!({
+            "active_profile": "A",
+            "toolchain_mode": "always_bundled",
+            "local_plugin_hmr": true
+        });
+        let mut current = serde_json::json!({
+            "active_profile": "B",
+            "toolchain_mode": "always_bundled",
+            "local_plugin_hmr": false
+        });
+        restore_changed_value(&mut current, &old, &attempted);
+        assert_eq!(
+            current,
+            serde_json::json!({
+                "active_profile": "B",
+                "toolchain_mode": "auto",
+                "local_plugin_hmr": false
+            })
+        );
+    }
+
+    #[test]
+    fn wholesale_setting_writes_preserve_toolchain_fields() {
+        let mut current = Setting::default();
+        current.toolchain_mode = "always_bundled".to_string();
+        current.tool_takeover.node = false;
+        current.toolchain_overrides.insert(
+            "profile-demo".to_string(),
+            super::ToolchainOverrideSetting {
+                node: Some("D:\\node.exe".into()),
+                npm: None,
+                pnpm: None,
+            },
+        );
+        current.toolchain_selected.npm = Some("D:\\npm-cli.js".into());
+
+        let replacement = preserve_persisted_fields(Setting::default(), &current);
+
+        assert_eq!(replacement.toolchain_mode, "always_bundled");
+        assert!(!replacement.tool_takeover.node);
+        assert!(replacement.toolchain_overrides.contains_key("profile-demo"));
+        assert_eq!(replacement.toolchain_selected.npm.as_deref(), Some("D:\\npm-cli.js"));
+    }
+
+    #[test]
+    fn staging_applies_only_changed_fields_and_keeps_concurrent_values() {
+        let old = serde_json::json!({
+            "active_profile": "A",
+            "toolchain_mode": "auto",
+            "local_plugin_hmr": true
+        });
+        let attempted = serde_json::json!({
+            "active_profile": "A",
+            "toolchain_mode": "always_bundled",
+            "local_plugin_hmr": true
+        });
+        let mut current = serde_json::json!({
+            "active_profile": "B",
+            "toolchain_mode": "auto",
+            "local_plugin_hmr": false
+        });
+        apply_changed_value(&mut current, &old, &attempted);
+        assert_eq!(
+            current,
+            serde_json::json!({
+                "active_profile": "B",
+                "toolchain_mode": "always_bundled",
+                "local_plugin_hmr": false
+            })
+        );
+    }
 
     #[test]
     fn host_defaults_empty_and_normalizes_persisted_values() {

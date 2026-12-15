@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PathValue } from './path-value'
+
+const mocks = vi.hoisted(() => ({
+  writeClipboardText: vi.fn(),
+}))
+
+vi.mock('@/utils/clipboard', () => ({ writeClipboardText: mocks.writeClipboardText }))
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.writeClipboardText.mockResolvedValue(undefined)
+})
+
+afterEach(cleanup)
+
+describe('path-value', () => {
+  it('短路径原样展示，并透传标题与测试标识', () => {
+    const path = 'C:\\DSH\\node\\node.exe'
+    render(<PathValue path={path} title={path} data-testid="path-value" />)
+
+    const button = screen.getByTestId('path-value')
+    expect(button.tagName).toBe('BUTTON')
+    expect(button.getAttribute('type')).toBe('button')
+    expect(button.textContent).toBe(path)
+    expect(button.getAttribute('title')).toBe(path)
+  })
+
+  it.each([
+    ['G:\\Users\\someone\\AppData\\Local\\Programs\\dsh\\runtime\\user-env\\node.exe', 'G:\\…\\user-env\\node.exe'],
+    ['/opt/deepseek-harness/runtime/versions/2026.12/user-env/node', '/…/user-env/node'],
+  ])('长路径保留根与最后两段，标题保留完整路径', (path, expected) => {
+    render(<PathValue path={path} data-testid="path-value" />)
+
+    const button = screen.getByTestId('path-value')
+    expect(button.textContent).toBe(expected)
+    expect(button.getAttribute('title')).toBe(path)
+  })
+
+  it('点击复制完整路径并阻止事件冒泡', async () => {
+    const path = 'G:\\Users\\someone\\AppData\\Local\\Programs\\dsh\\runtime\\user-env\\node.exe'
+    const onParentClick = vi.fn()
+    render(
+      <div onClick={onParentClick}>
+        <PathValue path={path} data-testid="path-value" />
+      </div>,
+    )
+
+    fireEvent.click(screen.getByTestId('path-value'))
+
+    await waitFor(() => expect(mocks.writeClipboardText).toHaveBeenCalledWith(path))
+    expect(onParentClick).not.toHaveBeenCalled()
+  })
+})

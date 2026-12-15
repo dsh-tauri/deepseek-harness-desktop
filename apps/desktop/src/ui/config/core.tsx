@@ -12,6 +12,7 @@ import { Empty } from '@/components/empty'
 import { Item } from '@/components/item'
 import { Modal } from '@/components/modal'
 import { Panel } from '@/components/panel'
+import { PathValue } from '@/components/path-value'
 import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
 import { useListen } from '@/hooks/use-listen'
@@ -508,7 +509,11 @@ export function ConfigCore() {
                       {t('core.deps_root_change')}
                     </Button>
                   </div>
-                  <Description className="truncate font-mono text-[10px] text-muted/70">{depsRootPath}</Description>
+                  <PathValue
+                    path={depsRootPath}
+                    className="block font-mono text-[10px] text-muted/70"
+                    data-testid="dsh-core-deps-root-path"
+                  />
                   <If cond={!depsRootMovable}>
                     <Description className="text-[10px] text-muted/70">{t('core.deps_root_locked')}</Description>
                   </If>

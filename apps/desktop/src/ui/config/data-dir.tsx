@@ -1,16 +1,15 @@
 import type { DataDirEntry, DataDirProgress, DataDirStatus, MigrationBackup, MigrationOutcome, MigrationPlan } from '@/types'
 import { Folder } from '@gravity-ui/icons'
-import { Alert, Button, Description, Input, Label, Spinner } from '@heroui/react'
+import { Alert, Button, Description, Input, Spinner } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
-import { Info } from '@/components/info'
-import { Item } from '@/components/item'
 import { Modal } from '@/components/modal'
 import { Panel } from '@/components/panel'
+import { PathValue } from '@/components/path-value'
 import { queryKeys } from '@/config/query-keys'
 import { useInvalidateOnSettingUpdated } from '@/hooks/use-invalidate-on-setting-updated'
 import { useListen } from '@/hooks/use-listen'
@@ -27,6 +26,9 @@ const LEAF_PATTERN = /^[\w .-]+$/
 
 /** 进度面板保留的日志行数（Panel.Progress 只展示最后 5 行）。 */
 const LOG_LIMIT = 8
+
+/** 占用列表默认展示的条目上限 */
+const ENTRY_PREVIEW_LIMIT = 6
 
 /**
  * 预检结果的占位值：planKey 为空串，因此永远不满足「与当前输入一致」，
@@ -79,11 +81,14 @@ export function ConfigDataDir() {
   const [planKey, setPlanKey] = useState('')
   const [progress, setProgress] = useState<DataDirProgress | null>(null)
   const [logs, setLogs] = useState<string[]>([])
+  const [showAllEntries, setShowAllEntries] = useState(false)
 
   const status = statusQuery.data ?? null
   const entries = entriesQuery.data ?? []
   const backups = status === null ? [] : status.backups
   const entriesError = entriesQuery.error ? String(entriesQuery.error) : ''
+  const sortedEntries = [...entries].sort((a, b) => b.bytes - a.bytes)
+  const visibleEntries = showAllEntries ? sortedEntries : sortedEntries.slice(0, ENTRY_PREVIEW_LIMIT)
 
   // 目录名留空时沿用当前目录的最后一段，用户改一次即可；不需要 effect 回填。
   const suggestedLeaf = status === null ? '' : basenameOf(status.dataDir)
@@ -260,7 +265,7 @@ export function ConfigDataDir() {
   }
 
   return (
-    <div className="space-y-3 pl-4">
+    <div className="space-y-3">
       <Panel.Header
         title={t('config.dataDir')}
         description={t('data_dir.description')}
@@ -274,64 +279,76 @@ export function ConfigDataDir() {
       />
 
       <If cond={status !== null}>
-        <div className="flex flex-col gap-1">
-          <Info term={t('data_dir.current')}>{status?.dataDir}</Info>
-          <Info term={t('data_dir.default_dir')}>{status?.defaultDir}</Info>
-          <Info term={t('data_dir.env_override')}>
-            <If cond={(status?.envOverride ?? '') === ''} else={status?.envOverride}>
-              {t('data_dir.env_unset')}
+        <div className="divide-y divide-line/50 px-1">
+          <div className="flex items-center justify-between gap-4 py-3">
+            <span className="shrink-0 text-[13px] font-medium leading-5 text-ink">{t('data_dir.current')}</span>
+            <PathValue path={status?.dataDir ?? ''} className="min-w-0 truncate text-right font-mono text-xs leading-4 text-muted" />
+          </div>
+          <div className="flex items-center justify-between gap-4 py-3">
+            <span className="shrink-0 text-[13px] font-medium leading-5 text-ink">{t('data_dir.default_dir')}</span>
+            <PathValue path={status?.defaultDir ?? ''} className="min-w-0 truncate text-right font-mono text-xs leading-4 text-muted" />
+          </div>
+          <div className="flex items-center justify-between gap-4 py-3">
+            <span className="shrink-0 text-[13px] font-medium leading-5 text-ink">{t('data_dir.env_override')}</span>
+            <If cond={(status?.envOverride ?? '') === ''} else={<PathValue path={status?.envOverride ?? ''} className="min-w-0 truncate text-right font-mono text-xs leading-4 text-muted" />}>
+              <span className="min-w-0 truncate text-right text-xs leading-4 text-muted">{t('data_dir.env_unset')}</span>
             </If>
-          </Info>
+          </div>
         </div>
       </If>
 
       <If cond={status !== null && !status.supported}>
-        <Alert status="warning" className="gap-2">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description data-testid="dsh-data-dir-unsupported">
-              <If cond={status?.debugBuild === true} else={t('data_dir.unsupported')}>
-                {t('data_dir.debug_hint')}
-              </If>
-            </Alert.Description>
-          </Alert.Content>
-        </Alert>
+        <div className="px-1">
+          <Alert status="warning" className="gap-2">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description data-testid="dsh-data-dir-unsupported">
+                <If cond={status?.debugBuild === true} else={t('data_dir.unsupported')}>
+                  {t('data_dir.debug_hint')}
+                </If>
+              </Alert.Description>
+            </Alert.Content>
+          </Alert>
+        </div>
       </If>
 
       <If cond={status?.supported === true}>
-        <Panel.Header title={t('data_dir.migrate_title')} description={t('data_dir.migrate_desc')} />
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink">{t('data_dir.parent_label')}</span>
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="min-w-0 truncate font-mono text-[11px] text-muted/80">
-                <If cond={parent === ''} else={parent}>
-                  {t('data_dir.parent_unset')}
-                </If>
-              </span>
-              <Button size="sm" variant="tertiary" className="h-8" isDisabled={busy} onPress={handlePick}>
+        <div className="divide-y divide-line/50 border-t border-line/60 px-1">
+          <div className="flex flex-col gap-0.5 py-3">
+            <span className="text-[13px] font-medium leading-5 text-ink">{t('data_dir.migrate_title')}</span>
+            <Description className="text-xs leading-4 text-muted">{t('data_dir.migrate_desc')}</Description>
+          </div>
+          <div className="flex items-center justify-between gap-4 py-3">
+            <span className="shrink-0 text-[13px] font-medium leading-5 text-ink">{t('data_dir.parent_label')}</span>
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+              <If cond={parent === ''} else={<PathValue path={parent} className="min-w-0 truncate text-right font-mono text-xs leading-4 text-muted" />}>
+                <span className="min-w-0 truncate text-right text-xs leading-4 text-muted">{t('data_dir.parent_unset')}</span>
+              </If>
+              <Button size="sm" variant="tertiary" className="h-8 shrink-0" isDisabled={busy} onPress={handlePick}>
                 <span>{t('data_dir.pick')}</span>
               </Button>
             </div>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-ink">{t('data_dir.leaf_label')}</span>
-            <Input
-              variant="secondary"
-              className="h-8 w-[220px]"
-              placeholder={t('data_dir.leaf_placeholder')}
-              value={effectiveLeaf}
-              onChange={(e) => {
-                setLeaf(e.target.value)
-                setPlanKey('')
-              }}
-              aria-label={t('data_dir.leaf_label')}
-            />
+          <div className="py-3">
+            <div className="flex items-center justify-between gap-4">
+              <span className="shrink-0 text-[13px] font-medium leading-5 text-ink">{t('data_dir.leaf_label')}</span>
+              <Input
+                variant="secondary"
+                className="h-8 w-[220px]"
+                placeholder={t('data_dir.leaf_placeholder')}
+                value={effectiveLeaf}
+                onChange={(e) => {
+                  setLeaf(e.target.value)
+                  setPlanKey('')
+                }}
+                aria-label={t('data_dir.leaf_label')}
+              />
+            </div>
+            <If cond={leafHint !== ''}>
+              <Description className="mt-1 text-right text-xs leading-4 text-danger">{leafHint}</Description>
+            </If>
           </div>
-          <If cond={leafHint !== ''}>
-            <Description className="text-[10px] text-danger">{leafHint}</Description>
-          </If>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-end gap-2 py-3">
             <Button
               size="sm"
               variant="tertiary"
@@ -357,82 +374,124 @@ export function ConfigDataDir() {
               <span>{t('data_dir.migrate_action')}</span>
             </Button>
           </div>
+          <If cond={planReady}>
+            <div className="divide-y divide-line/50">
+              <div className="flex items-center justify-between gap-4 py-3">
+                <span className="shrink-0 text-[13px] font-medium leading-5 text-ink">{t('data_dir.plan_source')}</span>
+                <PathValue path={plan.source} className="min-w-0 truncate text-right font-mono text-xs leading-4 text-muted" />
+              </div>
+              <div className="flex items-center justify-between gap-4 py-3">
+                <span className="shrink-0 text-[13px] font-medium leading-5 text-ink">{t('data_dir.plan_target')}</span>
+                <PathValue path={plan.target} className="min-w-0 truncate text-right font-mono text-xs leading-4 text-muted" />
+              </div>
+              <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 py-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs leading-4 text-muted">{t('data_dir.plan_size')}</span>
+                  <span className="font-mono text-xs leading-4 tabular-nums text-ink">{formatBytes(plan.totalBytes)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs leading-4 text-muted">{t('data_dir.plan_files')}</span>
+                  <span className="font-mono text-xs leading-4 tabular-nums text-ink">{plan.totalFiles}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs leading-4 text-muted">{t('data_dir.plan_free')}</span>
+                  <span className="font-mono text-xs leading-4 tabular-nums text-ink">{formatBytes(plan.targetFreeBytes)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs leading-4 text-muted">{t('data_dir.plan_links')}</span>
+                  <span className="font-mono text-xs leading-4 tabular-nums text-ink">{plan.links}</span>
+                </div>
+              </div>
+              <If cond={plan.remembered}>
+                <Description className="py-3 text-xs leading-4 text-muted">{t('data_dir.plan_remembered')}</Description>
+              </If>
+              <If cond={!plan.parentExists}>
+                <Description className="py-3 text-xs leading-4 text-muted">{t('data_dir.plan_parent_missing')}</Description>
+              </If>
+              <If cond={!plan.enoughSpace}>
+                <Description className="py-3 text-xs leading-4 text-danger">{t('data_dir.plan_no_space')}</Description>
+              </If>
+            </div>
+          </If>
         </div>
-        <If cond={planReady}>
-          <div className="flex flex-col gap-1 rounded-md border border-line bg-panel2/40 p-3">
-            <Info term={t('data_dir.plan_source')}>{plan.source}</Info>
-            <Info term={t('data_dir.plan_target')}>{plan.target}</Info>
-            <Info term={t('data_dir.plan_size')}>{formatBytes(plan.totalBytes)}</Info>
-            <Info term={t('data_dir.plan_files')}>{plan.totalFiles}</Info>
-            <Info term={t('data_dir.plan_free')}>{formatBytes(plan.targetFreeBytes)}</Info>
-            <Info term={t('data_dir.plan_links')}>{plan.links}</Info>
-            <If cond={plan.remembered}>
-              <Description className="text-[10px] text-muted">{t('data_dir.plan_remembered')}</Description>
-            </If>
-            <If cond={!plan.parentExists}>
-              <Description className="text-[10px] text-muted">{t('data_dir.plan_parent_missing')}</Description>
-            </If>
-            <If cond={!plan.enoughSpace}>
-              <Description className="text-[10px] text-danger">{t('data_dir.plan_no_space')}</Description>
-            </If>
-          </div>
-        </If>
       </If>
 
       <If cond={progress !== null}>
-        <Panel.Progress percentage={progressPercentage} logs={logs} />
+        <div className="px-1">
+          <Panel.Progress percentage={progressPercentage} logs={logs} />
+        </div>
       </If>
 
-      <Panel.Header title={t('data_dir.usage_title')} description={t('data_dir.usage_desc')} />
-      <Panel.Loadable loading={entriesQuery.isLoading} error={entriesError}>
-        <If
-          cond={entries.length === 0}
-          else={(
-            <div className="flex flex-col gap-4">
-              {entries.map(entry => (
-                <Item
-                  key={entry.path}
-                  left={(
-                    <Label className="text-xs font-mono text-muted">{entry.name}</Label>
-                  )}
-                  right={(
-                    <Description className="text-xs font-mono text-muted">
+      <div className={status?.supported === true ? 'border-t border-line/60' : undefined}>
+        <div className="flex flex-col gap-0.5 px-1 py-3">
+          <span className="text-[13px] font-medium leading-5 text-ink">{t('data_dir.usage_title')}</span>
+          <Description className="text-xs leading-4 text-muted">{t('data_dir.usage_desc')}</Description>
+        </div>
+        <Panel.Loadable loading={entriesQuery.isLoading} error={entriesError}>
+          <If
+            cond={sortedEntries.length === 0}
+            else={(
+              <div className="divide-y divide-line/50 border-t border-line/50 px-1">
+                {visibleEntries.map(entry => (
+                  <div key={entry.path} className="flex items-center justify-between gap-4 py-3">
+                    <span className="min-w-0 truncate font-mono text-xs leading-4 text-muted">{entry.name}</span>
+                    <Description className="shrink-0 font-mono text-xs leading-4 text-muted">
                       {formatBytes(entry.bytes)}
                       {' · '}
                       {t('data_dir.entry_files', { count: entry.files })}
                     </Description>
-                  )}
-                />
-              ))}
+                  </div>
+                ))}
+                <If cond={sortedEntries.length > ENTRY_PREVIEW_LIMIT}>
+                  <div className="flex items-center justify-end py-3">
+                    <Button
+                      size="sm"
+                      variant="tertiary"
+                      className="h-7"
+                      onPress={() => setShowAllEntries(prev => !prev)}
+                    >
+                      <span>
+                        {showAllEntries ? t('data_dir.show_less') : t('data_dir.show_all', { count: sortedEntries.length })}
+                      </span>
+                    </Button>
+                  </div>
+                </If>
+              </div>
+            )}
+          >
+            <div className="flex flex-col gap-0.5 border-t border-line/50 px-1 py-3">
+              <span className="text-[13px] font-medium leading-5 text-ink">{t('data_dir.entries_empty')}</span>
+              <Description className="text-xs leading-4 text-muted">{t('data_dir.entries_empty_desc')}</Description>
             </div>
-          )}
-        >
-          <div className="space-y-1 rounded-md border border-line bg-panel2/40 p-3">
-            <Label className="text-xs font-medium text-ink">{t('data_dir.entries_empty')}</Label>
-            <Description className="text-xs text-muted">{t('data_dir.entries_empty_desc')}</Description>
-          </div>
-        </If>
-      </Panel.Loadable>
+          </If>
+        </Panel.Loadable>
+      </div>
 
       <If cond={status?.rollbackAvailable === true}>
-        <Panel.Header title={t('data_dir.rollback_title')} description={t('data_dir.rollback_desc')} />
-        <div className="flex flex-col gap-4">
-          {backups.map(backup => (
-            <Item
-              key={backup.path}
-              left={(
-                <>
-                  <Label className="text-xs font-mono text-muted">{backup.stamp}</Label>
-                  <Description className="text-xs font-mono text-muted">
-                    {t('data_dir.backup_sessions', { count: backup.sessions })}
-                  </Description>
-                </>
-              )}
-              right={(
+        <div className="border-t border-line/60">
+          <div className="flex flex-col gap-0.5 px-1 py-3">
+            <span className="text-[13px] font-medium leading-5 text-ink">{t('data_dir.rollback_title')}</span>
+            <Description className="text-xs leading-4 text-muted">{t('data_dir.rollback_desc')}</Description>
+          </div>
+          <div className="divide-y divide-line/50 border-t border-line/50 px-1">
+            {backups.map(backup => (
+              <div key={backup.path} className="flex items-center justify-between gap-4 py-3">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 truncate font-mono text-xs leading-4 text-ink">{backup.stamp}</span>
+                    <Description className="shrink-0 font-mono text-xs leading-4 text-muted">
+                      {t('data_dir.backup_sessions', { count: backup.sessions })}
+                    </Description>
+                  </div>
+                  <PathValue path={backup.path} className="min-w-0 truncate font-mono text-xs leading-4 text-muted" />
+                  <If cond={backup.sessions === 0}>
+                    <Description className="text-xs leading-4 text-danger">{t('data_dir.backup_no_sessions')}</Description>
+                  </If>
+                </div>
                 <Button
                   size="sm"
                   variant="tertiary"
-                  className="h-7"
+                  className="h-8 shrink-0"
                   isDisabled={busy}
                   onPress={() => handleRollback(backup)}
                 >
@@ -441,17 +500,9 @@ export function ConfigDataDir() {
                   </If>
                   <span>{t('data_dir.rollback_action')}</span>
                 </Button>
-              )}
-              footer={(
-                <div className="flex flex-col gap-1">
-                  <Description className="break-all font-mono text-[10px] text-muted">{backup.path}</Description>
-                  <If cond={backup.sessions === 0}>
-                    <Description className="text-[10px] text-danger">{t('data_dir.backup_no_sessions')}</Description>
-                  </If>
-                </div>
-              )}
-            />
-          ))}
+              </div>
+            ))}
+          </div>
         </div>
       </If>
 

@@ -1,6 +1,6 @@
 import type { Plugin, PluginProcess, PluginSearchProblem, PluginSearchResult } from '@/store/modules/plugins'
 import { ChevronRight, CircleExclamation, FolderOpen, Rocket } from '@gravity-ui/icons'
-import { Button, Chip, Description, Input, Label, Spinner, Switch, Tooltip } from '@heroui/react'
+import { Button, Chip, Description, Input, Spinner, Switch, Tooltip } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -50,6 +50,26 @@ const searchProblemKeys: Record<PluginSearchProblem, string> = {
   'network': 'plugins.search_network',
   'unsupported': 'plugins.search_unsupported',
   'unknown': 'plugins.search_unknown',
+}
+
+function validExternalUrl(value: string): string | null {
+  const url = value.trim()
+  if (url === '')
+    return null
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null
+  }
+  catch {
+    return null
+  }
+}
+
+function npmPackageUrl(id: string): string | null {
+  const name = id.trim()
+  if (!/^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/.test(name))
+    return null
+  return `https://www.npmjs.com/package/${name}`
 }
 
 /**
@@ -334,6 +354,30 @@ export function ConfigPlugin() {
     await runAction(id, 'enable', () => manager.enable(id))
   }
 
+  async function openPluginHome(plugin: Plugin) {
+    const url = validExternalUrl(plugin.repoUrl) ?? npmPackageUrl(plugin.id)
+    if (url !== null) {
+      try {
+        await invoke('open_external_url', { url })
+        return
+      }
+      catch (e) {
+        silence(e, 'plugin title: external link failed, falling back to local dir')
+      }
+    }
+    const path = plugin.path.trim()
+    if (path !== '') {
+      try {
+        await invoke('open_dir', { path })
+        return
+      }
+      catch (e) {
+        silence(e, 'plugin title: opening local plugin dir failed')
+      }
+    }
+    toast(t('messages.open_link_failed'), { variant: 'danger' })
+  }
+
   /** 插件行：可管理插件列表与「内置插件」折叠分组共用同一行结构 */
   function renderPluginRow(plugin: Plugin) {
     return (
@@ -365,27 +409,35 @@ export function ConfigPlugin() {
                   </Tooltip.Content>
                 </Tooltip>
               </If>
-              <Label className="min-w-0 truncate text-sm font-medium text-ink">
+              <button
+                type="button"
+                data-testid={`plugin-title-${plugin.id}`}
+                className="min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left text-sm font-medium leading-5 text-ink hover:underline"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void openPluginHome(plugin)
+                }}
+              >
                 {plugin.name}
-              </Label>
+              </button>
               <If cond={plugin.version !== ''}>
-                <code className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                <code className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted">
                   {plugin.version}
                 </code>
               </If>
               <If cond={!plugin.internal && plugin.recommended}>
-                <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium">
+                <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium leading-none">
                   {t('plugins.preset')}
                 </Chip>
               </If>
               {/* 禁用态：patch 覆盖或 bundle 包被官方包级开关移出 bundles（issue #399） */}
               <If cond={plugin.disabled}>
-                <Chip size="sm" variant="soft" color="default">
+                <Chip size="sm" variant="soft" color="default" className="leading-none">
                   {t('plugins.disabled_badge')}
                 </Chip>
               </If>
               <If cond={plugin.internal}>
-                <code className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                <code className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted">
                   {t('plugins.builtin')}
                 </code>
               </If>

@@ -5,10 +5,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfigDataDir } from './data-dir'
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), dialog: vi.fn(), toast: vi.fn() }))
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), dialog: vi.fn(), toast: vi.fn(), clipboard: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('@overlastic/react', () => ({ useOverlay: () => mocks.dialog }))
 vi.mock('@/store', () => ({ store: { harness: { restart: vi.fn() } } }))
+vi.mock('@/utils/clipboard', () => ({ writeClipboardText: mocks.clipboard }))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
@@ -78,6 +79,7 @@ beforeEach(() => {
   })
   mocks.dialog.mockReset().mockResolvedValue(undefined)
   mocks.toast.mockReset().mockReturnValue('toast-key')
+  mocks.clipboard.mockReset().mockResolvedValue(undefined)
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } } })
 })
 
@@ -117,6 +119,14 @@ describe('data directory panel', () => {
     await mount()
     expect(screen.getByText(DATA_DIR).textContent).toBe(DATA_DIR)
     expect(screen.getByText('data_dir.env_unset')).toBeTruthy()
+  })
+
+  it('copies the current directory path when it is clicked', async () => {
+    backend.status = statusOf({ envOverride: '' })
+    await mount()
+    fireEvent.click(screen.getByText(DATA_DIR))
+    await waitFor(() => expect(mocks.clipboard).toHaveBeenCalledWith(DATA_DIR))
+    expect(mocks.invoke).not.toHaveBeenCalledWith('write_clipboard_text', expect.anything())
   })
 
   it('keeps the previous parent when the folder picker is cancelled', async () => {
@@ -238,6 +248,27 @@ describe('data directory panel', () => {
     // 两者被 ' · ' 拼在同一个 <Description> 里，因此用函数匹配器断言整段文本
     expect(screen.getByText((_, element) => element?.tagName === 'SPAN' && element.textContent === '4.0 KB · data_dir.entry_files')).toBeTruthy()
     expect(screen.queryByText('data_dir.entries_empty')).toBeNull()
+  })
+
+  it('collapses the usage list to the six largest entries and expands on demand', async () => {
+    backend.entries = Array.from({ length: 8 }, (_, index) => ({
+      name: `folder-${index + 1}`,
+      path: `/data/folder-${index + 1}`,
+      files: index + 1,
+      bytes: (index + 1) * 1024,
+    })).reverse()
+    await mount()
+    expect(await screen.findByText('folder-8')).toBeTruthy()
+    expect(screen.getByText('folder-3')).toBeTruthy()
+    expect(screen.queryByText('folder-2')).toBeNull()
+    expect(screen.queryByText('folder-1')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'data_dir.show_all' }))
+    expect(await screen.findByText('folder-1')).toBeTruthy()
+    expect(screen.getByText('folder-2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'data_dir.show_less' }))
+    expect(screen.queryByText('folder-1')).toBeNull()
+    expect(screen.queryByText('folder-2')).toBeNull()
+    expect(screen.getByText('folder-3')).toBeTruthy()
   })
 
   it('falls back to the empty state when the data directory has no sub-directory', async () => {
