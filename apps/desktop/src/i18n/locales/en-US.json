@@ -426,6 +426,7 @@
   "plugins.registry_invalid": "Enter a registry URL starting with http(s)",
   "plugins.registry_save_failed": "Failed to save the data source",
   "core.title": "Harness Core",
+  "core.loading": "Loading core",
   "core.refresh": "Refresh",
   "core.refreshed_toast": "Core list refreshed",
   "core.refresh_failed": "Failed to refresh the core list",

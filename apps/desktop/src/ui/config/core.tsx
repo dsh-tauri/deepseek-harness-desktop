@@ -469,7 +469,7 @@ export function ConfigCore() {
         )}
       />
       {/* 加载 / 失败 / 列表 */}
-      <Panel.Loadable loading={loading} error={error}>
+      <Panel.Loadable loading={loading} loadingLabel={t('core.loading')} error={error}>
         <div className="flex flex-col gap-4">
           {/* 高级选项：核心引擎的发行格式。关闭 asar 会重下目录版核心并重启 */}
           <If cond={advanced}>

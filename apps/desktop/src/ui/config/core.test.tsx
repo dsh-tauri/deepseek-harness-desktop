@@ -216,6 +216,15 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+it('核心版本列表加载时只显示核心加载提示，列表就绪后移除提示', async () => {
+  renderCore()
+
+  expect(screen.getByText('Loading core').textContent).toBe('Loading core')
+  expect(screen.queryByText('Loading plugins…')).toBeNull()
+  await screen.findByRole('checkbox', { name: nextPatch })
+  expect(screen.queryByText('Loading core')).toBeNull()
+})
+
 describe('核心激活兼容性', () => {
   it.each([
     ['CORE_VERSION_LEGACY_DIRECTORY', 'This core uses an unsupported directory format. Download a current core.'],
