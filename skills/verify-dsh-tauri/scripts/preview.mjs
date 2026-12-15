@@ -18,9 +18,14 @@ console.log('Chromium 组件预览 + IPC 回放，非完整桌面集成截图:',
 try {
   const desktop = path.join(repo, 'apps/desktop')
   for (const file of [
-    'tailwind.config.js', 'src/styles/main.css', 'src/styles/components/scrollbar.css',
-    'src/i18n/locales/zh-CN.json', 'src/ui/dialog/task-manager.tsx',
-    'src/config/query-keys.ts', 'src/components/logs.tsx', 'src/components/logs.utils.ts',
+    'tailwind.config.js',
+    'src/styles/main.css',
+    'src/styles/components/scrollbar.css',
+    'src/i18n/locales/zh-CN.json',
+    'src/ui/dialog/task-manager.tsx',
+    'src/config/query-keys.ts',
+    'src/components/logs.tsx',
+    'src/components/logs.utils.ts',
   ]) {
     await mkdir(path.dirname(path.join(work, file)), { recursive: true })
     await copyFile(path.join(desktop, file), path.join(work, file))
@@ -41,14 +46,25 @@ try {
   const { build, tailwind, chromium } = await import(pathToFileURL(path.join(work, 'build.mjs')))
   const fixture = path.join(work, 'fixtures.js')
   await build({
-    root: work, configFile: false, envFile: false, logLevel: 'error', plugins: [tailwind()],
-    esbuild: { jsx: 'automatic' }, build: { target: 'esnext' },
+    root: work,
+    configFile: false,
+    envFile: false,
+    logLevel: 'error',
+    plugins: [tailwind()],
+    esbuild: { jsx: 'automatic' },
+    build: { target: 'esnext' },
     resolve: { alias: { '@/store': fixture, 'valtio-define': fixture, '@/utils/toast': fixture, '@': path.join(work, 'src') } },
   })
   const context = await chromium.launchPersistentContext(path.join(work, 'browser'), {
-    channel: process.env.VERIFY_CHANNEL || undefined, chromiumSandbox: true, headless: true,
-    locale: 'zh-CN', colorScheme: 'light', viewport: { width: 1400, height: 900 }, deviceScaleFactor: 1,
-    serviceWorkers: 'block', timeout: 30000,
+    channel: process.env.VERIFY_CHANNEL || undefined,
+    chromiumSandbox: true,
+    headless: true,
+    locale: 'zh-CN',
+    colorScheme: 'light',
+    viewport: { width: 1400, height: 900 },
+    deviceScaleFactor: 1,
+    serviceWorkers: 'block',
+    timeout: 30000,
   })
   try {
     const errors = []
@@ -61,7 +77,7 @@ try {
     })
     await context.route('**/*', async (route) => {
       const url = new URL(route.request().url())
-      if (url.origin !== 'https://preview.invalid' || !/^\/(index\.html|assets\/[\w.-]+\.(js|css))$/.test(url.pathname))
+      if (url.origin !== 'https://preview.invalid' || !/^\/(?:index\.html|assets\/[\w.-]+\.(?:js|css))$/.test(url.pathname))
         return route.abort()
       await route.fulfill({ path: path.join(work, 'dist', url.pathname) })
     })
