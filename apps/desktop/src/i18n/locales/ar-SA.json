@@ -617,7 +617,6 @@
   "remote.open_new_window": "فتح في نافذة جديدة",
   "remote.open_window_failed": "فشل فتح النافذة الجديدة",
   "remote.window.in_use": "هناك نافذة جهاز Remote مفتوحة بالفعل. أغلقها قبل فتح نافذة جديدة.",
-  "remote.loading": "جارٍ تحميل واجهة Remote…",
   "remote.connect_failed": "فشل الاتصال؛ لم تُفتح النافذة الجديدة",
   "remote.unsupported": "SSH البعيد غير مدعوم هنا بعد",
   "remote.connect.failed_title": "فشل الاتصال",

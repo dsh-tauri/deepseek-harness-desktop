@@ -617,7 +617,6 @@
   "remote.open_new_window": "在新窗口中打开",
   "remote.open_window_failed": "打开新窗口失败",
   "remote.window.in_use": "已有一个 Remote 设备窗口在运行，请先关闭它后再打开新窗口。",
-  "remote.loading": "正在加载远程界面…",
   "remote.connect_failed": "连接失败，未打开新窗口",
   "remote.unsupported": "暂不支持远程 SSH",
   "remote.connect.failed_title": "连接失败",
