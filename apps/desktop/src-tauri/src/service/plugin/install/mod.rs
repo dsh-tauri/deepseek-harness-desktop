@@ -75,15 +75,17 @@ pub(crate) use pnpm::{
     harness_prefer_bundled_pnpm_from, pnpm_major_version_at_bounded, profile_store_dir,
     user_pnpm_store_compat,
 };
+pub(crate) use single::upgrade_recovery;
 pub use single::{remove_many, update_many};
 // 版本兼容性/发布时长两类拦截的解析结果都要跨到 `bridge`（前端逐项确认后授权），在此定义出口
 pub(crate) use diagnose::trust_policy_rejection;
+pub(super) use diagnose::incompatible_versions;
 pub use diagnose::{IncompatibleVersion, PolicyBlockedVersion};
 
 use allowlist::{add_allow_build_keys, parse_allowlist_keys};
 use artifact::{ensure_plugin_entry_built, verify_installed_products};
 use diagnose::{
-    diagnostic_suffix, git_transport_hint, incompatible_versions, network_error_hint,
+    diagnostic_suffix, git_transport_hint, network_error_hint,
     pick_error_message, policy_blocked_versions, policy_verification_network_failure,
     release_age_policy_rejected, store_mismatch_hint,
 };

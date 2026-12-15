@@ -158,6 +158,7 @@ it.each(['', 'INTERNAL_PLUGIN_INSTALL_FAILED: ', 'INTERNAL_PLUGIN_INSTALL_FAILED
   expect(harness.status).toBe('error')
   expect(harness.errorMsg).toContain('dsh-tauri@1.2.3 is incompatible with the current core')
   expect(harness.errorMsg).toContain('0.2.0')
+  expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith([wrapper + refusal], expect.any(Function))
   expect(invoke).not.toHaveBeenCalledWith('read_service_logs', expect.anything())
   expect(toast).not.toHaveBeenCalled()
 })
@@ -175,7 +176,39 @@ it.each(['boot', 'skip'])('stops on a launch refusal during %s instead of leavin
   expect(harness.status).toBe('error')
   expect(harness.errorMsg).toContain('dsh-tauri@1.2.3 is incompatible with the current core')
   expect(harness.errorMsg).toContain('0.2.0')
+  expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith([`INTERNAL_PLUGIN_INSTALL_FAILED: ${refusal}`], expect.any(Function))
   expect(harnessUpdater.checkForUpdate).not.toHaveBeenCalled()
+})
+
+it('reviews the failing launch message after preinstall even without service logs', async () => {
+  const failure = 'Failed to load plugins\ndsh-docs: failed'
+  launch = () => Promise.reject(new Error(failure))
+  harness.status = 'preinstall'
+  await preinstall.skip()
+  expect(harness.status).toBe('error')
+  expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith(failure.split('\n'), expect.any(Function))
+  expect(harnessUpdater.checkForUpdate).not.toHaveBeenCalled()
+})
+
+it('uses the original plugin failure from a webview recovery probe', async () => {
+  harness.serviceRunning = true
+  const reason = `HARNESS_NOT_OWNED\n${refusal}`
+  vi.mocked(invoke).mockRejectedValueOnce(reason)
+  await harness.recoverWebviewBoot()
+  expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith(reason.split('\n'), expect.any(Function))
+  expect(harness.status).toBe('error')
+})
+
+it('discards a delayed plugin diagnosis when a new boot succeeds', async () => {
+  ensure = () => Promise.reject(new Error(refusal))
+  vi.mocked(recovery.reviewStartupRecovery).mockImplementationOnce(async (_, current) => {
+    ensure = async () => {}
+    await harness.boot()
+    expect(current?.()).toBe(false)
+  })
+  await harness.boot()
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
 })
 
 it('keeps the original diagnosis when the version refusal payload is missing fields', async () => {

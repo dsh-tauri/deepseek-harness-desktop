@@ -208,7 +208,7 @@ pub struct IncompatibleVersion {
 /// 这是唯一同时给出三者（可授权键）的地方：`pick_error_message` 的行标记过滤会把它
 /// 并进一大段纯文本，用户只能自己从中抄出版本去敲 CLI。解析失败一律返回空——空结果
 /// 只是退回原来的「安装失败」展示，绝不误报成可授权项。
-pub(super) fn incompatible_versions(output: &str) -> Vec<IncompatibleVersion> {
+pub(in crate::service::plugin) fn incompatible_versions(output: &str) -> Vec<IncompatibleVersion> {
     let mut found: Vec<IncompatibleVersion> = Vec::new();
     for line in output.split('\n') {
         let stripped = strip_ansi(line);

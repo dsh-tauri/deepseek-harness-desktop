@@ -107,7 +107,7 @@ pub struct PluginRecoveryInfo {
     /// 定位到的插件 id（npm 包名），可能为空（未定位到具体插件）
     pub plugins: Vec<String>,
     /// 失败原因判别键：duplicate_route / duplicate_loader_entry / cannot_resolve_bundle /
-    /// no_dsh_bundle / slot_conflict / load_failed / runtime / unknown
+    /// no_dsh_bundle / slot_conflict / version_incompatible / load_failed / runtime / unknown
     pub reason: String,
     /// 动态详情（如冲突的路由 / 槽位 / 服务组件 id），用于 I18n 插值
     pub detail: String,
@@ -117,18 +117,39 @@ pub struct PluginRecoveryInfo {
 
 /// 定位启动失败的问题插件：给定日志行，返回恢复信息（未定位到则 plugins 为空）。
 pub fn detect(app_handle: &AppHandle, log_lines: &[String]) -> PluginRecoveryInfo {
-    let text = log_lines.join("\n");
-    let refs = extract_plugin_refs(&text);
-    let duplicate_entry = extract_duplicate_loader_entry(&text);
-    let slot_conflict = extract_slot_conflict(&text);
-    let (reason, detail) = classify_reason(&text);
+    detect_at(&profile_dir(app_handle), &log_lines.join("\n"))
+}
+
+fn detect_at(profile: &std::path::Path, text: &str) -> PluginRecoveryInfo {
+    let versions = extract::version_refusals(text);
+    if !versions.is_empty() {
+        let errors = versions
+            .iter()
+            .map(|v| {
+                format!(
+                    "Plugin {}@{} is incompatible with dsh {}",
+                    v.name, v.version, v.runtime_version
+                )
+            })
+            .collect::<Vec<_>>();
+        return PluginRecoveryInfo {
+            plugins: ownership::version_targets(profile, &versions),
+            reason: "version_incompatible".into(),
+            detail: String::new(),
+            raw_error: errors.join("\n").chars().take(2000).collect(),
+        };
+    }
+    let refs = extract_plugin_refs(text);
+    let duplicate_entry = extract_duplicate_loader_entry(text);
+    let slot_conflict = extract_slot_conflict(text);
+    let (reason, detail) = classify_reason(text);
     let plugins = resolve_recovery_plugins(
-        app_handle,
+        profile,
         &refs,
         duplicate_entry.as_deref(),
         slot_conflict.as_deref(),
     );
-    let raw_error = refs_text(&text);
+    let raw_error = refs_text(text);
     PluginRecoveryInfo {
         plugins,
         reason,
@@ -203,6 +224,81 @@ pub fn uninstall(app_handle: &AppHandle, id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn version_profile() -> tempfile::TempDir {
+        let profile = tempfile::tempdir().unwrap();
+        std::fs::write(
+            profile.path().join("package.json"),
+            r#"{"dsh":{"profile":{"bundles":["one","@scope/two","@deepseek-ai/core","missing"]}}}"#,
+        )
+        .unwrap();
+        for name in ["one", "@scope/two", "@deepseek-ai/core", "leaf"] {
+            let dir = profile.path().join("node_modules").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let manifest = serde_json::json!({
+                "name": name, "version": "1.2.3", "dependencies": { "leaf": "*" }
+            });
+            std::fs::write(dir.join("package.json"), manifest.to_string()).unwrap();
+        }
+        profile
+    }
+
+    #[test]
+    fn version_refusal_only_targets_exact_installed_roots() {
+        let profile = version_profile();
+        let versions = [
+            "one", "@scope/two", "one", "leaf", "missing", "@deepseek-ai/core",
+        ]
+        .map(|name| {
+            serde_json::json!({"name": name, "version": "1.2.3", "runtime_version": "0.3.0-rc.1"})
+        });
+        let payload = serde_json::to_string(&versions).unwrap();
+        for depth in 0..=2 {
+            let prefix = "INTERNAL_PLUGIN_INSTALL_FAILED: ".repeat(depth);
+            let log = format!("error: unrelated\n{prefix}PLUGIN_VERSION_INCOMPATIBLE: {payload}");
+            let info = detect_at(profile.path(), &log);
+            assert_eq!(info.reason, "version_incompatible");
+            assert_eq!(info.plugins, ["one", "@scope/two"]);
+            assert!(info.raw_error.contains("@scope/two@1.2.3"));
+            assert!(info.raw_error.contains("0.3.0-rc.1"));
+        }
+    }
+
+    #[test]
+    fn version_refusal_recognizes_cli_and_profile_diagnostics() {
+        let profile = version_profile();
+        let message = "Plugin one@1.2.3 is incompatible with dsh 0.3.0-rc.1: requirements {}.";
+        for prefix in [
+            "",
+            "[stderr] dsh: installation rejected: ",
+            "dsh: skipping profile bundle \"one\": Error: ",
+            "dsh: disabling profile plugin row \"abc\": ",
+        ] {
+            let log = format!("unrelated error\n{prefix}{message}");
+            let info = detect_at(profile.path(), &log);
+            assert_eq!(info.plugins, ["one"], "{log}");
+            assert_eq!(info.reason, "version_incompatible");
+            assert!(info.raw_error.contains("one@1.2.3"));
+        }
+    }
+
+    #[test]
+    fn version_refusal_rejects_unsafe_or_unrelated_targets() {
+        let profile = version_profile();
+        for log in [
+            "warning about Plugin one@1.2.3 is incompatible with dsh 0.3.0: requirements {}.",
+            "Plugin one@9.9.9 is incompatible with dsh 0.3.0: requirements {}.",
+            "Plugin one@1.2.3 is incompatible with dsh 0.3.0\nPlugin one@9.9.9 is incompatible with dsh 0.3.0",
+            "Plugin one@1.2.3 is incompatible with dsh 0.3.0: Exact-version exemption: active.",
+            "Plugin leaf@1.2.3 is incompatible with dsh 0.3.0: peerDependencies {}.",
+            "dsh: skipping profile bundle \"other\": Error: Plugin one@1.2.3 is incompatible with dsh 0.3.0: requirements {}.",
+            r#"PLUGIN_VERSION_INCOMPATIBLE: [{"name":"one","version":"1.2.3"}]"#,
+            r#"PLUGIN_VERSION_INCOMPATIBLE: [{"name":"one","version":"1.2.3","runtime_version":"unknown"}]"#,
+            r#"example PLUGIN_VERSION_INCOMPATIBLE: [{"name":"one","version":"1.2.3","runtime_version":"0.3.0"}]"#,
+        ] {
+            assert!(detect_at(profile.path(), log).plugins.is_empty(), "{log}");
+        }
+    }
 
     #[test]
     fn core_package_predicate_preserves_exact_prefix_boundary() {

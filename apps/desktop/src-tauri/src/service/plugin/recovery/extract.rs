@@ -4,7 +4,46 @@ use regex::Regex;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use super::super::install::{IncompatibleVersion, incompatible_versions};
 use super::is_package_name;
+
+pub(super) fn version_refusals(text: &str) -> Vec<IncompatibleVersion> {
+    static CLI: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r#"^(?:dsh: installation rejected: |"#,
+            r#"dsh: skipping profile bundle "([^"]+)": Error: |"#,
+            r#"dsh: disabling profile plugin (?:row "[^"]*"|\S+): |Error: )?Plugin "#,
+        ))
+        .expect("literal")
+    });
+    let mut versions = Vec::new();
+    for line in text.lines().map(str::trim) {
+        let line = line
+            .strip_prefix("[stderr] ")
+            .unwrap_or(line)
+            .trim_start_matches("INTERNAL_PLUGIN_INSTALL_FAILED: ");
+        if let Some(payload) = line.strip_prefix("PLUGIN_VERSION_INCOMPATIBLE:") {
+            if let Ok(items) = serde_json::from_str::<Vec<IncompatibleVersion>>(payload) {
+                versions.extend(items);
+            }
+        } else if let Some(capture) = CLI.captures(line)
+            && !line.contains("Exact-version exemption: active")
+            && let Some(item) = incompatible_versions(line).into_iter().next()
+            && capture
+                .get(1)
+                .is_none_or(|bundle| bundle.as_str() == item.name)
+        {
+            versions.push(item);
+        }
+    }
+    versions.retain(|item| {
+        item.name.trim() == item.name
+            && is_package_name(&item.name)
+            && semver::Version::parse(&item.version).is_ok()
+            && semver::Version::parse(&item.runtime_version).is_ok()
+    });
+    versions
+}
 
 /// 插件引用提取模式（编译一次复用，避免每次 `detect` 都重新编译正则）。
 static PLUGIN_REF_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {

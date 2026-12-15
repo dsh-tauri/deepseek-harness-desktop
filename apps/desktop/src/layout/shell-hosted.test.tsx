@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { harness } from '@/store/modules/harness/store'
+import { recovery } from '@/store/modules/recovery'
 import { Shell } from './shell'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
@@ -16,10 +17,6 @@ vi.mock('@/utils/toast', () => ({ toast: Object.assign(vi.fn(), { close: vi.fn()
 vi.mock('@/store/modules/harness-updater', () => ({ harnessUpdater: { checkForUpdate: vi.fn() } }))
 vi.mock('@/store/modules/plugins', () => import('@/store/modules/plugins/utils'))
 vi.mock('@/store/modules/preinstall', () => ({ preinstall: {} }))
-vi.mock('@/store/modules/recovery', async () => {
-  const { defineStore } = await import('valtio-define')
-  return { recovery: defineStore({ state: () => ({ recovery: { required: false } }), actions: { clear: vi.fn(), reset: vi.fn(), reviewStartupRecovery: vi.fn() } }) }
-})
 vi.mock('@/store/modules/setting', async () => {
   const { defineStore } = await import('valtio-define')
   return {
@@ -44,7 +41,6 @@ vi.mock('@/hooks/use-notification-action', () => ({ useNotificationAction: vi.fn
 vi.mock('@/hooks/use-notification-clicked', () => ({ useNotificationClicked: vi.fn() }))
 vi.mock('@overlastic/react', () => ({ useOverlay: () => vi.fn() }))
 vi.mock('@/ui/dialog/config', () => ({ ConfigDialog: () => null }))
-vi.mock('@/ui/plugin/recovery', () => ({ Recovery: () => null }))
 vi.mock('./startup/preinstall', () => ({ PreinstallSetup: () => null }))
 vi.mock('./navbar/full-sidebar-navbar', () => ({ FullSidebarNavbar: () => null }))
 vi.mock('./navbar/navbar', () => ({ Navbar: () => <nav aria-label="Desktop" /> }))
@@ -52,6 +48,7 @@ vi.mock('@/components/panel', () => ({ Panel: { Progress: () => null } }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 beforeEach(() => {
+  recovery.reset()
   vi.spyOn(Date, 'now').mockReturnValue(1)
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined)
   vi.stubGlobal('__DSH_HOSTED__', true)
@@ -121,7 +118,7 @@ it('shows a recoverable error when hosting a ready service fails in the bootstra
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
 })
 
-it('shows the version refusal instead of the loading screen and retries the plugin check', async () => {
+it.each([true, false])('only offers removal for a version refusal resolved to a profile plugin: %s', async (resolved) => {
   harness.serviceHealthy = false
   harness.serviceRunning = false
   const locale = i18next.createInstance()
@@ -132,24 +129,44 @@ it('shows the version refusal instead of the loading screen and retries the plug
   })
   vi.spyOn(i18next, 't').mockImplementation(locale.t)
   const refusal = 'INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_VERSION_INCOMPATIBLE: [{"name":"dsh-test","version":"1.2.3","runtime_version":"0.3.0-rc.1"}]'
+  vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case 'get_runtime_info': return { service_url: 'http://127.0.0.1:3081' }
       case 'runtime_ready': return true
       case 'get_profiles': return [{ id: 'test', active: true }]
       case 'ensure_internal_plugins': throw new Error(refusal)
+      case 'detect_plugin_recovery': return { plugins: resolved ? ['dsh-test'] : [], reason: 'version_incompatible', detail: '', rawError: 'dsh-test@1.2.3 is incompatible with dsh 0.3.0-rc.1' }
+      case 'begin_harness_restart': return { id: 'retry' }
+      case 'prepare_harness_restart':
+      case 'resume_harness_restart':
+      case 'finish_harness_restart': return true
+      case 'recover_plugin': return
       default: throw new Error(`Unexpected command: ${command}`)
     }
   })
   const view = render(<Shell />)
   await act(() => harness.boot())
-  expect(view.getByTestId('dsh-setup-error').textContent).toContain('dsh-test@1.2.3')
+  expect(invoke).toHaveBeenCalledWith('detect_plugin_recovery', { logs: [refusal] })
+  expect(invoke).not.toHaveBeenCalledWith('recover_plugin', expect.anything())
   expect(view.queryByTestId('dsh-hosted-loading')).toBeNull()
-  await act(async () => {
-    fireEvent.click(view.getByRole('button', { name: 'app.retry' }))
-  })
-  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins')).toHaveLength(2)
   expect(invoke).not.toHaveBeenCalledWith('launch_harness')
+  if (!resolved) {
+    expect(view.getByTestId('dsh-setup-error').textContent).toContain('dsh-test@1.2.3')
+    expect(view.queryByRole('button', { name: 'recovery.remove_one' })).toBeNull()
+    return
+  }
+  expect(view.queryByTestId('dsh-setup-error')).toBeNull()
+  expect(view.getByText('dsh-test')).toBeTruthy()
+  expect(view.getByText('recovery.reason.version_incompatible.title')).toBeTruthy()
+  expect(view.getByRole('button', { name: 'recovery.upgrade' })).toBeTruthy()
+  expect(view.getByRole('button', { name: 'recovery.restart' })).toBeTruthy()
+  await act(async () => {
+    fireEvent.click(view.getByRole('button', { name: 'recovery.remove_one' }))
+  })
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'recover_plugin')).toEqual([['recover_plugin', { id: 'dsh-test' }]])
+  expect(invoke).toHaveBeenCalledWith('begin_harness_restart')
+  expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'ensure_internal_plugins')).toHaveLength(2)
 })
 
 it.each(['pending', 'accepted'])('keeps the bootstrap loading until the DSH document exists while navigation is %s', async (navigation) => {
@@ -279,6 +296,8 @@ it('falls to the plugin error page when the hosted document shows the boot failu
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === 'read_service_logs')
       return ''
+    if (command === 'detect_plugin_recovery')
+      return { plugins: ['dsh-office-kit'], reason: 'load_failed', detail: '', rawError: 'dsh-office-kit: failed' }
     return undefined
   })
   const view = render(<Shell />)
@@ -297,5 +316,7 @@ it('falls to the plugin error page when the hosted document shows the boot failu
   })
   await act(async () => {})
   expect(harness.status).toBe('error')
-  expect(view.getByTestId('dsh-setup-error').textContent).toContain('dsh-office-kit')
+  expect(view.queryByTestId('dsh-setup-error')).toBeNull()
+  expect(view.getByText('dsh-office-kit', { selector: 'code' })).toBeTruthy()
+  expect(view.getByRole('button', { name: 'recovery.remove_one' })).toBeTruthy()
 })

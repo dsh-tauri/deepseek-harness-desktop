@@ -92,10 +92,10 @@ let restartPhase: 'leaving' | 'stopping' | 'loading' | undefined
 const restoreRestartFlight = new SingleFlight<boolean>()
 const finishRestartFlight = new SingleFlight<boolean>()
 
+const VERSION_FAILURE = /^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )*PLUGIN_VERSION_INCOMPATIBLE:/
+
 function pluginVersionFailure(message: string) {
   const cause = message.replace(/^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )+/, '')
-  if (!cause.startsWith('PLUGIN_VERSION_INCOMPATIBLE:'))
-    return
   const refusal = parseBlockedRefusal(cause)
   if (refusal?.kind !== 'incompatible' || !Array.isArray(refusal.versions)
     || !refusal.versions.every(item => item && [item.name, item.version, item.runtime_version].every(value => typeof value === 'string' && value.trim()))) {
@@ -480,6 +480,8 @@ export const harness = defineStore({
 
     async recoverWebviewBoot() {
       const generation = this.webviewKey
+      const token = bootToken
+      const current = () => token === bootToken && generation === this.webviewKey && this.serviceRunning
       const decision = webviewReloadGate.request(generation)
       if (decision === 'duplicate' || decision === 'ready')
         return
@@ -490,11 +492,8 @@ export const harness = defineStore({
         return
       }
 
-      const result = await pollHarnessReadiness(
-        WEBVIEW_RECOVERY_ABSOLUTE_TIMEOUT,
-        () => generation === this.webviewKey && this.serviceRunning,
-      )
-      if (generation !== this.webviewKey || !this.serviceRunning)
+      const result = await pollHarnessReadiness(WEBVIEW_RECOVERY_ABSOLUTE_TIMEOUT, current)
+      if (!current())
         return
       if (result.healthy) {
         this.refreshWebview()
@@ -505,7 +504,10 @@ export const harness = defineStore({
       const reason = result.reason ?? i18next.t('errors.no_readiness_reason')
       const kind = result.notOwned ? 'exited' : result.timeout ?? 'failed'
       const error = startupError(phase, reason, kind)
-      this.fail(error.message, undefined, undefined, undefined, !result.notOwned)
+      if (result.reason)
+        await recovery.reviewStartupRecovery(result.reason.split('\n'), current)
+      if (current())
+        this.fail(error.message, undefined, undefined, undefined, !result.notOwned)
     },
 
     async handleWebviewBootFailure(detail?: string) {
@@ -694,14 +696,7 @@ export const harness = defineStore({
         }
       }
       catch (err) {
-        const error = err instanceof Error ? err : new Error(String(err))
-        const mismatch = pluginVersionFailure(error.message)
-        if (mismatch) {
-          if (launchToken === bootToken)
-            this.fail(mismatch)
-          return
-        }
-        throw await attachStartupDiagnostics(error, error.message.includes('HARNESS_NOT_OWNED') || error.message.includes('Harness exited early'))
+        await this.failStartup(err, launchToken)
       }
     },
 
@@ -809,11 +804,8 @@ export const harness = defineStore({
           if (token !== bootToken)
             return
           const message = err instanceof Error ? err.message : String(err)
-          const mismatch = pluginVersionFailure(message)
-          if (mismatch) {
-            this.fail(mismatch)
-            return
-          }
+          if (VERSION_FAILURE.test(message))
+            throw err
           if ([
             'PNPM_PROBE_TREE_CLEANUP_FAILED:',
             'PNPM_PROBE_CLEANUP_',
@@ -865,18 +857,7 @@ export const harness = defineStore({
         if (token !== bootToken)
           return
         console.error('[Harness] startup failed:', err)
-        const error = await attachStartupDiagnostics(err)
-        // 尝试从日志定位问题插件：能定位则弹出修复界面（全屏恢复页）
-        await recovery.reviewStartupRecovery(error.logLines ?? error.logs ?? [])
-        this.fail(
-          error.message,
-          error.logs,
-          error.pluginConflictHint,
-          error.inotifyLimitHint,
-          this.serviceRunning,
-          error.patchLayerHint,
-          error.heapOomHint,
-        )
+        await this.failStartup(err, token)
       }
       finally {
         unlistenInstall?.()
@@ -926,6 +907,26 @@ export const harness = defineStore({
     prepareInstall(title: string) {
       this.status = 'installing'
       this.installer = { ...initialInstaller, title }
+    },
+
+    async failStartup(err: unknown, token: number) {
+      const current = () => token === bootToken
+      if (!current())
+        return
+      const message = err instanceof Error ? (err as StartupError).lastReason || err.message : String(err)
+      if (VERSION_FAILURE.test(message)) {
+        await recovery.reviewStartupRecovery([message], current)
+        if (current())
+          this.fail(pluginVersionFailure(message))
+        return
+      }
+      const error = await attachStartupDiagnostics(err, message.includes('HARNESS_NOT_OWNED') || message.includes('Harness exited early'))
+      if (!current())
+        return
+      const lines = [...message.split('\n'), ...(error.logLines ?? error.logs ?? [])]
+      await recovery.reviewStartupRecovery(lines, current)
+      if (current())
+        this.fail(error.message, error.logs, error.pluginConflictHint, error.inotifyLimitHint, this.serviceRunning, error.patchLayerHint, error.heapOomHint)
     },
 
     /** 进入错误态（供本模块与 harness-updater 模块共用） */

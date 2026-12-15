@@ -162,10 +162,67 @@ pub fn evaluate(peers: &BTreeMap<String, String>, runtime: &str) -> Option<bool>
     Some(true)
 }
 
+pub(super) fn recovery_upgrade(
+    registry: &serde_json::Value,
+    runtime: &str,
+    installed: &Version,
+) -> Option<Version> {
+    let versions = registry.get("versions")?.as_object()?;
+    versions
+        .iter()
+        .filter_map(|(raw, manifest)| {
+            let version = Version::parse(raw).ok()?;
+            if !version.cmp_precedence(installed).is_gt() || manifest.get("deprecated").is_some() {
+                return None;
+            }
+            let dependencies = ["dependencies", "peerDependencies"]
+                .into_iter()
+                .filter_map(|section| manifest.get(section)?.as_object())
+                .flatten()
+                .filter(|(name, _)| is_dsh_package(name))
+                .map(|(_, range)| range);
+            let mut constraints = manifest
+                .pointer("/engines/dsh")
+                .into_iter()
+                .chain(dependencies)
+                .peekable();
+            constraints.peek()?;
+            for constraint in constraints {
+                let raw = constraint.as_str()?;
+                if raw.contains(':') || range_matches(raw, runtime) != Some(true) {
+                    return None;
+                }
+            }
+            Some(version)
+        })
+        .max()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn recovery_selects_the_highest_proven_upgrade_not_the_latest_tag() {
+        let registry = json!({"versions": {
+            "1.1.0": {"peerDependencies": {"@deepseek-ai/dsh": "^0.3.0-rc.1"}},
+            "1.2.0": {"engines": {"dsh": ">=0.3.0-rc.1 <0.4.0"}},
+            "1.3.0": {"engines": {"dsh": "^0.4.0"}, "peerDependencies": {"@deepseek-ai/dsh": "*"}},
+            "1.4.0": {"engines": {"dsh": "*"}, "peerDependencies": {"@deepseek-ai/dsh-base": "^0.4.0"}},
+            "1.5.0": {"engines": {"dsh": "broken"}},
+            "1.6.0": {"peerDependencies": {"@deepseek-ai/dsh": "broken"}},
+            "1.7.0": {"engines": {"dsh": "*"}, "deprecated": "removed"},
+            "1.8.0": {"dependencies": {"@deepseek-ai/dsh": "^0.4.0"}, "peerDependencies": {"@deepseek-ai/dsh": "*"}},
+            "1.9.0": {"engines": {"dsh": "*"}, "dependencies": {"@deepseek-ai/dsh": null}},
+            "2.0.0": {}
+        }});
+        let current = Version::parse("1.0.0").unwrap();
+        let target = recovery_upgrade(&registry, "0.3.0-rc.2", &current).unwrap();
+        assert_eq!(target.to_string(), "1.2.0");
+        assert_eq!(recovery_upgrade(&registry, "0.3.0-rc.2", &target), None);
+        assert_eq!(recovery_upgrade(&registry, "unknown", &current), None);
+    }
 
     fn peers(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
         entries

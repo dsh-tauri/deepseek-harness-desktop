@@ -5,11 +5,10 @@ use regex::Regex;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use crate::AppHandle;
 
+use super::super::IncompatibleVersion;
 use super::is_actionable_plugin_ref;
 use super::is_package_name;
-use super::profile_dir;
 
 /// 读取 role 包自身的 package.json，返回一个轻量视图。
 #[derive(Default)]
@@ -62,8 +61,7 @@ fn configured_root_bundles(manifest: &serde_json::Value) -> Vec<String> {
 
 /// 当前档案配置的根插件：以 `dsh.profile.bundles` 为准，因为只有 bundles 会随
 /// 启动加载并导致 profile bundle 解析失败。
-fn configured_roots(app_handle: &AppHandle) -> Vec<String> {
-    let dir = profile_dir(app_handle);
+fn configured_roots(dir: &Path) -> Vec<String> {
     let content = match fs::read_to_string(dir.join("package.json")) {
         Ok(c) => c,
         Err(_) => return Vec::new(),
@@ -73,6 +71,27 @@ fn configured_roots(app_handle: &AppHandle) -> Vec<String> {
         Err(_) => return Vec::new(),
     };
     configured_root_bundles(&v)
+}
+
+pub(super) fn version_targets(profile: &Path, versions: &[IncompatibleVersion]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    configured_roots(profile)
+        .into_iter()
+        .filter(|root| {
+            let mut matches = versions.iter().filter(|v| v.name == *root);
+            let Some(first) = matches.next() else {
+                return false;
+            };
+            if matches.any(|other| other != first) || !seen.insert(root.clone()) {
+                return false;
+            }
+            let path = profile.join("node_modules").join(root).join("package.json");
+            fs::read_to_string(path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                .is_some_and(|pkg| pkg["name"] == *root && pkg["version"] == first.version)
+        })
+        .collect()
 }
 
 /// 判断某个根 bundle 是否「拥有」被报告的子包：其依赖里直接声明了该子包，或其
@@ -212,13 +231,12 @@ fn packages_providing_slot(profile: &Path, slot: &str) -> Vec<String> {
 /// 把日志提取到的引用归属回 profile 配置的根插件；只在一对一（证据唯一）时返回，
 /// 否则返回空（绝不瞎猜）。
 pub(super) fn resolve_recovery_plugins(
-    app_handle: &AppHandle,
+    profile: &Path,
     detected_refs: &[String],
     duplicate_entry: Option<&str>,
     slot_conflict: Option<&str>,
 ) -> Vec<String> {
-    let profile = profile_dir(app_handle);
-    let roots = configured_roots(app_handle);
+    let roots = configured_roots(profile);
     if roots.is_empty() {
         return Vec::new();
     }
@@ -236,7 +254,7 @@ pub(super) fn resolve_recovery_plugins(
         }
         let owners: Vec<&String> = roots
             .iter()
-            .filter(|root| bundle_owns_package(&profile, root, detected))
+            .filter(|root| bundle_owns_package(profile, root, detected))
             .collect();
         if owners.len() == 1 {
             matched.insert(owners[0].clone());
@@ -255,7 +273,7 @@ pub(super) fn resolve_recovery_plugins(
         let packages: HashSet<String> = [detected.to_string()].into();
         let owners: Vec<&String> = roots
             .iter()
-            .filter(|root| plugin_references_packages(&profile, root, &packages))
+            .filter(|root| plugin_references_packages(profile, root, &packages))
             .collect();
         if owners.len() == 1 {
             dynamic_owners.insert(owners[0].clone());
@@ -269,7 +287,7 @@ pub(super) fn resolve_recovery_plugins(
     if let Some(entry) = duplicate_entry {
         let owners: Vec<&String> = roots
             .iter()
-            .filter(|root| plugin_declares_loader_entry(&profile, root, entry))
+            .filter(|root| plugin_declares_loader_entry(profile, root, entry))
             .collect();
         if owners.len() == 1 {
             return owners.into_iter().cloned().collect();
@@ -280,18 +298,18 @@ pub(super) fn resolve_recovery_plugins(
     if let Some(slot) = slot_conflict {
         let matched: Vec<&String> = roots
             .iter()
-            .filter(|root| plugin_matches_slot(&profile, root, slot))
+            .filter(|root| plugin_matches_slot(profile, root, slot))
             .collect();
         if matched.len() == 1 {
             return matched.into_iter().cloned().collect();
         }
-        let providers: HashSet<String> = packages_providing_slot(&profile, slot)
+        let providers: HashSet<String> = packages_providing_slot(profile, slot)
             .into_iter()
             .collect();
         if !providers.is_empty() {
             let owners: Vec<&String> = roots
                 .iter()
-                .filter(|root| plugin_references_packages(&profile, root, &providers))
+                .filter(|root| plugin_references_packages(profile, root, &providers))
                 .collect();
             if owners.len() == 1 {
                 return owners.into_iter().cloned().collect();
