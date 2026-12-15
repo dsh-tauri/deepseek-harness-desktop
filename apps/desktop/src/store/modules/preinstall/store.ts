@@ -248,8 +248,8 @@ export const preinstall = defineStore({
 
     /** 预装引导结束后的收尾：拉起服务等待就绪，并静默检查更新 */
     async continueStartup() {
-      await harness.launchAndWait()
-      void harnessUpdater.checkForUpdate()
+      if (await harness.launchAndWait())
+        void harnessUpdater.checkForUpdate()
     },
 
     /**

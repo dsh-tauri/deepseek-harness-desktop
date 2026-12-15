@@ -92,6 +92,21 @@ let restartPhase: 'leaving' | 'stopping' | 'loading' | undefined
 const restoreRestartFlight = new SingleFlight<boolean>()
 const finishRestartFlight = new SingleFlight<boolean>()
 
+function pluginVersionFailure(message: string) {
+  const cause = message.replace(/^(?:INTERNAL_PLUGIN_INSTALL_FAILED: )+/, '')
+  if (!cause.startsWith('PLUGIN_VERSION_INCOMPATIBLE:'))
+    return
+  const refusal = parseBlockedRefusal(cause)
+  if (refusal?.kind !== 'incompatible' || !Array.isArray(refusal.versions)
+    || !refusal.versions.every(item => item && [item.name, item.version, item.runtime_version].every(value => typeof value === 'string' && value.trim()))) {
+    return message
+  }
+  return refusal.versions.map(({ name, version, runtime_version }) => {
+    const title = i18next.t('plugins.blocked_incompatible_title', { name: `${name}@${version}` })
+    return `${title} (dsh ${runtime_version})`
+  }).join('\n')
+}
+
 /**
  * 桌面外壳核心业务模块：安装/启动流程、服务生命周期（启动/健康检查/重启/停止）、
  * webview 加载状态与挂起兜底。
@@ -675,7 +690,7 @@ export const harness = defineStore({
         const readinessToken = launchToken
         readinessCommitToken = readinessToken
         try {
-          await this.completeReadiness(readinessToken, result)
+          return await this.completeReadiness(readinessToken, result)
         }
         finally {
           if (readinessCommitToken === readinessToken)
@@ -683,8 +698,13 @@ export const harness = defineStore({
         }
       }
       catch (err) {
-        // 失败时附上服务日志里的真实错误行，供错误界面展示而不是只显示超时文案
         const error = err instanceof Error ? err : new Error(String(err))
+        const mismatch = pluginVersionFailure(error.message)
+        if (mismatch) {
+          if (launchToken === bootToken)
+            this.fail(mismatch)
+          return
+        }
         throw await attachStartupDiagnostics(error, error.message.includes('HARNESS_NOT_OWNED') || error.message.includes('Harness exited early'))
       }
     },
@@ -793,6 +813,11 @@ export const harness = defineStore({
           if (token !== bootToken)
             return
           const message = err instanceof Error ? err.message : String(err)
+          const mismatch = pluginVersionFailure(message)
+          if (mismatch) {
+            this.fail(mismatch)
+            return
+          }
           if ([
             'PNPM_PROBE_TREE_CLEANUP_FAILED:',
             'PNPM_PROBE_CLEANUP_',
@@ -832,9 +857,8 @@ export const harness = defineStore({
           return
         }
 
-        await this.launchAndWait(token)
-
-        if (token !== bootToken)
+        const launched = await this.launchAndWait(token)
+        if (!launched || token !== bootToken)
           return
         // 已安装时后台静默检查新版，发现后提示用户
         if (config.installed) {

@@ -317,6 +317,7 @@ pub(crate) fn is_internal_plugin_startup_failure(error: &str) -> bool {
         if is_process_cleanup_failure(error)
             || [
                 "PLUGIN_POLICY_BLOCKED:",
+                "PLUGIN_VERSION_INCOMPATIBLE:",
                 "INTERNAL_PLUGIN_INSTALL_TIMEOUT:",
                 "INTERNAL_PLUGIN_INSTALL_CANCELLED:",
                 "INTERNAL_PLUGIN_REDIRECTION_TRUST_ENFORCED:",
@@ -984,6 +985,9 @@ mod tests {
     #[test]
     fn internal_plugin_policy_blocks_remain_fatal_when_wrapped() {
         for blocked in [
+            "PLUGIN_VERSION_INCOMPATIBLE: []",
+            "INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_VERSION_INCOMPATIBLE: []",
+            "INTERNAL_PLUGIN_INSTALL_FAILED: INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_VERSION_INCOMPATIBLE: []",
             "PLUGIN_POLICY_BLOCKED: []",
             "INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_POLICY_BLOCKED: []",
             "INTERNAL_PLUGIN_INSTALL_FAILED: INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_POLICY_BLOCKED: []",
@@ -997,6 +1001,9 @@ mod tests {
         }
         assert!(!is_internal_plugin_startup_failure(
             "INTERNAL_PLUGIN_INSTALL_FAILED: pnpm add failed"
+        ));
+        assert!(!is_internal_plugin_startup_failure(
+            "INTERNAL_PLUGIN_INSTALL_FAILED: pnpm output mentions PLUGIN_VERSION_INCOMPATIBLE: []"
         ));
         assert!(!is_internal_plugin_startup_failure(
             "INTERNAL_PLUGIN_SOURCE_MISSING: optional bundle source missing"

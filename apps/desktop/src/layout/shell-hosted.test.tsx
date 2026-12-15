@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { invoke } from '@tauri-apps/api/core'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { harness } from '@/store/modules/harness/store'
 import { Shell } from './shell'
@@ -57,6 +58,7 @@ beforeEach(() => {
   vi.stubGlobal('__DSH_BOOT__', undefined)
   Object.assign(harness, {
     status: 'ready',
+    startupReason: '',
     serviceHealthy: true,
     serviceRunning: true,
     restartPending: false,
@@ -117,6 +119,37 @@ it('shows a recoverable error when hosting a ready service fails in the bootstra
     ['host_harness_document', { url: 'http://127.0.0.1:3081?t=1&dshDesktop=1' }],
   ])
   expect(view.queryByTestId('dsh-setup-error')).toBeNull()
+})
+
+it('shows the version refusal instead of the loading screen and retries the plugin check', async () => {
+  harness.serviceHealthy = false
+  harness.serviceRunning = false
+  const locale = i18next.createInstance()
+  await locale.init({
+    lng: 'en',
+    keySeparator: false,
+    resources: { en: { translation: { 'plugins.blocked_incompatible_title': '{{name}} is incompatible with the current core' } } },
+  })
+  vi.spyOn(i18next, 't').mockImplementation(locale.t)
+  const refusal = 'INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_VERSION_INCOMPATIBLE: [{"name":"dsh-test","version":"1.2.3","runtime_version":"0.3.0-rc.1"}]'
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    switch (command) {
+      case 'get_runtime_info': return { service_url: 'http://127.0.0.1:3081' }
+      case 'runtime_ready': return true
+      case 'get_profiles': return [{ id: 'test', active: true }]
+      case 'ensure_internal_plugins': throw new Error(refusal)
+      default: throw new Error(`Unexpected command: ${command}`)
+    }
+  })
+  const view = render(<Shell />)
+  await act(() => harness.boot())
+  expect(view.getByTestId('dsh-setup-error').textContent).toContain('dsh-test@1.2.3')
+  expect(view.queryByTestId('dsh-hosted-loading')).toBeNull()
+  await act(async () => {
+    fireEvent.click(view.getByRole('button', { name: 'app.retry' }))
+  })
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins')).toHaveLength(2)
+  expect(invoke).not.toHaveBeenCalledWith('launch_harness')
 })
 
 it.each(['pending', 'accepted'])('keeps the bootstrap loading until the DSH document exists while navigation is %s', async (navigation) => {
