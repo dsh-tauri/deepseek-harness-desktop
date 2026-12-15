@@ -13,6 +13,7 @@ import { queryClient } from '@/config/client'
 import { getInitialTheme } from '@/hooks/use-theme-adaptive'
 import { App } from '@/layout'
 import { DeviceWindow } from '@/layout/remote/device-window'
+import { hasNativeWindow } from '@/utils/window-frame'
 import '@/utils/logger'
 import './styles/main.css'
 
@@ -86,7 +87,7 @@ function ShellRoot() {
   useMount(() => {
     setContainer(document.querySelector(`[${HOST_ATTRIBUTE}]`)?.shadowRoot?.getElementById(PORTAL_ID) ?? null)
   })
-  if (getCurrentWindow().label.startsWith('window-device-'))
+  if (hasNativeWindow() && getCurrentWindow().label.startsWith('window-device-'))
     return <QueryClientProvider client={queryClient}><DeviceWindow /></QueryClientProvider>
   return (
     <QueryClientProvider client={queryClient}>
