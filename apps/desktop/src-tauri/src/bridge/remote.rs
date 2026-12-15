@@ -217,6 +217,7 @@ async fn device_control(host: Option<std::net::IpAddr>, port: u16, cookie: &str,
 pub struct RemoteDevice {
     name: String,
     url: String,
+    online: bool,
 }
 
 fn device_rows(status: &Value, devices: &Value) -> Vec<RemoteDevice> {
@@ -237,7 +238,7 @@ fn device_rows(status: &Value, devices: &Value) -> Vec<RemoteDevice> {
             return None;
         }
         url.path_segments_mut().ok()?.clear().extend(["app", "remote", id]);
-        Some(RemoteDevice { name: name.into(), url: url.to_string() })
+        Some(RemoteDevice { name: name.into(), url: url.to_string(), online: row["online"] == true })
     }).collect()
 }
 
@@ -432,13 +433,16 @@ mod tests {
         });
         let devices = json!([
             {"deviceId":"client","name":"Studio"}, {"deviceId":"host","name":"Studio"},
-            {"deviceId":"a/b?#","name":"Studio","url":"http://untrusted.example/"},
+            {"deviceId":"a/b?#","name":"Studio","url":"http://untrusted.example/","online":true},
+            {"deviceId":"lab","name":"Lab","online":false}, {"deviceId":"other","name":"Other"},
             {"deviceId":"a/b?#","name":"Duplicate"}, {"deviceId":"..","name":"Invalid"},
             {"deviceId":"b","name":"  "}, {}, null
         ]);
-        assert_eq!(super::device_rows(&status, &devices), vec![super::RemoteDevice {
-            name: "Studio".into(), url: "https://remote.example:8443/app/remote/a%2Fb%3F%23".into(),
-        }]);
+        assert_eq!(super::device_rows(&status, &devices), vec![
+            super::RemoteDevice { name: "Studio".into(), url: "https://remote.example:8443/app/remote/a%2Fb%3F%23".into(), online: true },
+            super::RemoteDevice { name: "Lab".into(), url: "https://remote.example:8443/app/remote/lab".into(), online: false },
+            super::RemoteDevice { name: "Other".into(), url: "https://remote.example:8443/app/remote/other".into(), online: false },
+        ]);
         for server in ["javascript:alert(1)", "http://127.0.0.1:3080", "https://user@example.com"] {
             status["serverUrl"] = server.into();
             assert!(super::device_rows(&status, &devices).is_empty());

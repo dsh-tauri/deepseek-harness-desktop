@@ -120,6 +120,21 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
                   <Description>{t('remote.empty')}</Description>
                 </Dropdown.Item>
               </If>
+              {devices.map(item => (
+                <Dropdown.Item
+                  key={item.url}
+                  id={`device-${item.url}`}
+                  textValue={item.name}
+                  isDisabled={pendingId !== null}
+                  onAction={() => selection?.select({ ...item, workspace: session })}
+                >
+                  <span className="flex w-full items-center gap-2">
+                    <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', item.online ? 'bg-success' : 'bg-line-strong')} />
+                    <NodesDown className="size-3.5 shrink-0 text-muted" />
+                    <Label className="truncate">{item.name}</Label>
+                  </span>
+                </Dropdown.Item>
+              ))}
               {machines.map((machine) => {
                 const connected = machine.state === 'connected' && machine.tunnelBaseUrl !== undefined
                 const subtitle = remoteMachineSubtitleOf(machine)
@@ -180,20 +195,6 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
                   </Dropdown.Item>
                 )
               })}
-              {devices.map(item => (
-                <Dropdown.Item
-                  key={item.url}
-                  id={`device-${item.url}`}
-                  textValue={item.name}
-                  isDisabled={pendingId !== null}
-                  onAction={() => selection?.select({ ...item, workspace: session })}
-                >
-                  <span className="flex w-full items-center gap-2 pl-3.5">
-                    <NodesDown className="size-3.5 shrink-0 text-muted" />
-                    <Label className="truncate">{item.name}</Label>
-                  </span>
-                </Dropdown.Item>
-              ))}
             </Dropdown.Section>
             <Dropdown.Section aria-label={t('remote.section_actions')}>
               {/* 活动远端连接的一键断开（视图先回本地，再向引擎发断开） */}

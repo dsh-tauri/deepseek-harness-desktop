@@ -97,8 +97,8 @@ beforeEach(() => {
         scope: account,
         devices: args?.list
           ? [
-              { name: 'Studio', url: 'https://remote.example/app/remote/studio' },
-              { name: 'Lab', url: 'https://remote.example/app/remote/lab' },
+              { name: 'Studio', url: 'https://remote.example/app/remote/studio', online: true },
+              { name: 'Lab', url: 'https://remote.example/app/remote/lab', online: false },
             ]
           : [],
       }
@@ -155,7 +155,7 @@ function DeviceSwitcher() {
 }
 
 describe('账号设备联动 DS Harness Remote', () => {
-  it('账号设备只显示名称和图标，切换复用当前窗口，切回 SSH 和本地还原对应图标', async () => {
+  it('账号设备排在本地与 SSH 之间并显示在线状态，同窗切换时同步图标', async () => {
     account = 'one'
     engineMachines = [machineOf({ name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
     render(<DeviceSwitcher />)
@@ -163,8 +163,14 @@ describe('账号设备联动 DS Harness Remote', () => {
     const menu = await openMenu(trigger)
     const device = await within(menu).findByRole('menuitem', { name: 'Studio' })
     const iconOf = (node: Element) => node.querySelector('svg')!.innerHTML
-    const local = iconOf(within(menu).getByText('remote.local').closest('[role="menuitem"]')!)
-    const ssh = iconOf((await within(menu).findByText('alpha')).closest('[role="menuitem"]')!)
+    const home = within(menu).getByText('remote.local').closest('[role="menuitem"]')!
+    const server = (await within(menu).findByText('alpha')).closest('[role="menuitem"]')!
+    const lab = within(menu).getByRole('menuitem', { name: 'Lab' })
+    expect(within(menu).getAllByRole('menuitem').slice(0, 4)).toEqual([home, device, lab, server])
+    expect(device.querySelector('.rounded-full')?.classList.contains('bg-success')).toBe(true)
+    expect(lab.querySelector('.rounded-full')?.classList.contains('bg-line-strong')).toBe(true)
+    const local = iconOf(home)
+    const ssh = iconOf(server)
     const iot = iconOf(device)
     expect(new Set([local, ssh, iot]).size).toBe(3)
     expect(iconOf(trigger)).toBe(local)

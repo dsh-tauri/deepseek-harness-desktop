@@ -7,6 +7,7 @@ import { queryKeys } from '@/config/query-keys'
 interface Device {
   name: string
   url: string
+  online: boolean
 }
 
 interface Directory {
