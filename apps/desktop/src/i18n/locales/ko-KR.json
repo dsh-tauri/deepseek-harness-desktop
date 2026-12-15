@@ -258,7 +258,7 @@
   "profiles.remote_empty": "이 머신에 프로필이 없습니다",
   "profiles.remote_refresh": "원격 프로필 새로 고침",
   "profiles.remote_tooltip": "선택한 원격 머신의 프로파일을 읽기 전용으로 봅니다. 어떤 프로파일이 있고 어떤 프로파일이 구성되었는지 알 수 있지만, 여기에서 만들거나 전환하거나 제거할 수는 없습니다.",
-  "profiles.open_window": "새 창에서 열기",
+  "profiles.open_window": "새 창",
   "profiles.open_window_failed": "\"{{name}}\" 프로파일로 새 창을 열지 못했습니다",
   "profiles.clone_failed": "프로파일을 복제하지 못했습니다",
   "profiles.clone_exists": "\"{{name}}\" 이름의 프로파일이 이미 있습니다.",
@@ -726,5 +726,7 @@
   "messages.toolchain_revoked": "로컬 명령 통합과 툴체인 관리를 취소했습니다",
   "ui.toolchain_override": "명시적 재정의 경로",
   "messages.toolchain_override_saved": "명시적 재정의가 업데이트되었습니다",
-  "ui.toolchain_refresh": "툴체인 감지 새로 고침"
+  "ui.toolchain_refresh": "툴체인 감지 새로 고침",
+  "data_dir.show_all": "모두 보기 ({{count}}개)",
+  "data_dir.show_less": "접기"
 }

@@ -258,7 +258,7 @@
   "profiles.remote_empty": "远端机器没有档案",
   "profiles.remote_refresh": "刷新远端档案",
   "profiles.remote_tooltip": "这里只读展示所选远端机器上的档案：可以看到该机器已有的档案和当前配置，但不能在这里创建、切换或删除。",
-  "profiles.open_window": "在新窗口打开",
+  "profiles.open_window": "新窗口打开",
   "profiles.open_window_failed": "无法用档案「{{name}}」打开新窗口",
   "profiles.clone_failed": "克隆档案失败",
   "profiles.clone_exists": "档案名称「{{name}}」已存在",
@@ -730,5 +730,7 @@
   "messages.toolchain_revoked": "已撤销本机命令集成与工具链接管",
   "ui.toolchain_override": "显式覆盖路径",
   "messages.toolchain_override_saved": "显式覆盖已更新",
-  "ui.toolchain_refresh": "刷新工具链检测"
+  "ui.toolchain_refresh": "刷新工具链检测",
+  "data_dir.show_all": "展开全部（{{count}} 项）",
+  "data_dir.show_less": "收起"
 }

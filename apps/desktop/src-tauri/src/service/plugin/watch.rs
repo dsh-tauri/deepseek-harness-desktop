@@ -36,6 +36,8 @@ const DEBOUNCE: Duration = Duration::from_secs(2);
 pub struct DshPlugin {
     /// 依赖键（npm 包名），前端主键
     pub id: String,
+    /// 插件安装目录（profile/node_modules/<id> 的绝对路径）
+    pub path: String,
     /// 展示名：插件 package.json 的 name，缺失时回落预设清单/依赖键
     pub name: String,
     /// 已安装版本（解析失败时为空字符串）
@@ -170,7 +172,9 @@ pub(crate) fn parse_plugins(profile: &Path, presets: &[PreinstallPluginInfo]) ->
         .into_iter()
         .map(|id| {
             let preset = preset_map.get(id.as_str());
-            let meta = read_plugin_meta(&plugin_dir(profile, id));
+            let dir = plugin_dir(profile, id);
+            let absolute_dir = std::path::absolute(&dir).unwrap_or(dir);
+            let meta = read_plugin_meta(&absolute_dir);
             let repo_url = meta
                 .as_ref()
                 .and_then(|m| match &m.repository {
@@ -191,6 +195,9 @@ pub(crate) fn parse_plugins(profile: &Path, presets: &[PreinstallPluginInfo]) ->
                 .is_some_and(|m| m.dsh.as_ref().and_then(|dsh| dsh.bundle.as_ref()).is_some());
             DshPlugin {
                 id: id.clone(),
+                path: dunce::simplified(&absolute_dir)
+                    .to_string_lossy()
+                    .into_owned(),
                 name,
                 version: meta
                     .as_ref()
@@ -447,6 +454,11 @@ mod tests {
         assert!(market.recommended);
         assert_eq!(market.version, "1.13.1");
         assert_eq!(market.repo_url, "https://github.com/dsh-market/dsh-market");
+        assert!(Path::new(&market.path).is_absolute());
+        assert_eq!(
+            Path::new(&market.path),
+            dunce::simplified(&dir.join("node_modules").join("dshmarket"))
+        );
 
         let rewind = plugins
             .iter()
@@ -455,6 +467,10 @@ mod tests {
         assert!(!rewind.bundled);
         assert!(!rewind.recommended);
         assert_eq!(rewind.name, "@anionex/dsh-turn-rewind");
+        assert_eq!(
+            Path::new(&rewind.path),
+            dunce::simplified(&dir.join("node_modules").join("@anionex/dsh-turn-rewind"))
+        );
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -523,6 +539,7 @@ mod tests {
     fn recovered_install_error_is_not_exposed_as_current_error() {
         let mut plugins = vec![DshPlugin {
             id: "dsh-notification".into(),
+            path: String::new(),
             name: "DSH Notification".into(),
             version: "0.1.3".into(),
             description: String::new(),
@@ -554,6 +571,7 @@ mod tests {
     fn unresolved_install_and_runtime_errors_remain_visible() {
         let plugin = DshPlugin {
             id: "dsh-notification".into(),
+            path: String::new(),
             name: "DSH Notification".into(),
             version: String::new(),
             description: String::new(),

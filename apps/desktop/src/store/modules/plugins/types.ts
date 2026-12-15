@@ -16,6 +16,7 @@ export interface Plugin {
   version: string
   description: string
   repoUrl: string
+  path: string
   bundled: boolean
   disabled: boolean
   recommended: boolean

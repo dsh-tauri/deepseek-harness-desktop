@@ -173,6 +173,7 @@ export function enrichInstalled(list: DshPlugin[]): Plugin[] {
       version: item.version,
       description: item.description,
       repoUrl: item.repo_url,
+      path: item.path ?? '',
       bundled: item.bundled,
       disabled: item.disabled,
       recommended: item.recommended,

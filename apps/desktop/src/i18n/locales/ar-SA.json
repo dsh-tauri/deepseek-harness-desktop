@@ -258,7 +258,7 @@
   "profiles.remote_empty": "لا توجد ملفات شخصية على هذا الجهاز",
   "profiles.remote_refresh": "تحديث الملفات الشخصية البعيدة",
   "profiles.remote_tooltip": "عرض للقراءة فقط للملفات الشخصية على الجهاز البعيد المحدد. يمكنك رؤية ملفاته الشخصية وأيها مُهيّأ، لكن لا يمكنك إنشاؤها أو التبديل بينها أو حذفها من هنا.",
-  "profiles.open_window": "فتح في نافذة جديدة",
+  "profiles.open_window": "نافذة جديدة",
   "profiles.open_window_failed": "فشل فتح نافذة جديدة لـ \"{{name}}\"",
   "profiles.clone_failed": "فشل استنساخ الملف الشخصي",
   "profiles.clone_exists": "يوجد ملف شخصي باسم \"{{name}}\" مسبقًا.",
@@ -730,5 +730,7 @@
   "messages.toolchain_revoked": "تم إلغاء تكامل الأوامر المحلية وإدارة سلسلة الأدوات",
   "ui.toolchain_override": "مسارات التجاوز الصريح",
   "messages.toolchain_override_saved": "تم تحديث التجاوز الصريح",
-  "ui.toolchain_refresh": "تحديث اكتشاف سلسلة الأدوات"
+  "ui.toolchain_refresh": "تحديث اكتشاف سلسلة الأدوات",
+  "data_dir.show_all": "عرض الكل ({{count}})",
+  "data_dir.show_less": "عرض أقل"
 }

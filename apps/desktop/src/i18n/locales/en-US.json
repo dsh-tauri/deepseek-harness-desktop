@@ -274,7 +274,7 @@
   "profiles.remote_empty": "No profiles on this machine",
   "profiles.remote_refresh": "Refresh remote profiles",
   "profiles.remote_tooltip": "Read-only view of the profiles on the selected remote machine. You can see which profiles it has and which one is configured, but not create, switch or remove them here.",
-  "profiles.open_window": "Open in new window",
+  "profiles.open_window": "New window",
   "profiles.open_window_failed": "Failed to open a new window for \"{{name}}\"",
   "profiles.clone_failed": "Failed to clone profile",
   "profiles.clone_exists": "A profile named \"{{name}}\" already exists.",
@@ -770,5 +770,7 @@
   "messages.toolchain_revoked": "Revoked local command integration and toolchain takeover",
   "ui.toolchain_override": "Explicit override paths",
   "messages.toolchain_override_saved": "Explicit override updated",
-  "ui.toolchain_refresh": "Refresh toolchain detection"
+  "ui.toolchain_refresh": "Refresh toolchain detection",
+  "data_dir.show_all": "Show all ({{count}})",
+  "data_dir.show_less": "Show less"
 }
