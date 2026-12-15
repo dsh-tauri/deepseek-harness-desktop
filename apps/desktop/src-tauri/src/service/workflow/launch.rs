@@ -1090,12 +1090,17 @@ pub(super) async fn launch_prepared(
     // 的一键恢复。必须在所有插件自愈之后：那些步骤会改变安装状态。
     // 旧版桌面端禁用 bundle 时只写 patch，可能留下「bundle 仍选中但条目全部禁用」的
     // 状态；在插件依赖自愈后修复，避免组合包的 UI 覆盖层继续生效。
-    match crate::service::plugin::disable::reconcile_disabled_bundles(&profile_root) {
-        Ok(repaired) if !repaired.is_empty() => {
-            log::info!("reconciled disabled plugin bundles: {}", repaired.join(", "));
+    match crate::service::plugin::acquire_operation_lock().await {
+        Ok(_operation) => {
+            match crate::service::plugin::disable::reconcile_disabled_bundles(&profile_root) {
+                Ok(repaired) if !repaired.is_empty() => {
+                    log::info!("reconciled disabled plugin bundles: {}", repaired.join(", "));
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!("reconcile disabled plugin bundles failed: {e}"),
+            }
         }
-        Ok(_) => {}
-        Err(e) => log::warn!("reconcile disabled plugin bundles failed: {e}"),
+        Err(e) => log::warn!("reconcile disabled plugin bundles skipped: {e}"),
     }
     if let Err(e) = crate::service::plugin::preflight_patch_entries_at(
         &profile_root,
