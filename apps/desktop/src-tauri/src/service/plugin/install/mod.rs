@@ -272,7 +272,12 @@ async fn resolve_install_targets(
         let runtime = core::active_version(app_handle);
         let dsh_bin = core::active_dsh_binary(app_handle);
         let cwd = core::active_core_dir(app_handle);
-        let resolved = resolve_targets(app_handle, requested, runtime.as_deref(), cancel).await?;
+        let resolved = resolve_targets(app_handle, requested, runtime.as_deref(), cancel).await;
+        if let Err(error) = &resolved
+            && error.starts_with("PLUGIN_OPERATION_CANCELLED:")
+        {
+            return Err(error.clone());
+        }
         ensure_not_cancelled(cancel)?;
         let current_bin = core::active_dsh_binary(app_handle);
         let current_cwd = core::active_core_dir(app_handle);
@@ -280,7 +285,7 @@ async fn resolve_install_targets(
             && current_bin == dsh_bin
             && current_cwd == cwd
         {
-            return Ok((resolved, current_bin, current_cwd));
+            return resolved.map(|targets| (targets, current_bin, current_cwd));
         }
         log::warn!(
             "active dsh core changed while resolving plugin versions (attempt {attempt}/{MAX_CORE_RESOLVE_ATTEMPTS}); re-resolving"
