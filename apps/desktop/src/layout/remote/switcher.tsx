@@ -25,9 +25,8 @@ function WindowActions({ current, opening, disabled, onOpen }: {
       <If cond={current}>
         <Description>{t('remote.current')}</Description>
       </If>
-      <span
-        role="button"
-        tabIndex={-1}
+      <button
+        type="button"
         aria-label={t('remote.open_new_window')}
         aria-busy={opening}
         aria-disabled={disabled}
@@ -42,9 +41,21 @@ function WindowActions({ current, opening, disabled, onOpen }: {
           if (!disabled)
             onOpen()
         }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ')
+            return
+          e.preventDefault()
+          e.stopPropagation()
+          if (!disabled && !e.repeat)
+            onOpen()
+        }}
+        onKeyUp={(e) => {
+          if (e.key === 'Enter' || e.key === ' ')
+            e.stopPropagation()
+        }}
       >
         <ArrowUpRightFromSquare className="size-3.5" />
-      </span>
+      </button>
     </span>
   )
 }

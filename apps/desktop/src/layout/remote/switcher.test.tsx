@@ -533,6 +533,44 @@ describe('remoteSwitcher 增强（4.4）', () => {
 })
 
 describe('remoteSwitcher 行内双动作（当前窗口 vs 新窗口）', () => {
+  it.each(['Enter', ' '])('设备行新窗口按钮可聚焦并由 %s 激活，不触发行切换', async (key) => {
+    account = 'one'
+    activeDeviceId = 'lab'
+    renderSwitcher()
+    const menu = await openMenu()
+    const studio = await within(menu).findByRole('menuitem', { name: 'Studio' })
+    const button = within(studio).getByRole('button', { name: 'remote.open_new_window' })
+    expect(button.tagName).toBe('BUTTON')
+    expect(button.tabIndex).toBe(0)
+    button.focus()
+    expect(document.activeElement).toBe(button)
+    fireEvent.keyDown(button, { key })
+    fireEvent.keyUp(button, { key })
+    await waitFor(() => expect(openDeviceWindow).toHaveBeenCalledOnce())
+    expect(invokeSpy).toHaveBeenCalledWith('open_remote_device_window', { scope: 'one', deviceId: 'studio' })
+    expect(switchDevice).not.toHaveBeenCalled()
+    expect(reloadWebview).not.toHaveBeenCalled()
+    expect(menu.isConnected).toBe(true)
+  })
+
+  it.each(['Enter', ' '])('机器行新窗口按钮可聚焦并由 %s 激活，不触发行切换', async (key) => {
+    engineMachines = [machineOf({ id: 'm1', name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
+    renderSwitcher()
+    const menu = await openMenu()
+    const alpha = await within(menu).findByRole('menuitem', { name: 'alpha' })
+    const button = within(alpha).getByRole('button', { name: 'remote.open_new_window' })
+    expect(button.tagName).toBe('BUTTON')
+    expect(button.tabIndex).toBe(0)
+    button.focus()
+    expect(document.activeElement).toBe(button)
+    fireEvent.keyDown(button, { key })
+    fireEvent.keyUp(button, { key })
+    await waitFor(() => expect(invokeSpy).toHaveBeenCalledWith('remote_open_window', { machineId: 'm1' }))
+    expect(changeSpy).not.toHaveBeenCalledWith('http://127.0.0.1:4001', null)
+    expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
+    expect(menu.isConnected).toBe(true)
+  })
+
   it.each([
     { activeId: 'lab', current: 'Lab', target: 'Studio', deviceId: 'studio' },
     { activeId: 'studio', current: 'Studio', target: 'Lab', deviceId: 'lab' },
