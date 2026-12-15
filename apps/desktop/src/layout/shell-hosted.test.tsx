@@ -8,6 +8,8 @@ import { harness } from '@/store/modules/harness/store'
 import { recovery } from '@/store/modules/recovery'
 import { Shell } from './shell'
 
+const acceptDiagnostics = vi.hoisted(() => vi.fn())
+
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}), emitTo: vi.fn(async () => {}) }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'main' }) }))
@@ -31,7 +33,7 @@ vi.mock('@/store', async () => {
   const { harness } = await import('@/store/modules/harness/store')
   const { recovery } = await import('@/store/modules/recovery')
   const { setting } = await import('@/store/modules/setting')
-  return { store: { harness, recovery, setting } }
+  return { store: { harness, recovery, setting, pluginDiagnostics: { accept: acceptDiagnostics, request: vi.fn() } } }
 })
 vi.mock('@/hooks/use-appearance', () => ({ useAppearance: () => '' }))
 vi.mock('@/hooks/use-dsh-style', () => ({ useDshStyle: () => [{}, vi.fn()] }))
@@ -92,6 +94,15 @@ it('opens plugin recovery only for an explicit desktop plugins request', () => {
     listener({ event: 'dsh://desktop-settings:open', id: 1, payload })
     expect(openDialog).toHaveBeenLastCalledWith({ tab: payload?.tab === 'plugins' ? 'plugins' : undefined })
   }
+})
+
+it('forwards hosted runtime diagnostics results to the diagnostics store', () => {
+  vi.mocked(useListen).mockClear()
+  render(<Shell />)
+  const listener = vi.mocked(useListen).mock.calls.find(([event]) => event === 'dsh://plugin-diagnostics:result')![1]
+  const payload = { requestId: 'diag-1', ok: true, plugins: [], bundles: [] }
+  listener({ event: 'dsh://plugin-diagnostics:result', id: 2, payload })
+  expect(acceptDiagnostics).toHaveBeenCalledWith(payload)
 })
 
 it('shows a recoverable error when hosting a ready service fails in the bootstrap document', async () => {

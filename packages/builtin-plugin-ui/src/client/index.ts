@@ -7,6 +7,7 @@ import { registerContextMenu } from './register/context-menu'
 import { registerMenuIcons } from './register/context-menu.icons'
 import { registerDesktopSettings } from './register/desktop-settings'
 import { registerSettingsObstructions } from './register/obstructions'
+import { pluginDiagnosticsFeature } from './register/plugin-diagnostics'
 import { registerSettingsSections } from './register/sections'
 import { registerSettings } from './register/settings'
 import { registerSettingsOpen } from './register/settings-open'
@@ -39,4 +40,5 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => registerMenuIcons(ctx), `${CONTEXT_MENU_EFFECT} icons`)
   ctx.effect(() => registerContextMenu(ctx), CONTEXT_MENU_EFFECT)
   ctx.effect(registerDesktopSettings, `${PLUGIN_ID}: desktop settings`)
+  ctx.effect(pluginDiagnosticsFeature, `${PLUGIN_ID}: plugin diagnostics`)
 }

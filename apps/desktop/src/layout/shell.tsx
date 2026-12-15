@@ -1,4 +1,5 @@
 import type { DshShortcutRow, DshViewCommand } from '@/hooks/use-dsh-shortcuts'
+import type { PluginDiagnosticsResult } from '@/store/modules/plugin-diagnostics'
 import type { ConfigTab } from '@/ui/dialog/config'
 import { useOverlay } from '@overlastic/react'
 import { deepEqual, useEventListener, useMount, useWatch } from '@reause/core'
@@ -17,7 +18,9 @@ import { useListen } from '@/hooks/use-listen'
 import { useNativeNotifications } from '@/hooks/use-native-notifications'
 import { useNotificationAction } from '@/hooks/use-notification-action'
 import { useNotificationClicked } from '@/hooks/use-notification-clicked'
+import { useRequiredSettingsUiMissing } from '@/hooks/use-required-settings-ui'
 import { store } from '@/store'
+import { PLUGIN_DIAGNOSTICS_RESULT } from '@/store/modules/plugin-diagnostics'
 import { ConfigDialog } from '@/ui/dialog/config'
 import { DesktopUpdateDialog } from '@/ui/dialog/update'
 import { Recovery } from '@/ui/plugin/recovery'
@@ -190,6 +193,9 @@ export function Shell() {
       openSettingsTab(pending)
     }
   })
+  useListen<PluginDiagnosticsResult>(PLUGIN_DIAGNOSTICS_RESULT, ({ payload }) => {
+    store.pluginDiagnostics.accept(payload)
+  })
 
   function handleRemoteChange(url: string) {
     setActiveTunnelUrl(url)
@@ -225,6 +231,7 @@ export function Shell() {
   // 4. 派生数据提取
   const darwin = isDarwinDesktop()
   const fullSidebar = isFullSidebarWindow()
+  const pluginRecoveryNeeded = useRequiredSettingsUiMissing(live && isHostedServiceDocument() && !remoteMode && !fullSidebar)
   useDarwinWindow()
   // IPC 失败此前完全静默（`void emitTo(...)` 丢弃了拒绝），界面上只剩「点了没反应」。
   // 统一走这里，失败时把事件名与原因打到控制台/日志，便于定位权限或目标错误。
@@ -299,7 +306,7 @@ export function Shell() {
         <If
           cond={fullSidebar}
           then={<FullSidebarNavbar />}
-          else={<Navbar onRemoteChange={handleRemoteChange} sidebarCollapsed={sidebarCollapsed} {...controls} />}
+          else={<Navbar onRemoteChange={handleRemoteChange} sidebarCollapsed={sidebarCollapsed} pluginRecoveryNeeded={pluginRecoveryNeeded} {...controls} />}
         />
       </If>
       <div className="relative flex min-h-0 flex-1">

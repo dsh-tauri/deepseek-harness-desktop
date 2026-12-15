@@ -2,6 +2,7 @@ import { coreDownload } from './modules/core-download'
 import { desktopUpdater } from './modules/desktop-updater'
 import { harness } from './modules/harness'
 import { harnessUpdater } from './modules/harness-updater'
+import { pluginDiagnostics } from './modules/plugin-diagnostics'
 import { plugins } from './modules/plugins'
 import { preinstall } from './modules/preinstall'
 import { recovery } from './modules/recovery'
@@ -23,6 +24,7 @@ export const store = {
   harness,
   harnessUpdater,
   plugins,
+  pluginDiagnostics,
   preinstall,
   recovery,
   setting,
