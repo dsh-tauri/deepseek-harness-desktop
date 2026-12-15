@@ -148,7 +148,7 @@ pub(crate) struct InstallTarget {
 
 pub async fn install(app_handle: &AppHandle, ids: &[String]) -> Result<(), String> {
     let targets = preset_targets(app_handle, ids)?;
-    install_with_cancel(app_handle, &targets, None, new_process_owner()).await
+    install_with_cancel(app_handle, targets, None, new_process_owner()).await
 }
 
 /// 内置插件启动自愈专用入口：取消信号会阻止被结束的 pnpm/dsh 进程再次进入
@@ -161,7 +161,7 @@ pub(crate) async fn install_internal(
     operation: &tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<(), String> {
     let targets = preset_targets(app_handle, ids)?;
-    install_with_guard(app_handle, &targets, Some(cancel), owner, operation).await
+    install_with_guard(app_handle, targets, Some(cancel), owner, operation).await
 }
 
 /// 按原始 spec 安装（插件市场 / 手动输入）：与预装路径共用同一套编排，只是目标
@@ -171,7 +171,60 @@ pub async fn install_specs(app_handle: &AppHandle, specs: &[String]) -> Result<(
     if targets.is_empty() {
         return Err("PLUGIN_SPECS_EMPTY: no plugin specs provided".to_string());
     }
-    install_with_cancel(app_handle, &targets, None, new_process_owner()).await
+    install_with_cancel(app_handle, targets, None, new_process_owner()).await
+}
+
+async fn resolve_targets(
+    app_handle: &AppHandle,
+    targets: Vec<InstallTarget>,
+) -> Result<Vec<InstallTarget>, String> {
+    if !targets
+        .iter()
+        .any(|target| spec::is_bare_package_spec(&target.spec))
+    {
+        return Ok(targets);
+    }
+    let Some(runtime) = crate::service::core::active_version(app_handle) else {
+        log::warn!(
+            "active dsh version unavailable; installing bare plugin specs without compatibility resolution"
+        );
+        return Ok(targets);
+    };
+    let results = futures_util::future::join_all(
+        targets
+            .into_iter()
+            .map(|target| resolve_target(app_handle, target, &runtime)),
+    )
+    .await;
+    results.into_iter().collect()
+}
+
+async fn resolve_target(
+    app_handle: &AppHandle,
+    target: InstallTarget,
+    runtime: &str,
+) -> Result<InstallTarget, String> {
+    if !spec::is_bare_package_spec(&target.spec) {
+        return Ok(target);
+    }
+    let registry = packument(app_handle, &target.spec).await;
+    if registry.is_none() {
+        log::warn!(
+            "failed to fetch registry metadata for {}; leaving bare spec to dsh",
+            target.spec
+        );
+    }
+    let resolved = spec::resolve_bare_spec(&target.spec, Some(runtime), registry.as_ref())?;
+    if resolved != target.spec {
+        log::info!(
+            "Resolved plugin {} to compatible version {resolved}",
+            target.id
+        );
+    }
+    Ok(InstallTarget {
+        spec: resolved,
+        ..target
+    })
 }
 
 /// 预设 id → 安装目标：解析捆绑目录与清单 spec，规范化为 `git+https://`。
@@ -345,7 +398,7 @@ fn heal_locked_release_age(profile: &Path, output: &str) -> bool {
 
 async fn install_with_cancel(
     app_handle: &AppHandle,
-    targets: &[InstallTarget],
+    targets: Vec<InstallTarget>,
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
     owner: ProcessOwner,
 ) -> Result<(), String> {
@@ -355,11 +408,12 @@ async fn install_with_cancel(
 
 async fn install_with_guard(
     app_handle: &AppHandle,
-    targets: &[InstallTarget],
+    targets: Vec<InstallTarget>,
     cancel: Option<tokio::sync::watch::Receiver<bool>>,
     owner: ProcessOwner,
     _operation: &tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<(), String> {
+    let targets = resolve_targets(app_handle, targets).await?;
     if targets.is_empty() {
         return Err("PREINSTALL_EMPTY: no plugins selected".to_string());
     }
@@ -556,7 +610,7 @@ async fn install_with_guard(
         };
         // 批量安装失败时给本次选中的每个插件记一条错误（前端据此展示异常标记，
         // 可针对单个插件重试更新/卸载）
-        for target in targets {
+        for target in &targets {
             if let Err(e) = errors::record(app_handle, &target.id, "install", &message) {
                 log::warn!("failed to record plugin error for {}: {e}", target.id);
             }
@@ -609,7 +663,7 @@ async fn install_with_guard(
     // 真正修复：核验本次安装是否真实落盘。pnpm 可能在 allowBuilds 阻断时仍以
     // exit 0 退出（假成功），若产物缺失则记录错误并返回 Err，让前端如实展示失败、
     // 允许重试，而不是误报「已安装」。已落盘的插件在上一步被核验并清除历史错误。
-    verify_installed_products(app_handle, targets, &last_output)?;
+    verify_installed_products(app_handle, &targets, &last_output)?;
 
     // 产物级核验：包已落盘但声明入口（如 `lib/index.js`）未构建时，本次安装
     // 同样是假成功——cordis 加载器在下一次启动必然 ERR_MODULE_NOT_FOUND 崩溃
@@ -617,7 +671,7 @@ async fn install_with_guard(
     // 静默进入下一次启动；包目录按预设的 `installed_name` 解析（scoped 插件
     // 与 id 不同名），失败跨插件聚合后一次性返回，前端可一并重试。
     let mut entry_errors = Vec::new();
-    for target in targets {
+    for target in &targets {
         let Some(name) = target.name.as_deref() else {
             continue;
         };
