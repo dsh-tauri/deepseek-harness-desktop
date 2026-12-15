@@ -1084,18 +1084,18 @@ mod tests {
     }
 
     #[test]
-    fn name_only_override_does_not_cancel_entry_id_state() {
+    fn override_name_does_not_cancel_other_entry_id_state() {
         let profile = build_bundle_profile(
-            "name-fallback-order",
+            "name-entry-separation",
             &[(
                 "dsh-ops",
                 "dsh-ops",
-                "- insert:\n    - id: dsh-ops-shell\n      name: dsh-ops/shell\n    - id: dsh-ops-file\n      name: dsh-ops/file\n",
+                "- insert:\n    - id: dsh-ops\n      name: dsh-ops/shell\n    - id: file\n      name: dsh-ops/file\n",
             )],
         );
         write_patch(
             &profile,
-            "- id: dsh-ops-shell\n  disabled: false\n- id: dsh-ops-file\n  disabled: true\n- name: dsh-ops-shell\n  disabled: true\n",
+            "- id: dsh-ops\n  disabled: false\n- id: file\n  name: dsh-ops\n  disabled: true\n",
         );
         assert!(reconcile_disabled_bundles(&profile).unwrap().is_empty());
         let manifest = read_manifest(&profile, "TEST").unwrap();
