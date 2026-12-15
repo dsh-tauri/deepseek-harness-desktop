@@ -7,6 +7,7 @@ afterEach(() => {
   delete (globalThis as Record<string, unknown>).__DSH_SERVICE_ORIGIN__
   delete (globalThis as Record<string, unknown>).__DSH_BOOT__
   delete (globalThis as Record<string, unknown>).__DSH_NAVIGATION__
+  document.documentElement.removeAttribute('data-dsh-tauri-full-sidebar')
 })
 
 describe('hosted document detection', () => {
@@ -40,6 +41,11 @@ describe('hosted document detection', () => {
 })
 
 describe('full sidebar window detection', () => {
+  it.each(['presenting', 'ready'])('keeps the reading navbar after navigation is consumed (%s)', (state) => {
+    document.documentElement.setAttribute('data-dsh-tauri-full-sidebar', state)
+    expect(isFullSidebarWindow()).toBe(true)
+  })
+
   it('requires the full-sidebar presentation', () => {
     expect(isFullSidebarWindow()).toBe(false)
     ;(globalThis as Record<string, unknown>).__DSH_NAVIGATION__ = { presentation: 'full-sidebar' }

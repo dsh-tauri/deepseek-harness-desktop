@@ -1,4 +1,4 @@
-use crate::{AppHandle, Webview, Window};
+use crate::{AppHandle, Webview};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
@@ -1284,12 +1284,6 @@ const PRESENTATION_FULL_SIDEBAR: &str = "full-sidebar";
 
 /// 壳层导航栏「文件 → 新建窗口」：以同一 `index.html` 再开一个独立 webview 窗口。
 ///
-/// 传入 `session_id` 时把跳转目标注入新窗口的全部 frame，由 dsh-tauri 插件在启动后接收并
-/// 打开该会话。注入而不是拼 `index.html#...`：hash 只有壳层可读，内嵌 dsh 的插件拿不到，
-/// 只能退回壳层轮询转发，并把新窗口误当成 remote 视图。
-///
-/// `presentation` 与 `session_id` 同行：壳层读它决定导航栏形态，插件读它把右栏展开成全屏。
-///
 /// 传入 `profile` 时新窗口绑定到该档案（档案面板「在新窗口打开」），由新窗口自己拉起
 /// 该档案的服务；缺省沿用发起窗口的档案。
 ///
@@ -1298,11 +1292,13 @@ const PRESENTATION_FULL_SIDEBAR: &str = "full-sidebar";
 #[tauri::command]
 pub async fn create_app_window(
     app_handle: AppHandle<tauri_runtime_electron::ElectronRuntime>,
-    window: Window<tauri_runtime_electron::ElectronRuntime>,
+    webview: Webview,
     session_id: Option<String>,
     presentation: Option<String>,
+    sidebar_layout: Option<String>,
     profile: Option<String>,
 ) -> Result<(), String> {
+    let window = webview.window();
     if let Some(value) = presentation.as_deref() {
         if value != PRESENTATION_FULL_SIDEBAR {
             return Err("WINDOW_CREATE_FAILED: unsupported presentation".into());
@@ -1315,10 +1311,16 @@ pub async fn create_app_window(
         "[window] create_app_window from {}: profile={profile:?} session={session_id:?} presentation={presentation:?}",
         window.label()
     );
-    let navigation = session_id
+    let mut navigation = session_id
         .as_deref()
         .map(|session_id| session_navigation_script(session_id, presentation.as_deref()))
         .transpose()?;
+    if let (Some(script), Some(layout), Some(PRESENTATION_FULL_SIDEBAR), None) =
+        (&mut navigation, sidebar_layout, presentation.as_deref(), &profile)
+    {
+        let origin = webview.url().map_err(|error| error.to_string())?.origin();
+        script.push_str(&sidebar_layout_script(&origin.ascii_serialization(), &layout));
+    }
     let _transition = crate::service::workflow::acquire_core_transition().await?;
     // 档案存在性必须在锁内复查：等锁期间别的窗口可能已经把它删掉，锁外校验通过后
     // 再绑定就会把新窗口挂到一个不存在的档案上。
@@ -1359,9 +1361,23 @@ fn session_navigation_script(
     Ok(format!("globalThis.{NAVIGATION_GLOBAL} = {payload};"))
 }
 
+fn sidebar_layout_script(origin: &str, layout: &str) -> String {
+    let origin = serde_json::json!(origin);
+    let layout = serde_json::json!(layout);
+    format!("if (location.origin === {origin}) globalThis.{NAVIGATION_GLOBAL}.sidebarLayout = {layout};")
+}
+
 #[cfg(test)]
 mod session_navigation_tests {
-    use super::{NAVIGATION_GLOBAL, PRESENTATION_FULL_SIDEBAR, session_navigation_script};
+    use super::{NAVIGATION_GLOBAL, PRESENTATION_FULL_SIDEBAR, session_navigation_script, sidebar_layout_script};
+
+    #[test]
+    fn sidebar_layout_is_quoted_and_restricted_to_the_source_origin() {
+        assert_eq!(
+            sidebar_layout_script("http://127.0.0.1:3081", r#"{"title":"PR changes"}"#),
+            r#"if (location.origin === "http://127.0.0.1:3081") globalThis.__DSH_NAVIGATION__.sidebarLayout = "{\"title\":\"PR changes\"}";"#
+        );
+    }
 
     fn payload_of(script: &str) -> serde_json::Value {
         let assignment = format!("globalThis.{NAVIGATION_GLOBAL} = ");

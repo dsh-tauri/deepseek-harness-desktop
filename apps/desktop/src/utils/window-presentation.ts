@@ -16,13 +16,9 @@ export function isHostedServiceDocument(): boolean {
   return isHostedDocument() && Array.isArray(boot?.entries)
 }
 
-/**
- * 本窗口是否由「在新窗口全屏打开」建出。
- *
- * 注入脚本对全部 frame 生效：壳层与内嵌 dsh 各读自己 realm 的同一份载荷，
- * 所以这里读壳层全局，不需要插件经 webview 转发。
- */
 export function isFullSidebarWindow(): boolean {
+  if (document.documentElement.hasAttribute('data-dsh-tauri-full-sidebar'))
+    return true
   const payload = (globalThis as Record<string, unknown>)[NAVIGATION_GLOBAL]
   if (typeof payload !== 'object' || payload === null)
     return false

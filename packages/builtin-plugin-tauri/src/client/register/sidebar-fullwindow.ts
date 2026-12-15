@@ -25,7 +25,7 @@ const LAYOUT_STORAGE_PREFIX = 'dsh.sidebar-right.v1.'
 
 const LAYOUT_ISOLATED_ATTRIBUTE = 'data-dsh-tauri-layout-isolated'
 
-export function isolateSidebarLayout(sessionId: string): void {
+export function isolateSidebarLayout(sessionId: string, sidebarLayout?: string): void {
   if (document.documentElement.hasAttribute(LAYOUT_ISOLATED_ATTRIBUTE))
     return
   let shared: Storage
@@ -40,7 +40,7 @@ export function isolateSidebarLayout(sessionId: string): void {
   document.documentElement.setAttribute(LAYOUT_ISOLATED_ATTRIBUTE, sessionId)
   const key = `${LAYOUT_STORAGE_PREFIX}${sessionId}`
   try {
-    const saved = own.getItem(key) ?? shared.getItem(key)
+    const saved = own.getItem(key) ?? sidebarLayout ?? shared.getItem(key)
     if (saved !== null) {
       const parsed = JSON.parse(saved) as { bySession?: Record<string, { layout?: { expanded?: boolean, mode?: string } }> }
       const layout = parsed.bySession?.[sessionId]?.layout
@@ -98,13 +98,25 @@ function buttonLabel(mode: Element): string {
     : 'Open full screen in new window'
 }
 
-function openWindow(button: HTMLElement): void {
-  const sessionId = button.closest(SESSION_SELECTOR)?.getAttribute('data-sidebar-right-session')
-  document.querySelector<HTMLElement>(TOGGLE_SELECTOR)?.click()
-  void invoke('create_app_window', {
-    sessionId: sessionId ?? undefined,
+async function openWindow(button: HTMLElement): Promise<void> {
+  const panel = button.closest(SESSION_SELECTOR)
+  const sessionId = panel?.getAttribute('data-sidebar-right-session')
+  if (!sessionId)
+    return
+  let sidebarLayout: string | undefined
+  try {
+    sidebarLayout = localStorage.getItem(`${LAYOUT_STORAGE_PREFIX}${sessionId}`) ?? undefined
+  }
+  catch (error) {
+    reportPluginError(error)
+  }
+  await invoke('create_app_window', {
+    sessionId,
+    sidebarLayout,
     presentation: PRESENTATION_FULL_SIDEBAR,
-  }).catch((error: unknown) => reportPluginError(error))
+  })
+  if (panel?.isConnected && panel.hasAttribute('data-sidebar-right-open') && !panel.closest('[hidden]'))
+    panel.querySelector<HTMLElement>(TOGGLE_SELECTOR)?.click()
 }
 
 function isFullSidebarDocument(): boolean {
@@ -172,7 +184,7 @@ function guardLastTab(): void {
 }
 
 function place(tooltip: Tooltip): void {
-  const mode = document.querySelector<HTMLElement>(FULLSCREEN_SELECTOR)
+  const mode = document.querySelector<HTMLElement>(`${FULLSCREEN_SELECTOR}:not([hidden] *)`)
   const parent = mode?.parentElement
   if (mode == null || parent == null)
     return
@@ -187,7 +199,7 @@ function place(tooltip: Tooltip): void {
     created.innerHTML = ICON
     created.addEventListener('click', () => {
       tooltip.hide()
-      openWindow(created)
+      void openWindow(created).catch((error: unknown) => reportPluginError(error))
     })
     tooltip.attach(created, label)
     parent.insertBefore(created, mode)
@@ -199,7 +211,7 @@ function place(tooltip: Tooltip): void {
   if (isFullSidebarDocument()) {
     conceal(button)
     conceal(mode)
-    conceal(document.querySelector(TOGGLE_SELECTOR))
+    conceal(mode.closest(SESSION_SELECTOR)?.querySelector(TOGGLE_SELECTOR))
   }
 }
 
@@ -239,7 +251,7 @@ function archivedSessionIds(data: unknown): string[] | undefined {
   }
 }
 
-export function presentFullSidebar(controller: RegisterController): void {
+export function presentFullSidebar(controller: RegisterController, sessionId?: string, collapseSidebar?: () => void): void {
   document.documentElement.setAttribute(FULL_SIDEBAR_ATTRIBUTE, FULL_SIDEBAR_PRESENTING)
   document.body?.style.setProperty('visibility', 'hidden', 'important')
   let ticks = 0
@@ -251,17 +263,25 @@ export function presentFullSidebar(controller: RegisterController): void {
       document.body?.style.removeProperty('visibility')
       return
     }
-    const expand = document.querySelector<HTMLElement>(EXPAND_SELECTOR)
-    if (!expandClicked && expand !== null) {
-      expandClicked = true
-      expand.click()
+    const panel = Array.from(document.querySelectorAll<HTMLElement>('[data-sidebar-right-panel]'))
+      .find(el => !el.closest('[hidden]') && el.dataset.sidebarRightSession === sessionId)
+    if (!panel)
+      return
+    if (!panel.hasAttribute('data-sidebar-right-open')) {
+      const expand = document.querySelector<HTMLElement>(`${EXPAND_SELECTOR}:not([hidden] *)`)
+      if (!expandClicked && expand !== null) {
+        expandClicked = true
+        expand.click()
+      }
       return
     }
-    const mode = document.querySelector<HTMLElement>(FULLSCREEN_SELECTOR)
-    if (mode == null)
+    if (panel.dataset.sidebarRightPanel !== 'fullscreen') {
+      panel.querySelector<HTMLElement>(FULLSCREEN_SELECTOR)?.click()
       return
-    if (mode.getAttribute('data-sidebar-right-mode') === 'fullscreen') {
-      mode.click()
+    }
+    const frame = document.querySelector('[data-shell-overlay]')?.parentElement
+    if (frame && !frame.hasAttribute('data-sidebar-collapsed') && collapseSidebar) {
+      collapseSidebar()
       return
     }
     settle()

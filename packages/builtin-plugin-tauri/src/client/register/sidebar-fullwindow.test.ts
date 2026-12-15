@@ -2,10 +2,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createLifecycleController } from '../controller'
 import { navigationFeature } from './navigation'
-import { FULL_SIDEBAR_ATTRIBUTE, presentFullSidebar } from './sidebar-fullwindow'
+import { FULL_SIDEBAR_ATTRIBUTE, presentFullSidebar, sidebarFullwindowFeature } from './sidebar-fullwindow'
 
-const { emit } = vi.hoisted(() => ({ emit: vi.fn().mockResolvedValue(undefined) }))
-vi.mock('../service/tauri', () => ({ emit, listen: vi.fn().mockResolvedValue(() => {}), invoke: vi.fn().mockResolvedValue(undefined) }))
+const { emit, invoke } = vi.hoisted(() => ({ emit: vi.fn().mockResolvedValue(undefined), invoke: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../service/tauri', () => ({ emit, listen: vi.fn().mockResolvedValue(() => {}), invoke }))
+const { getItem, setItem, removeItem } = Storage.prototype
 let dispose: (() => void) | undefined
 
 afterEach(() => {
@@ -15,10 +16,51 @@ afterEach(() => {
   document.body.style.removeProperty('visibility')
   document.documentElement.removeAttribute(FULL_SIDEBAR_ATTRIBUTE)
   document.documentElement.removeAttribute('data-dsh-tauri-layout-isolated')
+  Object.assign(Storage.prototype, { getItem, setItem, removeItem })
+  window.localStorage.clear()
   window.sessionStorage.clear()
   delete (window as Window & { __DSH_NAVIGATION__?: unknown }).__DSH_NAVIGATION__
   vi.useRealTimers()
   vi.clearAllMocks()
+})
+
+const sidebarLayout = JSON.stringify({ bySession: { target: { layout: { expanded: true, mode: 'push', activePaneId: 'pane1', tabs: { tab2: { title: 'PR changes' } } } } } })
+
+it('hands off the clicked session layout and only collapses the source on success', async () => {
+  document.body.innerHTML = '<div data-sidebar-right-session="target" data-sidebar-right-panel="push" data-sidebar-right-open><button data-sidebar-right-mode="fullscreen"></button><button data-sidebar-right-toggle></button></div>'
+  localStorage.setItem('dsh.sidebar-right.v1.target', sidebarLayout)
+  const collapse = vi.fn()
+  document.querySelector('[data-sidebar-right-toggle]')!.addEventListener('click', collapse)
+  dispose = sidebarFullwindowFeature.call({})
+  const open = document.querySelector<HTMLButtonElement>('[data-dsh-tauri-open-window]')!
+  open.click()
+  expect(collapse).not.toHaveBeenCalled()
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('create_app_window', { sessionId: 'target', presentation: 'full-sidebar', sidebarLayout })
+  await Promise.resolve()
+  expect(collapse).toHaveBeenCalledOnce()
+  invoke.mockRejectedValueOnce(new Error('window creation failed'))
+  open.click()
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('report_plugin_error', expect.anything()))
+  expect(collapse).toHaveBeenCalledOnce()
+})
+
+it('restores the source layout in a separate partition and waits for the requested session', () => {
+  vi.useFakeTimers()
+  const host = window as Window & { __DSH_NAVIGATION__?: unknown }
+  host.__DSH_NAVIGATION__ = { sessionId: 'target', presentation: 'full-sidebar', sidebarLayout }
+  document.body.innerHTML = '<main><div data-shell-overlay></div><div data-sidebar-right-panel="fullscreen" data-sidebar-right-session="other" data-sidebar-right-open><button data-sidebar-right-mode="push"></button></div></main>'
+  const toggleSidebar = vi.fn(() => document.querySelector('main')!.toggleAttribute('data-sidebar-collapsed'))
+  dispose = navigationFeature.call({ layout: { toggleSidebar } })
+  expect(JSON.parse(sessionStorage.getItem('dsh.sidebar-right.v1.target')!)).toMatchObject({
+    bySession: { target: { layout: { expanded: true, mode: 'fullscreen', tabs: { tab2: { title: 'PR changes' } } } } },
+  })
+  vi.advanceTimersByTime(500)
+  expect(emit).not.toHaveBeenCalled()
+  expect(toggleSidebar).not.toHaveBeenCalled()
+  document.querySelector('[data-sidebar-right-panel]')!.setAttribute('data-sidebar-right-session', 'target')
+  vi.advanceTimersByTime(500)
+  expect(toggleSidebar).toHaveBeenCalledOnce()
+  expect(emit).toHaveBeenCalledExactlyOnceWith('dsh://full-sidebar:ready')
 })
 
 it('cancels before the first poll without reporting readiness and keeps pending navigation', () => {
@@ -54,6 +96,7 @@ it('resumes pending navigation after reentry and reports ready only after expans
   vi.advanceTimersByTime(500)
   expect(emit).not.toHaveBeenCalled()
   const panel = mountCollapsedSidebar()
+  panel.setAttribute('data-sidebar-right-session', sessionId)
   await vi.advanceTimersByTimeAsync(750)
   expect(openSession).toHaveBeenCalledExactlyOnceWith(sessionId)
   expect(panel.hasAttribute('data-sidebar-right-open')).toBe(true)
@@ -114,7 +157,7 @@ it('restores visibility on presentation timeout without reporting readiness', ()
 
 it('reveals a completed full sidebar once and releases the presentation poll', () => {
   vi.useFakeTimers()
-  document.body.innerHTML = '<button data-sidebar-right-mode="inline"></button>'
+  document.body.innerHTML = '<div data-sidebar-right-panel="fullscreen" data-sidebar-right-open><button data-sidebar-right-mode="push"></button></div>'
   const controller = createLifecycleController()
   dispose = () => controller.dispose()
   presentFullSidebar(controller)
