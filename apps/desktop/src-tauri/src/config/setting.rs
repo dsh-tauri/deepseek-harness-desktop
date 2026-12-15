@@ -472,6 +472,10 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
     replacement.force_xwayland = current.force_xwayland;
     replacement.local_plugin_hmr = current.local_plugin_hmr;
     replacement.core_asar = current.core_asar;
+    replacement.toolchain_mode.clone_from(&current.toolchain_mode);
+    replacement.tool_takeover = current.tool_takeover.clone();
+    replacement.toolchain_overrides = current.toolchain_overrides.clone();
+    replacement.toolchain_selected = current.toolchain_selected.clone();
     replacement.dependencies_root.clone_from(&current.dependencies_root);
     replacement.plugin_registry.clone_from(&current.plugin_registry);
     replacement
@@ -721,6 +725,29 @@ mod tests {
                 "local_plugin_hmr": false
             })
         );
+    }
+
+    #[test]
+    fn wholesale_setting_writes_preserve_toolchain_fields() {
+        let mut current = Setting::default();
+        current.toolchain_mode = "always_bundled".to_string();
+        current.tool_takeover.node = false;
+        current.toolchain_overrides.insert(
+            "profile-demo".to_string(),
+            super::ToolchainOverrideSetting {
+                node: Some("D:\\node.exe".into()),
+                npm: None,
+                pnpm: None,
+            },
+        );
+        current.toolchain_selected.npm = Some("D:\\npm-cli.js".into());
+
+        let replacement = preserve_persisted_fields(Setting::default(), &current);
+
+        assert_eq!(replacement.toolchain_mode, "always_bundled");
+        assert!(!replacement.tool_takeover.node);
+        assert!(replacement.toolchain_overrides.contains_key("profile-demo"));
+        assert_eq!(replacement.toolchain_selected.npm.as_deref(), Some("D:\\npm-cli.js"));
     }
 
     #[test]

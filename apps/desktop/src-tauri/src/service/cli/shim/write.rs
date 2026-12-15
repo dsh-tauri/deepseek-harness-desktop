@@ -144,7 +144,24 @@ fn write_shim_file(target: &Path, content: &str) -> Result<bool, String> {
 fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
     let target = bin_dir.join(name);
     if is_dangling_symlink(&target) {
-        let _ = fs::remove_file(&target);
+        let ownership = super::super::ownership::read_ownership(bin_dir);
+        if !ownership.shims.contains_key(name) {
+            super::super::ownership::record_diff(
+                bin_dir,
+                format!(
+                    "{} is a dangling symlink without a DSH ownership record; left untouched",
+                    target.display()
+                ),
+            );
+            return Ok(false);
+        }
+        fs::remove_file(&target).map_err(|e| {
+            format!(
+                "SHIM_REMOVE_FAILED: remove dangling symlink {} failed: {e}",
+                target.display()
+            )
+        })?;
+        super::super::ownership::clear_shim_record(bin_dir, name)?;
         return Ok(true);
     }
     if !target.is_file() || is_foreign_file(&target) {
@@ -183,6 +200,19 @@ fn write_registered_shim(
     tool: &str,
     recorded_target: Option<&Path>,
 ) -> Result<bool, String> {
+    if is_dangling_symlink(target) {
+        let ownership = super::super::ownership::read_ownership(bin_dir);
+        if !ownership.shims.contains_key(name) {
+            super::super::ownership::record_diff(
+                bin_dir,
+                format!(
+                    "{} is a dangling symlink without a DSH ownership record; left untouched",
+                    target.display()
+                ),
+            );
+            return Ok(false);
+        }
+    }
     if target.exists() && is_foreign_file(target) {
         super::super::ownership::record_diff(
             bin_dir,
@@ -217,37 +247,48 @@ fn write_registered_shim(
     } else {
         None
     };
-    if !write_shim_file(target, content)? {
-        super::super::ownership::record_diff(
-            bin_dir,
-            format!(
-                "{} is owned by another program; DSH did not overwrite it",
-                target.display()
-            ),
-        );
-        return Ok(false);
+    match write_shim_file(target, content) {
+        Ok(true) => {}
+        Ok(false) => {
+            super::super::ownership::record_diff(
+                bin_dir,
+                format!(
+                    "{} is owned by another program; DSH did not overwrite it",
+                    target.display()
+                ),
+            );
+            return Ok(false);
+        }
+        Err(error) => {
+            restore_previous_shim(target, &previous);
+            return Err(error);
+        }
     }
     let bytes = encode_shim(target, content);
     if let Err(error) =
         super::super::ownership::record_shim(bin_dir, name, tool, recorded_target, &bytes)
     {
-        let restore = match previous {
-            Some(previous) => fs::write(target, previous),
-            None => match fs::remove_file(target) {
-                Ok(()) => Ok(()),
-                Err(remove_error) if remove_error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(remove_error) => Err(remove_error),
-            },
-        };
-        if let Err(restore_error) = restore {
-            log::error!(
-                "failed to restore shim {} after ownership commit failure: {restore_error}",
-                target.display()
-            );
-        }
+        restore_previous_shim(target, &previous);
         return Err(error);
     }
     Ok(true)
+}
+
+fn restore_previous_shim(target: &Path, previous: &Option<Vec<u8>>) {
+    let restore = match previous {
+        Some(previous) => fs::write(target, previous),
+        None => match fs::remove_file(target) {
+            Ok(()) => Ok(()),
+            Err(remove_error) if remove_error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(remove_error) => Err(remove_error),
+        },
+    };
+    if let Err(restore_error) = restore {
+        log::error!(
+            "failed to restore shim {} after write/ownership failure: {restore_error}",
+            target.display()
+        );
+    }
 }
 
 /// 主 `dsh` shim 路径下是否保留了用户自行安装的同名文件（用于状态展示）。
@@ -1173,6 +1214,35 @@ mod tests {
         std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(result.is_err());
         assert_eq!(std::fs::read(&target).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_shims_preserves_unowned_dangling_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let dir = temp_dir("dangling-unowned");
+        let bin_dir = dir.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let target = bin_dir.join(NODE_SHIM_SH_NAME);
+        symlink(dir.join("missing-target"), &target).unwrap();
+
+        remove_shims(&bin_dir).unwrap();
+
+        assert!(
+            std::fs::symlink_metadata(&target)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let ownership = crate::service::cli::ownership::read_ownership(&bin_dir);
+        assert!(
+            ownership
+                .diffs
+                .iter()
+                .any(|diff| diff.contains("dangling symlink"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

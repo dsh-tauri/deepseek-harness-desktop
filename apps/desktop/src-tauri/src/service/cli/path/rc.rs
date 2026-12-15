@@ -26,13 +26,14 @@ pub(super) const RC_FILES: [&str; 2] = [".zshrc", ".bashrc"];
 /// 才新建。读失败（非"不存在"）直接报错退出，绝不把"读不到"当作空文件去
 /// 全量覆盖用户配置；写入前先备份，写失败自动回滚（见 `write_rc_with_backup`）。
 #[cfg(not(windows))]
-pub(super) fn inject_shell_rc(app_handle: &AppHandle) -> Result<(), String> {
+pub(super) fn inject_shell_rc(app_handle: &AppHandle) -> Result<bool, String> {
     let home = app_handle
         .path()
         .home_dir()
         .map_err(|_| "RC_HOME_RESOLVE_FAILED: failed to resolve home directory".to_string())?;
     let block = format!("{RC_MARK_START}\nexport PATH=\"$HOME/.local/bin:$PATH\"\n{RC_MARK_END}\n");
 
+    let mut wrote_any = false;
     for name in RC_FILES {
         let rc_path = home.join(name);
         let original = match fs::read_to_string(&rc_path) {
@@ -65,9 +66,10 @@ pub(super) fn inject_shell_rc(app_handle: &AppHandle) -> Result<(), String> {
             continue;
         }
         write_rc_with_backup(&rc_path, &next)?;
+        wrote_any = true;
         log::info!("Injected PATH export into {}", rc_path.display());
     }
-    Ok(())
+    Ok(wrote_any)
 }
 
 /// Unix：从 rc 文件中移除注入块（保留用户其余配置，同样走备份 + 回滚写入）

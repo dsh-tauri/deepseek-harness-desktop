@@ -209,8 +209,11 @@ pub fn register_path(app_handle: &AppHandle) -> Result<(), String> {
             );
             return Ok(());
         }
-        inject_shell_rc(app_handle)?;
-        super::ownership::mark_path_registration(&bin_dir, None, true)?;
+        if inject_shell_rc(app_handle)? {
+            super::ownership::mark_path_registration(&bin_dir, None, true)?;
+        } else {
+            log::warn!("no shell rc file was updated; keeping PATH ownership unclaimed");
+        }
     }
     Ok(())
 }
@@ -260,7 +263,7 @@ pub fn unregister_path(app_handle: &AppHandle) -> Result<(), String> {
     {
         let bin_dir = get_bin_dir(app_handle);
         let ownership = super::ownership::read_ownership(&bin_dir);
-        if ownership.path_registered || rc_markers_present(app_handle) {
+        if ownership.path_registered {
             let incomplete_files = strip_shell_rc(app_handle)?;
             if incomplete_files.is_empty() {
                 super::ownership::mark_path_registration(&bin_dir, None, false)?;
@@ -269,6 +272,14 @@ pub fn unregister_path(app_handle: &AppHandle) -> Result<(), String> {
                     "partial shell rc cleanup left incomplete marker blocks; preserving PATH ownership state"
                 );
             }
+        } else if rc_markers_present(app_handle) {
+            log::warn!(
+                "shell profile contains a DSH PATH block without an ownership record; leaving it untouched"
+            );
+            super::ownership::record_diff(
+                &bin_dir,
+                "shell profile contains a DSH PATH block without a DSH ownership record; not removed automatically".to_string(),
+            );
         }
     }
     Ok(())

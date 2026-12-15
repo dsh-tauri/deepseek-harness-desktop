@@ -97,7 +97,26 @@ pub(super) fn ps1_tool_node_resolve(tool_node_baked: &str, use_tool_node: bool) 
     );
     block.push_str("$env:PATH = (Split-Path -Parent $node) + ';' + $env:PATH\n");
     block.push_str(PS1_INVOKE_DSH_NODE);
-    block.push_str("$env:ELECTRON_RUN_AS_NODE = '1'\n");
+    block
+}
+
+/// pnpm 的 PowerShell 解析：只有回退到烘焙的 Electron 时才启用 Node 模式，
+/// 选定工具 Node 或 DSH_NODE 不设置 ELECTRON_RUN_AS_NODE。
+pub(super) fn ps1_pnpm_node_resolve(tool_node_baked: &str, use_tool_node: bool) -> String {
+    if use_tool_node {
+        return ps1_tool_node_resolve(tool_node_baked, true);
+    }
+    let mut block = String::from("$node = $null\n");
+    block.push_str(
+        "if ($env:DSH_NODE) {\n    $node = $env:DSH_NODE\n    if ($node.StartsWith('\\\\?\\')) { $node = $node.Substring(4) }\n    if (-not (Test-Path -LiteralPath $node)) { $node = $null }\n}\n",
+    );
+    block.push_str(&format!(
+        "if (-not $node -and (Test-Path -LiteralPath '{tool_node_baked}')) {{ $node = '{tool_node_baked}'; $env:PATH = (Split-Path -Parent $node) + ';' + $env:PATH; $env:ELECTRON_RUN_AS_NODE = '1' }}\n"
+    ));
+    block.push_str(
+        "if (-not $node) {\n    Write-Error 'Runtime not found. Please run DeepSeek Harness Desktop to install it first.'\n    exit 1\n}\n",
+    );
+    block.push_str(PS1_INVOKE_DSH_NODE);
     block
 }
 

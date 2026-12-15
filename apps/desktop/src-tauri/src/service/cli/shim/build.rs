@@ -13,7 +13,8 @@ use super::templates::SH_USER_DSH_PRECEDENCE;
 use super::templates::SH_USER_NODE_PRECEDENCE;
 use super::templates::{
     CMD_USER_DSH_PRECEDENCE, PS1_USER_DSH_PRECEDENCE, SH_NODE_RESOLVE, cmd_node_resolve,
-    cmd_tool_node_resolve, cmd_user_node_precedence, ps1_node_resolve, ps1_tool_node_resolve,
+    cmd_tool_node_resolve, cmd_user_node_precedence, ps1_node_resolve, ps1_pnpm_node_resolve,
+    ps1_tool_node_resolve,
 };
 
 /// shim 内烘焙的依赖路径：全部来自运行时解析（依赖映射表 + 清单 `entry`），
@@ -189,6 +190,10 @@ fn candidates_text(candidates: &[String]) -> String {
 
 fn ps1_single_quote(text: &str) -> String {
     text.replace('\'', "''")
+}
+
+fn sh_single_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
 }
 
 // ---------------------------------------------------------------------------
@@ -378,7 +383,7 @@ pub fn build_pnpm_cmd_shim(paths: &ShimPaths) -> String {
         cmd_tool_node_resolve(&paths.tool_node_cmd(), true)
     } else {
         format!(
-            "set \"NODE=\"\nif defined DSH_NODE set \"NODE=%DSH_NODE%\"\nif not defined NODE goto :pnpm_node_ready\nif \"%NODE:~0,4%\"==\"\\\\?\\\" set \"NODE=%NODE:~4%\"\nif not exist \"%NODE%\" set \"NODE=\"\n:pnpm_node_ready\nif not defined NODE if exist \"{node_bin}\" set \"NODE={node_bin}\"\nif not defined NODE goto :no_node\nfor %%d in (\"%NODE%\") do set \"PATH=%%~dpd;%PATH%\"\n",
+            "set \"NODE=\"\nset \"PNPM_NODE_FALLBACK=\"\nif defined DSH_NODE set \"NODE=%DSH_NODE%\"\nif not defined NODE goto :pnpm_node_ready\nif \"%NODE:~0,4%\"==\"\\\\?\\\" set \"NODE=%NODE:~4%\"\nif not exist \"%NODE%\" set \"NODE=\"\n:pnpm_node_ready\nif not defined NODE if exist \"{node_bin}\" set \"PNPM_NODE_FALLBACK=1\"\nif not defined NODE if exist \"{node_bin}\" set \"NODE={node_bin}\"\nif not defined NODE goto :no_node\nif \"%PNPM_NODE_FALLBACK%\"==\"1\" set \"ELECTRON_RUN_AS_NODE=1\"\nfor %%d in (\"%NODE%\") do set \"PATH=%%~dpd;%PATH%\"\n",
             node_bin = paths.tool_node_cmd(),
         )
     };
@@ -480,7 +485,7 @@ if ($env:DSH_PREFER_BUNDLED_PNPM -eq '1' -and (Test-Path -LiteralPath $pnpmBin -
 
 if (-not (Test-Path -LiteralPath $pnpmCli -PathType Leaf)) {{
     [Console]::Error.WriteLine("[pnpm] pnpm entry not found: $pnpmCli")
-    [Console]::Error.WriteLine("[pnpm] checked candidates: {pnpm_candidates}")
+    [Console]::Error.WriteLine('[pnpm] checked candidates: {pnpm_candidates}')
     exit 1
 }}
 if ($pnpmNative) {{
@@ -499,7 +504,7 @@ exit $LASTEXITCODE
         pnpm_native = if paths.pnpm_native { "$true" } else { "$false" },
         pnpm_candidates = ps1_single_quote(&candidates_text(&paths.pnpm_candidates)),
         system_ca = paths.system_ca_flag(),
-        node_resolve = ps1_tool_node_resolve(&paths.tool_node_ps1(), paths.tool_node.is_some()),
+        node_resolve = ps1_pnpm_node_resolve(&paths.tool_node_ps1(), paths.tool_node.is_some()),
         console_preload = paths.console_preload_ps1(),
     )
 }
@@ -522,12 +527,31 @@ if [ -z "$NODE" ]; then
   exit 1
 fi
 export PATH="$(dirname "$NODE"):$PATH"
-export ELECTRON_RUN_AS_NODE=1
 "#
         )
     } else {
-        SH_NODE_RESOLVE.to_string()
+        let node_bin_baked = escape_path_sh(paths.tool_node_bin());
+        format!(
+            r#"NODE=""
+if [ -n "$DSH_NODE" ] && [ -x "$DSH_NODE" ]; then
+  NODE="$DSH_NODE"
+fi
+if [ -z "$NODE" ] && [ -x '{node_bin_baked}' ]; then
+  NODE='{node_bin_baked}'
+  export ELECTRON_RUN_AS_NODE=1
+  export PATH="$(dirname "$NODE"):$PATH"
+fi
+if [ -z "$NODE" ]; then
+  echo "Runtime not found. Please run DeepSeek Harness Desktop to install it first." >&2
+  exit 1
+fi
+"#
+        )
     };
+    let pnpm_candidates = sh_single_quote(&format!(
+        "[pnpm] checked candidates: {}",
+        candidates_text(&paths.pnpm_candidates)
+    ));
     format!(
         r#"#!/bin/sh
 # DeepSeek Harness Desktop - pnpm command shim (generated)
@@ -548,7 +572,7 @@ if [ "$DSH_PREFER_BUNDLED_PNPM" = "1" ] && [ -f "$PNPM_BIN" ]; then PNPM_CLI="$P
 
 if [ ! -f "$PNPM_CLI" ]; then
   echo "[pnpm] pnpm entry not found: $PNPM_CLI" >&2
-  echo "[pnpm] checked candidates: {pnpm_candidates}" >&2
+  printf '%s\n' {pnpm_candidates} >&2
   exit 1
 fi
 if [ "$PNPM_NATIVE" = "1" ]; then
@@ -562,7 +586,7 @@ exec "$NODE"{system_ca} "$PNPM_CLI" "$@"
         pnpm_bin = escape_path_sh(&paths.pnpm_bin),
         pnpm_cli = paths.pnpm_cli_sh(),
         pnpm_native = if paths.pnpm_native { "1" } else { "0" },
-        pnpm_candidates = candidates_text(&paths.pnpm_candidates),
+        pnpm_candidates = pnpm_candidates,
         system_ca = paths.system_ca_flag(),
         node_resolve = node_resolve,
     )
@@ -770,7 +794,7 @@ if (-not $systemGitWorks -and $gitDir -and (Test-Path -LiteralPath (Join-Path $g
 if (-not (Test-Path -LiteralPath $npmCli -PathType Leaf)) {{
     [Console]::Error.WriteLine("[{shim_name}] npm cli not found: $npmCli")
     [Console]::Error.WriteLine("[{shim_name}] resolved node: $node")
-    [Console]::Error.WriteLine("[{shim_name}] checked candidates: {npm_candidates}")
+    [Console]::Error.WriteLine('[{shim_name}] checked candidates: {npm_candidates}')
     exit 1
 }}
 Invoke-DshNode{console_preload}{system_ca} $npmCli @args
@@ -1565,6 +1589,41 @@ exit $LASTEXITCODE
         );
         assert!(ps1.find("if ($pnpmNative)").unwrap() < ps1.find("$node = $null").unwrap());
         assert!(sh.find("if [ \"$PNPM_NATIVE\" = \"1\" ]; then").unwrap() < sh.find("NODE=\"\"").unwrap());
+    }
+
+    #[test]
+    fn pnpm_candidate_diagnostics_are_shell_literals() {
+        let mut paths = shim_paths_for(&sample_app_dir());
+        paths.pnpm_candidates = vec![
+            "C:\\$(touch marker)\\pnpm.cjs".to_string(),
+            "C:\\o'brien\\pnpm.cjs".to_string(),
+        ];
+
+        let ps1 = build_pnpm_ps1_shim(&paths);
+        assert!(
+            ps1.contains("[Console]::Error.WriteLine('[pnpm] checked candidates: C:\\$(touch marker)\\pnpm.cjs; C:\\o''brien\\pnpm.cjs')"),
+            "{ps1}"
+        );
+        let sh = build_pnpm_sh_shim(&paths);
+        assert!(
+            sh.contains("printf '%s\\n' '[pnpm] checked candidates: C:\\$(touch marker)\\pnpm.cjs; C:\\o'\\''brien\\pnpm.cjs'"),
+            "{sh}"
+        );
+    }
+
+    #[test]
+    fn pnpm_shims_only_enter_electron_node_mode_for_the_baked_fallback() {
+        let mut paths = shim_paths_for(&sample_app_dir());
+        let ps1_fallback = build_pnpm_ps1_shim(&paths);
+        assert!(ps1_fallback.contains("$env:ELECTRON_RUN_AS_NODE = '1'"));
+        let sh_fallback = build_pnpm_sh_shim(&paths);
+        assert!(sh_fallback.contains("export ELECTRON_RUN_AS_NODE=1"));
+
+        paths.tool_node = Some(sample_app_dir().join("runtime/node.exe"));
+        let ps1_tool = build_pnpm_ps1_shim(&paths);
+        assert!(!ps1_tool.contains("ELECTRON_RUN_AS_NODE"), "{ps1_tool}");
+        let sh_tool = build_pnpm_sh_shim(&paths);
+        assert!(!sh_tool.contains("ELECTRON_RUN_AS_NODE"), "{sh_tool}");
     }
 
     #[test]

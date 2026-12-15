@@ -204,29 +204,60 @@ pub(crate) fn revoke_locked(app_handle: &AppHandle) -> Result<CliLinkStatus, Str
         let (_, value) = match staged {
             Ok(staged) => staged,
             Err(error) => {
-                let _ = config::rollback_changed_setting_fields(
+                return Err(match config::rollback_changed_setting_fields(
                     app_handle,
                     &old_setting,
                     &attempted,
-                );
-                return Err(error);
+                ) {
+                    Ok(_) => error,
+                    Err(rollback_error) => {
+                        format!("{error}; setting rollback failed: {rollback_error}")
+                    }
+                });
             }
         };
         if let Err(error) = remove_locked(app_handle) {
-            let _ =
-                config::rollback_changed_setting_fields(app_handle, &old_setting, &attempted);
-            return Err(error);
+            return Err(rollback_revoke_failure(
+                app_handle,
+                &old_setting,
+                &attempted,
+                error,
+            ));
         }
         let bin_dir = get_bin_dir(app_handle);
         if let Err(error) = ownership::update_ownership(&bin_dir, |file| {
             file.revoked = true;
             file.last_applied_at = Some(ownership::now_rfc3339());
         }) {
-            let _ =
-                config::rollback_changed_setting_fields(app_handle, &old_setting, &attempted);
-            let _ = sync_from_settings_locked(app_handle);
-            return Err(error);
+            return Err(rollback_revoke_failure(
+                app_handle,
+                &old_setting,
+                &attempted,
+                error,
+            ));
         }
         config::emit_staged_setting(app_handle, &value);
         Ok(get_status(app_handle))
+}
+
+fn rollback_revoke_failure(
+    app_handle: &AppHandle,
+    old_setting: &config::Setting,
+    attempted: &config::Setting,
+    cause: String,
+) -> String {
+    let mut errors = Vec::new();
+    if let Err(error) =
+        config::rollback_changed_setting_fields(app_handle, old_setting, attempted)
+    {
+        errors.push(format!("setting rollback failed: {error}"));
+    }
+    if let Err(error) = sync_from_settings_locked(app_handle) {
+        errors.push(format!("resource restore failed: {error}"));
+    }
+    if errors.is_empty() {
+        cause
+    } else {
+        format!("{cause}; {}", errors.join("; "))
+    }
 }
