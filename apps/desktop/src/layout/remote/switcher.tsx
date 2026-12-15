@@ -126,12 +126,18 @@ export function RemoteSwitcher({ onChange, visible = true, onManage, onSync, sel
                   id={`device-${item.url}`}
                   textValue={item.name}
                   isDisabled={pendingId !== null}
-                  onAction={() => selection?.select({ ...item, workspace: session })}
+                  onAction={() => {
+                    if (device?.url !== item.url)
+                      selection?.select({ ...item, workspace: session })
+                  }}
                 >
                   <span className="flex w-full items-center gap-2">
                     <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', item.online ? 'bg-success' : 'bg-line-strong')} />
                     <NodesDown className="size-3.5 shrink-0 text-muted" />
                     <Label className="truncate">{item.name}</Label>
+                    <If cond={device?.url === item.url}>
+                      <Description className="ml-auto">{t('remote.current')}</Description>
+                    </If>
                   </span>
                 </Dropdown.Item>
               ))}

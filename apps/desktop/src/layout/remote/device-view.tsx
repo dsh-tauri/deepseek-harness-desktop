@@ -1,23 +1,43 @@
 import type { RemoteSelection } from '@/hooks/use-remote-devices'
+import { useWatch } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
-import { useEffect, useEffectEvent, useRef } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { If } from 'react-if-lite'
+import { useDshStyle } from '@/hooks/use-dsh-style'
 import { toast } from '@/utils/toast'
+import { Loadable } from '../startup/loadable'
 
 interface BrowserGuest extends HTMLElement {
   loadURL: (url: string) => Promise<void>
+  executeJavaScript: (code: string) => Promise<unknown>
 }
 
 export function DeviceView({ device, onClose }: { device: RemoteSelection, onClose: () => void }) {
   const hostRef = useRef<HTMLDivElement>(null)
+  const [{ colorScheme }] = useDshStyle()
+  const [loaded, setLoaded] = useState<RemoteSelection | null>(null)
   const { t } = useTranslation()
   const reportFailure = useEffectEvent(() => {
     onClose()
     toast(t('remote.connect_failed'), {})
   })
-  const { name, url, workspace } = device
+  useWatch([loaded, colorScheme], () => {
+    const guest = hostRef.current?.querySelector<BrowserGuest>('webview')
+    if (!guest || loaded !== device)
+      return
+    const theme = (colorScheme ?? document.documentElement.dataset.theme) === 'light' ? 'light' : 'dark'
+    const origin = JSON.stringify(new URL(device.url).origin)
+    void guest.executeJavaScript(`
+      if (location.origin === ${origin} && (location.pathname === '/app' || location.pathname.startsWith('/app/'))) {
+        window.dispatchEvent(new StorageEvent('storage', { key: 'dsh.remote.theme', newValue: '${theme}' }))
+      }
+    `).catch(() => {})
+  })
 
+  // keep:effect 绑定 Electron guest 的导航事件与分区租约，切换设备时一并释放。
   useEffect(() => {
+    const { name, url, workspace } = device
     let disposed = false
     let guest: BrowserGuest | undefined
     let lease: string | undefined
@@ -32,8 +52,17 @@ export function DeviceView({ device, onClose }: { device: RemoteSelection, onClo
       reportFailure()
     }
 
-    function navigate() {
-      void guest?.loadURL(url).catch(fail)
+    async function navigate() {
+      if (!guest || disposed)
+        return
+      try {
+        await guest.loadURL(url)
+        if (!disposed)
+          setLoaded(device)
+      }
+      catch {
+        fail()
+      }
     }
 
     async function attach() {
@@ -60,7 +89,16 @@ export function DeviceView({ device, onClose }: { device: RemoteSelection, onClo
       if (lease)
         release(lease)
     }
-  }, [name, url, workspace])
+  }, [device])
 
-  return <div ref={hostRef} className="pointer-events-auto absolute inset-0 z-10 bg-panel" />
+  return (
+    <div className="pointer-events-auto absolute inset-0 z-10 bg-panel">
+      <div ref={hostRef} className={loaded === device ? 'size-full' : 'invisible size-full'} />
+      <If cond={loaded !== device}>
+        <div className="absolute inset-0">
+          <Loadable subtitle={t('remote.loading')} />
+        </div>
+      </If>
+    </div>
+  )
 }
