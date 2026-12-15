@@ -276,7 +276,7 @@ export function ConfigEnvironment() {
   })
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <Panel.Header
         title={t('config.environment')}
         testId="dsh-config-panel-title"
@@ -293,7 +293,8 @@ export function ConfigEnvironment() {
           </Button>
         )}
       />
-      <div className="space-y-0.5 px-1" data-testid="dsh-config-environment">
+      <div>
+      <div className="space-y-0.5 px-1 pb-3" data-testid="dsh-config-environment">
         <Info term={t('ui.current_version')} className="py-0.5 text-[13px] leading-5">{info?.app_version ?? '-'}</Info>
         <Info term={t('ui.dsh_version')} className="py-0.5 text-[13px] leading-5">{info?.dsh_version ?? '-'}</Info>
         <Info term={t('ui.node_version')} className="py-0.5 text-[13px] leading-5">{info?.node_version ? `v${info.node_version}` : '-'}</Info>
@@ -303,12 +304,12 @@ export function ConfigEnvironment() {
       </div>
       <div className="border-t border-line/60" data-testid="dsh-config-environment-divider" />
       <div className="divide-y divide-line/50 px-1">
-        <div className="py-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="py-3">
+          <div className="flex items-center justify-between gap-4">
             <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium leading-5 text-ink">
               {t('network.proxy_url')}
               <Tooltip delay={0}>
-                <Button isIconOnly size="sm" variant="ghost" className="inline-flex size-5 min-h-0! min-w-0! shrink-0 items-center justify-center p-0! text-muted" aria-label={t('network.description')}>
+                <Button isIconOnly size="sm" variant="ghost" className="inline-flex size-5 min-h-0! min-w-0! shrink-0 translate-y-px items-center justify-center p-0! text-muted" aria-label={t('network.description')}>
                   <CircleInfo className="block size-3.5" />
                 </Button>
                 <Tooltip.Content className="max-w-[320px]">{`${t('network.description')} ${t('network.formats')}`}</Tooltip.Content>
@@ -372,7 +373,7 @@ export function ConfigEnvironment() {
             </div>
           </If>
         </div>
-        <div className="flex items-center justify-between gap-4 py-2.5">
+        <div className="flex items-center justify-between gap-4 py-3">
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-[13px] font-medium leading-5 text-ink">{t('ui.heap_limit')}</span>
             <If cond={heapLimit?.runtime_max_mb != null}>
@@ -414,12 +415,12 @@ export function ConfigEnvironment() {
             </Button>
           </div>
         </div>
-        <div className="flex items-center justify-between gap-4 py-2.5">
+        <div className="flex items-center justify-between gap-4 py-3">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex items-center gap-1 text-[13px] font-medium leading-5 text-ink">
               {t('ui.cli_link_enabled')}
               <Tooltip delay={0}>
-                <Button isIconOnly size="sm" variant="ghost" className="inline-flex size-5 min-h-0! min-w-0! shrink-0 items-center justify-center p-0! text-muted" aria-label={t('ui.cli_link_hint')}>
+                <Button isIconOnly size="sm" variant="ghost" className="inline-flex size-5 min-h-0! min-w-0! shrink-0 translate-y-px items-center justify-center p-0! text-muted" aria-label={t('ui.cli_link_hint')}>
                   <CircleInfo className="block size-3.5" />
                 </Button>
                 <Tooltip.Content>{t('ui.cli_link_hint')}</Tooltip.Content>
@@ -451,7 +452,7 @@ export function ConfigEnvironment() {
           {takeoverTools.map(({ tool, info, labelKey }) => {
             const systemTakeover = info?.user_detected === true
             return (
-              <div key={tool} className="flex items-center justify-between gap-4 py-2.5" data-testid={`dsh-tool-takeover-${tool}`}>
+              <div key={tool} className="flex items-center justify-between gap-4 py-3" data-testid={`dsh-tool-takeover-${tool}`}>
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium leading-5 text-ink">
                     {t(labelKey)}
@@ -503,7 +504,7 @@ export function ConfigEnvironment() {
             )
           })}
         </div>
-        <div className="flex items-center justify-between gap-4 py-2.5">
+        <div className="flex items-center justify-between gap-4 py-3">
           <span className="text-[13px] font-medium leading-5 text-ink">{t('ui.toolchain_mode')}</span>
           <Select
             variant="secondary"
@@ -538,6 +539,7 @@ export function ConfigEnvironment() {
             </Select.Popover>
           </Select>
         </div>
+      </div>
       </div>
     </div>
   )
