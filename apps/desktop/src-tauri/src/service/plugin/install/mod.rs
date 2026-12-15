@@ -39,7 +39,7 @@ use crate::service::profile::{
 use crate::{AppHandle, Window, config};
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::Emitter;
 
 // plugin 兄弟模块的再导出：子模块经 `super::` 统一从这里取，跨模块边界只在此定义。
@@ -51,7 +51,7 @@ pub(crate) use super::preset::{
 };
 pub(crate) use super::process::{
     PREINSTALL_LOG_EVENT, PidGuard, PreinstallLogPayload, ProcessOwner, acquire_operation_lock,
-    acquire_process_lock, new_process_owner, run_plugin_process,
+    acquire_process_lock, new_process_owner, register_install_cancel, run_plugin_process,
 };
 pub(crate) use super::recovery::is_actionable_plugin_ref;
 pub(crate) use super::uninstall_recovery;
@@ -139,7 +139,7 @@ fn policy_verification_retry_delay(retry: usize) -> std::time::Duration {
 /// 一次安装操作的目标：`id` 是稳定标识（错误记录 / 快照 / bundles 对账），
 /// `name` 是 `node_modules` 下的目录名（产物核验与入口补构建用，无法解析时为
 /// `None`，此时跳过这两步），`spec` 是最终交给 `dsh plugin add` 的参数。
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct InstallTarget {
     pub id: String,
     pub name: Option<String>,
@@ -148,7 +148,7 @@ pub(crate) struct InstallTarget {
 
 pub async fn install(app_handle: &AppHandle, ids: &[String]) -> Result<(), String> {
     let targets = preset_targets(app_handle, ids)?;
-    install_with_cancel(app_handle, targets, None, new_process_owner()).await
+    install_with_cancel(app_handle, targets, new_process_owner()).await
 }
 
 /// 内置插件启动自愈专用入口：取消信号会阻止被结束的 pnpm/dsh 进程再次进入
@@ -171,29 +171,61 @@ pub async fn install_specs(app_handle: &AppHandle, specs: &[String]) -> Result<(
     if targets.is_empty() {
         return Err("PLUGIN_SPECS_EMPTY: no plugin specs provided".to_string());
     }
-    install_with_cancel(app_handle, targets, None, new_process_owner()).await
+    install_with_cancel(app_handle, targets, new_process_owner()).await
+}
+
+fn ensure_not_cancelled(
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
+) -> Result<(), String> {
+    if cancel.is_some_and(|signal| *signal.borrow()) {
+        return Err("PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled".to_string());
+    }
+    Ok(())
+}
+
+async fn with_cancel<T>(
+    future: impl std::future::Future<Output = T>,
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
+) -> Result<T, String> {
+    ensure_not_cancelled(cancel)?;
+    tokio::pin!(future);
+    match cancel {
+        Some(signal) => {
+            let mut wait = signal.clone();
+            tokio::select! {
+                value = &mut future => Ok(value),
+                _ = wait.wait_for(|cancelled| *cancelled) => {
+                    Err("PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled".to_string())
+                }
+            }
+        }
+        None => Ok(future.await),
+    }
 }
 
 async fn resolve_targets(
     app_handle: &AppHandle,
-    targets: Vec<InstallTarget>,
+    targets: &[InstallTarget],
+    runtime: Option<&str>,
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
 ) -> Result<Vec<InstallTarget>, String> {
+    ensure_not_cancelled(cancel)?;
     if !targets
         .iter()
         .any(|target| spec::is_bare_package_spec(&target.spec))
     {
-        return Ok(targets);
+        return Ok(targets.to_vec());
     }
-    let Some(runtime) = crate::service::core::active_version(app_handle) else {
+    let Some(runtime) = runtime else {
         log::warn!(
             "active dsh version unavailable; installing bare plugin specs without compatibility resolution"
         );
-        return Ok(targets);
+        return Ok(targets.to_vec());
     };
     let results = futures_util::future::join_all(
         targets
-            .into_iter()
-            .map(|target| resolve_target(app_handle, target, &runtime)),
+            .iter()
+            .map(|target| resolve_target(app_handle, target, runtime, cancel)),
     )
     .await;
     results.into_iter().collect()
@@ -201,13 +233,15 @@ async fn resolve_targets(
 
 async fn resolve_target(
     app_handle: &AppHandle,
-    target: InstallTarget,
+    target: &InstallTarget,
     runtime: &str,
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
 ) -> Result<InstallTarget, String> {
     if !spec::is_bare_package_spec(&target.spec) {
-        return Ok(target);
+        return Ok(target.clone());
     }
-    let registry = packument(app_handle, &target.spec).await;
+    let registry = with_cancel(packument(app_handle, &target.spec), cancel).await?;
+    ensure_not_cancelled(cancel)?;
     if registry.is_none() {
         log::warn!(
             "failed to fetch registry metadata for {}; leaving bare spec to dsh",
@@ -223,8 +257,39 @@ async fn resolve_target(
     }
     Ok(InstallTarget {
         spec: resolved,
-        ..target
+        ..target.clone()
     })
+}
+
+async fn resolve_install_targets(
+    app_handle: &AppHandle,
+    requested: &[InstallTarget],
+    cancel: Option<&tokio::sync::watch::Receiver<bool>>,
+) -> Result<(Vec<InstallTarget>, PathBuf, PathBuf), String> {
+    const MAX_CORE_RESOLVE_ATTEMPTS: usize = 3;
+    for attempt in 1..=MAX_CORE_RESOLVE_ATTEMPTS {
+        ensure_not_cancelled(cancel)?;
+        let runtime = core::active_version(app_handle);
+        let dsh_bin = core::active_dsh_binary(app_handle);
+        let cwd = core::active_core_dir(app_handle);
+        let resolved = resolve_targets(app_handle, requested, runtime.as_deref(), cancel).await?;
+        ensure_not_cancelled(cancel)?;
+        let current_bin = core::active_dsh_binary(app_handle);
+        let current_cwd = core::active_core_dir(app_handle);
+        if core::active_version(app_handle) == runtime
+            && current_bin == dsh_bin
+            && current_cwd == cwd
+        {
+            return Ok((resolved, current_bin, current_cwd));
+        }
+        log::warn!(
+            "active dsh core changed while resolving plugin versions (attempt {attempt}/{MAX_CORE_RESOLVE_ATTEMPTS}); re-resolving"
+        );
+    }
+    Err(
+        "CORE_CHANGED_DURING_PLUGIN_INSTALL: active dsh core changed while resolving plugin versions"
+            .to_string(),
+    )
 }
 
 /// 预设 id → 安装目标：解析捆绑目录与清单 spec，规范化为 `git+https://`。
@@ -399,11 +464,11 @@ fn heal_locked_release_age(profile: &Path, output: &str) -> bool {
 async fn install_with_cancel(
     app_handle: &AppHandle,
     targets: Vec<InstallTarget>,
-    cancel: Option<tokio::sync::watch::Receiver<bool>>,
     owner: ProcessOwner,
 ) -> Result<(), String> {
     let operation = acquire_operation_lock().await?;
-    install_with_guard(app_handle, targets, cancel, owner, &operation).await
+    let (_cancel_guard, cancel) = register_install_cancel(owner);
+    install_with_guard(app_handle, targets, Some(cancel), owner, &operation).await
 }
 
 async fn install_with_guard(
@@ -413,15 +478,15 @@ async fn install_with_guard(
     owner: ProcessOwner,
     _operation: &tokio::sync::OwnedMutexGuard<()>,
 ) -> Result<(), String> {
-    let targets = resolve_targets(app_handle, targets).await?;
     if targets.is_empty() {
         return Err("PREINSTALL_EMPTY: no plugins selected".to_string());
     }
+    let requested = targets;
+    ensure_not_cancelled(cancel.as_ref())?;
 
-    let specs: Vec<&str> = targets.iter().map(|t| t.spec.as_str()).collect();
     // 规范化后 `git+...` 前缀即 git 托管依赖：pnpm 安装时需要实际可用的 git
     // （见下方预检）；npm 包名（如 `dshmarket`）与 `link:` 本地依赖无需 git。
-    let needs_git = specs.iter().any(|s| s.starts_with("git+"));
+    let needs_git = requested.iter().any(|t| t.spec.starts_with("git+"));
 
     // git 托管插件安装前预检（issue #369）：Linux/macOS 完全依赖系统 git（不在
     // 空白 Windows 自动配置范围，`config::git_runtime_ready` 非 Windows 恒真），
@@ -441,13 +506,8 @@ async fn install_with_guard(
     cli::ensure_shims(app_handle)?;
 
     let node = crate::service::workflow::electron_executable(app_handle)?;
-    // 活动核心的 dsh 入口：本地核心存在时用本地 CLI，否则预打包
-    let dsh_bin = core::active_dsh_binary(app_handle);
     if !node.exists() {
         return Err("NODE_NOT_FOUND: Node.js runtime missing".to_string());
-    }
-    if !config::core_entry_exists(&dsh_bin) {
-        return Err("HARNESS_NOT_FOUND: dsh CLI missing".to_string());
     }
 
     let window = crate::utils::operation_window(app_handle)
@@ -462,6 +522,14 @@ async fn install_with_guard(
     // 精确的已审查 zod 版本，避免 registry 元数据瞬时失败阻断插件安装（issue #222）。
     super::ensure_profile_pnpm_policy(app_handle)?;
     let envs = build_plugin_envs(app_handle, prefer_bundled_pnpm)?;
+    ensure_not_cancelled(cancel.as_ref())?;
+    let (targets, dsh_bin, cwd) =
+        resolve_install_targets(app_handle, &requested, cancel.as_ref()).await?;
+    ensure_not_cancelled(cancel.as_ref())?;
+    if !config::core_entry_exists(&dsh_bin) {
+        return Err("HARNESS_NOT_FOUND: dsh CLI missing".to_string());
+    }
+    let specs: Vec<&str> = targets.iter().map(|t| t.spec.as_str()).collect();
 
     // 拼装命令行参数
     let profile = active_profile(app_handle);
@@ -486,7 +554,6 @@ async fn install_with_guard(
     ]);
     args.extend(specs.iter().map(OsString::from));
 
-    let cwd = crate::service::core::active_core_dir(app_handle);
     // 日志打印实际传给 dsh 的 spec（此前打印 id 会误导排查：安装用的是 spec）
     log::info!("Running dsh plugin install for {specs:?}");
 
@@ -1431,5 +1498,37 @@ mod tests {
             "false 唤醒不得缩短退避，实际等了 {:?}",
             started.elapsed()
         );
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_pending_compatibility_lookup() {
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        let sender = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            let _ = tx.send(true);
+        });
+
+        let err = with_cancel(std::future::pending::<()>(), Some(&rx))
+            .await
+            .unwrap_err();
+
+        assert!(err.starts_with("PLUGIN_OPERATION_CANCELLED:"), "{err}");
+        sender.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn pre_cancelled_operation_skips_compatibility_lookup() {
+        let (_tx, rx) = tokio::sync::watch::channel(true);
+
+        let err = with_cancel(std::future::pending::<()>(), Some(&rx))
+            .await
+            .unwrap_err();
+
+        assert!(err.starts_with("PLUGIN_OPERATION_CANCELLED:"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn compatibility_lookup_returns_value_without_cancel_signal() {
+        assert_eq!(with_cancel(async { "ok" }, None).await.unwrap(), "ok");
     }
 }

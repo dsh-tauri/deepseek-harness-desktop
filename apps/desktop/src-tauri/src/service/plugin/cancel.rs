@@ -23,10 +23,15 @@ pub struct PreinstallCancelPayload {}
 
 /// 强制结束当前插件安装进程树。返回是否找到并成功结束了活动进程。
 pub(crate) async fn terminate_active_install() -> bool {
+    let signalled = super::process::cancel_waiting_installs();
     let active = super::process::active_plugin_processes();
     if active.is_empty() {
-        log::debug!("plugin install cancel: no active install process");
-        return false;
+        if signalled {
+            log::debug!("plugin install cancel: signalled install operation waiting before spawn");
+        } else {
+            log::debug!("plugin install cancel: no active install process");
+        }
+        return signalled;
     }
     tauri::async_runtime::spawn_blocking(move || terminate_pid_trees(active))
         .await
@@ -324,6 +329,22 @@ mod tests {
         assert!(exited.is_ok(), "hung plugin child should be force-killed");
 
         drop(guard);
+        assert_eq!(super::super::process::active_plugin_pid(owner), None);
+    }
+
+    #[tokio::test]
+    async fn cancel_signals_operation_waiting_before_process_registration() {
+        let _test_guard = super::super::process::TEST_PROCESS_LOCK.lock().await;
+        let owner = super::super::process::new_process_owner();
+        let (_guard, mut cancel) = super::super::process::register_install_cancel(owner);
+
+        assert!(terminate_active_install().await);
+        tokio::time::timeout(std::time::Duration::from_secs(1), cancel.changed())
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert!(*cancel.borrow());
         assert_eq!(super::super::process::active_plugin_pid(owner), None);
     }
 

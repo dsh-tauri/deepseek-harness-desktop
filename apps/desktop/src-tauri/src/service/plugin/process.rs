@@ -50,6 +50,9 @@ pub(crate) struct ActivePluginProcess {
 static NEXT_PROCESS_OWNER: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_PLUGIN_PIDS: OnceLock<Mutex<HashMap<ProcessOwner, ActivePluginProcess>>> =
     OnceLock::new();
+static ACTIVE_INSTALL_CANCELS: OnceLock<
+    Mutex<HashMap<ProcessOwner, tokio::sync::watch::Sender<bool>>>,
+> = OnceLock::new();
 static PLUGIN_PROCESS_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
 static PLUGIN_OPERATION_LOCK: OnceLock<Arc<tokio::sync::Mutex<()>>> = OnceLock::new();
 #[cfg(test)]
@@ -62,12 +65,51 @@ fn active_pid_lock() -> &'static Mutex<HashMap<ProcessOwner, ActivePluginProcess
     ACTIVE_PLUGIN_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn active_cancel_lock() -> &'static Mutex<HashMap<ProcessOwner, tokio::sync::watch::Sender<bool>>> {
+    ACTIVE_INSTALL_CANCELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn cleanup_failure_sender() -> &'static tokio::sync::watch::Sender<Option<(ProcessOwner, String)>> {
     PLUGIN_CLEANUP_FAILURE.get_or_init(|| tokio::sync::watch::channel(None).0)
 }
 
 pub(crate) fn new_process_owner() -> ProcessOwner {
     ProcessOwner(NEXT_PROCESS_OWNER.fetch_add(1, Ordering::Relaxed))
+}
+
+pub(crate) struct InstallCancelGuard {
+    owner: ProcessOwner,
+}
+
+pub(crate) fn register_install_cancel(
+    owner: ProcessOwner,
+) -> (InstallCancelGuard, tokio::sync::watch::Receiver<bool>) {
+    let (sender, receiver) = tokio::sync::watch::channel(false);
+    active_cancel_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(owner, sender);
+    (InstallCancelGuard { owner }, receiver)
+}
+
+impl Drop for InstallCancelGuard {
+    fn drop(&mut self) {
+        active_cancel_lock()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&self.owner);
+    }
+}
+
+pub(crate) fn cancel_waiting_installs() -> bool {
+    let cancels = active_cancel_lock()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let signalled = !cancels.is_empty();
+    for sender in cancels.values() {
+        let _ = sender.send(true);
+    }
+    signalled
 }
 
 pub(crate) fn active_plugin_pid(owner: ProcessOwner) -> Option<u32> {
