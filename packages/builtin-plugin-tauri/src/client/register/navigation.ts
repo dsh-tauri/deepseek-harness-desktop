@@ -18,6 +18,7 @@ const NAVIGATION_TIMEOUT_MS = 30_000
 interface InjectedNavigation {
   sessionId?: unknown
   presentation?: unknown
+  sidebarLayout?: unknown
 }
 
 function injectedSessionConsumed(sessionId: string): boolean {
@@ -37,7 +38,7 @@ function markInjectedSessionConsumed(sessionId: string): void {
   }
 }
 
-function takeInjectedNavigation(): { sessionId?: string | undefined, presentation?: string | undefined, consumed: boolean } {
+function takeInjectedNavigation(): { sessionId?: string | undefined, presentation?: string | undefined, sidebarLayout?: string | undefined, consumed: boolean } {
   const host = window as unknown as Record<string, unknown>
   const payload = host[NAVIGATION_GLOBAL] as InjectedNavigation | undefined
   if (payload === undefined)
@@ -49,7 +50,8 @@ function takeInjectedNavigation(): { sessionId?: string | undefined, presentatio
   const sessionId = payload.sessionId
   if (typeof sessionId !== 'string' || sessionId.trim() === '')
     return { presentation, consumed: false }
-  return { sessionId, presentation, consumed: injectedSessionConsumed(sessionId) }
+  const sidebarLayout = typeof payload.sidebarLayout === 'string' ? payload.sidebarLayout : undefined
+  return { sessionId, presentation, sidebarLayout, consumed: injectedSessionConsumed(sessionId) }
 }
 
 function consumeInjectedSession(controller: RegisterController, adapter: ClientAdapter, sessionId: string): void {
@@ -91,7 +93,7 @@ function consumeInjectedSession(controller: RegisterController, adapter: ClientA
   open()
 }
 
-export const navigationFeature = defineRegister<ClientContext>((controller, _ctx, adapter) => {
+export const navigationFeature = defineRegister<ClientContext>((controller, ctx, adapter) => {
   controller.listenEvent(CMD_NEW_SESSION, () => {
     void adapter.startSession().catch((error: unknown) => reportPluginError(error))
   })
@@ -99,7 +101,7 @@ export const navigationFeature = defineRegister<ClientContext>((controller, _ctx
     void adapter.addWorkspace({ openSession: true }).catch((error: unknown) => reportPluginError(error))
   })
 
-  const { sessionId, presentation, consumed } = takeInjectedNavigation()
+  const { sessionId, presentation, sidebarLayout, consumed } = takeInjectedNavigation()
   console.warn('[dsh-tauri] navigation: injected', { sessionId, presentation, consumed })
   controller.add(() => {
     const pendingSession = sessionId !== undefined && !injectedSessionConsumed(sessionId)
@@ -112,10 +114,10 @@ export const navigationFeature = defineRegister<ClientContext>((controller, _ctx
   })
   if (presentation === PRESENTATION_FULL_SIDEBAR) {
     if (sessionId !== undefined) {
-      isolateSidebarLayout(sessionId)
+      isolateSidebarLayout(sessionId, sidebarLayout)
       closeWhenArchived(controller, sessionId)
     }
-    presentFullSidebar(controller)
+    presentFullSidebar(controller, sessionId, () => ctx.layout.toggleSidebar())
   }
   if (sessionId !== undefined && !consumed)
     consumeInjectedSession(controller, adapter, sessionId)
