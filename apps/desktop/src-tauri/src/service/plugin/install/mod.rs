@@ -89,6 +89,37 @@ use diagnose::{
     pick_error_message, policy_blocked_versions, policy_verification_network_failure,
     release_age_policy_rejected, store_mismatch_hint,
 };
+
+/// Desktop carrier 启动参数：所有 `dsh plugin --profile ...` 调用都必须经过它，
+/// 由 carrier 以 `runCli({ manageDesktopProfile: true })` 进入 CLI。目录型核心
+/// 没有 asar 桥接需求，但同样不能直接执行 bin.js，否则上游 CLI 会拒绝管理
+/// Electron 持有的 `desktop` profile。
+fn plugin_cli_carrier_args(native_bridge: Option<&Path>, node: &Path) -> Vec<OsString> {
+    let mut args = Vec::new();
+    if let Some(bridge) = native_bridge {
+        args.extend([
+            OsString::from("--require"),
+            bridge.as_os_str().to_os_string(),
+        ]);
+    }
+    args.extend(crate::service::profile::carrier_node_args(false));
+    args.extend(env::system_ca_args(node).iter().copied().map(OsString::from));
+    args
+}
+
+/// 组装 Desktop 内部 CLI 的启动前缀：asar 核心额外加载原生桥接，目录核心也必须
+/// 使用 carrier，不能绕过上游的 Desktop profile 归属保护。
+fn plugin_cli_prefix(
+    app_handle: &AppHandle,
+    dsh_bin: &Path,
+    node: &Path,
+) -> Result<Vec<OsString>, String> {
+    let native_bridge = config::asar_ancestor(dsh_bin)
+        .is_some()
+        .then(|| core::prepare_native_bridge(&cli::get_bin_dir(app_handle)))
+        .transpose()?;
+    Ok(plugin_cli_carrier_args(native_bridge.as_deref(), node))
+}
 use pnpm::ensure_pnpm;
 use single::single_plugin_args;
 pub(crate) use spec::local_spec_from_path;
@@ -539,17 +570,7 @@ async fn install_with_guard(
     // 拼装命令行参数
     let profile = active_profile(app_handle);
     let profile_path = profile_dir_of(app_handle, &profile);
-    let mut args = Vec::new();
-    if config::asar_ancestor(&dsh_bin).is_some() {
-        args.extend([
-            OsString::from("--require"),
-            core::prepare_native_bridge(&cli::get_bin_dir(app_handle))?.into_os_string(),
-        ]);
-        args.extend(crate::service::profile::carrier_node_args(false));
-    }
-    // 系统信任库开关走 argv（issue #1731）：NODE_OPTIONS 会被 pnpm 派生的 lifecycle
-    // 子进程继承，那边的 node 可能不认识这个开关。占位必须在脚本路径之前。
-    args.extend(env::system_ca_args(&node).iter().copied().map(OsString::from));
+    let mut args = plugin_cli_prefix(app_handle, &dsh_bin, &node)?;
     args.extend([
         dsh_bin.as_os_str().to_os_string(),
         OsString::from("plugin"),
@@ -816,15 +837,7 @@ pub async fn allow_version_exemptions(
     let owner = new_process_owner();
     let mut failures: Vec<String> = Vec::new();
     for entry in versions {
-        let mut args = Vec::new();
-        if config::asar_ancestor(&dsh_bin).is_some() {
-            args.extend([
-                OsString::from("--require"),
-                core::prepare_native_bridge(&cli::get_bin_dir(app_handle))?.into_os_string(),
-            ]);
-            args.extend(crate::service::profile::carrier_node_args(false));
-        }
-        args.extend(env::system_ca_args(&node).iter().copied().map(OsString::from));
+        let mut args = plugin_cli_prefix(app_handle, &dsh_bin, &node)?;
         args.push(dsh_bin.as_os_str().to_os_string());
         args.extend(single_plugin_args(
             &profile,
@@ -1133,6 +1146,45 @@ pub(super) fn append_command_output(all_output: &mut String, captured: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_cli_carrier_is_used_for_directory_and_asar_cores() {
+        let node = Path::new("node");
+        for bridge in [None, Some(Path::new("asar-native.cjs"))] {
+            let args = plugin_cli_carrier_args(bridge, node);
+            let values: Vec<String> = args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            let carrier = values
+                .iter()
+                .position(|arg| arg == "--input-type=module")
+                .expect("Desktop carrier must be present for every core layout");
+            assert!(
+                values
+                    .get(carrier + 1)
+                    .is_some_and(|arg| arg.starts_with("--eval=")
+                        && arg.contains("data:text/javascript;base64,")),
+                "Desktop carrier eval entry is missing: {values:?}"
+            );
+            if let Some(expected_bridge) = bridge {
+                let require = values
+                    .iter()
+                    .position(|arg| arg == "--require")
+                    .expect("asar bridge must stay before the carrier");
+                assert!(require < carrier);
+                assert_eq!(
+                    values.get(require + 1).map(String::as_str),
+                    expected_bridge.to_str()
+                );
+            } else {
+                assert!(
+                    !values.iter().any(|arg| arg == "--require"),
+                    "directory core does not need the asar bridge"
+                );
+            }
+        }
+    }
 
     // ---- 本地目录 spec 的安装目标解析 ----
 
