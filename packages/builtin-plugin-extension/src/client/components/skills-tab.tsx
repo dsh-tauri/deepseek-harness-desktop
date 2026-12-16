@@ -545,7 +545,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                           {skillCount > 0 && <Tag tone="info">{t('repositorySkillCount', { count: skillCount })}</Tag>}
                           {!root.live && <Tag tone="warning">{t('repositoryMissing')}</Tag>}
                           {selected && (
-                            <span className="pointer-events-none inline-flex size-[12px] shrink-0 items-center justify-center text-secondary" aria-hidden="true">
+                            <span className="pointer-events-none ml-2 inline-flex size-[12px] shrink-0 items-center justify-center text-secondary" aria-hidden="true">
                               <Icon as={Check} size={12} data-testid={`dsh-repo-selected-check-${root.id}`} />
                             </span>
                           )}
@@ -596,7 +596,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                           {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
                           {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
                           {selected && (
-                            <span className="pointer-events-none inline-flex size-[12px] shrink-0 items-center justify-center text-secondary" aria-hidden="true">
+                            <span className="pointer-events-none ml-2 inline-flex size-[12px] shrink-0 items-center justify-center text-secondary" aria-hidden="true">
                               <Icon as={Check} size={12} data-testid={`dsh-skill-selected-check-${skill.name}`} />
                             </span>
                           )}
