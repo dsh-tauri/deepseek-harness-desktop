@@ -75,7 +75,6 @@ El asistente ofrece los siguientes plugins comunitarios para instalar a demanda.
 - [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — Barra lateral del editor por sesión
 - [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) — Acceso remoto P2P / por retransmisión con cifrado de extremo a extremo desde clientes web y móviles, sin puerto público
 - [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — Documentos de Office, PDF, presentaciones y hojas de cálculo
-- [DSH Market](https://github.com/dsh-market/dsh-market) — Mercado de plugins comunitarios
 - [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — Retroceso de conversación y backups del workspace
 - [DSH IM](https://github.com/xmanrui/dsh-im) — Canales IM y gestión de bots
 - [Billion Context](https://github.com/ranxianglei/billion-context) — Compresión de contexto y restauración del historial

@@ -73,7 +73,6 @@
 - [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — 按会话隔离的右编辑器侧栏
 - [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) — 端到端加密的 P2P / 中继远程访问，网页与手机客户端可用，不需要公网端口
 - [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — Office 文档、PDF、演示文稿与表格
-- [DSH Market](https://github.com/dsh-market/dsh-market) — 社区插件市场
 - [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — 对话回退与工作区备份
 - [DSH IM](https://github.com/xmanrui/dsh-im) — IM 渠道与机器人管理
 - [Billion Context](https://github.com/ranxianglei/billion-context) — 上下文压缩与历史恢复

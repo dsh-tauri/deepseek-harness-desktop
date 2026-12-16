@@ -194,16 +194,6 @@
         "version": "latest"
       },
       {
-        "id": "dshmarket",
-        "spec": "dshmarket",
-        "name": "DSH Market",
-        "repo": "https://github.com/dsh-market/dsh-market",
-        "description": "The plugin market inside DeepSeek Harness — browse, search, one-click install · DSH 可视化插件市场",
-        "recommended": true,
-        "checked": false,
-        "version": "latest"
-      },
-      {
         "id": "dsh-niub",
         "spec": "dsh-niub",
         "name": "DSH Niubash",
