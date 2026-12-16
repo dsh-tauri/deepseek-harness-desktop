@@ -17,6 +17,7 @@ const toastSpy = vi.fn()
 const manageSpy = vi.fn()
 const changeSpy = vi.fn<(url: string, tint: string | null) => void>()
 const switchDevice = vi.fn<() => Promise<void>>()
+const openDeviceWindow = vi.fn<() => Promise<void>>()
 const invokeSpy = vi.fn<(command: string, args?: { method?: string, payload?: unknown, machineId?: string, list?: boolean, scope?: string, deviceId?: string | null }) => Promise<unknown>>()
 vi.mock('@/utils/toast', () => ({
   toast: (...args: unknown[]) => { toastSpy(...args) },
@@ -79,6 +80,7 @@ beforeEach(() => {
   changeSpy.mockClear()
   reloadWebview.mockClear()
   switchDevice.mockReset().mockResolvedValue(undefined)
+  openDeviceWindow.mockReset().mockResolvedValue(undefined)
   invokeSpy.mockReset()
   windowInfo.label = 'main'
   engineMachines = []
@@ -108,6 +110,8 @@ beforeEach(() => {
       activeDeviceId = args?.deviceId ?? null
       return undefined
     }
+    if (command === 'open_remote_device_window')
+      return openDeviceWindow()
     if (command === 'remote_open_window' || command === 'navigate_remote_harness')
       return undefined
     if (command !== 'remote')
@@ -167,7 +171,6 @@ describe('账号设备联动 DS Harness Remote', () => {
     expect(new Set([local, ssh, iot]).size).toBe(3)
     expect(iconOf(trigger)).toBe(local)
     expect(device.textContent).toBe('Studio')
-    expect(within(device).queryByRole('button')).toBeNull()
     fireEvent.click(device)
     await waitFor(() => {
       expect(menu.isConnected).toBe(false)
@@ -185,6 +188,7 @@ describe('账号设备联动 DS Harness Remote', () => {
     expect(createElement.mock.calls.map(([tag]) => tag)).not.toContain('webview')
     expect(invokeSpy).not.toHaveBeenCalledWith('acquire_browser_guest', expect.anything())
     expect(invokeSpy).not.toHaveBeenCalledWith('remote_open_window', expect.anything())
+    expect(openDeviceWindow).not.toHaveBeenCalled()
     expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
   })
 
@@ -529,6 +533,106 @@ describe('remoteSwitcher 增强（4.4）', () => {
 })
 
 describe('remoteSwitcher 行内双动作（当前窗口 vs 新窗口）', () => {
+  it.each(['Enter', ' '])('设备行新窗口按钮可聚焦并由 %s 激活，不触发行切换', async (key) => {
+    account = 'one'
+    activeDeviceId = 'lab'
+    renderSwitcher()
+    const menu = await openMenu()
+    const studio = await within(menu).findByRole('menuitem', { name: 'Studio' })
+    const button = within(studio).getByRole('button', { name: 'remote.open_new_window' })
+    expect(button.tagName).toBe('BUTTON')
+    expect(button.tabIndex).toBe(0)
+    button.focus()
+    expect(document.activeElement).toBe(button)
+    fireEvent.keyDown(button, { key })
+    fireEvent.keyUp(button, { key })
+    await waitFor(() => expect(openDeviceWindow).toHaveBeenCalledOnce())
+    expect(invokeSpy).toHaveBeenCalledWith('open_remote_device_window', { deviceId: 'studio' })
+    expect(switchDevice).not.toHaveBeenCalled()
+    expect(reloadWebview).not.toHaveBeenCalled()
+    expect(menu.isConnected).toBe(true)
+  })
+
+  it.each(['Enter', ' '])('机器行新窗口按钮可聚焦并由 %s 激活，不触发行切换', async (key) => {
+    engineMachines = [machineOf({ id: 'm1', name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' })]
+    renderSwitcher()
+    const menu = await openMenu()
+    const alpha = await within(menu).findByRole('menuitem', { name: 'alpha' })
+    const button = within(alpha).getByRole('button', { name: 'remote.open_new_window' })
+    expect(button.tagName).toBe('BUTTON')
+    expect(button.tabIndex).toBe(0)
+    button.focus()
+    expect(document.activeElement).toBe(button)
+    fireEvent.keyDown(button, { key })
+    fireEvent.keyUp(button, { key })
+    await waitFor(() => expect(invokeSpy).toHaveBeenCalledWith('remote_open_window', { machineId: 'm1' }))
+    expect(changeSpy).not.toHaveBeenCalledWith('http://127.0.0.1:4001', null)
+    expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
+    expect(menu.isConnected).toBe(true)
+  })
+
+  it.each([
+    { activeId: 'lab', current: 'Lab', target: 'Studio', deviceId: 'studio' },
+    { activeId: 'studio', current: 'Studio', target: 'Lab', deviceId: 'lab' },
+  ])('点击 Remote 设备 $target 的图标只请求新建窗口，原窗口保留 $current', async ({ activeId, current, target, deviceId }) => {
+    account = 'two'
+    activeDeviceId = activeId
+    engineMachines = [machineOf({ id: deviceId, name: 'alpha' })]
+    const opening = Promise.withResolvers<void>()
+    openDeviceWindow.mockReturnValueOnce(opening.promise)
+    renderSwitcher()
+    const trigger = await screen.findByRole('button', { name: 'remote.switcher' })
+    await waitFor(() => expect(trigger.textContent).toBe(current))
+    const menu = await openMenu(trigger)
+    const device = within(menu).getByRole('menuitem', { name: target })
+    const button = within(device).getByRole('button', { name: 'remote.open_new_window' })
+    fireEvent.pointerDown(button)
+    fireEvent.pointerUp(button)
+    fireEvent.click(button)
+    await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('true'))
+    fireEvent.click(button)
+    opening.resolve()
+    await waitFor(() => expect(button.getAttribute('aria-busy')).toBe('false'))
+    expect(openDeviceWindow).toHaveBeenCalledOnce()
+    expect(invokeSpy).toHaveBeenCalledWith('open_remote_device_window', { deviceId })
+    expect(switchDevice).not.toHaveBeenCalled()
+    expect(reloadWebview).not.toHaveBeenCalled()
+    expect(invokeSpy).not.toHaveBeenCalledWith('navigate_remote_harness', expect.anything())
+    expect(invokeSpy).not.toHaveBeenCalledWith('remote_open_window', expect.anything())
+    expect(requests('POST /api/tauri/remote/machines/connect')).toHaveLength(0)
+    expect(trigger.textContent).toBe(current)
+    expect(toastSpy).not.toHaveBeenCalled()
+  })
+
+  it('当前 Remote 设备也能另开窗口，创建失败只提示一次且可重试', async () => {
+    account = 'one'
+    activeDeviceId = 'studio'
+    openDeviceWindow.mockRejectedValueOnce(new Error('window creation failed'))
+    renderSwitcher()
+    const menu = await openMenu()
+    const studio = await within(menu).findByRole('menuitem', { name: /^Studio\b/, description: 'remote.current' })
+    const button = within(studio).getByRole('button', { name: 'remote.open_new_window' })
+    fireEvent.click(button)
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledExactlyOnceWith('remote.open_window_failed', { variant: 'danger' }))
+    fireEvent.click(button)
+    await waitFor(() => expect(openDeviceWindow).toHaveBeenCalledTimes(2))
+    expect(switchDevice).not.toHaveBeenCalled()
+    expect(reloadWebview).not.toHaveBeenCalled()
+    expect(within(menu).getByRole('menuitem', { description: 'remote.current' })).toBe(studio)
+  })
+
+  it('固定 remote 档案被占用时提示先关闭窗口', async () => {
+    account = 'one'
+    openDeviceWindow.mockRejectedValueOnce(new Error('REMOTE_WINDOW_IN_USE'))
+    renderSwitcher()
+    const menu = await openMenu()
+    const studio = await within(menu).findByRole('menuitem', { name: /Studio/ })
+    fireEvent.click(within(studio).getByRole('button', { name: 'remote.open_new_window' }))
+    await waitFor(() => expect(toastSpy).toHaveBeenCalledExactlyOnceWith('remote.window.in_use', {}))
+    expect(switchDevice).not.toHaveBeenCalled()
+    expect(reloadWebview).not.toHaveBeenCalled()
+  })
+
   it('新窗口按钮常驻所有机器行：点击只发 remote_open_window，不触发切换', async () => {
     engineMachines = [
       machineOf({ id: 'm1', name: 'alpha', state: 'connected', tunnelBaseUrl: 'http://127.0.0.1:4001' }),

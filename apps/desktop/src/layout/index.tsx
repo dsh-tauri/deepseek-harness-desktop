@@ -2,7 +2,7 @@ import type { DshPlugin } from '@/types'
 import { useEventListener, useIntervalFn, useMount, useWatch } from '@reause/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { useStore } from 'valtio-define'
@@ -15,6 +15,7 @@ import { useFrameChrome } from '@/hooks/use-window-chrome'
 import { toast } from '@/utils/toast'
 import { store } from '../store'
 import { Recovery } from '../ui/plugin/recovery'
+import { remoteDeviceWindowTargetOf } from './remote/device-window.utils'
 import { Shell } from './shell'
 import '../i18n'
 
@@ -31,6 +32,9 @@ interface DownloadFinishedPayload {
 
 export function App() {
   const queryClient = useQueryClient()
+  const [remoteDeviceTarget] = useState(() => '__TAURI_INTERNALS__' in window
+    ? remoteDeviceWindowTargetOf(window.location.hash)
+    : null)
   useListen<DshPlugin[]>('dsh-plugins-updated', ({ payload }) => {
     queryClient.setQueryData(queryKeys.plugins, payload)
   })
@@ -136,11 +140,15 @@ export function App() {
     // 根容器铺满视口，自身不拦截点击：可交互性由 `Shell` 的内容容器按「DSH 主框架是否
     // 已渲染」决定——启动/预装/恢复页可点，文档即 DSH 时穿透给背后的页面。
     <div className="flex h-screen w-screen pointer-events-none" data-testid="dsh-shell-root">
-      <Shell />
+      <WindowContent target={remoteDeviceTarget} />
       {}
       <If cond={status === 'ready'}>
         <Recovery />
       </If>
     </div>
   )
+}
+
+function WindowContent({ target }: { target: ReturnType<typeof remoteDeviceWindowTargetOf> }) {
+  return <Shell remoteDeviceTarget={target ?? undefined} />
 }

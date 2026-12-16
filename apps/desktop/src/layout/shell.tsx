@@ -1,3 +1,4 @@
+import type { RemoteDeviceWindowTarget } from './remote/device-window.utils'
 import type { DshShortcutRow, DshViewCommand } from '@/hooks/use-dsh-shortcuts'
 import type { ConfigTab } from '@/ui/dialog/config'
 import { useOverlay } from '@overlastic/react'
@@ -27,6 +28,7 @@ import { HostedContent } from './harness/hosted-content'
 import { MacOSMenuActions } from './macos-menu-actions'
 import { FullSidebarNavbar } from './navbar/full-sidebar-navbar'
 import { Navbar } from './navbar/navbar'
+import { RemoteDeviceWindow } from './remote/device-window'
 import { RemoteViewBridge } from './remote/view-bridge'
 import { PreinstallSetup } from './startup/preinstall'
 import { Setup } from './startup/setup'
@@ -38,7 +40,7 @@ const REMOTE_TAB_SYNC = 'sync'
 const FULL_SIDEBAR_REVEAL_MS = 15_000
 
 /** 壳层窗口组合：导航栏 + 启动/预装/恢复/Harness 内容分支。 */
-export function Shell() {
+export function Shell({ remoteDeviceTarget }: { remoteDeviceTarget?: RemoteDeviceWindowTarget } = {}) {
   // 1. 数据查询 (Queries)
   const { status, serviceHealthy, webviewSrc, restartPending, processGeneration } = useStore(store.harness)
   const { recovery } = useStore(store.recovery)
@@ -121,7 +123,7 @@ export function Shell() {
   // 因此只在「已轮到另一代内核」或目标真正变化时才导航。
   const hostedNavigationRef = useRef<{ generation: number, url: string } | null>(null)
   useEffect(() => {
-    if (!isHostedDocument() || remoteMode)
+    if (!isHostedDocument() || remoteMode || remoteDeviceTarget !== undefined)
       return
     if (status !== 'ready' || !serviceHealthy || !webviewSrc)
       return
@@ -150,7 +152,7 @@ export function Shell() {
         console.error('[Shell] host document failed:', error)
         store.harness.fail(String(error), undefined, undefined, undefined, store.harness.serviceRunning)
       })
-  }, [status, serviceHealthy, webviewSrc, remoteMode, restartPending, processGeneration])
+  }, [status, serviceHealthy, webviewSrc, remoteMode, restartPending, processGeneration, remoteDeviceTarget])
 
   function syncViewMenu() {
     if (type() !== 'macos')
@@ -305,17 +307,23 @@ export function Shell() {
       <div className="relative flex min-h-0 flex-1">
         {/* 内容分支：恢复页 / 预装 / Harness */}
         <If
-          cond={status === 'error' && recovery.required}
-          then={<Recovery fullScreen />}
+          cond={remoteDeviceTarget !== undefined}
+          then={<RemoteDeviceWindow target={remoteDeviceTarget!} />}
           else={(
             <If
-              cond={status === 'preinstall'}
-              then={<PreinstallSetup />}
+              cond={status === 'error' && recovery.required}
+              then={<Recovery fullScreen />}
               else={(
                 <If
-                  cond={status === 'ready'}
-                  then={<HostedContent />}
-                  else={<Setup />}
+                  cond={status === 'preinstall'}
+                  then={<PreinstallSetup />}
+                  else={(
+                    <If
+                      cond={status === 'ready'}
+                      then={<HostedContent />}
+                      else={<Setup />}
+                    />
+                  )}
                 />
               )}
             />

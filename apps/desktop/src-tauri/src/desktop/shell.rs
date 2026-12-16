@@ -90,6 +90,27 @@ themeHydration.observe(document, {{ childList: true, subtree: true, attributes: 
     )
 }
 
+fn startup_splash_script() -> &'static str {
+    r#"
+if ((location.hash || '').includes('remoteDeviceId')) {
+const splashStyle = document.createElement('style');
+splashStyle.id = 'dsh-startup-splash-style';
+splashStyle.textContent = '#dsh-startup-splash{position:fixed;inset:0;z-index:2147483646;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#fff;color:#1f2328;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;pointer-events:auto}#dsh-startup-splash .splash-wordmark{font-size:16px;line-height:24px;font-weight:600;letter-spacing:.08em}#dsh-startup-splash .splash-spinner{width:20px;height:20px;border-radius:999px;border:2px solid #e5e7eb;border-top-color:#1f2328;animation:dsh-startup-spin .8s linear infinite}@keyframes dsh-startup-spin{to{transform:rotate(360deg)}}html[data-theme="dark"] #dsh-startup-splash{background:#151517;color:#f2f3f5}html[data-theme="dark"] #dsh-startup-splash .splash-spinner{border-color:#3f3f46;border-top-color:#f5f5f5}';
+const splash = document.createElement('div');
+splash.id = 'dsh-startup-splash';
+splash.innerHTML = '<span class="splash-wordmark">HARNESS</span><span class="splash-spinner"></span>';
+const mountSplash = () => {
+  if (window !== window.top) return;
+  const root = document.documentElement;
+  if (!root || document.getElementById('dsh-startup-splash')) return;
+  root.append(splashStyle, splash);
+};
+if (document.documentElement) mountSplash();
+else document.addEventListener('DOMContentLoaded', mountSplash, { once: true });
+}
+"#
+}
+
 impl ShellInjection {
     pub fn new(theme: Theme, translucent: bool) -> Option<Self> {
         let js = shell_module()?;
@@ -102,11 +123,13 @@ impl ShellInjection {
   globalThis.process ??= {{ env: {{ NODE_ENV: 'production' }}, emit() {{ return false }}, platform: 'browser', versions: {{}} }};
   if (globalThis.__DSH_SHELL_LOADED__) return;
   globalThis.__DSH_SHELL_LOADED__ = true;
+  {splash}
   const url = URL.createObjectURL(new Blob([{js}], {{ type: 'text/javascript' }}));
   import(url).then((mod) => mod.startShell()).catch((error) => console.error('[shell] bootstrap failed', error)).finally(() => URL.revokeObjectURL(url));
 }})();"#,
             theme = json!(theme.as_str()),
             initial_theme = initial_theme_script(theme, translucent),
+            splash = startup_splash_script(),
             js = json!(js),
         );
         Some(Self { source })

@@ -144,12 +144,20 @@ pub fn release_window(label: &str) -> Option<String> {
 }
 
 pub fn attached_elsewhere(profile: &str, label: &str) -> bool {
+    other_window(profile, label, |_| true)
+}
+
+pub fn attached_elsewhere_except(profile: &str, label: &str, ignored_prefix: &str) -> bool {
+    other_window(profile, label, |window| !window.starts_with(ignored_prefix))
+}
+
+fn other_window(profile: &str, label: &str, include: impl Fn(&str) -> bool) -> bool {
     registry()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .windows
         .iter()
-        .any(|(window, value)| window != label && value == profile)
+        .any(|(window, value)| window != label && value == profile && include(window))
 }
 
 pub fn require_exclusive_profile() -> Result<(), String> {
@@ -357,5 +365,17 @@ mod tests {
             release_window("instance-window-b"),
             Some("window-profile-b".into())
         );
+    }
+
+    #[test]
+    fn attached_elsewhere_except_ignores_only_the_requested_window_prefix() {
+        let profile = "attached-elsewhere-prefix-test";
+        bind_window("window-device-test", profile);
+        assert!(attached_elsewhere(profile, "main"));
+        assert!(!attached_elsewhere_except(profile, "main", "window-device-"));
+        bind_window("window-test", profile);
+        assert!(attached_elsewhere_except(profile, "main", "window-device-"));
+        assert_eq!(release_window("window-test"), None);
+        assert_eq!(release_window("window-device-test").as_deref(), Some(profile));
     }
 }
