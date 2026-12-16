@@ -36,6 +36,20 @@ describe('panel.Progress 宽度与数字一致', () => {
     expect(screen.getByText('a log line')).toBeDefined()
   })
 
+  it('日志默认有边框，传入 logsBorderless 后去掉边框并保留圆角与背景', () => {
+    const { container, rerender } = render(<Panel.Progress logs={['a log line']} />)
+    const bordered = container.querySelector('[class*="bg-log-bg"]') as HTMLElement
+    expect(bordered.className.split(/\s+/)).toContain('border')
+    expect(bordered.className).toContain('border-line')
+
+    rerender(<Panel.Progress logs={['a log line']} logsBorderless />)
+    const borderless = container.querySelector('[class*="bg-log-bg"]') as HTMLElement
+    expect(borderless.className.split(/\s+/)).not.toContain('border')
+    expect(borderless.className).not.toContain('border-line')
+    expect(borderless.className).toContain('rounded-lg')
+    expect(borderless.className).toContain('bg-log-bg')
+  })
+
   it('百分比与日志都缺省时不渲染任何内容', () => {
     const { container } = render(<Panel.Progress />)
     expect(container.firstElementChild).toBeNull()

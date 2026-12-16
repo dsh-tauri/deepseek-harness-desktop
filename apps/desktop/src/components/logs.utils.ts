@@ -7,6 +7,9 @@ const DSH_MIRROR_URL_PREFIXES = [
   'https://ghfast.top/',
   'https://ghproxy.net/',
 ]
+const DOWNLOAD_LINE = /^Download\s+(\S+)$/
+const GITHUB_RELEASE_PATH = /^\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/
+const REGISTRY_TARBALL_PATH = /^\/(npm|pnpm)\/-\/(?:npm|pnpm)-([^/]+)\.tgz$/
 
 /** 日志中认定为「错误行」的标记（大小写不敏感） */
 const ERROR_LINE_MARKERS = /error|duplicate|fatal|panic|throw|✖|exception|failed/i
@@ -17,12 +20,66 @@ const ERROR_LINE_MARKERS = /error|duplicate|fatal|panic|throw|✖|exception|fail
  */
 const STARTUP_STALL_MARKERS = /pending \(waiting for services?:|mcp-client\(/
 
-/**
- * 精简下载日志行：把 GitHub Release 下载 URL 缩短为「版本 tag / 文件名」，
- * 让日志里"正在下载的是什么"一目了然（如 `Download dsh-0.1.1-rc.1-32457794457/...zip`）。
- * 用 split/join 代替 replaceAll 以保证各构建目标下行为一致。
- */
+function unwrapMirrorUrl(url: string): string {
+  let current = url
+  for (;;) {
+    const prefix = DSH_MIRROR_URL_PREFIXES.find(candidate => current.startsWith(candidate))
+    if (prefix === undefined)
+      return current
+    current = current.slice(prefix.length)
+  }
+}
+
+function coreDownloadLabel(url: string): string | undefined {
+  const parsed = new URL(url)
+  const matched = GITHUB_RELEASE_PATH.exec(parsed.pathname)
+  if (parsed.hostname !== 'github.com' || matched === null || matched[1] !== 'dsh-tauri' || matched[2] !== 'deepseek-harness-pkg')
+    return undefined
+  const tag = decodeURIComponent(matched[3])
+  if (!tag.startsWith('dsh-'))
+    return undefined
+  const version = tag.slice(4).replace(/-\d+$/, '')
+  return version === '' ? undefined : `${version} Core`
+}
+
+function registryDownloadLabel(url: string): string | undefined {
+  const parsed = new URL(url)
+  if (!['registry.npmjs.org', 'registry.npmmirror.com'].includes(parsed.hostname))
+    return undefined
+  const matched = REGISTRY_TARBALL_PATH.exec(parsed.pathname)
+  if (matched === null)
+    return undefined
+  const version = decodeURIComponent(matched[2])
+  return version === '' ? undefined : `${matched[1]} ${version}`
+}
+
+function gitDownloadLabel(url: string): string | undefined {
+  const parsed = new URL(url)
+  const matched = GITHUB_RELEASE_PATH.exec(parsed.pathname)
+  if (parsed.hostname !== 'github.com' || matched === null || matched[1] !== 'git-for-windows' || matched[2] !== 'git')
+    return undefined
+  const asset = decodeURIComponent(matched[4])
+  const version = /^MinGit-([^-]+)-/.exec(asset)?.[1]
+  return version === undefined ? undefined : `Git ${version}`
+}
+
+function downloadTaskLabel(url: string): string | undefined {
+  try {
+    const normalized = unwrapMirrorUrl(url)
+    return coreDownloadLabel(normalized) ?? registryDownloadLabel(normalized) ?? gitDownloadLabel(normalized)
+  }
+  catch {
+    return undefined
+  }
+}
+
 export function formatLogLine(line: string): string {
+  const download = DOWNLOAD_LINE.exec(line)
+  if (download !== null) {
+    const label = downloadTaskLabel(download[1])
+    if (label !== undefined)
+      return `Download ${label}`
+  }
   let formatted = line.split(DSH_RELEASE_URL_PREFIX).join('')
   for (const prefix of DSH_MIRROR_URL_PREFIXES) formatted = formatted.split(prefix).join('')
   return formatted

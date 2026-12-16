@@ -1,5 +1,34 @@
 import { describe, expect, it } from 'vitest'
-import { containsPortInUseError, pickErrorLines } from './logs.utils'
+import { containsPortInUseError, formatLogLine, pickErrorLines } from './logs.utils'
+
+describe('formatLogLine', () => {
+  it('从真实 release tag 提取核心版本并去掉构建号', () => {
+    expect(formatLogLine('Download https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.3.0-rc.2-49422904863/deepseek-harness-pkg-windows.asar.zip')).toBe('Download 0.3.0-rc.2 Core')
+    expect(formatLogLine('Download https://gh-proxy.com/https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.4.1-beta.3-998877/deepseek-harness-pkg-macos-arm64.asar.zip')).toBe('Download 0.4.1-beta.3 Core')
+    expect(formatLogLine('Download https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.3.0-123456/deepseek-harness-pkg-linux.zip')).toBe('Download 0.3.0 Core')
+  })
+
+  it('为 npm、pnpm 和 Git 下载提供简洁名称', () => {
+    expect(formatLogLine('Download https://registry.npmjs.org/npm/-/npm-10.9.4.tgz')).toBe('Download npm 10.9.4')
+    expect(formatLogLine('Download https://registry.npmmirror.com/npm/-/npm-10.9.4.tgz')).toBe('Download npm 10.9.4')
+    expect(formatLogLine('Download https://registry.npmmirror.com/pnpm/-/pnpm-11.7.0.tgz')).toBe('Download pnpm 11.7.0')
+    expect(formatLogLine('Download https://github.com/git-for-windows/git/releases/download/v2.53.0.windows.2/MinGit-2.53.0.2-64-bit.zip')).toBe('Download Git 2.53.0.2')
+  })
+
+  it('保留失败、解压、普通日志与未知下载地址的信息', () => {
+    expect(formatLogLine('Download attempt 1/5 failed: timeout')).toBe('Download attempt 1/5 failed: timeout')
+    expect(formatLogLine('Download completed, 1200 bytes total')).toBe('Download completed, 1200 bytes total')
+    expect(formatLogLine('Downloaded 93.3 MB / 175.3 MB')).toBe('Downloaded 93.3 MB / 175.3 MB')
+    expect(formatLogLine('Extract harness')).toBe('Extract harness')
+    expect(formatLogLine('Download https://example.com/file.zip')).toBe('Download https://example.com/file.zip')
+    expect(formatLogLine('Download 0.3.0-rc.2 Core')).toBe('Download 0.3.0-rc.2 Core')
+  })
+
+  it('切换源行保留原有说明并继续剥离发行版 URL 前缀', () => {
+    expect(formatLogLine('Switch to fallback download source: https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.3.0-rc.2-49422904863/deepseek-harness-pkg-windows.asar.zip'))
+      .toBe('Switch to fallback download source: dsh-0.3.0-rc.2-49422904863/deepseek-harness-pkg-windows.asar.zip')
+  })
+})
 
 describe('containsPortInUseError', () => {
   it('命中 dsh 端口冲突的真实日志形态', () => {

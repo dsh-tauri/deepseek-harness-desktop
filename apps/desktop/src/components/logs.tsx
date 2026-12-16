@@ -19,12 +19,14 @@ export interface LogsProps {
   className?: string
   /** 滚动区域样式类（高度等，如 max-h-[184px]） */
   bodyClassName?: string
+  /** 不显示外边框（启动安装/下载全屏页），默认保留边框 */
+  borderless?: boolean
 }
 
-export function Logs({ logs, limit = 100, header, className, bodyClassName }: LogsProps) {
+export function Logs({ logs, limit = 100, header, className, bodyClassName, borderless = false }: LogsProps) {
   const { t } = useTranslation()
   return (
-    <div className={cn('overflow-hidden rounded-lg border border-line bg-log-bg', className)}>
+    <div className={cn('overflow-hidden rounded-lg bg-log-bg', !borderless && 'border border-line', className)}>
       {header && (
         <div className="flex items-center justify-end border-b border-line/40 bg-panel2/60 px-2 py-1">
           {header}

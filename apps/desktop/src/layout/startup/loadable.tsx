@@ -84,7 +84,7 @@ export function Loadable({
 
         <If cond={showPanel}>
           <div className="flex w-full flex-col gap-4">
-            <Panel.Progress percentage={percentage} logs={logs} />
+            <Panel.Progress percentage={percentage} logs={logs} logsBorderless />
           </div>
         </If>
 

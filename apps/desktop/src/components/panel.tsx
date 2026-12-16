@@ -87,6 +87,8 @@ export interface PanelProgressProps {
   percentage?: number
   /** 日志行；不传则不渲染日志面板（空数组渲染"等待日志"占位） */
   logs?: readonly string[]
+  /** 日志面板不显示边框 */
+  logsBorderless?: boolean
 }
 
 /** 进度条宽度、无障碍值与右侧数字的唯一取值：先取整再钳制，三者不会因精度分叉 */
@@ -97,7 +99,7 @@ function progressPercent(percentage: number): number {
 }
 
 /** 安装/下载进度面板：宽度、`aria-valuenow` 与右侧数字共用同一个整数百分比，且不加宽度过渡（后端 50ms 一推，过渡会被每次新值重置，条会长期落后于数字） */
-function Progress({ percentage, logs }: PanelProgressProps) {
+function Progress({ percentage, logs, logsBorderless }: PanelProgressProps) {
   const hasLogs = logs != null
   const percent = percentage == null ? null : progressPercent(percentage)
 
@@ -122,7 +124,7 @@ function Progress({ percentage, logs }: PanelProgressProps) {
           </div>
         </If>
         <If cond={hasLogs}>
-          <Logs logs={logs ?? []} limit={LOG_LIMIT} bodyClassName="max-h-[184px]" />
+          <Logs logs={logs ?? []} limit={LOG_LIMIT} bodyClassName="max-h-[184px]" borderless={logsBorderless} />
         </If>
       </div>
     </If>
