@@ -184,13 +184,16 @@ function instructionFile(skill: HostSkill): string | undefined {
 }
 
 function canonicalDirectory(path: string): string | undefined {
-  try {
-    const real = resolve(realpathSync(path))
-    return statSync(real).isDirectory() ? real : undefined
+  const candidates = path.includes('\\') ? [path, path.replaceAll('\\', '/')] : [path]
+  for (const candidate of candidates) {
+    try {
+      const real = resolve(realpathSync(candidate))
+      if (statSync(real).isDirectory())
+        return real
+    }
+    catch {}
   }
-  catch {
-    return undefined
-  }
+  return undefined
 }
 
 function removalTarget(skill: HostSkill, entries: SkillSourceEntry[]): { path: string, recursive: boolean } | undefined {
