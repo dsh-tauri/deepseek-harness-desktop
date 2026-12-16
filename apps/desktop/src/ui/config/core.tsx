@@ -528,7 +528,7 @@ export function ConfigCore() {
           </If>
           {/* 本地核心提示：未检测到时说明如何安装。放在列表首位，先解释「为什么没有本地行」 */}
           <If cond={!localCore?.present}>
-            <Empty>{t('core.local_missing_hint')}</Empty>
+            <Empty size="sm">{t('core.local_missing_hint')}</Empty>
           </If>
           {displayRows.map(core => (
             <Fragment key={core.id}>

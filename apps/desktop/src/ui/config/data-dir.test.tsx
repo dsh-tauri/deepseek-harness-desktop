@@ -121,6 +121,19 @@ describe('data directory panel', () => {
     expect(screen.getByText('data_dir.env_unset')).toBeTruthy()
   })
 
+  it('占用空间加载时使用通用加载标签，不复用插件加载文案', async () => {
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === 'get_data_dir_status')
+        return backend.status
+      if (command === 'list_data_dir_entries')
+        return new Promise(() => {})
+      throw new Error(`Unexpected command: ${command}`)
+    })
+    await mount()
+    expect(screen.getByText('data_dir.usage_loading')).toBeTruthy()
+    expect(screen.queryByText('plugins.loading')).toBeNull()
+  })
+
   it('copies the current directory path when it is clicked', async () => {
     backend.status = statusOf({ envOverride: '' })
     await mount()

@@ -542,6 +542,39 @@ describe('环境面板工具接管开关', () => {
     expect(screen.getByTestId('dsh-tool-takeover-npm-detail').getAttribute('title')).toBe(longPath)
   })
 
+  it('启用 dsh 命令与工具链路径统一小尺寸裁剪，仍复制完整路径', async () => {
+    const binDir = 'C:/Users/someone/AppData/Local/deepseek-harness/bin'
+    const nodePath = 'C:/Users/someone/AppData/Local/Programs/node-v24.24.0/very/deep/directory/node.exe'
+    const toolchain = makeToolchain()
+    mocks.toolchainStatus = makeToolchain({
+      node: { ...toolchain.node, path: nodePath },
+    })
+    const fallback = mocks.invoke.getMockImplementation()!
+    mocks.invoke.mockImplementation((command: string, payload?: unknown) =>
+      command === 'get_cli_link_status'
+        ? Promise.resolve({ enabled: true, shim_exists: true, path_registered: true, user_dsh_preserved: false, bin_dir: binDir, shim_path: `${binDir}/dsh.cmd` })
+        : fallback(command, payload))
+    renderEnvironment()
+
+    await waitFor(() => expect(screen.getByTestId('dsh-cli-bin-path')).toBeTruthy())
+    const cliPath = screen.getByTestId('dsh-cli-bin-path')
+    expect(cliPath.textContent).toBe('C:/…/deepseek-harness/bin')
+    expect(cliPath.getAttribute('title')).toBe(binDir)
+    expect(cliPath.className).toContain('font-mono')
+    expect(cliPath.className).toContain('text-xs')
+    expect(cliPath.className).toContain('leading-4')
+
+    const toolPath = await screen.findByTestId('dsh-tool-takeover-node-path')
+    expect(toolPath.textContent).toContain('…')
+    expect(toolPath.getAttribute('title')).toBe(nodePath)
+    expect(toolPath.className).toContain('font-mono')
+    expect(toolPath.className).toContain('text-xs')
+    expect(toolPath.className).toContain('leading-4')
+
+    fireEvent.click(cliPath)
+    await waitFor(() => expect(mocks.writeClipboard).toHaveBeenCalledWith(binDir))
+  })
+
   it('点击 Switch 调用 set_tool_takeover 并用返回状态更新界面', async () => {
     const initial = makeToolchain()
     const updated = makeToolchain({

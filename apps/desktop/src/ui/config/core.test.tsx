@@ -225,6 +225,18 @@ it('核心版本列表加载时只显示核心加载提示，列表就绪后移�
   expect(screen.queryByText('Loading core')).toBeNull()
 })
 
+it('本地核心缺失提示使用共享 Empty 的小尺寸变体', async () => {
+  cores = [{ ...managedFixture }]
+  renderCore()
+
+  const hint = await screen.findByText('No local core detected. Install @deepseek-ai/dsh globally via npm/pnpm and the desktop will prefer it automatically.')
+  expect(hint.className).toContain('px-2.5')
+  expect(hint.className).toContain('py-1.5')
+  expect(hint.className).toContain('text-[11px]')
+  expect(hint.className).toContain('leading-4')
+  expect(hint.className).not.toContain('p-3')
+})
+
 describe('核心激活兼容性', () => {
   it.each([
     ['CORE_VERSION_LEGACY_DIRECTORY', 'This core uses an unsupported directory format. Download a current core.'],

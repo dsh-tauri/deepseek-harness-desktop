@@ -53,4 +53,19 @@ describe('path-value', () => {
     await waitFor(() => expect(mocks.writeClipboardText).toHaveBeenCalledWith(path))
     expect(onParentClick).not.toHaveBeenCalled()
   })
+
+  it('小尺寸变体提前裁剪路径并使用统一的小字样式，仍保留完整路径与复制行为', async () => {
+    const path = 'C:/Users/someone/AppData/Local/deepseek-harness/bin'
+    render(<PathValue path={path} size="sm" data-testid="path-value" />)
+
+    const button = screen.getByTestId('path-value')
+    expect(button.textContent).toBe('C:/…/deepseek-harness/bin')
+    expect(button.getAttribute('title')).toBe(path)
+    expect(button.className).toContain('font-mono')
+    expect(button.className).toContain('text-xs')
+    expect(button.className).toContain('leading-4')
+
+    fireEvent.click(button)
+    await waitFor(() => expect(mocks.writeClipboardText).toHaveBeenCalledWith(path))
+  })
 })

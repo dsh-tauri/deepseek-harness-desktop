@@ -419,7 +419,8 @@ export function ConfigEnvironment() {
                 >
                   <PathValue
                     path={cliStatus?.bin_dir ?? ''}
-                    className="block font-mono text-xs leading-4 text-muted"
+                    size="sm"
+                    className="block text-muted"
                     data-testid="dsh-cli-bin-path"
                   />
                 </If>
@@ -475,8 +476,9 @@ export function ConfigEnvironment() {
                         >
                           <PathValue
                             path={info?.path ?? ''}
+                            size="sm"
                             data-testid={`dsh-tool-takeover-${tool}-path`}
-                            className="min-w-0 font-mono text-xs leading-4 text-muted"
+                            className="min-w-0 text-muted"
                           />
                         </If>
                         <span aria-hidden="true" className="shrink-0 text-muted/50">·</span>

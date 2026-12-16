@@ -3,15 +3,17 @@ import { cn } from 'tailwind-variants'
 import { writeClipboardText } from '@/utils/clipboard'
 
 const PATH_DISPLAY_LIMIT = 56
+const PATH_DISPLAY_LIMIT_SMALL = 40
 
 export interface PathValueProps extends Omit<ComponentPropsWithoutRef<'button'>, 'children' | 'onClick' | 'type'> {
   path: string
   title?: string
   className?: string
+  size?: 'sm'
 }
 
-function shortenPath(value: string): string {
-  if (value.length <= PATH_DISPLAY_LIMIT) {
+function shortenPath(value: string, limit: number): string {
+  if (value.length <= limit) {
     return value
   }
   const separator = value.includes('\\') ? '\\' : '/'
@@ -26,7 +28,7 @@ function shortenPath(value: string): string {
 }
 
 /** 可点击复制完整路径的路径展示按钮 */
-export function PathValue({ path, title, className, ...props }: PathValueProps) {
+export function PathValue({ path, title, className, size, ...props }: PathValueProps) {
   async function onCopy(event: MouseEvent<HTMLButtonElement>) {
     event.stopPropagation()
     try {
@@ -44,11 +46,12 @@ export function PathValue({ path, title, className, ...props }: PathValueProps) 
       title={title ?? (path || undefined)}
       className={cn(
         'min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left [font:inherit] [color:inherit] hover:underline underline-offset-2',
+        size === 'sm' && 'font-mono text-xs leading-4',
         className,
       )}
       onClick={onCopy}
     >
-      {shortenPath(path)}
+      {shortenPath(path, size === 'sm' ? PATH_DISPLAY_LIMIT_SMALL : PATH_DISPLAY_LIMIT)}
     </button>
   )
 }

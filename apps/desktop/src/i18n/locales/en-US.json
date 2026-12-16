@@ -547,6 +547,7 @@
   "data_dir.plan_no_space": "Not enough free space on the target drive",
   "data_dir.usage_title": "Disk usage",
   "data_dir.usage_desc": "Top-level folders of the current data directory, largest first.",
+  "data_dir.usage_loading": "Loading...",
   "data_dir.entry_files": "{{count}} files",
   "data_dir.entries_empty": "Nothing to measure",
   "data_dir.entries_empty_desc": "The data directory is empty, or it cannot be read right now.",
