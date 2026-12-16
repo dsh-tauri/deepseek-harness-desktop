@@ -145,6 +145,7 @@ mod test_util {
                 node_root.join("bin").join("node")
             },
             tool_node: None,
+            tool_node_electron: false,
             npm_cli: Some(
                 app_dir
                     .join("dependencies")

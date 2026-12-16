@@ -26,6 +26,8 @@ pub struct ShimPaths {
     pub node_bin: PathBuf,
     /// 选定工具链的 Node 可执行文件（工具 shim 使用；None 时回退 node_bin）
     pub tool_node: Option<PathBuf>,
+    /// 选定工具 Node 是否就是随包 Electron（需要 ELECTRON_RUN_AS_NODE=1）
+    pub tool_node_electron: bool,
     /// 解析后的 npm CLI 入口（npm-cli.js）
     pub npm_cli: Option<PathBuf>,
     /// 解析后的 pnpm CLI 入口（pnpm.cjs 或已验证的原生适配器）
@@ -380,7 +382,7 @@ pub fn build_pnpm_cmd_shim(paths: &ShimPaths) -> String {
     let resolved_cli = paths.pnpm_cli_cmd();
     let pnpm_native = if paths.pnpm_native { "1" } else { "0" };
     let node_resolve = if paths.tool_node.is_some() {
-        cmd_tool_node_resolve(&paths.tool_node_cmd(), true)
+        cmd_tool_node_resolve(&paths.tool_node_cmd(), true, paths.tool_node_electron)
     } else {
         format!(
             "set \"NODE=\"\nset \"PNPM_NODE_FALLBACK=\"\nif defined DSH_NODE set \"NODE=%DSH_NODE%\"\nif not defined NODE goto :pnpm_node_ready\nif \"%NODE:~0,4%\"==\"\\\\?\\\" set \"NODE=%NODE:~4%\"\nif not exist \"%NODE%\" set \"NODE=\"\n:pnpm_node_ready\nif not defined NODE if exist \"{node_bin}\" set \"PNPM_NODE_FALLBACK=1\"\nif not defined NODE if exist \"{node_bin}\" set \"NODE={node_bin}\"\nif not defined NODE goto :no_node\nif \"%PNPM_NODE_FALLBACK%\"==\"1\" set \"ELECTRON_RUN_AS_NODE=1\"\nfor %%d in (\"%NODE%\") do set \"PATH=%%~dpd;%PATH%\"\n",
@@ -504,7 +506,11 @@ exit $LASTEXITCODE
         pnpm_native = if paths.pnpm_native { "$true" } else { "$false" },
         pnpm_candidates = ps1_single_quote(&candidates_text(&paths.pnpm_candidates)),
         system_ca = paths.system_ca_flag(),
-        node_resolve = ps1_pnpm_node_resolve(&paths.tool_node_ps1(), paths.tool_node.is_some()),
+        node_resolve = ps1_pnpm_node_resolve(
+            &paths.tool_node_ps1(),
+            paths.tool_node.is_some(),
+            paths.tool_node_electron,
+        ),
         console_preload = paths.console_preload_ps1(),
     )
 }
@@ -514,6 +520,11 @@ pub fn build_pnpm_sh_shim(paths: &ShimPaths) -> String {
     let use_tool_node = paths.tool_node.is_some();
     let tool_node_baked = escape_path_sh(paths.tool_node_bin());
     let node_resolve = if use_tool_node {
+        let electron_export = if paths.tool_node_electron {
+            "\nexport ELECTRON_RUN_AS_NODE=1"
+        } else {
+            ""
+        };
         format!(
             r#"NODE=""
 if [ -n "$DSH_TOOLCHAIN_NODE" ] && [ -x "$DSH_TOOLCHAIN_NODE" ]; then
@@ -526,8 +537,9 @@ if [ -z "$NODE" ]; then
   echo "Runtime not found. Please run DeepSeek Harness Desktop to install it first." >&2
   exit 1
 fi
-export PATH="$(dirname "$NODE"):$PATH"
-"#
+export PATH="$(dirname "$NODE"):$PATH"{electron_export}
+"#,
+            electron_export = electron_export,
         )
     } else {
         let node_bin_baked = escape_path_sh(paths.tool_node_bin());
@@ -737,6 +749,7 @@ exit /b 1
         node_resolve = cmd_tool_node_resolve(
             &paths.tool_node_cmd(),
             paths.tool_node.is_some(),
+            paths.tool_node_electron,
         ),
         console_preload = paths.console_preload_cmd(),
     ))
@@ -808,7 +821,11 @@ exit $LASTEXITCODE
         handoff = handoff,
         npm_candidates = ps1_single_quote(&candidates_text(&paths.npm_candidates)),
         system_ca = paths.system_ca_flag(),
-        node_resolve = ps1_tool_node_resolve(&paths.tool_node_ps1(), paths.tool_node.is_some()),
+        node_resolve = ps1_tool_node_resolve(
+            &paths.tool_node_ps1(),
+            paths.tool_node.is_some(),
+            paths.tool_node_electron,
+        ),
         console_preload = paths.console_preload_ps1(),
     )
 }
@@ -1589,6 +1606,35 @@ exit $LASTEXITCODE
         );
         assert!(ps1.find("if ($pnpmNative)").unwrap() < ps1.find("$node = $null").unwrap());
         assert!(sh.find("if [ \"$PNPM_NATIVE\" = \"1\" ]; then").unwrap() < sh.find("NODE=\"\"").unwrap());
+    }
+
+    #[test]
+    fn bundled_electron_tool_node_sets_node_mode_in_tool_shims() {
+        let mut paths = sample_shim_paths();
+        paths.tool_node = Some(paths.node_bin.clone());
+        paths.tool_node_electron = true;
+        let npm_cmd = build_npm_cmd_shim(&paths);
+        assert!(npm_cmd.contains("set \"ELECTRON_RUN_AS_NODE=1\""), "{npm_cmd}");
+        let pnpm_cmd = build_pnpm_cmd_shim(&paths);
+        assert!(pnpm_cmd.contains("set \"ELECTRON_RUN_AS_NODE=1\""), "{pnpm_cmd}");
+        let pnpm_ps1 = build_pnpm_ps1_shim(&paths);
+        assert!(
+            pnpm_ps1.contains("$env:ELECTRON_RUN_AS_NODE = '1'"),
+            "{pnpm_ps1}"
+        );
+        let pnpm_sh = build_pnpm_sh_shim(&paths);
+        assert!(
+            pnpm_sh.contains("export ELECTRON_RUN_AS_NODE=1"),
+            "{pnpm_sh}"
+        );
+        #[cfg(windows)]
+        {
+            let npm_ps1 = build_npm_ps1_shim(&paths);
+            assert!(
+                npm_ps1.contains("$env:ELECTRON_RUN_AS_NODE = '1'"),
+                "{npm_ps1}"
+            );
+        }
     }
 
     #[test]

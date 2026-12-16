@@ -7,7 +7,7 @@
 //!   Windows 隐藏控制台启动）
 //! - [`sweep`]：孤儿 Harness 清扫（`.harness.pid` + 端口/PID 双重确认）与
 //!   Windows RedirectionGuard(448) 逃逸重拉
-//! - [`install`]：安装环境（Node.js 运行时 + Harness 发行版 + pnpm + MinGit）
+//! - [`install`]：安装环境（Harness 发行版 + pnpm + npm CLI + MinGit）
 //! - [`health`]：健康检查（Rust 代理，避免 WebView CORS 问题）
 //! - [`status`] / [`utils`] / [`win_inspector`] / [`win_spawn`]：既有子模块
 

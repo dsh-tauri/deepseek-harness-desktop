@@ -14,16 +14,17 @@ directory (the Tauri app-data dir for identifier `dsh-tauri`, e.g.
 
 - `dependencies/dsh/` — the packaged DeepSeek Harness distribution (downloaded from the
   `dsh-tauri/deepseek-harness-pkg` release feed)
-- `dependencies/node/` — the private Node.js + npm fallback runtime (used only when
-  no compatible user toolchain is available)
+- `dependencies/npm/` — the private npm CLI package (executed by the bundled
+  Electron runtime in Node mode)
 - `data/dsh/` — **legacy** `$DSH_HOME` location (pre-migration builds only; see below)
 - `logs/` — application and `dsh` service logs
 - `.store.dat` — desktop settings (port, auto-start, language, etc.)
 
-The installed Electron runtime runs the dsh service in Node mode. A standalone
-Node.js + npm runtime is kept in a private dependency directory as the fallback
-toolchain for tasks, plugins and terminal shims; user-installed compatible
-Node/npm takes precedence. Historical `runtime/` copies are removed on startup.
+The installed Electron runtime is the only Node runtime: dsh, npm, pnpm and
+terminal shims enter Node mode through it. The private `npm` dependency provides
+the npm CLI JS entry; user-installed compatible Node/npm takes precedence.
+Historical standalone `runtime/` and `dependencies/node/` copies are removed on
+startup.
 
 On the first launch after the identifier was shortened from
 `io.github.hairyf.deepseek-harness-desktop` to `dsh-tauri`, the app **moves** the
@@ -112,12 +113,12 @@ in `src-tauri` has to move.
 
 ### Offline bundle
 
-`Build & Release (Offline Bundle)` prepares Node/npm, pnpm and the packaged asar core under
+`Build & Release (Offline Bundle)` prepares npm, pnpm and the packaged asar core under
 `resources/`. Electron is already provided by the desktop build.
 
 | Directory | Bundled contents |
 | --------- | ---------------- |
-| `resources/node` | Node.js + npm distribution (`node.exe` + `node_modules/npm`, or `bin/node` + `lib/node_modules/npm`) |
+| `resources/npm` | npm CLI package (`bin/npm-cli.js` and its JS dependencies) |
 | `resources/pnpm` | pnpm distribution (`bin/pnpm.cjs`) |
 | `resources/dsh` | `core.asar` (the unpacked archive renamed) and any accompanying unpacked files |
 | `resources/git` | MinGit, only with the `bundle_git` opt-in |
@@ -141,14 +142,14 @@ through Electron, then rewrites `manifest.jsonc` in the build workspace:
 ```jsonc
 {
   "dependencies": {
-    "node": { "entry": "node.exe", "managedRoot": "$Resources/node", "overridable": false },
+    "npm": { "entry": "bin/npm-cli.js", "managedRoot": "$Resources/npm", "overridable": false },
     "pnpm": { "entry": "bin/pnpm.cjs", "managedRoot": "$Resources/pnpm", "overridable": false },
     "dsh": { "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js", "managedRoot": "$Resources/dsh", "overridable": true }
   }
 }
 ```
 
-The committed manifest keeps its `$AppData/...` defaults. Bundled Node/npm, pnpm and optional
+The committed manifest keeps its `$AppData/...` defaults. Bundled npm, pnpm and optional
 MinGit are pinned to resources so stale dependency mappings cannot override them.
 The core stays overridable: users can switch between its read-only bundled asar
 and downloaded slots in app data. Core archives are loaded through Electron's

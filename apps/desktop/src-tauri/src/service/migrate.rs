@@ -75,20 +75,22 @@ pub fn remove_legacy_node_runtime(app_handle: &crate::AppHandle) -> Result<(), S
             Err(error) => failures.push(format!("{}: {error}", legacy.display())),
         }
     }
-    // 仅清理仍指向旧 `$AppData/runtime` 的悬空映射；新的随包 Node 依赖使用
-    // `dependencies/node`，保留其映射记录。
-    let mapping = crate::config::dependencies::read_mapping(app_handle);
-    if mapping
-        .get(crate::config::dependencies::DEP_NODE)
-        .flatten()
-        .is_some_and(|path| path.starts_with(&legacy))
-    {
-        crate::config::dependencies::record(
-            app_handle,
-            crate::config::dependencies::DEP_NODE,
-            None,
-        );
+    // 独立 Node 运行时已改为 Electron Node 模式；清理 alpha.1 遗留的默认
+    // `dependencies/node` 目录及对应旧映射。
+    let legacy_dependency = crate::config::dependencies::deps_root(app_handle).join("node");
+    if legacy_dependency.is_dir() {
+        match fs::remove_dir_all(&legacy_dependency) {
+            Ok(()) => log::info!(
+                "removed retired node dependency: {}",
+                legacy_dependency.display()
+            ),
+            Err(error) => failures.push(format!("{}: {error}", legacy_dependency.display())),
+        }
     }
+    crate::config::dependencies::remove(
+        app_handle,
+        crate::config::dependencies::DEP_NODE,
+    );
     if failures.is_empty() {
         Ok(())
     } else {

@@ -7,24 +7,15 @@ use std::time::Duration;
 /// 运行，不再下载、安装或解析独立 Node。
 pub const LEGACY_NODE_ROOT_DIR: &str = "runtime";
 
-/// 随包 Node.js 运行时版本：同时提供 Node 与 npm CLI，供无环境兜底与插件交接。
-pub const NODE_VERSION: &str = "v22.22.0";
-/// Node.js 官方下载地址
-pub const NODE_BASE_URL: &str = "https://nodejs.org/dist/";
-/// Node.js 镜像下载地址（npmmirror，302 重定向至 cdn.npmmirror.com）
-pub const NODE_MIRROR_BASE_URL: &str = "https://npmmirror.com/mirrors/node/";
-pub const NODE_WIN_X64_SHA256: &str =
-    "c97fa376d2becdc8863fcd3ca2dd9a83a9f3468ee7ccf7a6d076ec66a645c77a";
-pub const NODE_WIN_ARM64_SHA256: &str =
-    "5b44fd410df7b4cd0a1891a05a7b606f8fb7d8786a94997b996a372e82478d7a";
-pub const NODE_DARWIN_X64_SHA256: &str =
-    "5ea50c9d6dea3dfa3abb66b2656f7a4e1c8cef23432b558d45fb538c7b5dedce";
-pub const NODE_DARWIN_ARM64_SHA256: &str =
-    "5ed4db0fcf1eaf84d91ad12462631d73bf4576c1377e192d222e48026a902640";
-pub const NODE_LINUX_X64_SHA256: &str =
-    "c33c39ed9c80deddde77c960d00119918b9e352426fd604ba41638d6526a4744";
-pub const NODE_LINUX_ARM64_SHA256: &str =
-    "25ba95dfb96871fa2ef977f11f95ea90818c8fa15c0f2110771db08d4ba423be";
+/// 私有 npm CLI 的版本（纯 JS 包，经随包 Electron 的 Node 模式执行）。
+pub const NPM_VERSION: &str = "10.9.4";
+/// npm 官方 registry tarball 下载地址前缀。
+pub const NPM_BASE_URL: &str = "https://registry.npmjs.org/npm/-/";
+/// npm 镜像 registry tarball 下载地址前缀（npmmirror）。
+pub const NPM_MIRROR_BASE_URL: &str = "https://registry.npmmirror.com/npm/-/";
+/// npm 10.9.4 tarball 的固定 SHA-256；升级版本时必须同步更新。
+pub const NPM_SHA256: &str =
+    "4bfba8a0c823024d1926ec9d97a37a00eb60fd2adf44b3d34a686fc32e8f51e4";
 
 /// 打包的 DeepSeek Harness 发行版下载地址（GitHub Release，默认首选源）
 pub const DSH_CORE_URL: &str =

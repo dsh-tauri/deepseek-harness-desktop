@@ -83,7 +83,11 @@ pub(super) fn ps1_node_resolve(user_node: Option<&str>) -> String {
 
 /// Windows PowerShell 工具 shim 的 Node 解析：DSH_TOOLCHAIN_NODE 显式交接优先，
 /// 其次烘焙的选定工具链 Node；不再回退到 PATH 上随包的 Electron。
-pub(super) fn ps1_tool_node_resolve(tool_node_baked: &str, use_tool_node: bool) -> String {
+pub(super) fn ps1_tool_node_resolve(
+    tool_node_baked: &str,
+    use_tool_node: bool,
+    electron_node: bool,
+) -> String {
     if !use_tool_node {
         return ps1_node_resolve(None);
     }
@@ -96,15 +100,22 @@ pub(super) fn ps1_tool_node_resolve(tool_node_baked: &str, use_tool_node: bool) 
         "if (-not $node) {\n    Write-Error 'Runtime not found. Please run DeepSeek Harness Desktop to install it first.'\n    exit 1\n}\n",
     );
     block.push_str("$env:PATH = (Split-Path -Parent $node) + ';' + $env:PATH\n");
+    if electron_node {
+        block.push_str("$env:ELECTRON_RUN_AS_NODE = '1'\n");
+    }
     block.push_str(PS1_INVOKE_DSH_NODE);
     block
 }
 
 /// pnpm 的 PowerShell 解析：只有回退到烘焙的 Electron 时才启用 Node 模式，
 /// 选定工具 Node 或 DSH_NODE 不设置 ELECTRON_RUN_AS_NODE。
-pub(super) fn ps1_pnpm_node_resolve(tool_node_baked: &str, use_tool_node: bool) -> String {
+pub(super) fn ps1_pnpm_node_resolve(
+    tool_node_baked: &str,
+    use_tool_node: bool,
+    electron_node: bool,
+) -> String {
     if use_tool_node {
-        return ps1_tool_node_resolve(tool_node_baked, true);
+        return ps1_tool_node_resolve(tool_node_baked, true, electron_node);
     }
     let mut block = String::from("$node = $null\n");
     block.push_str(
@@ -121,7 +132,11 @@ pub(super) fn ps1_pnpm_node_resolve(tool_node_baked: &str, use_tool_node: bool) 
 }
 
 /// Windows cmd 工具 shim 的 Node 解析（与 [`ps1_tool_node_resolve`] 同规则）。
-pub(super) fn cmd_tool_node_resolve(tool_node: &str, use_tool_node: bool) -> String {
+pub(super) fn cmd_tool_node_resolve(
+    tool_node: &str,
+    use_tool_node: bool,
+    electron_node: bool,
+) -> String {
     if !use_tool_node {
         return std::iter::once(CMD_NODE_RESOLVE_REST.to_string()).collect();
     }
@@ -131,6 +146,9 @@ pub(super) fn cmd_tool_node_resolve(tool_node: &str, use_tool_node: bool) -> Str
         "if defined NODE goto :tool_node_ready\nif exist \"{tool_node}\" set \"NODE={tool_node}\"\n:tool_node_ready\n"
     ));
     block.push_str("if not defined NODE goto :no_node\nfor %%d in (\"%NODE%\") do set \"PATH=%%~dpd;%PATH%\"\n");
+    if electron_node {
+        block.push_str("set \"ELECTRON_RUN_AS_NODE=1\"\n");
+    }
     block
 }
 

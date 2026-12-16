@@ -33,6 +33,7 @@ pub const DEPS_DIR_NAME: &str = "dependencies";
 
 /// 逻辑依赖键
 pub const DEP_NODE: &str = "node";
+pub const DEP_NPM: &str = "npm";
 pub const DEP_PNPM: &str = "pnpm";
 pub const DEP_DSH: &str = "dsh";
 pub const DEP_GIT: &str = "git";
@@ -225,6 +226,22 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>)
     }
 }
 
+/// 移除不再使用的依赖映射键（例如已废弃的独立 Node 运行时）。
+pub fn remove<R: Runtime>(app: &AppHandle<R>, key: &str) {
+    let _guard = MAPPING_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let current = read_mapping(app);
+    if !current.0.contains_key(key) {
+        return;
+    }
+    let mut next = current;
+    next.0.remove(key);
+    if let Err(error) = write_mapping(app, &next) {
+        log::warn!("DEPENDENCY_MAPPING_REMOVE_FAILED: {key}: {error}");
+    }
+}
+
 /// 依赖根（`dependencies` 的父级，issue #1285）：用户自定义的绝对路径优先，否则
 /// `<AppData>[/dev]`。
 ///
@@ -403,6 +420,7 @@ fn split_entry(raw: &str) -> PathBuf {
 fn default_managed_root(key: &str) -> &'static str {
     match key {
         DEP_NODE => "dependencies/node",
+        DEP_NPM => "dependencies/npm",
         DEP_PNPM => "dependencies/pnpm",
         DEP_DSH => "dependencies/dsh",
         DEP_GIT => "dependencies/git",
@@ -419,6 +437,7 @@ fn default_entry(key: &str) -> &'static str {
                 "bin/node"
             }
         }
+        DEP_NPM => "bin/npm-cli.js",
         DEP_PNPM => "bin/pnpm.cjs",
         DEP_DSH => "node_modules/@deepseek-ai/dsh/lib/bin.js",
         DEP_GIT => {
@@ -660,6 +679,8 @@ mod tests {
             default_entry(DEP_NODE),
             if cfg!(windows) { "node.exe" } else { "bin/node" }
         );
+        assert_eq!(default_managed_root(DEP_NPM), "dependencies/npm");
+        assert_eq!(default_entry(DEP_NPM), "bin/npm-cli.js");
         assert_eq!(default_managed_root(DEP_PNPM), "dependencies/pnpm");
         assert_eq!(default_managed_root(DEP_DSH), "dependencies/dsh");
         assert_eq!(default_entry(DEP_PNPM), "bin/pnpm.cjs");

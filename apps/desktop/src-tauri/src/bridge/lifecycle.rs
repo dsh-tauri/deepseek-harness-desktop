@@ -1,6 +1,6 @@
 //! 依赖安装、自愈与 Harness 服务生命周期管理。
 //!
-//! 覆盖三块：依赖（Node.js / 打包 Harness / pnpm）的安装与「记录滞后」自愈、
+//! 覆盖三块：依赖（打包 Harness / pnpm / npm CLI）的安装与「记录滞后」自愈、
 //! Harness 服务进程的启停与状态查询，以及运行时三件套的就绪判断。
 
 use std::sync::OnceLock;
@@ -76,7 +76,7 @@ fn sync_cli_link(app_handle: &AppHandle) {
     }
 }
 
-/// 一键安装依赖（Node.js 运行时 + 打包的 Harness 发行版）
+/// 一键安装依赖（打包的 Harness 发行版 + pnpm + 私有 npm CLI）
 ///
 /// 返回是否真正执行了安装/更新：`true` 表示本次调用落盘了运行时（前端
 /// 需重启服务以加载新版本），`false` 表示未发生任何安装（已是最新、记录
@@ -104,7 +104,7 @@ pub async fn install_dependencies(
     // 以实际安装状态为准：本地安装与 GitHub 最新 release 的 commit hash
     // 不一致时，说明上游 pkg 有更新/修复，需要自动重新下载。
     let dsh_files_ok = download::Dsh.check_installed(&app_handle);
-    let node_ok = download::Nodejs.check_installed(&app_handle);
+    let npm_ok = download::Npm.check_installed(&app_handle);
     // pnpm 是 dsh plugin 子命令的运行时依赖（v0.3.0 起随环境安装）；老版本
     // 升级后 `installed` 已为 true 会跳过环境安装，捆绑 pnpm 可能从未落盘，
     // 需一并纳入"已就绪"判定，缺失时由 workflow::install 按任务补齐。
@@ -124,7 +124,7 @@ pub async fn install_dependencies(
     // 误判为真更新，而重下整目录在 Windows 上极易破坏 node_modules（历史 issue：
     // 重解压后启动报找不到 @deepseek-ai/dsh-client-ui-settings）。真更新一律由
     // 启动后的 check_dsh_update 提示用户手动安装，启动路径不该自行下载。
-    if dsh_files_ok && node_ok && pnpm_ok && git_ok {
+    if dsh_files_ok && npm_ok && pnpm_ok && git_ok {
         let setting = config::get_store_dat_setting(&app_handle);
         if !setting.installed {
             log::info!(
@@ -138,10 +138,10 @@ pub async fn install_dependencies(
         }
     }
 
-    // 老版本升级后 installed 仍为 true，但可能缺少新版新增的 Windows Git 或 Node
-    // 运行时依赖。核心与 pnpm 就绪时直接走本地任务跳过 + 依赖补装，不查询 Harness
+    // 老版本升级后 installed 仍为 true，但可能缺少新版新增的 Windows Git 或 npm
+    // 依赖。核心与 pnpm 就绪时直接走本地任务跳过 + 依赖补装，不查询 Harness
     // 最新版本，避免一次依赖自愈意外触发核心更新。
-    if dsh_files_ok && pnpm_ok && (!node_ok || !git_ok) {
+    if dsh_files_ok && pnpm_ok && (!npm_ok || !git_ok) {
         log::info!("Auxiliary dependency missing, provisioning without core update check");
         workflow::status::set_status(workflow::status::Status::Installing);
         workflow::status::emit_status(&app_handle);
@@ -254,7 +254,7 @@ pub async fn install_dependencies(
         }
     };
 
-    if !dsh_need_install && node_ok && pnpm_ok && git_ok {
+    if !dsh_need_install && npm_ok && pnpm_ok && git_ok {
         log::info!("Dependencies already installed and up to date, skipping installation");
         let mut setting = config::get_store_dat_setting(&app_handle);
         if !setting.installed {
@@ -268,7 +268,7 @@ pub async fn install_dependencies(
     log::info!("Dependencies missing or outdated, starting installation process");
     workflow::status::set_status(workflow::status::Status::Installing);
     workflow::status::emit_status(&app_handle);
-    // 返回 dsh 是否真正落盘更新：仅重装 Node/pnpm 或全部任务被跳过（例如
+    // 返回 dsh 是否真正落盘更新：仅重装 npm/pnpm/Git 或全部任务被跳过（例如
     // 版本相同仅记录滞后）时为 false，前端据此决定是否重启页面/保留更新提示。
     // 已装核心高于最新稳定版时上面已把安装目标清空，workflow 不会把它当过期降级。
     let install_target = dsh_latest.and_then(Result::ok);
@@ -478,7 +478,7 @@ pub fn get_dsh_status(
     workflow::instances::scope_sync(profile, workflow::status::get_status)
 }
 
-/// 运行时文件是否已全部在盘（Node / Dsh / pnpm；Windows 还要求 Git 可用，
+/// 运行时文件是否已全部在盘（Dsh / pnpm / npm；Windows 还要求 Git 可用，
 /// 纯本地检查、无网络）。
 ///
 /// 判定条件与 `install_dependencies` 的「启动自愈」捷径完全一致：桌面端自更新
@@ -488,7 +488,7 @@ pub fn get_dsh_status(
 #[tauri::command]
 pub fn runtime_ready(app_handle: AppHandle) -> bool {
     download::Dsh.check_installed(&app_handle)
-        && download::Nodejs.check_installed(&app_handle)
+        && download::Npm.check_installed(&app_handle)
         && download::Pnpm.check_installed(&app_handle)
         && config::git_runtime_ready(&app_handle)
 }

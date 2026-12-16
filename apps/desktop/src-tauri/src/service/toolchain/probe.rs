@@ -136,6 +136,24 @@ fn parse_version(output: &std::process::Output) -> Result<String, (String, Optio
 
 impl ToolchainProbe for SystemProbe {
     fn node(&self, path: &Path) -> ProbeOutcome {
+        self.node_with_electron(path, false)
+    }
+
+    fn bundled_node(&self, path: &Path) -> ProbeOutcome {
+        self.node_with_electron(path, true)
+    }
+
+    fn npm(&self, node: Option<&Path>, cli: &Path) -> ProbeOutcome {
+        self.probe_npm(node, cli)
+    }
+
+    fn pnpm(&self, node: Option<&Path>, entry: &Path, native: bool) -> ProbeOutcome {
+        self.probe_pnpm(node, entry, native)
+    }
+}
+
+impl SystemProbe {
+    fn node_with_electron(&self, path: &Path, allow_electron: bool) -> ProbeOutcome {
         if !path.is_file() {
             return ProbeOutcome::failed("file not found", None);
         }
@@ -167,7 +185,7 @@ impl ToolchainProbe for SystemProbe {
                 return ProbeOutcome::failed(format!("invalid node probe output: {error}"), stderr_opt);
             }
         };
-        if electron == 1 {
+        if electron == 1 && !allow_electron {
             return ProbeOutcome {
                 version: Some(version),
                 compatible: false,
@@ -190,11 +208,11 @@ impl ToolchainProbe for SystemProbe {
             compatible: true,
             reason: None,
             stderr: stderr_opt,
-            electron: false,
+            electron: electron == 1,
         }
     }
 
-    fn npm(&self, node: Option<&Path>, cli: &Path) -> ProbeOutcome {
+    fn probe_npm(&self, node: Option<&Path>, cli: &Path) -> ProbeOutcome {
         let Some(node) = node else {
             return ProbeOutcome::failed("node runtime unavailable", None);
         };
@@ -227,7 +245,7 @@ impl ToolchainProbe for SystemProbe {
         }
     }
 
-    fn pnpm(&self, node: Option<&Path>, entry: &Path, native: bool) -> ProbeOutcome {
+    fn probe_pnpm(&self, node: Option<&Path>, entry: &Path, native: bool) -> ProbeOutcome {
         if !entry.is_file() {
             return ProbeOutcome::failed(
                 format!("pnpm entry not found: {}", entry.display()),
@@ -273,5 +291,27 @@ impl ToolchainProbe for SystemProbe {
                 stderr,
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SystemProbe;
+    use crate::service::toolchain::ToolchainProbe;
+
+    #[test]
+    fn bundled_probe_accepts_electron_node_mode_while_user_probe_rejects_it() {
+        let Some(runtime) = crate::service::workflow::test_runtime_executable() else {
+            return;
+        };
+        let probe = SystemProbe;
+        let bundled = probe.bundled_node(&runtime);
+        assert!(bundled.compatible, "{bundled:?}");
+        assert!(bundled.electron, "{bundled:?}");
+        assert!(bundled.version.is_some());
+
+        let user = probe.node(&runtime);
+        assert!(!user.compatible, "{user:?}");
+        assert!(user.electron, "{user:?}");
     }
 }
