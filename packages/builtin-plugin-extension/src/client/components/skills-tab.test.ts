@@ -165,6 +165,7 @@ describe('skillsTab', () => {
   it('removes a single removable skill only through selection mode', async () => {
     render(createElement(SkillsTab, { t, createSkill: async () => {} }))
     await waitFor(() => expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement))
+    expect(screen.getByText('user-alpha').closest('li')!.querySelector('.pointer-events-none')).toBeNull()
 
     const afterDelete = sampleSkills.filter(skill => skill.name !== 'user-alpha')
     mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: afterDelete })
@@ -212,8 +213,8 @@ describe('skillsTab', () => {
 
     fireEvent.click(alphaCard)
     expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
-    expect(alphaCard.className).toContain('bg-hover')
-    expect(alphaCard.className).toContain('border-transparent')
+    expect(alphaCard.className).not.toContain('bg-hover')
+    expect(alphaCard.className).not.toContain('border-transparent')
     expect(alphaCard.className).not.toContain('border-business')
     expect(screen.getByTestId('dsh-skill-selected-check-user-alpha')).toBeTruthy()
     expect(screen.queryByTestId('dsh-skill-selected-check-user-beta')).toBeNull()
@@ -229,8 +230,8 @@ describe('skillsTab', () => {
     fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
     expect(screen.getByText(t('selectedCount', { count: 2 }))).toBeInstanceOf(HTMLElement)
     expect(screen.getByRole('button', { name: zh.deselectAll })).toBeInstanceOf(HTMLButtonElement)
-    expect(alphaCard.className).toContain('bg-hover')
-    expect(betaCard.className).toContain('bg-hover')
+    expect(alphaCard.className).not.toContain('bg-hover')
+    expect(betaCard.className).not.toContain('bg-hover')
     expect(builtinCard.className).not.toContain('bg-hover')
     expect(screen.getByTestId('dsh-skill-selected-check-user-alpha')).toBeTruthy()
     expect(screen.getByTestId('dsh-skill-selected-check-user-beta')).toBeTruthy()
@@ -303,8 +304,8 @@ describe('skillsTab', () => {
     expect(repoCard.className).toContain('cursor-pointer')
     fireEvent.click(repoCard)
     expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
-    expect(repoCard.className).toContain('bg-hover')
-    expect(repoCard.className).toContain('border-transparent')
+    expect(repoCard.className).not.toContain('bg-hover')
+    expect(repoCard.className).not.toContain('border-transparent')
     expect(screen.getByTestId('dsh-repo-selected-check-repo-1')).toBeTruthy()
     expect(screen.queryByTestId('dsh-repo-selected-check-repo-2')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
@@ -399,8 +400,43 @@ describe('skillsTab', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toContain('permission denied')
     })
-    expect(repoCard.className).toContain('bg-hover')
+    expect(screen.getByTestId('dsh-repo-selected-check-repo-1')).toBeTruthy()
     expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+  })
+
+  it('selects and batch-deletes a removable custom skill while keeping non-removable items unselectable', async () => {
+    const customSkill = makeSkill({
+      name: 'custom-toolkit',
+      source: 'custom',
+      removable: true,
+      editable: true,
+      repository: { id: 'repo-1', label: 'org/repo-one', kind: 'git', githubUrl: 'https://github.com/org/repo-one' },
+    })
+    const bundled = sampleSkills.find(skill => skill.name === 'builtin-skill')!
+    mocks.getSkills.mockResolvedValue({ skills: [customSkill, bundled] })
+    mocks.postSkillsRefresh.mockResolvedValue({ skills: [bundled] })
+    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+
+    await waitFor(() => expect(screen.getByText('custom-toolkit')).toBeInstanceOf(HTMLElement))
+    expect(screen.queryAllByRole('button', { name: zh.delete })).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    const customCard = screen.getByText('custom-toolkit').closest('li') as HTMLElement
+    const builtinCard = screen.getByText('builtin-skill').closest('li') as HTMLElement
+    expect(customCard.className).toContain('cursor-pointer')
+    expect(builtinCard.className).not.toContain('cursor-pointer')
+
+    fireEvent.click(customCard)
+    expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+    expect(screen.getByTestId('dsh-skill-selected-check-custom-toolkit')).toBeTruthy()
+    fireEvent.click(within(customCard).getByRole('button', { name: zh.openFolder }))
+    expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+
+    fireEvent.click(screen.getByRole('button', { name: zh.delete }))
+    const dialog = screen.getByRole('dialog', { name: zh.confirmDelete })
+    expect(within(dialog).getByText('custom-toolkit')).toBeInstanceOf(HTMLElement)
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.delete }))
+    await waitFor(() => expect(mocks.deleteSkill).toHaveBeenCalledExactlyOnceWith({ name: 'custom-toolkit' }))
+    await waitFor(() => expect(screen.queryByText('custom-toolkit')).toBeNull())
   })
 
   it('exits selection mode when switching between skills and repositories and supports single repository deletion', async () => {

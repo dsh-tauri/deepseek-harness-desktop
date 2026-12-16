@@ -138,9 +138,42 @@ describe('skill file mutations', () => {
     const stored = process.platform === 'win32' ? root.replaceAll('\\', '/') : root.replaceAll('/', '\\')
     fixture.sources = [{ id: 'custom', kind: 'local', label: 'Custom', roots: [stored], addedAt: 1 }]
 
-    expect(await skills.getCatalog()).toEqual([expect.objectContaining({ name: 'custom-skill', source: 'custom', editable: true, removable: false })])
+    expect(await skills.getCatalog()).toEqual([expect.objectContaining({ name: 'custom-skill', source: 'custom', editable: true, removable: true })])
     expect(await saveSkill(request('POST', { name: 'custom-skill', description: 'Updated', content: 'Custom instructions' }))).toEqual({ ok: true, name: 'custom-skill' })
     expect(readFileSync(file, 'utf8')).toContain('Custom instructions')
+    expect(await removeSkill(request('DELETE', { name: 'custom-skill' }))).toEqual({ ok: true, name: 'custom-skill' })
+    expect(existsSync(file)).toBe(false)
+    expect(existsSync(root)).toBe(true)
+  })
+
+  it('removes only a registered custom skill directory and keeps its root and sibling skills', async () => {
+    const file = write('../custom/toolkit/SKILL.md', 'custom-toolkit')
+    writeFileSync(join(file, '..', 'helper.txt'), 'bundle resource')
+    const sibling = write('../custom/other/SKILL.md', 'custom-other')
+    fixture.sources = [{ id: 'custom', kind: 'local', label: 'Custom', roots: [join(scratch, 'custom')], addedAt: 1 }]
+
+    expect(await skills.getCatalog()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'custom-toolkit', source: 'custom', removable: true }),
+    ]))
+    expect(await removeSkill(request('DELETE', { name: 'custom-toolkit' }))).toEqual({ ok: true, name: 'custom-toolkit' })
+    expect(existsSync(join(file, '..'))).toBe(false)
+    expect(existsSync(join(scratch, 'custom'))).toBe(true)
+    expect(existsSync(sibling)).toBe(true)
+  })
+
+  it('deletes only SKILL.md for a registered custom root skill and keeps root contents', async () => {
+    const file = write('../custom/SKILL.md', 'custom-root')
+    const keep = join(scratch, 'custom', 'keep.txt')
+    writeFileSync(keep, 'keep')
+    fixture.sources = [{ id: 'custom', kind: 'local', label: 'Custom', roots: [join(scratch, 'custom')], addedAt: 1 }]
+
+    expect(await skills.getCatalog()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'custom-root', source: 'custom', removable: true }),
+    ]))
+    expect(await removeSkill(request('DELETE', { name: 'custom-root' }))).toEqual({ ok: true, name: 'custom-root' })
+    expect(existsSync(file)).toBe(false)
+    expect(existsSync(join(scratch, 'custom'))).toBe(true)
+    expect(readFileSync(keep, 'utf8')).toBe('keep')
   })
 
   it('edits a registered single-skill directory link through its provider path', async () => {
@@ -154,6 +187,9 @@ describe('skill file mutations', () => {
     expect(await skills.getCatalog()).toEqual([expect.objectContaining({ name: 'linked-custom', source: 'custom', editable: true, removable: false })])
     expect(await saveSkill(request('POST', { name: 'linked-custom', description: 'Updated', content: 'Linked instructions' }))).toEqual({ ok: true, name: 'linked-custom' })
     expect(readFileSync(file, 'utf8')).toContain('Linked instructions')
+    expect(existsSync(link)).toBe(true)
+    expect(await removeSkill(request('DELETE', { name: 'linked-custom' }))).toEqual({ error: 'skill not found' })
+    expect(existsSync(file)).toBe(true)
     expect(existsSync(link)).toBe(true)
   })
 

@@ -531,7 +531,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                     return (
                       <Card
                         key={root.id}
-                        className={`mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode ? 'cursor-pointer' : ''} ${selected ? 'border-transparent bg-hover' : ''}`}
+                        className={`relative mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode ? 'cursor-pointer' : ''}`}
                         onClick={selectionMode
                           ? (event) => {
                               if (!busy && !isInteractiveTarget(event.target))
@@ -539,17 +539,17 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                             }
                           : undefined}
                       >
-                        <div className="flex items-start gap-[6px]">
-                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[6px]">
-                            <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={root.label}>{root.label}</Card.Title>
-                            {root.kind === 'local' && <Tag tone="neutral">{t('repositoryLocal')}</Tag>}
-                            {skillCount > 0 && <Tag tone="info">{t('repositorySkillCount', { count: skillCount })}</Tag>}
-                            {!root.live && <Tag tone="warning">{t('repositoryMissing')}</Tag>}
-                          </div>
-                          <span className="mt-[2px] inline-flex size-[16px] shrink-0 items-center justify-center pointer-events-none text-secondary" aria-hidden="true">
-                            {selected && <Icon as={Check} size={14} data-testid={`dsh-repo-selected-check-${root.id}`} />}
-                          </span>
+                        <div className="flex items-center gap-[6px] flex-wrap">
+                          <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={root.label}>{root.label}</Card.Title>
+                          {root.kind === 'local' && <Tag tone="neutral">{t('repositoryLocal')}</Tag>}
+                          {skillCount > 0 && <Tag tone="info">{t('repositorySkillCount', { count: skillCount })}</Tag>}
+                          {!root.live && <Tag tone="warning">{t('repositoryMissing')}</Tag>}
                         </div>
+                        {selected && (
+                          <span className="pointer-events-none absolute right-[1px] top-[16px] inline-flex size-[12px] items-center justify-center text-secondary" aria-hidden="true">
+                            <Icon as={Check} size={12} data-testid={`dsh-repo-selected-check-${root.id}`} />
+                          </span>
+                        )}
                         {root.kind === 'local' && root.path !== undefined
                           ? (
                               <div className="flex min-h-[36px] items-start">
@@ -583,7 +583,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                     return (
                       <Card
                         key={key}
-                        className={`mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode && skill.removable ? 'cursor-pointer' : ''} ${selected ? 'border-transparent bg-hover' : ''}`}
+                        className={`relative mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode && skill.removable ? 'cursor-pointer' : ''}`}
                         onClick={selectionMode && skill.removable
                           ? (event) => {
                               if (!busy && !isInteractiveTarget(event.target))
@@ -591,16 +591,16 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                             }
                           : undefined}
                       >
-                        <div className="flex items-start gap-[6px]">
-                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[6px]">
-                            <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={skill.name}>{skill.name}</Card.Title>
-                            {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
-                            {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
-                          </div>
-                          <span className="mt-[2px] inline-flex size-[16px] shrink-0 items-center justify-center pointer-events-none text-secondary" aria-hidden="true">
-                            {selected && <Icon as={Check} size={14} data-testid={`dsh-skill-selected-check-${skill.name}`} />}
-                          </span>
+                        <div className="flex items-center gap-[6px] flex-wrap">
+                          <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={skill.name}>{skill.name}</Card.Title>
+                          {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
+                          {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
                         </div>
+                        {selected && (
+                          <span className="pointer-events-none absolute right-[1px] top-[16px] inline-flex size-[12px] items-center justify-center text-secondary" aria-hidden="true">
+                            <Icon as={Check} size={12} data-testid={`dsh-skill-selected-check-${skill.name}`} />
+                          </span>
+                        )}
                         <Card.Description className={`${cardBodyClass} line-clamp-2 min-h-[36px]`} title={skill.description}>{skill.description}</Card.Description>
                         <div className="flex items-center gap-[6px] flex-wrap">
                           {skill.policyEditable && <Switch checked={skill.invocation.modelInvocable || skill.invocation.userInvocable} onChange={() => void doToggle(skill)} label={t('toggleSkill')} title={t('toggleSkillHint')} disabled={busy} />}

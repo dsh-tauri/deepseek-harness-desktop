@@ -44,8 +44,12 @@ export const skills = defineService({
   async remove(name: string): Promise<boolean> {
     if (!SKILL_NAME_RE.test(name))
       return false
-    const skill = (await getServerContext<PanelExtensionHost>(server).skills.list()).find(skill => skill.name === name)
-    const target = skill === undefined ? undefined : removalTarget(skill)
+    const [skillList, entries] = await Promise.all([
+      getServerContext<PanelExtensionHost>(server).skills.list(),
+      readSources(),
+    ])
+    const skill = skillList.find(skill => skill.name === name)
+    const target = skill === undefined ? undefined : removalTarget(skill, entries)
     if (target === undefined)
       return false
     rmSync(target.path, { recursive: target.recursive, force: true })
@@ -159,7 +163,7 @@ async function toSkillRow(skill: HostSkill, entries: SkillSourceEntry[]): Promis
   return {
     ...skill,
     editable: instructionFile(skill) !== undefined && await skillWritable(skill, dir),
-    removable: removalTarget(skill) !== undefined,
+    removable: removalTarget(skill, entries) !== undefined,
     ...(dir !== undefined ? { dir } : {}),
     policyEditable: dir !== undefined,
     ...(repository !== undefined ? { repository } : {}),
@@ -179,22 +183,66 @@ function instructionFile(skill: HostSkill): string | undefined {
   }
 }
 
-function removalTarget(skill: HostSkill): { path: string, recursive: boolean } | undefined {
-  if (skill.source !== 'user-dsh')
+function canonicalDirectory(path: string): string | undefined {
+  try {
+    const real = resolve(realpathSync(path))
+    return statSync(real).isDirectory() ? real : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+function removalTarget(skill: HostSkill, entries: SkillSourceEntry[]): { path: string, recursive: boolean } | undefined {
+  if (skill.source !== 'user-dsh' && skill.source !== 'custom')
     return undefined
   const file = instructionFile(skill)
   if (file === undefined)
     return undefined
   try {
-    const root = resolve(realpathSync(SKILLS_DATA_DIR))
+    if (typeof skill.path !== 'string' || lstatSync(skill.path).isSymbolicLink())
+      return undefined
     const dir = dirname(file)
-    if (dir === root)
+    if (skill.source === 'user-dsh') {
+      const root = canonicalDirectory(SKILLS_DATA_DIR)
+      if (root === undefined || !pathWithin(dir, root))
+        return undefined
+      if (dir === root)
+        return { path: file, recursive: false }
+      if (basename(file) !== SKILL_FILE_NAME || dirname(dir) !== root || ['.system', 'repos'].includes(basename(dir)))
+        return undefined
+      if (skill.resourceBase?.kind !== 'directory' || lstatSync(skill.resourceBase.path).isSymbolicLink())
+        return undefined
+      return { path: dir, recursive: true }
+    }
+    const resourceDir = skill.resourceBase?.kind === 'directory' ? skill.resourceBase.path : undefined
+    if (resourceDir === undefined || lstatSync(resourceDir).isSymbolicLink())
+      return undefined
+    const realDir = resolve(realpathSync(resourceDir))
+    if (realDir !== dir)
+      return undefined
+    let root: string | undefined
+    for (const entry of entries) {
+      for (const candidate of entry.roots) {
+        const realRoot = canonicalDirectory(candidate)
+        if (realRoot !== undefined && pathWithin(realDir, realRoot)) {
+          root = realRoot
+          break
+        }
+      }
+      if (root !== undefined)
+        break
+    }
+    const managedRoot = canonicalDirectory(SKILLS_DATA_DIR)
+    if (root === undefined && managedRoot !== undefined && pathWithin(realDir, managedRoot))
+      root = managedRoot
+    if (root === undefined)
+      return undefined
+    if (managedRoot !== undefined && root === managedRoot && ['.system', 'repos'].some(name => realDir === resolve(managedRoot, name)))
+      return undefined
+    if (realDir === root || basename(file) !== SKILL_FILE_NAME)
       return { path: file, recursive: false }
-    if (basename(file) !== SKILL_FILE_NAME || dirname(dir) !== root || ['.system', 'repos'].includes(basename(dir)))
-      return undefined
-    if (skill.resourceBase?.kind !== 'directory' || lstatSync(skill.resourceBase.path).isSymbolicLink())
-      return undefined
-    return { path: dir, recursive: true }
+    return { path: realDir, recursive: true }
   }
   catch {
     return undefined
