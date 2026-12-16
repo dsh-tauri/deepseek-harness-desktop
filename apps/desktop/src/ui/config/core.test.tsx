@@ -23,7 +23,8 @@ const nextSeries = `${baseline.major}.${baseline.minor + 1}.0`
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   restart: vi.fn(),
-  toast: Object.assign(vi.fn(), { close: vi.fn() }),
+  toast: Object.assign(vi.fn(), { close: vi.fn(), update: vi.fn() }),
+  listeners: {} as Record<string, (event: { payload: any }) => void>,
   loadRemoteMachines: vi.fn(),
   getCoreCurrent: vi.fn(),
   getCoreProfiles: vi.fn(),
@@ -36,6 +37,11 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }))
 vi.mock('@/store', () => ({ store: { harness: { restart: mocks.restart } } }))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
+vi.mock('@/hooks/use-listen', () => ({
+  useListen: (name: string, handler: (event: { payload: any }) => void) => {
+    mocks.listeners[name] = handler
+  },
+}))
 vi.mock('@/hooks/use-remote', () => ({
   dotClassOf: () => 'bg-success',
   loadRemoteMachines: mocks.loadRemoteMachines,
@@ -83,6 +89,7 @@ let updateVersion: string
 let updateError: string | Error | null
 let coreAsar: boolean
 let coreAsarError: string | Error | null
+let asarWait: Promise<void> | null
 let depsRoot: DependenciesRootStatus
 let depsPreview: DependenciesRootPreview
 let depsPick: string | null
@@ -136,6 +143,7 @@ beforeEach(async () => {
   updateError = null
   coreAsar = true
   coreAsarError = null
+  asarWait = null
   depsRoot = {
     root: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
     defaultRoot: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
@@ -185,6 +193,8 @@ beforeEach(async () => {
     if (command === 'set_core_asar') {
       if (coreAsarError)
         throw coreAsarError
+      if (asarWait)
+        await asarWait
       coreAsar = args?.enabled === true
       return undefined
     }
@@ -453,7 +463,7 @@ describe('核心格式（ASAR）开关', () => {
     expect(screen.getByText(hint).textContent).toBe(hint)
   })
 
-  it('关闭 ASAR 先确认，确认后切换格式并重启服务', async () => {
+  it('关闭 ASAR 先警告，选择非 ASAR 核心并确认后才切换和重启', async () => {
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
 
@@ -465,7 +475,28 @@ describe('核心格式（ASAR）开关', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
 
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_core_asar', { enabled: false }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
+    expect(mocks.restart).not.toHaveBeenCalled()
+    expect((toggle as HTMLInputElement).checked).toBe(false)
+
+    fireEvent.click(await screen.findByRole('button', { name: `Switch ${nextPatch}` }))
+    const confirm = await findDialog()
+    expect(within(confirm).getByRole('heading').textContent).toBe(enUS['core.switch_confirm_title'])
+    const confirmDescription = enUS['core.asar_switch_confirm_desc'].replace('{{version}}', nextPatch)
+    expect(within(confirm).getByText(confirmDescription).textContent).toBe(confirmDescription)
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
+
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_core_asar', {
+      enabled: false,
+      tag: managedFixture.tag,
+    }))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(`Downloading and switching to core ${nextPatch}…`, {
+      variant: 'accent',
+      timeout: 0,
+    }))
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Switched to the directory core', {
       variant: 'accent',
       description: 'Core switched — restarting the service…',
@@ -486,6 +517,38 @@ describe('核心格式（ASAR）开关', () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
     expect(mocks.restart).not.toHaveBeenCalled()
     expect((toggle as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('切换期间通过 toast 展示下载进度', async () => {
+    let release!: () => void
+    asarWait = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const toggle = await openAdvanced()
+    fireEvent.click(toggle)
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    fireEvent.click(await screen.findByRole('button', { name: `Switch ${nextPatch}` }))
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_core_asar', {
+      enabled: false,
+      tag: managedFixture.tag,
+    }))
+    mocks.listeners['install-progress']?.({ payload: {
+      title: '',
+      detail: 'Extracting 50%',
+      log: '',
+      type: 'extract',
+      percentage: 50,
+      progress: 50,
+    } })
+    await waitFor(() => expect(mocks.toast.update).toHaveBeenCalledWith(undefined, {
+      title: `Downloading and switching to core ${nextPatch}…`,
+      description: '50% · Extracting 50%',
+    }))
+    release()
+    await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
   })
 
   it('随包内核构建禁用 ASAR 开关', async () => {
@@ -509,6 +572,9 @@ describe('核心格式（ASAR）开关', () => {
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
     const toggle = await openAdvanced()
     fireEvent.click(toggle)
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    fireEvent.click(await screen.findByRole('button', { name: `Switch ${nextPatch}` }))
     fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
 
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('Failed to switch the core format', { variant: 'danger', description: coreAsarError }))

@@ -1,3 +1,4 @@
+import type { InstallProgress } from '@/store/modules/harness'
 import type { DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
 import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
 import { Button, Checkbox, Chip, Description, Label, Spinner, Switch } from '@heroui/react'
@@ -5,7 +6,7 @@ import { useOverlay } from '@overlastic/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
-import { Fragment, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { If } from 'react-if-lite'
 import { Empty } from '@/components/empty'
@@ -50,6 +51,11 @@ export function ConfigCore() {
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
 
+  const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
+  const activeCoreAsar = asarDraft ?? coreAsar ?? true
+  const formatDraftPending = activeCoreAsar !== (coreAsar ?? true)
+  const formatSwitchToastRef = useRef<{ key: string, version: string } | null>(null)
+
   function invalidate() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.cores })
   }
@@ -67,12 +73,14 @@ export function ConfigCore() {
     onSuccess: invalidate,
   })
   const setCoreAsar = useMutation({
-    mutationFn: (enabled: boolean) => invoke<void>('set_core_asar', { enabled }),
-    onSuccess: (_data, enabled) => {
-      queryClient.setQueryData(queryKeys.coreAsar, enabled)
+    mutationFn: (payload: { enabled: boolean, tag?: string }) => invoke<void>('set_core_asar', payload),
+    onSuccess: (_data, payload) => {
+      queryClient.setQueryData(queryKeys.coreAsar, payload.enabled)
+      setAsarDraft(null)
       invalidate()
     },
     onError: () => {
+      setAsarDraft(null)
       // 失败时后端会回滚设置：重拉一次让开关回到真实值
       void queryClient.invalidateQueries({ queryKey: queryKeys.coreAsar })
     },
@@ -184,6 +192,16 @@ export function ConfigCore() {
     const payload = event.payload
     setDepsProgress(payload)
     setDepsLogs(prev => [...prev, describeDepsProgress(payload)].slice(-PROGRESS_LOG_LIMIT))
+  })
+  useListen<InstallProgress>('install-progress', (event) => {
+    const active = formatSwitchToastRef.current
+    if (!active)
+      return
+    const { percentage, detail } = event.payload
+    toast.update(active.key, {
+      title: t('core.asar_switching_toast', { version: active.version }),
+      description: `${Math.round(percentage)}%${detail ? ` · ${detail}` : ''}`,
+    })
   })
 
   /** 选新目录 → 确认 → 迁移；取消或选目录失败都不改任何东西 */
@@ -354,7 +372,7 @@ export function ConfigCore() {
     }
   }
 
-  /** 切换核心格式：成功下载并切换后重启服务。 */
+  /** ASAR 开关只进入格式草稿；实际下载与切换在用户选择版本并确认后开始。 */
   async function onCoreAsarChange(enabled: boolean) {
     if (busy)
       return
@@ -367,13 +385,44 @@ export function ConfigCore() {
         })
       }
       catch (e) {
-        silence(e, 'core asar: dialog cancelled')
+        silence(e, 'core asar: warning cancelled')
         return
       }
     }
+    setAsarDraft(enabled === (coreAsar ?? true) ? null : enabled)
+  }
+
+  /** 用户选定版本后，才下载目标格式的核心、切换并重启服务。 */
+  async function onFormatSwitch(core: HarnessCore) {
+    if (busy || core.source !== 'app' || core.bundled || core.orphaned || isUnavailableApp(core))
+      return
+    const targetAsar = activeCoreAsar
+    const version = displayVersion(core)
     try {
-      await setCoreAsar.mutateAsync(enabled)
-      const key = toast(t(enabled ? 'core.asar_enabled_toast' : 'core.asar_disabled_toast'), {
+      await openDialog({
+        status: 'warning',
+        title: t('core.switch_confirm_title'),
+        description: <p>{t('core.asar_switch_confirm_desc', { version })}</p>,
+      })
+    }
+    catch (e) {
+      silence(e, 'core switch: dialog cancelled')
+      return
+    }
+    const progressKey = toast(t('core.asar_switching_toast', { version }), {
+      variant: 'accent',
+      timeout: 0,
+    })
+    formatSwitchToastRef.current = { key: progressKey, version }
+    setBusyId(core.id)
+    try {
+      await setCoreAsar.mutateAsync({
+        enabled: targetAsar,
+        ...(core.tag ? { tag: core.tag } : {}),
+      })
+      formatSwitchToastRef.current = null
+      toast.close(progressKey)
+      const key = toast(t(targetAsar ? 'core.asar_enabled_toast' : 'core.asar_disabled_toast'), {
         variant: 'accent',
         description: t('core.switch_restart_hint'),
         timeout: 10_000,
@@ -387,8 +436,13 @@ export function ConfigCore() {
       }
     }
     catch (err) {
+      formatSwitchToastRef.current = null
+      toast.close(progressKey)
       console.error('[ConfigCore] switch core format failed:', err)
       toast(t('core.asar_switch_failed'), { variant: 'danger', description: String(err) })
+    }
+    finally {
+      setBusyId(null)
     }
   }
 
@@ -472,14 +526,14 @@ export function ConfigCore() {
       {/* 加载 / 失败 / 列表 */}
       <Panel.Loadable loading={loading} loadingLabel={t('core.loading')} error={error}>
         <div className="flex flex-col gap-4">
-          {/* 高级选项：核心引擎的发行格式。关闭 asar 会重下目录版核心并重启 */}
+          {/* 高级选项：核心引擎的发行格式。开关只进入格式草稿，选版本确认后才下载切换 */}
           <If cond={advanced}>
             <div className="flex flex-col gap-1 px-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-ink">{t('core.asar')}</span>
                 <Switch
                   size="sm"
-                  isSelected={coreAsar ?? true}
+                  isSelected={activeCoreAsar}
                   isDisabled={asarLoading || busy || bundledBuild || localCoreActive}
                   onChange={enabled => void onCoreAsarChange(enabled)}
                   aria-label={t('core.asar')}
@@ -551,7 +605,7 @@ export function ConfigCore() {
               </If>
               <Item
                 className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
-                onClick={core.present && !core.active && !isUnavailableApp(core) ? () => onActivate(core) : undefined}
+                onClick={!formatDraftPending && core.present && !core.active && !isUnavailableApp(core) ? () => onActivate(core) : undefined}
                 footer={(
                   <If cond={core.source === 'app' && !!core.error}>
                     <Description className="text-xs text-danger">
@@ -602,7 +656,7 @@ export function ConfigCore() {
                         <FolderOpen className="size-3.5" />
                       </Button>
                     </If>
-                    <If cond={!core.present}>
+                    <If cond={!core.present && !formatDraftPending}>
                       <Description className="min-w-0 text-xs text-muted">
                         {t('core.not_downloaded')}
                       </Description>
@@ -611,8 +665,24 @@ export function ConfigCore() {
                 )}
                 right={(
                   <>
+                    <If cond={formatDraftPending && core.source === 'app' && !core.bundled && !core.orphaned && !isUnavailableApp(core)}>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        className="h-7 text-xs"
+                        isDisabled={busy}
+                        aria-label={`${t('core.switch')} ${displayVersion(core)}`}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void onFormatSwitch(core)
+                        }}
+                      >
+                        <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
+                        {t('core.switch')}
+                      </Button>
+                    </If>
                     {/* 已下载：切换（选中当前使用版本） */}
-                    <If cond={core.present}>
+                    <If cond={!formatDraftPending && core.present}>
                       <Checkbox
                         isSelected={core.active}
                         isDisabled={busy || isUnavailableApp(core)}
@@ -628,7 +698,7 @@ export function ConfigCore() {
                       </Checkbox>
                     </If>
                     {/* 未下载（app 版本）：下载入口（进度与日志在右下角浮窗展示） */}
-                    <If cond={!core.present && core.source === 'app'}>
+                    <If cond={!formatDraftPending && !core.present && core.source === 'app'}>
                       <Button
                         size="sm"
                         variant="tertiary"
@@ -644,7 +714,7 @@ export function ConfigCore() {
                       </Button>
                     </If>
                     {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}
-                    <If cond={core.present && !core.active && core.removable}>
+                    <If cond={!formatDraftPending && core.present && !core.active && core.removable}>
                       <Button
                         size="sm"
                         variant="tertiary"
@@ -660,7 +730,7 @@ export function ConfigCore() {
                       </Button>
                     </If>
                     {/* 本地核心：已是最新时不显示；有新版时提供更新入口（与预打包行同栏，统一布局） */}
-                    <If cond={core.source === 'local' && core.present && hasLocalUpdate}>
+                    <If cond={!formatDraftPending && core.source === 'local' && core.present && hasLocalUpdate}>
                       <Button
                         size="sm"
                         variant="tertiary"
