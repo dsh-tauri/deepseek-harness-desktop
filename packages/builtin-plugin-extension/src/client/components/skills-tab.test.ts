@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   getRoots: vi.fn(),
   postRoots: vi.fn(),
   deleteRoots: vi.fn(),
+  clipboard: vi.fn(),
 }))
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
@@ -125,6 +126,8 @@ beforeEach(() => {
   mocks.deleteSkill.mockResolvedValue({ ok: true })
   mocks.deleteRoots.mockResolvedValue({ ok: true })
   mocks.postOpenDir.mockResolvedValue({ ok: true })
+  mocks.clipboard.mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mocks.clipboard } })
 })
 
 afterEach(() => {
@@ -154,7 +157,9 @@ describe('skillsTab', () => {
     mocks.getSkills.mockResolvedValue({ skills: afterDelete })
 
     const alphaCard = screen.getByText('user-alpha').closest('li') as HTMLElement
-    expect(within(alphaCard).getByText('user-alpha description').className).toContain('line-clamp-2')
+    const alphaDescription = within(alphaCard).getByText('user-alpha description')
+    expect(alphaDescription.className).toContain('line-clamp-2')
+    expect(alphaDescription.className).toContain('min-h-[36px]')
     expect(within(alphaCard).queryByText(zh.sourceUserDsh)).toBeNull()
     const alphaDelete = within(alphaCard).getByRole('button', { name: zh.delete }) as HTMLButtonElement
     expect(alphaDelete.disabled).toBe(false)
@@ -173,7 +178,7 @@ describe('skillsTab', () => {
     })
   })
 
-  it('supports selection mode for skills with count, select all/deselect all, cancel, and batch deletion of removable skills only', async () => {
+  it('supports whole-card selection with gray background and no border or checkbox, preserving batch actions', async () => {
     render(createElement(SkillsTab, { t, createSkill: async () => {} }))
 
     await waitFor(() => {
@@ -182,22 +187,37 @@ describe('skillsTab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: zh.select }))
     expect(screen.getByText(t('selectedCount', { count: 0 }))).toBeInstanceOf(HTMLElement)
+    expect(screen.queryByRole('checkbox', { name: 'user-alpha' })).toBeNull()
     const initialBatchDelete = screen.getAllByRole('button', { name: zh.delete }).find(button => button.textContent === zh.delete) as HTMLButtonElement
     expect(initialBatchDelete.disabled).toBe(true)
     const alphaCard = screen.getByText('user-alpha').closest('li') as HTMLElement
+    const betaCard = screen.getByText('user-beta').closest('li') as HTMLElement
+    const builtinCard = screen.getByText('builtin-skill').closest('li') as HTMLElement
     expect(within(alphaCard).queryByRole('button', { name: zh.delete })).toBeNull()
     expect(alphaCard.className).not.toContain('border-business')
+    expect(alphaCard.className).toContain('cursor-pointer')
     expect(alphaCard.className).not.toContain('bg-hover')
 
-    const builtinCheckbox = screen.getByRole('checkbox', { name: 'builtin-skill' }) as HTMLInputElement
-    expect(builtinCheckbox.disabled).toBe(true)
+    fireEvent.click(alphaCard)
+    expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+    expect(alphaCard.className).toContain('bg-hover')
+    expect(alphaCard.className).toContain('border-transparent')
+    expect(alphaCard.className).not.toContain('border-business')
+
+    fireEvent.click(within(betaCard).getByRole('button', { name: zh.openFolder }))
+    expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+    expect(betaCard.className).not.toContain('bg-hover')
+
+    expect(builtinCard.className).not.toContain('cursor-pointer')
+    fireEvent.click(builtinCard)
+    expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
 
     fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
     expect(screen.getByText(t('selectedCount', { count: 2 }))).toBeInstanceOf(HTMLElement)
     expect(screen.getByRole('button', { name: zh.deselectAll })).toBeInstanceOf(HTMLButtonElement)
-    expect((screen.getByRole('checkbox', { name: 'user-alpha' }) as HTMLInputElement).checked).toBe(true)
-    expect((screen.getByRole('checkbox', { name: 'user-beta' }) as HTMLInputElement).checked).toBe(true)
-    expect(builtinCheckbox.checked).toBe(false)
+    expect(alphaCard.className).toContain('bg-hover')
+    expect(betaCard.className).toContain('bg-hover')
+    expect(builtinCard.className).not.toContain('bg-hover')
 
     fireEvent.click(screen.getByRole('button', { name: zh.deselectAll }))
     expect(screen.getByText(t('selectedCount', { count: 0 }))).toBeInstanceOf(HTMLElement)
@@ -257,9 +277,15 @@ describe('skillsTab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: zh.select }))
     const repoCard = screen.getByText('org/repo-one').closest('li') as HTMLElement
+    expect(screen.queryByRole('checkbox', { name: 'org/repo-one' })).toBeNull()
     expect(within(repoCard).queryByRole('button', { name: zh.delete })).toBeNull()
     expect(repoCard.className).not.toContain('border-business')
     expect(repoCard.className).not.toContain('bg-hover')
+    expect(repoCard.className).toContain('cursor-pointer')
+    fireEvent.click(repoCard)
+    expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
+    expect(repoCard.className).toContain('bg-hover')
+    expect(repoCard.className).toContain('border-transparent')
     fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
     expect(screen.getByText(t('selectedCount', { count: 2 }))).toBeInstanceOf(HTMLElement)
 
@@ -305,10 +331,19 @@ describe('skillsTab', () => {
     fireEvent.click(within(screen.getByRole('group', { name: zh.source })).getByRole('button', { name: zh.filterRepositories }))
 
     const description = await screen.findByText('Reusable skills for secure reviews')
+    expect(description.className).toContain('line-clamp-2')
+    expect(description.className).toContain('min-h-[36px]')
     expect(within(description.closest('li') as HTMLElement).queryByText('https://github.com/org/desc-repo')).toBeNull()
     expect(screen.queryByText('https://github.com/org/desc-repo')).toBeNull()
     expect(screen.getByText('https://github.com/org/empty-desc')).toBeInstanceOf(HTMLElement)
-    expect(screen.getByText('/local/skills')).toBeInstanceOf(HTMLElement)
+    const localPath = await screen.findByTestId('dsh-repo-path-repo-local')
+    expect(localPath.tagName).toBe('BUTTON')
+    expect(localPath.textContent).toBe('/local/skills')
+    expect(localPath.getAttribute('title')).toBe('/local/skills')
+    expect(localPath.className).toContain('font-mono')
+    expect(localPath.className).toContain('text-xs')
+    fireEvent.click(localPath)
+    await waitFor(() => expect(mocks.clipboard).toHaveBeenCalledWith('/local/skills'))
 
     fireEvent.change(screen.getByRole('searchbox', { name: zh.searchRepositories }), { target: { value: 'secure reviews' } })
     expect(screen.getByText('org/desc-repo')).toBeInstanceOf(HTMLElement)
@@ -325,7 +360,8 @@ describe('skillsTab', () => {
 
     fireEvent.click(screen.getByRole('button', { name: zh.filterRepositories }))
     fireEvent.click(screen.getByRole('button', { name: zh.select }))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'org/repo-one' }))
+    const repoCard = screen.getByText('org/repo-one').closest('li') as HTMLElement
+    fireEvent.click(repoCard)
 
     mocks.deleteRoots.mockResolvedValueOnce({ error: 'permission denied' })
 
@@ -337,7 +373,8 @@ describe('skillsTab', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toContain('permission denied')
     })
-    expect((screen.getByRole('checkbox', { name: 'org/repo-one' }) as HTMLInputElement).checked).toBe(true)
+    expect(repoCard.className).toContain('bg-hover')
+    expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
   })
 
   it('exits selection mode when switching between skills and repositories and supports single repository deletion', async () => {

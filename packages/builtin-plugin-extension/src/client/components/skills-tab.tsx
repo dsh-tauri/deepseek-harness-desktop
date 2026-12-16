@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import type { Translate } from '../locales/index.types'
 import type { RootRowView, SkillRowView } from '../types'
-import { Action, ArrowRotateRight, Button, Card, Checkbox, Field, FolderOpen, Icon, Input, LogoGithub, Modal, Pill, Plus, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
+import { Action, ArrowRotateRight, Button, Card, Checkbox, Field, FolderOpen, Icon, Input, LogoGithub, Modal, PathValue, Pill, Plus, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
 import { orderBy, uniq } from 'dsh-tauri/client'
 import { useEffect, useMemo, useState } from 'react'
 import { deleteRoots, deleteSkill, getRoots, getSkill, getSkills, postOpenDir, postRoots, postSkill, postSkillPolicy, postSkillsRefresh } from '../apis'
@@ -530,7 +530,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                     return (
                       <Card
                         key={root.id}
-                        className={`mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode ? 'cursor-pointer' : ''}`}
+                        className={`mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode ? 'cursor-pointer' : ''} ${selected ? 'border-transparent bg-hover' : ''}`}
                         onClick={selectionMode
                           ? (event) => {
                               if (!busy && !isInteractiveTarget(event.target))
@@ -539,20 +539,18 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                           : undefined}
                       >
                         <div className="flex items-center gap-[6px] flex-wrap">
-                          {selectionMode && (
-                            <Checkbox
-                              checked={selected}
-                              disabled={busy}
-                              aria-label={root.label}
-                              onChange={() => toggleRootSelection(root.id)}
-                            />
-                          )}
                           <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={root.label}>{root.label}</Card.Title>
                           {root.kind === 'local' && <Tag tone="neutral">{t('repositoryLocal')}</Tag>}
                           {skillCount > 0 && <Tag tone="info">{t('repositorySkillCount', { count: skillCount })}</Tag>}
                           {!root.live && <Tag tone="warning">{t('repositoryMissing')}</Tag>}
                         </div>
-                        <Card.Description className="text-secondary line-clamp-2" title={subtitle}>{subtitle}</Card.Description>
+                        {root.kind === 'local' && root.path !== undefined
+                          ? (
+                              <div className="flex min-h-[36px] items-start">
+                                <PathValue path={root.path} size="sm" title={root.path} data-testid={`dsh-repo-path-${root.id}`} className="text-secondary" />
+                              </div>
+                            )
+                          : <Card.Description className="text-secondary line-clamp-2 min-h-[36px]" title={subtitle}>{subtitle}</Card.Description>}
                         <div className="flex items-center gap-[6px] flex-wrap">
                           {root.live && <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'root', id: root.id })}>{t('openFolder')}</Button>}
                           <span className="flex-1" />
@@ -584,7 +582,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                     return (
                       <Card
                         key={key}
-                        className={`mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode && skill.removable ? 'cursor-pointer' : ''}`}
+                        className={`mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode && skill.removable ? 'cursor-pointer' : ''} ${selected ? 'border-transparent bg-hover' : ''}`}
                         onClick={selectionMode && skill.removable
                           ? (event) => {
                               if (!busy && !isInteractiveTarget(event.target))
@@ -593,20 +591,11 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                           : undefined}
                       >
                         <div className="flex items-center gap-[6px] flex-wrap">
-                          {selectionMode && (
-                            <Checkbox
-                              checked={selected}
-                              disabled={busy || !skill.removable}
-                              aria-label={skill.name}
-                              title={skill.removable ? undefined : t('skillNotRemovable')}
-                              onChange={() => toggleSkillSelection(key)}
-                            />
-                          )}
                           <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={skill.name}>{skill.name}</Card.Title>
                           {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
                           {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
                         </div>
-                        <Card.Description className="text-secondary line-clamp-2" title={skill.description}>{skill.description}</Card.Description>
+                        <Card.Description className="text-secondary line-clamp-2 min-h-[36px]" title={skill.description}>{skill.description}</Card.Description>
                         <div className="flex items-center gap-[6px] flex-wrap">
                           {skill.policyEditable && <Switch checked={skill.invocation.modelInvocable || skill.invocation.userInvocable} onChange={() => void doToggle(skill)} label={t('toggleSkill')} title={t('toggleSkillHint')} disabled={busy} />}
                           {skill.dir && <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'skill', name: skill.name })}>{t('openFolder')}</Button>}
