@@ -1,0 +1,333 @@
+// @vitest-environment jsdom
+import type { LocaleKey } from '../locales/index.types'
+import type { RootRowView, SkillRowView } from '../types'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createElement } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { zh } from '../locales'
+
+const mocks = vi.hoisted(() => ({
+  getSkills: vi.fn(),
+  postSkillsRefresh: vi.fn(),
+  getSkill: vi.fn(),
+  postSkill: vi.fn(),
+  deleteSkill: vi.fn(),
+  postSkillPolicy: vi.fn(),
+  postOpenDir: vi.fn(),
+  getRoots: vi.fn(),
+  postRoots: vi.fn(),
+  deleteRoots: vi.fn(),
+}))
+
+vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
+  Button: ({ children, onClick, disabled, ...rest }: Record<string, unknown>) =>
+    createElement('button', { type: 'button', onClick, disabled, ...rest }, children as never),
+  Input: (props: Record<string, unknown>) => createElement('input', props),
+  Pill: ({ children, active, onClick, ...rest }: Record<string, unknown>) =>
+    createElement('button', { 'type': 'button', 'aria-pressed': active === true, onClick, ...rest }, children as never),
+  Switch: ({ checked, onChange, label, disabled }: { checked?: boolean, onChange?: (next: boolean) => void, label?: string, disabled?: boolean }) =>
+    createElement('input', {
+      'type': 'checkbox',
+      'role': 'switch',
+      'aria-label': label,
+      'checked': checked === true,
+      disabled,
+      'onChange': (event: { target: { checked: boolean } }) => onChange?.(event.target.checked),
+    }),
+  Tag: ({ children, ...rest }: Record<string, unknown>) => createElement('span', rest, children as never),
+  Toast: ({ text }: { text?: string }) => createElement('div', { role: 'alert' }, text),
+  Modal: ({ open, title, description, children, footer }: { open?: boolean, title?: string, description?: string, children?: unknown, footer?: unknown }) =>
+    open
+      ? createElement(
+          'div',
+          { 'role': 'dialog', 'aria-label': title },
+          title ? createElement('h3', null, title) : null,
+          description ? createElement('p', null, description) : null,
+          children as never,
+          footer ? createElement('div', null, footer as never) : null,
+        )
+      : null,
+}))
+
+vi.mock('../apis', () => ({
+  getSkills: mocks.getSkills,
+  postSkillsRefresh: mocks.postSkillsRefresh,
+  getSkill: mocks.getSkill,
+  postSkill: mocks.postSkill,
+  deleteSkill: mocks.deleteSkill,
+  postSkillPolicy: mocks.postSkillPolicy,
+  postOpenDir: mocks.postOpenDir,
+  getRoots: mocks.getRoots,
+  postRoots: mocks.postRoots,
+  deleteRoots: mocks.deleteRoots,
+}))
+
+vi.mock('../components/markdown', () => ({
+  MarkdownPreview: ({ text }: { text: string }) => createElement('div', null, text),
+}))
+
+const { SkillsTab } = await import('./skills-tab')
+
+function t(key: LocaleKey, params?: Record<string, unknown>): string {
+  const template = zh[key]
+  if (params === undefined)
+    return template
+  return template.replace(/\{(\w+)\}/g, (match, name: string) => name in params ? String(params[name]) : match)
+}
+
+function makeSkill(overrides: Partial<SkillRowView> & { name: string, source: string }): SkillRowView {
+  return {
+    description: `${overrides.name} description`,
+    invocation: { modelInvocable: true, userInvocable: true },
+    provider: 'fs',
+    editable: overrides.source === 'user-dsh',
+    removable: overrides.source === 'user-dsh',
+    dir: `/skills/${overrides.name}`,
+    policyEditable: true,
+    ...overrides,
+  }
+}
+
+function makeRoot(overrides: Partial<RootRowView> & { id: string, label: string }): RootRowView {
+  return {
+    kind: 'git',
+    url: `https://github.com/${overrides.label}`,
+    roots: [`/repos/${overrides.id}`],
+    addedAt: 1,
+    live: true,
+    ...overrides,
+  }
+}
+
+const sampleSkills: SkillRowView[] = [
+  makeSkill({ name: 'user-alpha', source: 'user-dsh', removable: true, editable: true }),
+  makeSkill({ name: 'user-beta', source: 'user-dsh', removable: true, editable: true }),
+  makeSkill({
+    name: 'repo-skill',
+    source: 'custom',
+    removable: false,
+    editable: true,
+    repository: { id: 'repo-1', label: 'org/repo-one', kind: 'git', githubUrl: 'https://github.com/org/repo-one' },
+  }),
+  makeSkill({ name: 'builtin-skill', source: 'bundled', removable: false, editable: false }),
+]
+
+const sampleRoots: RootRowView[] = [
+  makeRoot({ id: 'repo-1', label: 'org/repo-one', url: 'https://github.com/org/repo-one' }),
+  makeRoot({ id: 'repo-2', label: 'org/empty-repo', url: 'https://github.com/org/empty-repo', live: false }),
+]
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  mocks.getSkills.mockResolvedValue({ skills: sampleSkills })
+  mocks.postSkillsRefresh.mockResolvedValue({ skills: sampleSkills })
+  mocks.getRoots.mockResolvedValue({ roots: sampleRoots })
+  mocks.deleteSkill.mockResolvedValue({ ok: true })
+  mocks.deleteRoots.mockResolvedValue({ ok: true })
+  mocks.postOpenDir.mockResolvedValue({ ok: true })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('skillsTab', () => {
+  it('renders skills in a two-column grid with responsive single-column fallback and respects removable permission on delete buttons', async () => {
+    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+
+    await waitFor(() => {
+      expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
+    })
+
+    const list = screen.getByRole('list')
+    expect(list.className).toContain('grid-cols-2')
+    expect(list.className).toContain('max-[680px]:grid-cols-1')
+    expect(list.className).toContain('gap-[12px]')
+
+    const builtinCard = screen.getByText('builtin-skill').closest('li') as HTMLElement
+    const builtinDelete = within(builtinCard).getByRole('button', { name: zh.delete }) as HTMLButtonElement
+    expect(builtinDelete.disabled).toBe(true)
+    expect(builtinDelete.title).toBe(zh.skillNotRemovable)
+    fireEvent.click(builtinDelete)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(mocks.deleteSkill).not.toHaveBeenCalled()
+
+    const afterDelete = sampleSkills.filter(skill => skill.name !== 'user-alpha')
+    mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: afterDelete })
+    mocks.getSkills.mockResolvedValue({ skills: afterDelete })
+
+    const alphaCard = screen.getByText('user-alpha').closest('li') as HTMLElement
+    const alphaDelete = within(alphaCard).getByRole('button', { name: zh.delete }) as HTMLButtonElement
+    expect(alphaDelete.disabled).toBe(false)
+    fireEvent.click(alphaDelete)
+
+    const dialog = screen.getByRole('dialog', { name: zh.confirmDelete })
+    expect(within(dialog).getByText('user-alpha')).toBeInstanceOf(HTMLElement)
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.delete }))
+
+    await waitFor(() => {
+      expect(mocks.deleteSkill).toHaveBeenCalledExactlyOnceWith({ name: 'user-alpha' })
+    })
+    await waitFor(() => {
+      expect(screen.queryByText('user-alpha')).toBeNull()
+    })
+  })
+
+  it('supports selection mode for skills with count, select all/deselect all, cancel, and batch deletion of removable skills only', async () => {
+    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+
+    await waitFor(() => {
+      expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    expect(screen.getByText(t('selectedCount', { count: 0 }))).toBeInstanceOf(HTMLElement)
+    const initialBatchDelete = screen.getAllByRole('button', { name: zh.delete }).find(button => button.textContent === zh.delete) as HTMLButtonElement
+    expect(initialBatchDelete.disabled).toBe(true)
+
+    const builtinCheckbox = screen.getByRole('checkbox', { name: 'builtin-skill' }) as HTMLInputElement
+    expect(builtinCheckbox.disabled).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
+    expect(screen.getByText(t('selectedCount', { count: 2 }))).toBeInstanceOf(HTMLElement)
+    expect(screen.getByRole('button', { name: zh.deselectAll })).toBeInstanceOf(HTMLButtonElement)
+    expect((screen.getByRole('checkbox', { name: 'user-alpha' }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'user-beta' }) as HTMLInputElement).checked).toBe(true)
+    expect(builtinCheckbox.checked).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: zh.deselectAll }))
+    expect(screen.getByText(t('selectedCount', { count: 0 }))).toBeInstanceOf(HTMLElement)
+
+    fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
+    fireEvent.click(screen.getByRole('button', { name: zh.cancel }))
+    expect(screen.getByRole('button', { name: zh.select })).toBeInstanceOf(HTMLButtonElement)
+    expect(screen.queryByRole('checkbox', { name: 'user-alpha' })).toBeNull()
+
+    const remaining = sampleSkills.filter(skill => !skill.removable)
+    mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: remaining })
+    mocks.getSkills.mockResolvedValue({ skills: remaining })
+
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
+
+    const batchDeleteButton = screen.getAllByRole('button', { name: zh.delete }).find(button => button.textContent === zh.delete) as HTMLButtonElement
+    fireEvent.click(batchDeleteButton)
+
+    const dialog = screen.getByRole('dialog', { name: zh.confirmDeleteSkills })
+    expect(within(dialog).getByText(t('deleteSkillsSummary', { count: 2 }))).toBeInstanceOf(HTMLElement)
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.delete }))
+
+    await waitFor(() => {
+      expect(mocks.deleteSkill).toHaveBeenCalledTimes(2)
+    })
+    expect(mocks.deleteSkill.mock.calls).toEqual([[{ name: 'user-alpha' }], [{ name: 'user-beta' }]])
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: zh.select })).toBeInstanceOf(HTMLButtonElement)
+    })
+    expect(screen.queryByText('user-alpha')).toBeNull()
+    expect(screen.queryByText('user-beta')).toBeNull()
+  })
+
+  it('places repositories tab after bundled, lists all roots from getRoots in a two-column grid, and supports batch deletion via deleteRoots', async () => {
+    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+
+    await waitFor(() => {
+      expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
+    })
+
+    const sourceGroup = screen.getByRole('group', { name: zh.source })
+    const pills = within(sourceGroup).getAllByRole('button').map(button => button.textContent)
+    expect(pills).toEqual([zh.filterAll, zh.sourceUserDsh, zh.sourceCustom, zh.sourceBundled, zh.filterRepositories])
+
+    fireEvent.click(within(sourceGroup).getByRole('button', { name: zh.filterRepositories }))
+
+    expect(screen.getByText('org/repo-one')).toBeInstanceOf(HTMLElement)
+    expect(screen.getByText('org/empty-repo')).toBeInstanceOf(HTMLElement)
+    expect(screen.getByRole('status').textContent).toBe('2/2')
+
+    const repoList = screen.getByRole('list')
+    expect(repoList.className).toContain('grid-cols-2')
+    expect(repoList.className).toContain('max-[680px]:grid-cols-1')
+    expect(repoList.className).toContain('gap-[12px]')
+
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
+    expect(screen.getByText(t('selectedCount', { count: 2 }))).toBeInstanceOf(HTMLElement)
+
+    mocks.getRoots.mockResolvedValueOnce({ roots: [] })
+    mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: sampleSkills.filter(skill => skill.repository === undefined) })
+
+    const batchDeleteButton = screen.getAllByRole('button', { name: zh.delete }).find(button => button.textContent === zh.delete) as HTMLButtonElement
+    fireEvent.click(batchDeleteButton)
+
+    const dialog = screen.getByRole('dialog', { name: zh.confirmDeleteRepositories })
+    expect(within(dialog).getByText(t('deleteRepositoriesSummary', { count: 2 }))).toBeInstanceOf(HTMLElement)
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.delete }))
+
+    await waitFor(() => {
+      expect(mocks.deleteRoots).toHaveBeenCalledTimes(2)
+    })
+    expect(mocks.deleteRoots.mock.calls).toEqual([[{ id: 'repo-1' }], [{ id: 'repo-2' }]])
+    await waitFor(() => {
+      expect(screen.getByText(zh.emptyRepositories)).toBeInstanceOf(HTMLElement)
+    })
+  })
+
+  it('keeps failed repository selected and surfaces an error toast when deleteRoots returns an error', async () => {
+    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+
+    await waitFor(() => {
+      expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: zh.filterRepositories }))
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'org/repo-one' }))
+
+    mocks.deleteRoots.mockResolvedValueOnce({ error: 'permission denied' })
+
+    const batchDeleteButton = screen.getAllByRole('button', { name: zh.delete }).find(button => button.textContent === zh.delete) as HTMLButtonElement
+    fireEvent.click(batchDeleteButton)
+    const dialog = screen.getByRole('dialog', { name: zh.confirmDeleteRepository })
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.delete }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('permission denied')
+    })
+    expect((screen.getByRole('checkbox', { name: 'org/repo-one' }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('exits selection mode when switching between skills and repositories and supports single repository deletion', async () => {
+    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+
+    await waitFor(() => {
+      expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement)
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
+    expect(screen.getByText(t('selectedCount', { count: 2 }))).toBeInstanceOf(HTMLElement)
+
+    fireEvent.click(screen.getByRole('button', { name: zh.filterRepositories }))
+    expect(screen.getByRole('button', { name: zh.select })).toBeInstanceOf(HTMLButtonElement)
+    expect(screen.queryByRole('checkbox', { name: 'org/repo-one' })).toBeNull()
+
+    mocks.getRoots.mockResolvedValueOnce({ roots: [sampleRoots[1]] })
+    mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: sampleSkills.filter(skill => skill.repository?.id !== 'repo-1') })
+
+    const repoCard = screen.getByText('org/repo-one').closest('li') as HTMLElement
+    fireEvent.click(within(repoCard).getByRole('button', { name: zh.delete }))
+    const dialog = screen.getByRole('dialog', { name: zh.confirmDeleteRepository })
+    expect(within(dialog).getByText('org/repo-one')).toBeInstanceOf(HTMLElement)
+    fireEvent.click(within(dialog).getByRole('button', { name: zh.delete }))
+
+    await waitFor(() => {
+      expect(mocks.deleteRoots).toHaveBeenCalledExactlyOnceWith({ id: 'repo-1' })
+    })
+    await waitFor(() => {
+      expect(screen.queryByText('org/repo-one')).toBeNull()
+    })
+    expect(screen.getByText('org/empty-repo')).toBeInstanceOf(HTMLElement)
+  })
+})
