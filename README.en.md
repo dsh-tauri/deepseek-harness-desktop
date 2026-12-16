@@ -45,42 +45,52 @@
 
 ## Features
 
-- 🪶 **Native desktop** — Tauri 2(Electron Runtime) + React 19 + HeroUI 3, embedding the local Harness UI.
-- 🔄 **Runtime management** — Install dependencies, select core versions, and access desktop/core updates.
-- 🧩 **Plugin management** — 12 built-in plugins, plus local-directory installs, built-in disabling, community plugin installation, upgrades, removal, and error details.
-- 🗂️ **Profile configuration** — Separate plugin/settings configurations, with one-click profile data migration, backup, and cloning.
-- 💽 **Data directory** — Pick where data lives during installation (Windows); migrate or roll it back later in Settings on Windows, macOS, and Linux.
-- ⌨️ **CLI integration** — Managed `dsh` / `pnpm` commands via shims, not a global npm core installation.
-- 🐾 **Desktop pets** — Provided by the `dsh-pet-lite` preset plugin, see Preset plugins below.
+- 🪶 **Native desktop** — Rust with Tauri 2 commands and ACL; windows and UI are rendered by the bundled Electron / Chromium runtime (`tauri-runtime-electron`), with React 19 + HeroUI 3 on the frontend.
+- 🔄 **Runtime and core management** — Reuses compatible local toolchains and provisions managed npm, pnpm, and the Harness core when missing. The Electron runtime also provides Node, so no standalone Node download is needed. Supports core version switching, ASAR / directory format switching, managed dependency-root migration, and local CLI core updates.
+- 🧩 **Plugin management** — 8 built-in plugins, plus local-directory installs, built-in disabling, community plugin installation, upgrades, removal, error details, and preset management.
+- 🗂️ **Profile configuration** — Separate plugin/settings configurations, with profile data migration, backup, cloning, and restore.
+- 💽 **Data directory** — Inspect, migrate, and roll back `$DSH_HOME` in **Configuration → Data**, with profile backups and full recovery archive export.
+- ⌨️ **CLI integration** — Managed `dsh` / `pnpm` commands via shims; the bundled Electron runtime runs in Node mode when needed, not a global npm core installation.
+- 🖥️ **Model configuration** — The built-in model plugin configures providers, models, and parameters, and can auto-fill endpoint capabilities.
+- 🌐 **Remote SSH** — The built-in Remote plugin manages SSH connections, tests, one-click installation, and plugin / skill sync on remote machines.
+- 🔔 **Native notifications** — System notifications for turn completion, permission approvals, and questions, with approval actions and click-to-focus.
 - 🎨 **Personalization** — 8 palettes, local UI scaling, terminal mode, adjustable opacity, and optional frosted blur.
 
 ## Built-in plugins
 
-First-party plugins distributed with desktop resources:
+First-party plugins shipped with desktop resources and auto-checked/repaired at startup; the current list follows `plugins.built-in` in [manifest.jsonc](<./apps/desktop/src-tauri/resources/manifest.jsonc>):
 
-- [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — Core plugin: desktop-to-Harness communication, version adapters, and plugin dependency management
-- [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — Desktop settings UI, native core components, themes, and palettes
-- [DSH Tauri Worktree](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-worktree) — Session-level Git worktrees and checkout
-- [DSH Tauri Extension](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-extension) — Official plugin manager, plugin market, Skills, and MCP
+- [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — Shared Tailwind CSS layer compiled from all plugin client packages
+- [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — Desktop bridge, native features, and panel entry
+- [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — Desktop settings sidebar, settings sections, and shared UI components
+- [DSH Tauri Extension](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-extension) — Manage DSH skills from the plugins page
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — Chat archiving and restoration
-- [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) — Lightweight desktop pet preset plugin, install it from the plugin page
-- [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — Model selection, parameters, and automatic configuration
-- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — Remote Harness connections and sync over SSH
-- [DSH Tauri Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-notification) — Conversation notifications and actions
+- [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — Model providers, models, and parameter configuration
+- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — SSH remote Harness connections, plugin / skill sync, and remote core management
+- [DSH Tauri Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-notification) — Native notifications and actions
 
 ## Optional presets
 
-Setup offers the following community plugins for installation on demand.
+The first-run wizard offers these community presets, and they can be reopened from **Configuration → Plugins → Open presets**. `checked` is the only source of pre-selection; `recommended` only controls the "Recommended" chip:
 
-- [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — Per-session editor sidebar
-- [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) — End-to-end encrypted P2P / relay remote access from web and mobile clients, no public port needed
-- [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — Office documents, PDF, presentations and spreadsheets
-- [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — Conversation rewind and workspace backups
-- [DSH IM](https://github.com/xmanrui/dsh-im) — IM channels and bot management
-- [DSH Market](https://github.com/dsh-market/dsh-market) — Community plugin market
-- [Billion Context](https://github.com/ranxianglei/billion-context) — Context compression and history restoration
+| Preset | Description | First-run |
+| --- | --- | --- |
+| [DSH NearToken](https://github.com/HuanLinOTO/dsh-neartoken) | Add a New API site as a DSH model provider | Recommended, pre-selected |
+| [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) | Per-session right-hand editor sidebar | Recommended, pre-selected |
+| [DSH Rewind](https://github.com/SiriLee/dsh-rewind) | Conversation rewind and workspace backups | Recommended, pre-selected |
+| [DSH Niubash](https://github.com/hairyf/dsh-niub) | Hide Windows pwsh and add a native Bash tool (Windows only) | Recommended, pre-selected |
+| [DS Bot](https://github.com/Fei-Craft/DS-Bot) | Long-running bot team with bot-to-bot messages and group chats | Recommended, not pre-selected |
+| [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | End-to-end encrypted P2P / relay remote access for web and mobile clients | Recommended, not pre-selected |
+| [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Office documents, PDF, presentations, and spreadsheets | Recommended, not pre-selected |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | Use local Codex and Claude Code kernels | Optional |
+| [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | Lightweight desktop pet plugin | Optional |
+| [DSH IM](https://github.com/xmanrui/dsh-im) | IM channels and bot management (9 channels) | Optional |
+| [DSH Market](https://github.com/dsh-market/dsh-market) | Community plugin market | Optional |
+| [DSH GenUI](https://github.com/omdsh-dev/dsh-genui) | Render interactive layouts, charts, forms, and more in replies | Optional |
+| [DSH Context](https://github.com/bowenliang123/dsh-context) | Context visualization and management | Optional |
+| [Billion Context](https://github.com/ranxianglei/billion-context) | Context compression and history restoration | Optional |
 
-Request new or updated presets via [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues). Available versions follow the manifest's core compatibility rules.
+Presets do not count as built-in plugins; available versions follow the core compatibility ranges declared in the manifest. The default profile enables the official plugin market with its default index. Request new or updated presets via [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues).
 
 ## Quick Start
 
@@ -88,9 +98,9 @@ Download the installer for your platform and architecture from [Releases](https:
 
 | Platform | Requirements | Installer |
 | --- | --- | --- |
-| Windows | Windows 10+ (bundled Chromium engine) | x64 `.exe` / `.msi` |
-| macOS | macOS 12+ (bundled Chromium engine) | Intel / Apple Silicon `.dmg` |
-| Linux | Bundled Chromium engine | x64 `.AppImage` / `.deb` |
+| Windows | Windows 10+; x64 / ARM64 (bundled Chromium runtime) | `_x64-setup.exe` / `_x64_en-US.msi`, `_arm64-setup.exe` / `_arm64_en-US.msi` |
+| macOS | macOS 12+; Intel / Apple Silicon | `_x64.dmg` / `_aarch64.dmg` |
+| Linux | x64 / ARM64; bundled Chromium runtime; glibc 2.35 ceiling (built on Ubuntu 22.04) | `.AppImage` / `.deb` |
 
 macOS also supports Homebrew installation:
 
@@ -105,16 +115,17 @@ sudo dnf copr enable fairyband/dsh-tauri
 sudo dnf install dsh-tauri        # stable
 ```
 
-- Standard installers need network on first launch to download missing runtime/core components. Git features require an available Git.
-- Names with a `Bundle` suffix are offline installers (`_Bundle_*.exe`, `_Bundle_*.deb`, and two `_Bundle_*.dmg`).
+- Standard installers need network on first launch to download missing npm, pnpm, and core components. Node is provided by the bundled Electron runtime and is no longer downloaded separately. Git features require an available Git.
+- Names with a `Bundle` suffix are offline installers (`_Bundle_*.exe`, `_Bundle_*.deb`, and two `_Bundle_*.dmg`) that include npm, pnpm, and the packaged dsh core; Git still requires a system install or the optional bundled MinGit.
+- For UOS 20 / Debian 10 (glibc 2.28, OpenSSL 1.1) on x64, download `_amd64-glibc228.deb`; in-app auto-update is disabled in that build, so re-download the same compatible package to upgrade.
 - Local execution is not fully offline: model services, plugin installation, updates, and preset pet media can still use network.
 - For Linux display, Wayland, AppImage, and permission workarounds, see the [installation and troubleshooting docs](https://dshtauri.mintlify.site/en/help/troubleshooting).
 
 ### Desktop proxy
 
-- Set an HTTP, HTTPS, SOCKS5, or SOCKS5H proxy in **Configuration → Application → Proxy URL**.
-- Applies only to desktop runtime/core downloads, update checks, and plugin metadata—not model requests or plugin subprocess networking.
-- Leave empty to inherit system/environment settings. Saved changes apply to new requests; retry failed downloads afterward.
+- Set an HTTP, HTTPS, SOCKS5, or SOCKS5H proxy in **Configuration → Environment → Proxy URL**.
+- Applies to desktop dependency / core downloads, update checks, plugin metadata, and Harness and plugin subprocesses; desktop requests and plugin installs apply immediately, the Harness service process applies after the next start.
+- Leave empty to inherit system/environment settings. HTTP(S) proxies also apply to requests inside Harness; SOCKS5 / SOCKS5H only covers desktop requests and curl, git, pnpm subprocesses, while model APIs, MCP, plugin market, and plugin-initiated requests inside Harness connect directly.
 - SOCKS5H resolves destination names through the proxy; loopback connections stay direct.
 
 ## Runtime
@@ -127,12 +138,11 @@ Windows startup failures show a native dialog with the underlying error. For `ST
 
 | Current baseline | Version |
 | --- | --- |
-| Recommended Harness core | `0.3.0-alpha.1` |
-| Minimum supported core | `0.3.0-alpha.1`; not a compatibility guarantee for every plugin |
+| Minimum supported core | `0.3.0-alpha.1`; only the 0.3 series is supported and not every plugin is guaranteed compatible |
 
-Older cores are no longer supported. Earlier compatibility records describe history, not the current support range.
+No fixed "recommended core" is declared; offline bundles pick the newest compatible stable release from [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg). Older cores are no longer supported. Earlier compatibility records describe history, not the current support range.
 
-- Core and preset selection follow the [resource manifest](<./apps/desktop/src-tauri/resources/manifest.jsonc>) and declared plugin version ranges, not a promise of compatibility with arbitrary latest upstream releases.
+- Core and preset selection follow the [resource manifest](<./apps/desktop/src-tauri/resources/manifest.jsonc>) and declared plugin version ranges, not a promise of compatibility with arbitrary latest upstream releases. Cores support ASAR archives (default) and local npm directories; switch in **Configuration → Core**.
 - CLI integration is enabled by default in release: Windows / macOS / Linux update PATH automatically. Reopen your terminal; other shells may still need manual setup.
 
 ## Community
@@ -147,7 +157,7 @@ Older cores are no longer supported. Earlier compatibility records describe hist
 
 ## Development
 
-See the [English development guide](<./docs/DEVELOPMENT.md>) or [Chinese development guide](<./docs/DEVELOPMENT.zh.md>). Feature details are in the [online docs](https://dshtauri.mintlify.site).
+See the [online development docs](https://dshtauri.mintlify.site/en/development/setup) ([project structure](https://dshtauri.mintlify.site/en/development/project-structure), [testing](https://dshtauri.mintlify.site/en/development/testing), and [release](https://dshtauri.mintlify.site/en/development/release)). Feature details are in the [online docs](https://dshtauri.mintlify.site).
 
 ## Notes
 

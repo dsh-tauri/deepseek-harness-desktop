@@ -45,42 +45,52 @@
 
 ## 기능
 
-- 🪶 **네이티브 데스크톱** — Tauri 2(Electron Runtime) + React 19 + HeroUI 3 기반으로 로컬 Harness UI를 내장합니다.
-- 🔄 **런타임 관리** — 의존성을 설치하고 코어 버전을 선택하며, 데스크톱과 코어 업데이트 기능을 이용할 수 있습니다.
-- 🧩 **플러그인 관리** — 12개의 내장 플러그인을 제공하며, 로컬 디렉터리에서 설치, 내장 플러그인 비활성화, 커뮤니티 플러그인 설치, 업그레이드, 제거, 오류 상세 정보 확인을 지원합니다.
-- 🗂️ **프로필 구성** — 프로필별로 플러그인과 설정을 분리하고, 클릭 한 번으로 프로필 데이터를 이전, 백업, 복제할 수 있습니다.
-- 💽 **데이터 디렉터리** — 설치 시 데이터 저장 위치를 선택하고(Windows), 나중에 Windows, macOS, Linux의 설정에서 이전하거나 되돌릴 수 있습니다.
-- ⌨️ **CLI 통합** — npm을 통한 전역 코어 설치가 아니라, 관리형 shim을 통해 `dsh` / `pnpm` 명령어를 제공합니다.
-- 🐾 **데스크톱 펫** — `dsh-pet-lite` 프리셋 플러그인이 제공합니다. 아래 프리셋 플러그인을 참고하세요.
+- 🪶 **네이티브 데스크톱** — Rust와 Tauri 2 명령·ACL 계층, 창과 UI는 설치 패키지에 포함된 Electron / Chromium 런타임(`tauri-runtime-electron`)이 렌더링하며, 프런트엔드는 React 19 + HeroUI 3입니다.
+- 🔄 **런타임 및 코어 관리** — 호환되는 로컬 도구 체인을 재사용하고, 없으면 관리 대상 npm·pnpm·Harness 코어를 준비합니다. Electron 런타임이 Node를 함께 제공하므로 Node를 따로 다운로드하지 않습니다. 코어 버전 전환, ASAR / 디렉터리 형식 전환, 관리 대상 의존성 루트 이전, 로컬 CLI 코어 업데이트를 지원합니다.
+- 🧩 **플러그인 관리** — 내장 플러그인 8개, 로컬 디렉터리 설치, 내장 플러그인 비활성화, 커뮤니티 플러그인 설치·업그레이드·제거, 오류 상세, 프리셋 관리를 지원합니다.
+- 🗂️ **프로필 구성** — 프로필별로 플러그인과 설정을 분리하고 프로필 데이터 이전, 백업, 복제, 복원을 지원합니다.
+- 💽 **데이터 디렉터리** — **구성 → 데이터**에서 `$DSH_HOME`을 확인, 이전, 롤백할 수 있으며 프로필 백업과 전체 복구 아카이브 내보내기를 제공합니다.
+- ⌨️ **CLI 통합** — 관리형 shim으로 `dsh` / `pnpm` 명령을 제공하며, 필요 시 설치 패키지의 Electron 런타임이 Node 모드로 실행합니다. 전역 npm 코어 설치가 아닙니다.
+- 🖥️ **모델 구성** — 내장 모델 플러그인이 공급자, 모델, 매개변수를 구성하고 엔드포인트 기능을 자동으로 채웁니다.
+- 🌐 **원격 SSH** — 내장 Remote 플러그인이 SSH 원격 머신의 연결·테스트·원클릭 설치·플러그인 / 스킬 동기화를 관리합니다.
+- 🔔 **네이티브 알림** — 턴 완료, 권한 승인, 질문에 대한 시스템 알림을 제공하며 알림에서 승인하고 클릭해 세션으로 돌아갈 수 있습니다.
 - 🎨 **개인화** — 8가지 색상 팔레트, 로컬 UI 배율 조정, 터미널 모드, 불투명도 조절, 선택적 반투명 블러 효과를 제공합니다.
 
 ## 내장 플러그인
 
-데스크톱 리소스와 함께 배포되는 자체 개발 플러그인입니다:
+데스크톱 리소스와 함께 배포되며 시작 시 자동으로 확인·복구되는 자체 개발 플러그인입니다. 현재 목록은 [manifest.jsonc](<./apps/desktop/src-tauri/resources/manifest.jsonc>)의 `plugins.built-in`을 따릅니다:
 
-- [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — 핵심 플러그인: 데스크톱과 Harness 간 통신, 버전 어댑터, 플러그인 의존성 관리
-- [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — 데스크톱 설정 UI, 네이티브 코어 구성 요소, 테마, 색상 팔레트
-- [DSH Tauri Worktree](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-worktree) — 세션 단위 Git 워크트리와 체크아웃
-- [DSH Tauri Extension](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-extension) — 공식 플러그인 관리자, 플러그인 마켓, Skills, MCP
+- [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — 모든 플러그인 클라이언트 패키지에서 컴파일되는 공유 Tailwind CSS 계층
+- [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — 데스크톱 브리지, 네이티브 기능, 패널 진입점
+- [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — 데스크톱 설정 사이드바, 설정 섹션, 공유 UI 컴포넌트
+- [DSH Tauri Extension](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-extension) — 플러그인 페이지에서 DSH 스킬(Skills) 관리
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — 대화 보관과 복원
-- [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) — 가벼운 데스크톱 펫 프리셋 플러그인, 플러그인 페이지에서 설치
-- [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — 모델 선택, 매개변수, 자동 구성
-- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — SSH를 통한 원격 Harness 연결 및 동기화
-- [DSH Tauri Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-notification) — 대화 알림과 관련 동작
+- [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — 모델 공급자, 모델, 매개변수 구성
+- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — SSH 원격 Harness 연결, 플러그인 / 스킬 동기화, 원격 코어 관리
+- [DSH Tauri Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-notification) — 네이티브 알림과 관련 동작
 
 ## 선택적 프리셋
 
-초기 설정 과정에서 다음 커뮤니티 플러그인을 필요에 따라 설치할 수 있습니다.
+첫 실행 마법사가 다음 커뮤니티 프리셋을 제공하며, **구성 → 플러그인 → 프리셋 열기**에서 다시 열 수 있습니다. `checked`가 사전 선택의 유일한 기준이고 `recommended`는 "추천" 표시만 결정합니다:
 
-- [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — 세션별 편집기 사이드바
-- [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) — 공개 포트 없이 웹과 모바일 클라이언트에서 쓰는 종단 간 암호화 P2P / 릴레이 원격 액세스
-- [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — Office 문서, PDF, 프레젠테이션, 스프레드시트
-- [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — 대화 되감기와 작업 공간 백업
-- [DSH IM](https://github.com/xmanrui/dsh-im) — IM 채널과 봇 관리
-- [DSH Market](https://github.com/dsh-market/dsh-market) — 커뮤니티 플러그인 마켓
-- [Billion Context](https://github.com/ranxianglei/billion-context) — 컨텍스트 압축과 기록 복원
+| 프리셋 | 설명 | 첫 실행 |
+| --- | --- | --- |
+| [DSH NearToken](https://github.com/HuanLinOTO/dsh-neartoken) | New API 사이트를 DSH 모델 공급자로 연결 | 추천, 기본 선택 |
+| [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) | 세션별 오른쪽 편집기 사이드바 | 추천, 기본 선택 |
+| [DSH Rewind](https://github.com/SiriLee/dsh-rewind) | 대화 되감기와 작업 공간 백업 | 추천, 기본 선택 |
+| [DSH Niubash](https://github.com/hairyf/dsh-niub) | Windows에서 pwsh를 숨기고 네이티브 Bash 도구 제공 (Windows 전용) | 추천, 기본 선택 |
+| [DS Bot](https://github.com/Fei-Craft/DS-Bot) | 상시 온라인 봇 팀, 봇 간 메시지와 그룹 채팅 | 추천, 미선택 |
+| [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | 웹과 모바일 클라이언트용 종단 간 암호화 P2P / 릴레이 원격 액세스 | 추천, 미선택 |
+| [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Office 문서, PDF, 프레젠테이션, 스프레드시트 | 추천, 미선택 |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | 로컬 Codex 및 Claude Code 커널 연결 | 선택 |
+| [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | 가벼운 데스크톱 펫 플러그인 | 선택 |
+| [DSH IM](https://github.com/xmanrui/dsh-im) | IM 채널과 봇 관리 (9개 채널) | 선택 |
+| [DSH Market](https://github.com/dsh-market/dsh-market) | 커뮤니티 플러그인 마켓 | 선택 |
+| [DSH GenUI](https://github.com/omdsh-dev/dsh-genui) | 응답 안에 레이아웃, 차트, 양식 등 상호작용 UI 렌더링 | 선택 |
+| [DSH Context](https://github.com/bowenliang123/dsh-context) | 컨텍스트 시각화 및 관리 | 선택 |
+| [Billion Context](https://github.com/ranxianglei/billion-context) | 컨텍스트 압축과 기록 복원 | 선택 |
 
-프리셋 추가나 업데이트는 [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues)를 통해 요청하세요. 사용 가능한 버전은 매니페스트의 코어 호환성 규칙을 따릅니다.
+프리셋은 내장 플러그인 수에 포함되지 않으며, 사용 가능한 버전은 매니페스트에 선언된 코어 호환 범위를 따릅니다. 기본 프로필은 공식 플러그인 마켓과 기본 인덱스를 활성화합니다. 프리셋 추가나 업데이트는 [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues)를 통해 요청하세요.
 
 ## 빠른 시작
 
@@ -88,9 +98,9 @@
 
 | 플랫폼 | 요구 사항 | 설치 프로그램 |
 | --- | --- | --- |
-| Windows | Windows 10+ (내장 Chromium 엔진) | x64 `.exe` / `.msi` |
-| macOS | macOS 12+ (내장 Chromium 엔진) | Intel / Apple Silicon `.dmg` |
-| Linux | 내장 Chromium 엔진 | x64 `.AppImage` / `.deb` |
+| Windows | Windows 10+; x64 / ARM64 (내장 Chromium 런타임) | `_x64-setup.exe` / `_x64_en-US.msi`, `_arm64-setup.exe` / `_arm64_en-US.msi` |
+| macOS | macOS 12+; Intel / Apple Silicon | `_x64.dmg` / `_aarch64.dmg` |
+| Linux | x64 / ARM64; 내장 Chromium 런타임; glibc 2.35 상한 (Ubuntu 22.04 빌드) | `.AppImage` / `.deb` |
 
 macOS에서는 Homebrew로도 설치할 수 있습니다:
 
@@ -105,16 +115,17 @@ sudo dnf copr enable fairyband/dsh-tauri
 sudo dnf install dsh-tauri        # 정식 버전
 ```
 
-- 일반 설치 프로그램은 첫 실행 시 누락된 런타임 및 코어 구성 요소를 다운로드하기 위해 네트워크가 필요합니다. Git 기능을 사용하려면 Git을 실행할 수 있어야 합니다.
-- 이름에 `Bundle` 접미사가 있는 파일은 오프라인 설치 프로그램입니다(`_Bundle_*.exe`, `_Bundle_*.deb`, 두 종류의 `_Bundle_*.dmg`).
+- 일반 설치 프로그램은 첫 실행 시 누락된 npm, pnpm, 코어 구성 요소를 다운로드하기 위해 네트워크가 필요합니다. Node는 설치 패키지의 Electron 런타임이 제공하며 더 이상 따로 다운로드하지 않습니다. Git 기능을 사용하려면 Git을 실행할 수 있어야 합니다.
+- 이름에 `Bundle` 접미사가 있는 파일은 오프라인 설치 프로그램이며(`_Bundle_*.exe`, `_Bundle_*.deb`, 두 종류의 `_Bundle_*.dmg`) npm, pnpm, 패키징된 dsh 코어를 포함합니다. Git은 시스템 설치 또는 선택적 번들 MinGit이 필요합니다.
+- UOS 20 / Debian 10(glibc 2.28, OpenSSL 1.1) x64 사용자는 `_amd64-glibc228.deb`를 받으세요. 이 빌드는 앱 내 자동 업데이트가 꺼져 있어 같은 호환 패키지를 다시 받아 업그레이드합니다.
 - 로컬 실행이 완전한 오프라인 실행을 의미하지는 않습니다. 모델 서비스, 플러그인 설치, 업데이트, 사전 설정된 펫 미디어는 여전히 네트워크를 사용할 수 있습니다.
 - Linux 화면 표시, Wayland, AppImage, 권한 문제의 해결 방법은 [설치 및 문제 해결 문서](https://dshtauri.mintlify.site/en/help/troubleshooting)를 참고하세요.
 
 ### 데스크톱 프록시
 
-- **구성 → 애플리케이션 → 프록시 URL**에서 HTTP, HTTPS, SOCKS5 또는 SOCKS5H 프록시를 설정하세요.
-- 데스크톱 런타임 및 코어 다운로드, 업데이트 확인, 플러그인 메타데이터에만 적용됩니다. 모델 요청이나 플러그인 하위 프로세스의 네트워크 통신에는 적용되지 않습니다.
-- 비워 두면 시스템 및 환경 설정을 따릅니다. 저장한 변경 사항은 새 요청부터 적용되므로, 이후 실패한 다운로드를 다시 시도하세요.
+- **구성 → 환경 → 프록시 URL**에서 HTTP, HTTPS, SOCKS5 또는 SOCKS5H 프록시를 설정하세요.
+- 데스크톱 의존성 / 코어 다운로드, 업데이트 확인, 플러그인 메타데이터, Harness와 플러그인 하위 프로세스에 적용됩니다. 데스크톱 요청과 플러그인 설치는 즉시, Harness 서비스 프로세스는 다음 시작 시 적용됩니다.
+- 비워 두면 시스템 / 환경 설정을 따릅니다. HTTP(S) 프록시는 Harness 내 요청에도 적용되며, SOCKS5 / SOCKS5H는 데스크톱 요청과 curl·git·pnpm 하위 프로세스에만 적용되고 Harness 내 모델 API, MCP, 플러그인 마켓, 플러그인 자체 요청은 직접 연결됩니다.
 - SOCKS5H는 프록시를 통해 대상 이름을 해석하며, 루프백 연결은 계속 직접 연결됩니다.
 
 ## 런타임
@@ -127,12 +138,11 @@ Windows에서 시작에 실패하면 네이티브 대화 상자에 원인 오류
 
 | 현재 기준 | 버전 |
 | --- | --- |
-| 권장 Harness 코어 | `0.3.0-alpha.1` |
-| 지원하는 최소 코어 | `0.3.0-alpha.1`; 모든 플러그인의 호환성을 보장하지는 않음 |
+| 지원하는 최소 코어 | `0.3.0-alpha.1`; 0.3 계열만 지원하며 모든 플러그인의 호환성을 보장하지는 않음 |
 
-이전 코어는 더 이상 지원하지 않습니다. 과거의 호환성 기록은 이력을 나타낼 뿐, 현재 지원 범위를 의미하지 않습니다.
+고정된 "권장 코어"는 더 이상 선언하지 않으며, 오프라인 번들은 [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg)의 최신 호환 안정 릴리스를 사용합니다. 이전 코어는 더 이상 지원하지 않습니다. 과거의 호환성 기록은 이력을 나타낼 뿐, 현재 지원 범위를 의미하지 않습니다.
 
-- 코어와 프리셋 선택은 [리소스 매니페스트](<./apps/desktop/src-tauri/resources/manifest.jsonc>)와 플러그인에 선언된 버전 범위를 따릅니다. 임의의 최신 업스트림 릴리스와의 호환성을 보장하는 것은 아닙니다.
+- 코어와 프리셋 선택은 [리소스 매니페스트](<./apps/desktop/src-tauri/resources/manifest.jsonc>)와 플러그인에 선언된 버전 범위를 따릅니다. 임의의 최신 업스트림 릴리스와의 호환성을 보장하는 것은 아닙니다. 코어는 ASAR 아카이브(기본)와 로컬 npm 디렉터리 형식을 지원하며 **구성 → 코어**에서 전환합니다.
 - 정식 릴리스에서는 CLI 통합이 기본으로 활성화됩니다. Windows / macOS / Linux에서 PATH가 자동으로 업데이트됩니다. 터미널을 다시 여세요. 다른 셸은 여전히 수동 설정이 필요할 수 있습니다.
 
 ## 커뮤니티
@@ -147,7 +157,7 @@ Windows에서 시작에 실패하면 네이티브 대화 상자에 원인 오류
 
 ## 개발
 
-[영문 개발 가이드](<./docs/DEVELOPMENT.md>) 또는 [중문 개발 가이드](<./docs/DEVELOPMENT.zh.md>)를 참고하세요. 기능별 세부 사항은 [온라인 문서](https://dshtauri.mintlify.site)에서 확인할 수 있습니다.
+[온라인 개발 문서](https://dshtauri.mintlify.site/en/development/setup)([프로젝트 구조](https://dshtauri.mintlify.site/en/development/project-structure), [테스트](https://dshtauri.mintlify.site/en/development/testing), [릴리스](https://dshtauri.mintlify.site/en/development/release))를 참고하세요. 기능별 세부 사항은 [온라인 문서](https://dshtauri.mintlify.site)에서 확인할 수 있습니다.
 
 ## 참고 사항
 
