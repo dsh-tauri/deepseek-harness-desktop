@@ -737,12 +737,15 @@ pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<Harne
     Ok(row_for_tag(app_handle, tag, &dest))
 }
 
-pub(crate) async fn switch_format(app_handle: &AppHandle, asar: bool) -> Result<(), String> {
+/// 切换核心格式并可选切换目标发布版本。目标 tag 来自用户在核心面板中的
+/// 显式选择；下载、校验、停服、原子替换与设置落库都在同一把核心转换锁内完成。
+pub(crate) async fn switch_format_to(
+    app_handle: &AppHandle,
+    asar: bool,
+    requested_tag: Option<&str>,
+) -> Result<(), String> {
     let transition = workflow::acquire_core_transition().await?;
     let setting = config::get_store_dat_setting(app_handle);
-    if setting.core_asar == asar {
-        return Ok(());
-    }
     workflow::instances::require_exclusive_profile()?;
     if config::dependencies::bundled_core_dir(app_handle).is_some()
         || active_source(app_handle) != CoreSource::App
@@ -762,14 +765,18 @@ pub(crate) async fn switch_format(app_handle: &AppHandle, asar: bool) -> Result<
     if !config::core_entry_exists(&active_entry) {
         return Err("CORE_ASAR_SWITCH_UNSUPPORTED: the active core entry is missing".into());
     }
-    let tag = format_switch_tag(&active, setting.dsh_pkg_tag.as_deref())?;
+    let active_tag = format_switch_tag(&active, setting.dsh_pkg_tag.as_deref())?;
+    let tag = format_switch_target(active_tag, requested_tag)?;
+    if setting.core_asar == asar && tag == active_tag {
+        return Ok(());
+    }
     let staging = tempfile::Builder::new()
         .prefix(".core-format-")
         .tempdir_in(&deps)
         .map_err(|error| format!("CORE_ASAR_SWITCH_FAILED: {error}"))?;
     let staged_core = staging.path().join("core");
-    download_core_into(app_handle, tag, asar, &staged_core).await?;
-    validate_format_switch(&staged_core, app_handle, tag, asar)?;
+    download_core_into(app_handle, &tag, asar, &staged_core).await?;
+    validate_format_switch(&staged_core, app_handle, &tag, asar)?;
 
     let backup = active.with_file_name(format!(
         ".{}.backup",
@@ -794,8 +801,41 @@ pub(crate) async fn switch_format(app_handle: &AppHandle, asar: bool) -> Result<
         }
         return Err(format!("CORE_ASAR_SWITCH_FAILED: {error}"));
     }
-    config::update_store_dat_setting(app_handle, |setting| setting.core_asar = asar);
+    let commit = if tag == active_tag {
+        setting.dsh_pkg_commit.clone()
+    } else {
+        match download::fetch_dsh_pkg_tags(app_handle).await {
+            Ok(tags) => tags
+                .into_iter()
+                .find(|(candidate, _)| candidate == &tag)
+                .map(|(_, commit)| commit),
+            Err(error) => {
+                log::warn!("failed to resolve commit for tag {tag}: {error}");
+                None
+            }
+        }
+    };
+    config::update_store_dat_setting(app_handle, |setting| {
+        setting.core_asar = asar;
+        setting.active_core = Some(CoreSource::App.as_str().to_string());
+        setting.dsh_pkg_tag = Some(tag.clone());
+        if tag != active_tag {
+            setting.dsh_pkg_commit = commit;
+        }
+    });
+    record_managed_core(app_handle);
     Ok(())
+}
+
+fn format_switch_target(active_tag: &str, requested: Option<&str>) -> Result<String, String> {
+    let tag = requested.unwrap_or(active_tag);
+    fs_guard::validate_id(tag)?;
+    if download::parse_version_from_tag(tag).is_none() {
+        return Err(format!(
+            "CORE_ASAR_SWITCH_UNSUPPORTED: invalid core release tag {tag}"
+        ));
+    }
+    Ok(tag.to_string())
 }
 
 fn format_switch_tag<'a>(active: &Path, tag: Option<&'a str>) -> Result<&'a str, String> {
@@ -1262,6 +1302,19 @@ mod tests {
         assert!(format_switch_tag(&active, None).is_err());
         let mismatched = format!("dsh-{}-43074821738", test_next_core_version());
         assert!(format_switch_tag(&active, Some(mismatched.as_str())).is_err());
+    }
+
+    #[test]
+    fn format_switch_target_accepts_an_explicit_release_and_rejects_invalid_tags() {
+        let active = test_core_tag("43048423223");
+        assert_eq!(format_switch_target(&active, None).unwrap(), active);
+        let target = test_core_tag("43048423224");
+        assert_eq!(
+            format_switch_target(&active, Some(target.as_str())).unwrap(),
+            target
+        );
+        assert!(format_switch_target(&active, Some("../escape")).is_err());
+        assert!(format_switch_target(&active, Some("not-a-release-tag")).is_err());
     }
 
     #[test]

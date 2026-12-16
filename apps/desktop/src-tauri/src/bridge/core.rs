@@ -55,10 +55,14 @@ pub async fn set_core_asar(
     window: crate::Window,
     app_handle: AppHandle,
     enabled: bool,
+    tag: Option<String>,
 ) -> Result<(), String> {
     let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, core::switch_format(&app_handle, enabled))
-        .await
+    crate::service::workflow::instances::scope(
+        profile,
+        core::switch_format_to(&app_handle, enabled, tag.as_deref()),
+    )
+    .await
 }
 
 #[tauri::command]
