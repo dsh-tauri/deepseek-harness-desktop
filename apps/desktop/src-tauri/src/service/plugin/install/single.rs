@@ -658,16 +658,7 @@ async fn run_plugin_command(
 
     let profile = active_profile(app_handle);
     let profile_path = crate::service::profile::profile_dir_of(app_handle, &profile);
-    let mut args = Vec::new();
-    if config::asar_ancestor(&dsh_bin).is_some() {
-        args.extend([
-            OsString::from("--require"),
-            core::prepare_native_bridge(&cli::get_bin_dir(app_handle))?.into_os_string(),
-        ]);
-        args.extend(crate::service::profile::carrier_node_args(false));
-    }
-    // 系统信任库开关走 argv 而不是 NODE_OPTIONS（issue #1731），必须在脚本路径之前。
-    args.extend(super::env::system_ca_args(&node).iter().copied().map(OsString::from));
+    let mut args = super::plugin_cli_prefix(app_handle, &dsh_bin, &node)?;
     args.push(dsh_bin.as_os_str().to_os_string());
     args.extend(single_plugin_args(&profile, action, sub_args));
 

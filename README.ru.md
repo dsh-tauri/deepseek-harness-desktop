@@ -77,6 +77,7 @@
 - [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — офисные документы, PDF, презентации и таблицы
 - [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — откат диалога и резервные копии рабочей области
 - [DSH IM](https://github.com/xmanrui/dsh-im) — IM-каналы и управление ботами
+- [DSH Market](https://github.com/dsh-market/dsh-market) — магазин плагинов сообщества
 - [Billion Context](https://github.com/ranxianglei/billion-context) — сжатие контекста и восстановление истории
 
 Запросите новые или обновлённые пресеты через [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues). Доступные версии подчиняются правилам совместимости с ядром из манифеста.

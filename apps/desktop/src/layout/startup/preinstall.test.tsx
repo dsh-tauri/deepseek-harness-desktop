@@ -137,4 +137,29 @@ describe('preinstall 推荐卡片', () => {
     expect(screen.getByRole('switch', { name: 'DSH NearToken' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('switch', { name: 'DSH Better Sidebar' }).getAttribute('aria-checked')).toBe('true')
   })
+
+  it('保留 DSH Market 预设但不推荐、不默认勾选，并与 DSH Third Kernel 交换顺序', () => {
+    const { preset } = readManifest().plugins as {
+      preset: { id: string, name: string, recommended: boolean, checked: boolean }[]
+    }
+    const ids = preset.map(p => p.id)
+    expect(ids.indexOf('dsh-third-kernel')).toBeLessThan(ids.indexOf('dsh-niub'))
+    expect(ids.indexOf('dsh-third-kernel')).toBeLessThan(ids.indexOf('dshmarket'))
+    expect(ids.indexOf('dshmarket')).toBeGreaterThan(ids.indexOf('@xmanrui/dsh-im'))
+    expect(ids.indexOf('dshmarket')).toBeLessThan(ids.indexOf('@changfenhuang/dsh-genui'))
+
+    const market = preset.find(p => p.id === 'dshmarket')!
+    expect(market.recommended).toBe(false)
+    expect(market.checked).toBe(false)
+    preinstall.plugins = [plugin({
+      id: market.id,
+      name: market.name,
+      recommended: market.recommended,
+      defaultChecked: market.checked && !market.recommended,
+      defaultUnchecked: !market.checked,
+    })]
+    render(<PreinstallSetup />)
+    expect(screen.getByRole('switch', { name: market.name }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.queryByText('preinstall.recommend')).toBeNull()
+  })
 })

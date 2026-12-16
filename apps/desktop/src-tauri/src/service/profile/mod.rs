@@ -51,6 +51,12 @@ const DESKTOP_DEFAULT_BUNDLES: [&str; 2] = [
     "@deepseek-ai/dsh-experimental-plugin-market-bundle",
 ];
 
+/// 每个档案只播种一次桌面默认 bundle 的标记文件。播种完成后，用户在插件页
+/// 关闭官方默认 bundle（或删除市场配置）必须保持关闭，不能在启动、升级或
+/// 重复准备档案时自动补回。
+const PROFILE_DEFAULTS_MARKER: &str = ".default-bundles-seeded";
+const PROFILE_DEFAULTS_MARKER_CONTENT: &str = "1\n";
+
 /// 插件市场服务行（官方 market bundle 的 `cordis.patch.yml` 插入项）。
 const PLUGIN_MARKET_ENTRY_ID: &str = "plugin-market";
 
@@ -965,8 +971,8 @@ fn plugin_market_entry_yaml() -> String {
     )
 }
 
-/// 向档案补丁层追加默认插件市场配置；已有 `plugin-market` 条目（用户改过源或
-/// 停用）时保持原样，避免与设置页的写入互相覆盖。
+/// 首次播种时向档案补丁层追加默认插件市场配置；已有 `plugin-market` 条目
+/// （用户改过源或停用）时保持原样，避免与设置页的写入互相覆盖。
 fn ensure_profile_market_index(dir: &Path) -> Result<bool, String> {
     let patch_path = dir.join("cordis.patch.yml");
     let entry_yaml = plugin_market_entry_yaml();
@@ -1064,8 +1070,27 @@ fn ensure_profile_market_index(dir: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-/// 补齐 web 核心层与桌面端默认官方 bundle，禁用与内置调度冲突的历史官方实验
-/// bundle，并确保档案具备默认插件市场目录源；不卸载依赖。
+fn defaults_seeded(dir: &Path) -> bool {
+    dir.join(PROFILE_DEFAULTS_MARKER).is_file()
+}
+
+fn mark_defaults_seeded(dir: &Path) -> Result<bool, String> {
+    if defaults_seeded(dir) {
+        return Ok(false);
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("PROFILE_DEFAULTS_MARKER_MKDIR: {e}"))?;
+    atomic_write(
+        &dir.join(PROFILE_DEFAULTS_MARKER),
+        PROFILE_DEFAULTS_MARKER_CONTENT,
+        "PROFILE_DEFAULTS_MARKER_WRITE",
+    )?;
+    Ok(true)
+}
+
+/// 补齐 web 核心层，并在首次迁移时播种桌面端默认官方 bundle 及默认插件市场
+/// 目录源；禁用与内置调度冲突的历史官方实验 bundle，不卸载依赖。
+/// 默认 bundle 和市场源只播种一次：之后的启动、升级或重复准备只保留用户当前
+/// 选择，用户关闭官方默认 bundle 后不会被自动恢复。
 /// 非 web 档案保持原样；损坏清单报错，不静默重建。返回是否修改了档案文件。
 fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
     let manifest_path = dir.join("package.json");
@@ -1085,6 +1110,7 @@ fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
                 manifest_path.display()
             );
             ensure_profile_market_index(dir)?;
+            mark_defaults_seeded(dir)?;
             return Ok(true);
         }
         Err(error) => {
@@ -1118,24 +1144,33 @@ fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
         return Ok(false);
     }
 
+    let seeded = defaults_seeded(dir);
     // 历史实验调度若排在桌面调度后，禁用覆写会落空；直接关闭组合包，不改核心加载器。
+    // 首次迁移把默认官方 bundle 播种到核心层之后；之后只保留用户当前的列表，
+    // 用户移除或关闭的默认 bundle 不再补回。
     let mut desired: Vec<String> = WEB_PROFILE_BUNDLES
         .iter()
         .map(|bundle| (*bundle).to_string())
         .collect();
-    desired.extend(DESKTOP_DEFAULT_BUNDLES.iter().map(|bundle| (*bundle).to_string()));
+    if !seeded {
+        desired.extend(DESKTOP_DEFAULT_BUNDLES.iter().map(|bundle| (*bundle).to_string()));
+    }
     desired.extend(
         current
             .iter()
             .filter(|bundle| {
                 !WEB_PROFILE_BUNDLES.contains(&bundle.as_str())
-                    && !DESKTOP_DEFAULT_BUNDLES.contains(&bundle.as_str())
+                    && (seeded || !DESKTOP_DEFAULT_BUNDLES.contains(&bundle.as_str()))
                     && bundle.as_str() != "@deepseek-ai/dsh-experimental-schedule-bundle"
             })
             .cloned(),
     );
     if existing.is_some() && current == desired {
-        return ensure_profile_market_index(dir);
+        if seeded {
+            return Ok(false);
+        }
+        ensure_profile_market_index(dir)?;
+        return mark_defaults_seeded(dir);
     }
 
     let root = manifest
@@ -1169,7 +1204,10 @@ fn ensure_profile_core_bundles(dir: &Path, id: &str) -> Result<bool, String> {
         desired,
         manifest_path.display()
     );
-    ensure_profile_market_index(dir)?;
+    if !seeded {
+        ensure_profile_market_index(dir)?;
+        mark_defaults_seeded(dir)?;
+    }
     Ok(true)
 }
 
@@ -1663,14 +1701,12 @@ mod tests {
         let npmrc = std::fs::read_to_string(dir.join(".npmrc")).unwrap();
         assert!(npmrc.contains("confirmModulesPurge=false"));
 
-        // 幂等：目录已存在时直接复用，绝不覆盖用户改动；只补默认插件市场源
+        // 幂等：目录已存在时直接复用，绝不覆盖或自动恢复用户改动
         std::fs::write(dir.join("cordis.patch.yml"), "# user edit\n[]\n").unwrap();
         ensure_desktop_profile_with_root(&root).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.join("cordis.patch.yml")).unwrap(),
-            format!(
-                "# user edit\n- id: plugin-market\n  config:\n    indexes:\n      - {DEFAULT_PLUGIN_MARKET_INDEX}\n"
-            )
+            "# user edit\n[]\n"
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
@@ -1723,6 +1759,8 @@ mod tests {
         let original = "- id: plugin-market\n  config:\n    indexes:\n      - https://example.com/custom.json\n";
         std::fs::write(&patch_path, original).unwrap();
 
+        assert!(ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
+        assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), original);
         assert!(!ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
         assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), original);
     }
@@ -1834,8 +1872,6 @@ mod tests {
 
     #[test]
     fn core_bundles_disable_legacy_official_schedule_without_removing_dependencies() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("package.json");
         for bundles in [
             serde_json::json!([
                 "@deepseek-ai/dsh-base",
@@ -1854,6 +1890,8 @@ mod tests {
                 "@deepseek-ai/dsh-experimental-schedule-bundle"
             ]),
         ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("package.json");
             let mut expected = serde_json::json!({
                 "name": "dsh-profile-tauri",
                 "private": true,
@@ -1884,6 +1922,55 @@ mod tests {
         }
     }
 
+    #[test]
+    fn official_default_bundles_are_seeded_once_and_respect_user_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("package.json");
+        let original = serde_json::json!({
+            "name": "dsh-profile-tauri",
+            "private": true,
+            "dependencies": {},
+            "dsh": { "profile": { "bundles": [
+                "@deepseek-ai/dsh-base",
+                "@deepseek-ai/dsh-web-app",
+                "user-plugin"
+            ] } }
+        });
+        std::fs::write(&path, serde_json::to_string(&original).unwrap()).unwrap();
+
+        assert!(ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
+        let seeded: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            seeded["dsh"]["profile"]["bundles"],
+            serde_json::json!([
+                "@deepseek-ai/dsh-base",
+                "@deepseek-ai/dsh-web-app",
+                "@deepseek-ai/dsh-experimental-tool-worktree",
+                "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+                "user-plugin"
+            ])
+        );
+        assert!(dir.path().join(PROFILE_DEFAULTS_MARKER).is_file());
+
+        // 用户在官方插件页关闭默认 bundle，并移除默认市场配置
+        let mut disabled = seeded.clone();
+        disabled["dsh"]["profile"]["bundles"] = serde_json::json!([
+            "@deepseek-ai/dsh-base",
+            "@deepseek-ai/dsh-web-app",
+            "user-plugin"
+        ]);
+        let disabled_raw = format!("{}\n", serde_json::to_string_pretty(&disabled).unwrap());
+        std::fs::write(&path, &disabled_raw).unwrap();
+        let patch_path = dir.path().join("cordis.patch.yml");
+        let user_patch = "# user edit\n[]\n";
+        std::fs::write(&patch_path, user_patch).unwrap();
+
+        assert!(!ensure_profile_core_bundles(dir.path(), "tauri").unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), disabled_raw);
+        assert_eq!(std::fs::read_to_string(&patch_path).unwrap(), user_patch);
+    }
+
     /// 非 web 表面（CLI 的 headless/acp/sdk 档案）不参与 web 层补齐：web 层与其
     /// 存在同名 insert（`code-runtime`），叠加会 duplicate loader entry 硬崩溃。
     #[test]
@@ -1904,6 +1991,7 @@ mod tests {
             !dir.join("cordis.patch.yml").exists(),
             "non-web surface profile must not receive the plugin market source"
         );
+        assert!(!dir.join(PROFILE_DEFAULTS_MARKER).exists());
 
         std::fs::remove_dir_all(&dir).ok();
     }
