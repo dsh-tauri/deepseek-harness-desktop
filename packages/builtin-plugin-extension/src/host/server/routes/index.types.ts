@@ -44,6 +44,7 @@ export interface SkillSourceView {
   id: string
   kind: 'local' | 'git'
   label: string
+  description?: string
   url?: string
   ref?: string
   path?: string

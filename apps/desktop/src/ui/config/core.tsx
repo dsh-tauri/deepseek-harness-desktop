@@ -511,7 +511,7 @@ export function ConfigCore() {
                   </div>
                   <PathValue
                     path={depsRootPath}
-                    className="block font-mono text-[10px] text-muted/70"
+                    className="font-mono text-[10px] text-muted/70"
                     data-testid="dsh-core-deps-root-path"
                   />
                   <If cond={!depsRootMovable}>

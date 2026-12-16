@@ -525,7 +525,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                 <Card.List className={gridListClass}>
                   {filteredRoots.map((root) => {
                     const selected = selectionMode && visibleSelectedRootIdSet.has(root.id)
-                    const subtitle = root.url ?? root.path ?? root.roots[0] ?? ''
+                    const subtitle = root.description?.trim() || root.url || root.path || root.roots[0] || root.label
                     const skillCount = skillCountByRepoId.get(root.id) ?? 0
                     return (
                       <Card

@@ -1,3 +1,4 @@
+import type { GitHubSource } from './repos.types'
 import type { SkillSourceEntry } from './skills.types'
 import { Buffer } from 'node:buffer'
 import { existsSync, mkdirSync, statSync, symlinkSync } from 'node:fs'
@@ -12,6 +13,8 @@ import { skills } from './skills'
 import { tar } from './tar'
 
 const GITHUB_FETCH_TIMEOUT_MS = 60_000
+
+const GITHUB_META_TIMEOUT_MS = 8_000
 
 const TARBALL_MAX_BYTES = 256 * 1024 * 1024
 
@@ -63,8 +66,18 @@ export const repos = defineService({
       if (!detected.single && detected.roots.length === 0)
         throw new Error('no SKILL.md found in that repository')
       const roots = detected.single ? [material] : detected.roots
+      const description = await fetchGitHubDescription(source)
       return await skills.saveSource(
-        { id, kind: 'git', label: source.label, url: source.githubUrl, ref: source.ref, roots, materialDir: material },
+        {
+          id,
+          kind: 'git',
+          label: source.label,
+          url: source.githubUrl,
+          ref: source.ref,
+          roots,
+          materialDir: material,
+          ...(description === undefined ? {} : { description }),
+        },
       )
     }
     catch (error) {
@@ -73,6 +86,26 @@ export const repos = defineService({
     }
   },
 })
+
+async function fetchGitHubDescription(source: GitHubSource): Promise<string | undefined> {
+  try {
+    const meta = await $fetch<{ description?: unknown }>(
+      `https://api.github.com/repos/${encodeURIComponent(source.owner)}/${encodeURIComponent(source.repo)}`,
+      {
+        headers: { 'Accept': 'application/vnd.github+json', 'User-Agent': 'dsh-tauri-extension' },
+        timeout: GITHUB_META_TIMEOUT_MS,
+        retry: 0,
+      },
+    )
+    if (typeof meta?.description !== 'string')
+      return undefined
+    const description = meta.description.replace(/\s+/g, ' ').trim()
+    return description === '' ? undefined : description
+  }
+  catch {
+    return undefined
+  }
+}
 
 async function downloadTarball(url: string): Promise<ArrayBuffer> {
   const response = await $fetch.raw(url, {

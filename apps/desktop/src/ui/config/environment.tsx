@@ -420,7 +420,7 @@ export function ConfigEnvironment() {
                   <PathValue
                     path={cliStatus?.bin_dir ?? ''}
                     size="sm"
-                    className="block text-muted"
+                    className="text-muted"
                     data-testid="dsh-cli-bin-path"
                   />
                 </If>

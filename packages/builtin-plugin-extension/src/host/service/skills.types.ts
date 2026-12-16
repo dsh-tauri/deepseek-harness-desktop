@@ -49,6 +49,7 @@ export interface SkillSourceEntry {
   id: string
   kind: 'local' | 'git'
   label: string
+  description?: string
   url?: string
   ref?: string
   path?: string

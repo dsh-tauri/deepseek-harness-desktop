@@ -33,7 +33,7 @@ export function matchesSkillQuery(skill: SkillRowView, needle: string): boolean 
 export function matchesRootQuery(root: RootRowView, needle: string): boolean {
   if (needle === '')
     return true
-  return [root.label, root.url, root.path, root.ref, ...root.roots]
+  return [root.label, root.description, root.url, root.path, root.ref, ...root.roots]
     .some(value => value !== undefined && value.toLowerCase().includes(needle))
 }
 

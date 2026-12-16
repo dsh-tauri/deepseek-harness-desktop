@@ -113,7 +113,7 @@ const sampleSkills: SkillRowView[] = [
 ]
 
 const sampleRoots: RootRowView[] = [
-  makeRoot({ id: 'repo-1', label: 'org/repo-one', url: 'https://github.com/org/repo-one' }),
+  makeRoot({ id: 'repo-1', label: 'org/repo-one', url: 'https://github.com/org/repo-one', description: 'Reusable skills for secure reviews' }),
   makeRoot({ id: 'repo-2', label: 'org/empty-repo', url: 'https://github.com/org/empty-repo', live: false }),
 ]
 
@@ -272,6 +272,40 @@ describe('skillsTab', () => {
     await waitFor(() => {
       expect(screen.getByText(zh.emptyRepositories)).toBeInstanceOf(HTMLElement)
     })
+  })
+
+  it('shows repository description in place of URL, falls back when empty, and searches descriptions', async () => {
+    const localRoot: RootRowView = {
+      id: 'repo-local',
+      kind: 'local',
+      label: 'local-skills',
+      path: '/local/skills',
+      roots: ['/local/skills'],
+      addedAt: 1,
+      live: true,
+    }
+    mocks.getRoots.mockResolvedValue({
+      roots: [
+        makeRoot({ id: 'repo-desc', label: 'org/desc-repo', description: 'Reusable skills for secure reviews' }),
+        makeRoot({ id: 'repo-empty', label: 'org/empty-desc', description: '   ' }),
+        localRoot,
+      ],
+    })
+    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+
+    await waitFor(() => expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement))
+    fireEvent.click(within(screen.getByRole('group', { name: zh.source })).getByRole('button', { name: zh.filterRepositories }))
+
+    const description = await screen.findByText('Reusable skills for secure reviews')
+    expect(within(description.closest('li') as HTMLElement).queryByText('https://github.com/org/desc-repo')).toBeNull()
+    expect(screen.queryByText('https://github.com/org/desc-repo')).toBeNull()
+    expect(screen.getByText('https://github.com/org/empty-desc')).toBeInstanceOf(HTMLElement)
+    expect(screen.getByText('/local/skills')).toBeInstanceOf(HTMLElement)
+
+    fireEvent.change(screen.getByRole('searchbox', { name: zh.searchRepositories }), { target: { value: 'secure reviews' } })
+    expect(screen.getByText('org/desc-repo')).toBeInstanceOf(HTMLElement)
+    expect(screen.queryByText('org/empty-desc')).toBeNull()
+    expect(screen.queryByText('local-skills')).toBeNull()
   })
 
   it('keeps failed repository selected and surfaces an error toast when deleteRoots returns an error', async () => {

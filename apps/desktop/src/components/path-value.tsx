@@ -45,7 +45,7 @@ export function PathValue({ path, title, className, size, ...props }: PathValueP
       {...props}
       title={title ?? (path || undefined)}
       className={cn(
-        'min-w-0 cursor-pointer truncate border-0 bg-transparent p-0 text-left [font:inherit] [color:inherit] hover:underline underline-offset-2',
+        'min-w-0 w-fit max-w-full cursor-pointer truncate border-0 bg-transparent p-0 text-left [font:inherit] [color:inherit] hover:underline underline-offset-2',
         size === 'sm' && 'font-mono text-xs leading-4',
         className,
       )}

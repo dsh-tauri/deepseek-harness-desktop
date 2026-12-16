@@ -26,6 +26,9 @@ describe('path-value', () => {
     expect(button.getAttribute('type')).toBe('button')
     expect(button.textContent).toBe(path)
     expect(button.getAttribute('title')).toBe(path)
+    expect(button.className).toContain('w-fit')
+    expect(button.className).toContain('max-w-full')
+    expect(button.classList.contains('w-full')).toBe(false)
   })
 
   it.each([
