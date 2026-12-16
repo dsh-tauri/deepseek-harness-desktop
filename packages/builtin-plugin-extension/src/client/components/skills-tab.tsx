@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import type { Translate } from '../locales/index.types'
 import type { RootRowView, SkillRowView } from '../types'
-import { Action, ArrowRotateRight, Button, Card, Checkbox, Field, FolderOpen, Icon, Input, LogoGithub, Modal, PathValue, Pill, Plus, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
+import { Action, ArrowRotateRight, Button, Card, Check, Checkbox, Field, FolderOpen, Icon, Input, LogoGithub, Modal, PathValue, Pill, Plus, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
 import { orderBy, uniq } from 'dsh-tauri/client'
 import { useEffect, useMemo, useState } from 'react'
 import { deleteRoots, deleteSkill, getRoots, getSkill, getSkills, postOpenDir, postRoots, postSkill, postSkillPolicy, postSkillsRefresh } from '../apis'
@@ -13,6 +13,7 @@ import { isInteractiveTarget, matchesRootQuery, matchesSkillQuery, normalizeRepo
 
 const headerButton = 'w-full! h-[32px]! px-[12px]! rounded-md! text-[13px]! leading-[20px]! font-normal! gap-[4px]!'
 const gridListClass = 'grid grid-cols-[repeat(2,minmax(0,1fr))] items-stretch gap-[10px] max-[680px]:grid-cols-[minmax(0,1fr)]'
+const cardBodyClass = 'text-secondary text-[13px] leading-[18px]'
 const REPOS_FILTER = 'repos'
 
 export interface SkillEditorState {
@@ -538,28 +539,28 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                             }
                           : undefined}
                       >
-                        <div className="flex items-center gap-[6px] flex-wrap">
-                          <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={root.label}>{root.label}</Card.Title>
-                          {root.kind === 'local' && <Tag tone="neutral">{t('repositoryLocal')}</Tag>}
-                          {skillCount > 0 && <Tag tone="info">{t('repositorySkillCount', { count: skillCount })}</Tag>}
-                          {!root.live && <Tag tone="warning">{t('repositoryMissing')}</Tag>}
+                        <div className="flex items-start gap-[6px]">
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[6px]">
+                            <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={root.label}>{root.label}</Card.Title>
+                            {root.kind === 'local' && <Tag tone="neutral">{t('repositoryLocal')}</Tag>}
+                            {skillCount > 0 && <Tag tone="info">{t('repositorySkillCount', { count: skillCount })}</Tag>}
+                            {!root.live && <Tag tone="warning">{t('repositoryMissing')}</Tag>}
+                          </div>
+                          <span className="mt-[2px] inline-flex size-[16px] shrink-0 items-center justify-center pointer-events-none text-secondary" aria-hidden="true">
+                            {selected && <Icon as={Check} size={14} data-testid={`dsh-repo-selected-check-${root.id}`} />}
+                          </span>
                         </div>
                         {root.kind === 'local' && root.path !== undefined
                           ? (
                               <div className="flex min-h-[36px] items-start">
-                                <PathValue path={root.path} size="sm" title={root.path} data-testid={`dsh-repo-path-${root.id}`} className="text-secondary" />
+                                <PathValue path={root.path} size="sm" title={root.path} data-testid={`dsh-repo-path-${root.id}`} className={cardBodyClass} />
                               </div>
                             )
-                          : <Card.Description className="text-secondary line-clamp-2 min-h-[36px]" title={subtitle}>{subtitle}</Card.Description>}
+                          : <Card.Description className={`${cardBodyClass} line-clamp-2 min-h-[36px]`} title={subtitle}>{subtitle}</Card.Description>}
                         <div className="flex items-center gap-[6px] flex-wrap">
                           {root.live && <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'root', id: root.id })}>{t('openFolder')}</Button>}
                           <span className="flex-1" />
                           {root.kind === 'git' && root.url !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(root.url, '_blank', 'noopener,noreferrer')} />}
-                          {!selectionMode && (
-                            <Button variant="link" className="text-[12px] leading-[18px] text-error" disabled={busy} onClick={() => setConfirm({ kind: 'roots', items: [root] })}>
-                              {t('delete')}
-                            </Button>
-                          )}
                         </div>
                       </Card>
                     )
@@ -590,23 +591,23 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                             }
                           : undefined}
                       >
-                        <div className="flex items-center gap-[6px] flex-wrap">
-                          <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={skill.name}>{skill.name}</Card.Title>
-                          {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
-                          {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
+                        <div className="flex items-start gap-[6px]">
+                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-[6px]">
+                            <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={skill.name}>{skill.name}</Card.Title>
+                            {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
+                            {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
+                          </div>
+                          <span className="mt-[2px] inline-flex size-[16px] shrink-0 items-center justify-center pointer-events-none text-secondary" aria-hidden="true">
+                            {selected && <Icon as={Check} size={14} data-testid={`dsh-skill-selected-check-${skill.name}`} />}
+                          </span>
                         </div>
-                        <Card.Description className="text-secondary line-clamp-2 min-h-[36px]" title={skill.description}>{skill.description}</Card.Description>
+                        <Card.Description className={`${cardBodyClass} line-clamp-2 min-h-[36px]`} title={skill.description}>{skill.description}</Card.Description>
                         <div className="flex items-center gap-[6px] flex-wrap">
                           {skill.policyEditable && <Switch checked={skill.invocation.modelInvocable || skill.invocation.userInvocable} onChange={() => void doToggle(skill)} label={t('toggleSkill')} title={t('toggleSkillHint')} disabled={busy} />}
                           {skill.dir && <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'skill', name: skill.name })}>{t('openFolder')}</Button>}
                           <span className="flex-1" />
                           {githubUrl !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(githubUrl, '_blank', 'noopener,noreferrer')} />}
                           <Button variant="ghost" size="sm" disabled={busy} onClick={() => void openExisting(skill)}>{skill.editable ? t('edit') : t('view')}</Button>
-                          {!selectionMode && skill.removable && (
-                            <Button variant="link" className="text-[12px] leading-[18px] text-error" disabled={busy} onClick={() => setConfirm({ kind: 'skills', names: [skill.name] })}>
-                              {t('delete')}
-                            </Button>
-                          )}
                         </div>
                       </Card>
                     )

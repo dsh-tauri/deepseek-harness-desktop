@@ -136,7 +136,7 @@ afterEach(() => {
 })
 
 describe('skillsTab', () => {
-  it('renders legacy skill cards with description clamp, bundled-only source tags and removable-only delete links', async () => {
+  it('renders legacy skill cards with description clamp, bundled-only source tags and no default delete controls', async () => {
     render(createElement(SkillsTab, { t, createSkill: async () => {} }))
 
     await waitFor(() => {
@@ -150,21 +150,32 @@ describe('skillsTab', () => {
 
     const builtinCard = screen.getByText('builtin-skill').closest('li') as HTMLElement
     expect(within(builtinCard).queryByRole('button', { name: zh.delete })).toBeNull()
+    expect(screen.queryAllByRole('button', { name: zh.delete })).toHaveLength(0)
     expect(mocks.deleteSkill).not.toHaveBeenCalled()
-
-    const afterDelete = sampleSkills.filter(skill => skill.name !== 'user-alpha')
-    mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: afterDelete })
-    mocks.getSkills.mockResolvedValue({ skills: afterDelete })
 
     const alphaCard = screen.getByText('user-alpha').closest('li') as HTMLElement
     const alphaDescription = within(alphaCard).getByText('user-alpha description')
     expect(alphaDescription.className).toContain('line-clamp-2')
     expect(alphaDescription.className).toContain('min-h-[36px]')
+    expect(alphaDescription.className).toContain('text-[13px]')
+    expect(alphaDescription.className).toContain('leading-[18px]')
     expect(within(alphaCard).queryByText(zh.sourceUserDsh)).toBeNull()
-    const alphaDelete = within(alphaCard).getByRole('button', { name: zh.delete }) as HTMLButtonElement
-    expect(alphaDelete.disabled).toBe(false)
-    expect(alphaDelete.className).toContain('text-error')
-    fireEvent.click(alphaDelete)
+  })
+
+  it('removes a single removable skill only through selection mode', async () => {
+    render(createElement(SkillsTab, { t, createSkill: async () => {} }))
+    await waitFor(() => expect(screen.getByText('user-alpha')).toBeInstanceOf(HTMLElement))
+
+    const afterDelete = sampleSkills.filter(skill => skill.name !== 'user-alpha')
+    mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: afterDelete })
+    mocks.getSkills.mockResolvedValue({ skills: afterDelete })
+
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    const alphaCard = screen.getByText('user-alpha').closest('li') as HTMLElement
+    fireEvent.click(alphaCard)
+    expect(screen.getByTestId('dsh-skill-selected-check-user-alpha')).toBeTruthy()
+    expect(screen.queryByTestId('dsh-skill-selected-check-user-beta')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: zh.delete }))
 
     const dialog = screen.getByRole('dialog', { name: zh.confirmDelete })
     expect(within(dialog).getByText('user-alpha')).toBeInstanceOf(HTMLElement)
@@ -190,6 +201,7 @@ describe('skillsTab', () => {
     expect(screen.queryByRole('checkbox', { name: 'user-alpha' })).toBeNull()
     const initialBatchDelete = screen.getAllByRole('button', { name: zh.delete }).find(button => button.textContent === zh.delete) as HTMLButtonElement
     expect(initialBatchDelete.disabled).toBe(true)
+    expect(initialBatchDelete.className).toContain('text-error')
     const alphaCard = screen.getByText('user-alpha').closest('li') as HTMLElement
     const betaCard = screen.getByText('user-beta').closest('li') as HTMLElement
     const builtinCard = screen.getByText('builtin-skill').closest('li') as HTMLElement
@@ -203,6 +215,8 @@ describe('skillsTab', () => {
     expect(alphaCard.className).toContain('bg-hover')
     expect(alphaCard.className).toContain('border-transparent')
     expect(alphaCard.className).not.toContain('border-business')
+    expect(screen.getByTestId('dsh-skill-selected-check-user-alpha')).toBeTruthy()
+    expect(screen.queryByTestId('dsh-skill-selected-check-user-beta')).toBeNull()
 
     fireEvent.click(within(betaCard).getByRole('button', { name: zh.openFolder }))
     expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
@@ -218,15 +232,19 @@ describe('skillsTab', () => {
     expect(alphaCard.className).toContain('bg-hover')
     expect(betaCard.className).toContain('bg-hover')
     expect(builtinCard.className).not.toContain('bg-hover')
+    expect(screen.getByTestId('dsh-skill-selected-check-user-alpha')).toBeTruthy()
+    expect(screen.getByTestId('dsh-skill-selected-check-user-beta')).toBeTruthy()
+    expect(screen.queryByTestId('dsh-skill-selected-check-builtin-skill')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: zh.deselectAll }))
     expect(screen.getByText(t('selectedCount', { count: 0 }))).toBeInstanceOf(HTMLElement)
+    expect(screen.queryByTestId('dsh-skill-selected-check-user-alpha')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
     fireEvent.click(screen.getByRole('button', { name: zh.cancel }))
     expect(screen.getByRole('button', { name: zh.select })).toBeInstanceOf(HTMLButtonElement)
     expect(screen.queryByRole('checkbox', { name: 'user-alpha' })).toBeNull()
-    expect(within(screen.getByText('user-alpha').closest('li') as HTMLElement).getByRole('button', { name: zh.delete })).toBeInstanceOf(HTMLButtonElement)
+    expect(screen.queryByTestId('dsh-skill-selected-check-user-alpha')).toBeNull()
 
     const remaining = sampleSkills.filter(skill => !skill.removable)
     mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: remaining })
@@ -269,6 +287,7 @@ describe('skillsTab', () => {
     expect(screen.getByText('org/repo-one')).toBeInstanceOf(HTMLElement)
     expect(screen.getByText('org/empty-repo')).toBeInstanceOf(HTMLElement)
     expect(screen.getByRole('status').textContent).toBe('2/2')
+    expect(screen.queryAllByRole('button', { name: zh.delete })).toHaveLength(0)
 
     const repoList = screen.getByRole('list')
     expect(repoList.className).toContain('grid-cols-[repeat(2,minmax(0,1fr))]')
@@ -286,8 +305,12 @@ describe('skillsTab', () => {
     expect(screen.getByText(t('selectedCount', { count: 1 }))).toBeInstanceOf(HTMLElement)
     expect(repoCard.className).toContain('bg-hover')
     expect(repoCard.className).toContain('border-transparent')
+    expect(screen.getByTestId('dsh-repo-selected-check-repo-1')).toBeTruthy()
+    expect(screen.queryByTestId('dsh-repo-selected-check-repo-2')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
     expect(screen.getByText(t('selectedCount', { count: 2 }))).toBeInstanceOf(HTMLElement)
+    expect(screen.getByTestId('dsh-repo-selected-check-repo-1')).toBeTruthy()
+    expect(screen.getByTestId('dsh-repo-selected-check-repo-2')).toBeTruthy()
 
     mocks.getRoots.mockResolvedValueOnce({ roots: [] })
     mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: sampleSkills.filter(skill => skill.repository === undefined) })
@@ -333,6 +356,8 @@ describe('skillsTab', () => {
     const description = await screen.findByText('Reusable skills for secure reviews')
     expect(description.className).toContain('line-clamp-2')
     expect(description.className).toContain('min-h-[36px]')
+    expect(description.className).toContain('text-[13px]')
+    expect(description.className).toContain('leading-[18px]')
     expect(within(description.closest('li') as HTMLElement).queryByText('https://github.com/org/desc-repo')).toBeNull()
     expect(screen.queryByText('https://github.com/org/desc-repo')).toBeNull()
     expect(screen.getByText('https://github.com/org/empty-desc')).toBeInstanceOf(HTMLElement)
@@ -341,7 +366,8 @@ describe('skillsTab', () => {
     expect(localPath.textContent).toBe('/local/skills')
     expect(localPath.getAttribute('title')).toBe('/local/skills')
     expect(localPath.className).toContain('font-mono')
-    expect(localPath.className).toContain('text-xs')
+    expect(localPath.className).toContain('text-[13px]')
+    expect(localPath.className).toContain('leading-[18px]')
     fireEvent.click(localPath)
     await waitFor(() => expect(mocks.clipboard).toHaveBeenCalledWith('/local/skills'))
 
@@ -396,7 +422,11 @@ describe('skillsTab', () => {
     mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: sampleSkills.filter(skill => skill.repository?.id !== 'repo-1') })
 
     const repoCard = screen.getByText('org/repo-one').closest('li') as HTMLElement
-    const deleteLink = within(repoCard).getByRole('button', { name: zh.delete }) as HTMLButtonElement
+    expect(within(repoCard).queryByRole('button', { name: zh.delete })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    fireEvent.click(repoCard)
+    expect(screen.getByTestId('dsh-repo-selected-check-repo-1')).toBeTruthy()
+    const deleteLink = screen.getByRole('button', { name: zh.delete }) as HTMLButtonElement
     expect(deleteLink.className).toContain('text-error')
     fireEvent.click(deleteLink)
     const dialog = screen.getByRole('dialog', { name: zh.confirmDeleteRepository })
