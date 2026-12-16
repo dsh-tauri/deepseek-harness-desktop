@@ -1,7 +1,7 @@
 name: Build & Release (Offline Bundle)
 
 # 离线安装包：在普通发布流程（release.yml）成功后追加一次带资源构建。
-# 产物把 Node.js 运行时、推荐 dsh 内核、pnpm 随安装包分发，并在构建期把
+# 产物把 npm CLI、推荐 dsh 内核、pnpm 随安装包分发（Node 由 Electron 提供），并在构建期把
 # `resources/manifest.jsonc` 的托管根改写成 `$Resources/...`，首次启动直接使用
 # 随包资源，全程不联网。只随包启动 dsh 必需的资源：MinGit 默认不携带（git 托管的
 # 能力在真正使用时才需要，`bundle_git` 可显式开启）。
@@ -356,7 +356,7 @@ jobs:
           {
             echo "### Offline bundle assets"
             echo
-            echo "Bundled core: \`$DSH_TAG\` · resources mapped to \`\$Resources/{node,pnpm,dsh}\`"
+          echo "Bundled core: \`$DSH_TAG\` · resources mapped to \`\$Resources/{npm,pnpm,dsh}\`"
             echo
             for asset in "${assets[@]}"; do
               echo "- \`$(basename "$asset")\`"

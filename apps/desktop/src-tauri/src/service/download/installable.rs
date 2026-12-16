@@ -7,7 +7,7 @@ use std::path::PathBuf;
 /// 而不是按任务在 `tasks` 向量里的位置索引（重排向量不应改变行为）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallKind {
-    Node,
+    Npm,
     Dsh,
     Pnpm,
     /// 仅 Windows 构造：`Git` 安装任务按 `#[cfg(windows)]` 加入任务列表。
@@ -19,7 +19,7 @@ impl InstallKind {
     /// 对应的依赖映射键（见 `config::dependencies`）
     pub fn dependency_key(self) -> &'static str {
         match self {
-            InstallKind::Node => config::dependencies::DEP_NODE,
+            InstallKind::Npm => config::dependencies::DEP_NPM,
             InstallKind::Dsh => config::dependencies::DEP_DSH,
             InstallKind::Pnpm => config::dependencies::DEP_PNPM,
             InstallKind::Git => config::dependencies::DEP_GIT,
@@ -40,7 +40,7 @@ pub trait Installable: Send + Sync {
             self.title()
         ))
     }
-    /// 多个下载源：默认只有固定单源，Node 等依赖返回官方源 + 镜像兜底。
+    /// 多个下载源：默认只有固定单源，npm 等依赖返回官方源 + 镜像兜底。
     fn get_download_urls(&self) -> Result<Vec<String>, String> {
         self.get_download_url().map(|url| vec![url])
     }
@@ -56,45 +56,46 @@ pub trait Installable: Send + Sync {
 pub fn tasks() -> Vec<Box<dyn Installable>> {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut tasks: Vec<Box<dyn Installable>> =
-        vec![Box::new(Nodejs), Box::new(Dsh), Box::new(Pnpm)];
+        vec![Box::new(Dsh), Box::new(Pnpm), Box::new(Npm)];
     #[cfg(windows)]
     tasks.push(Box::new(Git));
     tasks
 }
 
-// --- 随包 Node.js 实现（提供 Node/npm 私有兜底运行时） ---
-pub struct Nodejs;
+// --- 私有 npm CLI 实现（Node 运行时由随包 Electron Node 模式提供） ---
+pub struct Npm;
 
 #[async_trait]
-impl Installable for Nodejs {
+impl Installable for Npm {
     fn kind(&self) -> InstallKind {
-        InstallKind::Node
+        InstallKind::Npm
     }
     fn title(&self) -> &str {
-        "Node runtime"
+        "npm"
     }
     fn get_download_url(&self) -> Result<String, String> {
-        config::get_node_download_urls().map(|urls| urls.into_iter().next().unwrap_or_default())
+        Ok(config::get_npm_download_urls()
+            .into_iter()
+            .next()
+            .unwrap_or_default())
     }
     fn get_download_urls(&self) -> Result<Vec<String>, String> {
-        config::get_node_download_urls()
+        Ok(config::get_npm_download_urls())
     }
     fn get_install_path(&self, app: &AppHandle) -> PathBuf {
-        config::get_node_install_path(app)
+        config::get_npm_install_path(app)
     }
     fn check_installed(&self, app: &AppHandle) -> bool {
-        let node = config::get_node_binary_path(app);
-        node.is_file()
-            && config::get_node_version_of_path(&node)
-                .is_some_and(|version| config::node_version_compatible(&version))
-            && config::get_bundled_npm_cli_path(app).is_some()
+        config::get_npm_cli_path(app).is_file()
     }
     fn record_mapping(&self, app: &AppHandle) {
-        config::dependencies::record(
-            app,
-            InstallKind::Node.dependency_key(),
-            Some(config::get_node_install_path(app)),
-        );
+        if config::get_npm_cli_path(app).is_file() {
+            config::dependencies::record(
+                app,
+                InstallKind::Npm.dependency_key(),
+                Some(config::get_npm_install_path(app)),
+            );
+        }
     }
 }
 
@@ -102,6 +103,27 @@ impl Installable for Nodejs {
 pub fn record_mappings(app: &AppHandle) {
     for task in tasks() {
         task.record_mapping(app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{tasks, InstallKind};
+
+    #[test]
+    fn startup_tasks_do_not_download_a_standalone_node_runtime() {
+        let tasks = tasks();
+        let kinds: Vec<InstallKind> = tasks.iter().map(|task| task.kind()).collect();
+        assert!(kinds.contains(&InstallKind::Dsh));
+        assert!(kinds.contains(&InstallKind::Pnpm));
+        assert!(kinds.contains(&InstallKind::Npm));
+        for task in &tasks {
+            assert_ne!(task.title(), "Node runtime");
+            for url in task.get_download_urls().unwrap_or_default() {
+                assert!(!url.contains("nodejs.org"), "unexpected Node download: {url}");
+                assert!(!url.contains("node-v"), "unexpected Node download: {url}");
+            }
+        }
     }
 }
 

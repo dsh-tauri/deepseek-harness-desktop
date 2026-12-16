@@ -7,7 +7,7 @@ const DSH_PKG_REPO = 'dsh-tauri/deepseek-harness-pkg'
 const DSH_LATEST_DOWNLOAD_SEGMENT = 'releases/latest/download/'
 const RESOURCES_TOKEN = '$Resources'
 
-const BUNDLED_DIRS = { node: 'node', pnpm: 'pnpm', dsh: 'dsh', git: 'git' }
+const BUNDLED_DIRS = { npm: 'npm', pnpm: 'pnpm', dsh: 'dsh', git: 'git' }
 
 function bundleError(message, cause) {
   const error = new Error(`BUNDLE_METADATA: ${message}`)
@@ -140,31 +140,8 @@ export function mingitAssetName(arch, version) {
   throw bundleError(`MinGit is not available for windows ${arch}`)
 }
 
-export function nodeAssetName(platform, arch, version) {
-  const prefix = `node-${version}`
-  if (platform === 'windows')
-    return `${prefix}-win-${arch === 'arm64' ? 'arm64' : 'x64'}.zip`
-  if (platform === 'linux')
-    return `${prefix}-linux-${arch === 'arm64' ? 'arm64' : 'x64'}.tar.gz`
-  if (platform === 'macos')
-    return `${prefix}-darwin-${arch === 'arm64' ? 'arm64' : 'x64'}.tar.gz`
-  throw bundleError(`Node.js is not available for ${platform} ${arch}`)
-}
-
-export function nodeAssetSha256(platform, arch, constants) {
-  const key = `${platform}-${arch === 'arm64' ? 'arm64' : 'x64'}`
-  const hashes = {
-    'windows-x64': constants.nodeWinX64Sha256,
-    'windows-arm64': constants.nodeWinArm64Sha256,
-    'macos-x64': constants.nodeDarwinX64Sha256,
-    'macos-arm64': constants.nodeDarwinArm64Sha256,
-    'linux-x64': constants.nodeLinuxX64Sha256,
-    'linux-arm64': constants.nodeLinuxArm64Sha256,
-  }
-  const sha = hashes[key]
-  if (!sha)
-    throw bundleError(`Node.js is not available for ${platform} ${arch}`)
-  return sha
+export function npmAssetName(version) {
+  return `npm-${version}.tgz`
 }
 
 export function readBuildConstants(repo = process.cwd()) {
@@ -177,14 +154,9 @@ export function readBuildConstants(repo = process.cwd()) {
     throw bundleError(`cannot read ${constantsPath}`, error)
   }
   return {
-    nodeVersion: readRustStringConst(source, 'NODE_VERSION'),
-    nodeBaseUrl: readRustStringConst(source, 'NODE_BASE_URL'),
-    nodeWinX64Sha256: readRustStringConst(source, 'NODE_WIN_X64_SHA256'),
-    nodeWinArm64Sha256: readRustStringConst(source, 'NODE_WIN_ARM64_SHA256'),
-    nodeDarwinX64Sha256: readRustStringConst(source, 'NODE_DARWIN_X64_SHA256'),
-    nodeDarwinArm64Sha256: readRustStringConst(source, 'NODE_DARWIN_ARM64_SHA256'),
-    nodeLinuxX64Sha256: readRustStringConst(source, 'NODE_LINUX_X64_SHA256'),
-    nodeLinuxArm64Sha256: readRustStringConst(source, 'NODE_LINUX_ARM64_SHA256'),
+    npmVersion: readRustStringConst(source, 'NPM_VERSION'),
+    npmBaseUrl: readRustStringConst(source, 'NPM_BASE_URL'),
+    npmSha256: readRustStringConst(source, 'NPM_SHA256'),
     pnpmVersion: readRustStringConst(source, 'PNPM_VERSION'),
     pnpmBaseUrl: readRustStringConst(source, 'PNPM_BASE_URL'),
     pnpmSha256: readRustStringConst(source, 'PNPM_SHA256'),
@@ -197,7 +169,7 @@ export function readBuildConstants(repo = process.cwd()) {
 }
 
 export function bundleTargets(platform, { withGit = false } = {}) {
-  const keys = ['node', 'pnpm', 'dsh']
+  const keys = ['npm', 'pnpm', 'dsh']
   if (platform === 'windows' && withGit)
     keys.push('git')
   return keys
@@ -207,12 +179,12 @@ export function bundleAssets({ platform, arch, constants, dshTag, withGit = fals
   if (!isSupportedDshVersion(parseVersionFromTag(dshTag)))
     throw bundleError(`unsupported core tag ${dshTag}; expected a supported 0.3 core (>= 0.3.0-alpha.1)`)
   const dshName = dshAssetName(platform, arch)
-  const nodeName = nodeAssetName(platform, arch, constants.nodeVersion)
+  const npmName = npmAssetName(constants.npmVersion)
   const assets = {
-    node: {
-      name: nodeName,
-      url: `${constants.nodeBaseUrl}${constants.nodeVersion}/${nodeName}`,
-      sha256: nodeAssetSha256(platform, arch, constants),
+    npm: {
+      name: npmName,
+      url: `${constants.npmBaseUrl}${npmName}`,
+      sha256: constants.npmSha256,
     },
     pnpm: {
       name: `pnpm-${constants.pnpmVersion}.tgz`,

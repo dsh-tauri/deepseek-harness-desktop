@@ -76,6 +76,9 @@ impl ProbeOutcome {
 
 pub trait ToolchainProbe {
     fn node(&self, path: &Path) -> ProbeOutcome;
+    fn bundled_node(&self, path: &Path) -> ProbeOutcome {
+        self.node(path)
+    }
     fn npm(&self, node: Option<&Path>, cli: &Path) -> ProbeOutcome;
     fn pnpm(&self, node: Option<&Path>, entry: &Path, native: bool) -> ProbeOutcome;
 }
@@ -282,7 +285,8 @@ pub fn inputs_for<R: tauri::Runtime>(
         pnpm: env_override("DSH_TOOLCHAIN_OVERRIDE_PNPM"),
     };
     let override_setting = merge_override(&default_override, &scoped_override, &env_overrides);
-    let bundled_node = Some(config::get_node_binary_path(app_handle))
+    let bundled_node = config::node_executable(app_handle)
+        .ok()
         .filter(|path| path.is_file());
     let bundled_npm_cli = config::get_bundled_npm_cli_path(app_handle);
     let bundled_pnpm_cli = Some(config::get_pnpm_binary_path(app_handle))
@@ -298,7 +302,10 @@ pub fn inputs_for<R: tauri::Runtime>(
         bundled_node,
         bundled_npm_cli,
         bundled_pnpm_cli,
-        bundled_node_version: Some(config::get_bundled_node_version()),
+        bundled_node_version: {
+            let version = config::get_active_node_version(app_handle);
+            (!version.is_empty()).then_some(version)
+        },
         bundled_npm_version: None,
         bundled_pnpm_version: None,
     }

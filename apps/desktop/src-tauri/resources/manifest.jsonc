@@ -5,8 +5,9 @@
       // 清单不再声明「推荐版本」，也没有固定的随包版本。
       "minimum": "0.3.0-alpha.1"
     },
-    "node": {
-      "version": ">=22.19.0"
+    "npm": {
+      "version": ">=10.9.4",
+      "sha256": "4bfba8a0c823024d1926ec9d97a37a00eb60fd2adf44b3d34a686fc32e8f51e4"
     },
     "pnpm": {
       "version": ">=11.7.0",
@@ -27,13 +28,10 @@
     //   $AppData/...    AppData 数据目录（debug 构建为 <base>/dev 的同级）
     //   $Resources/...  安装包资源目录（`resources/...` 为等价旧写法）
     //   绝对路径         任意位置（如加载本地捆绑版内核）
-    "node": {
-      "engine": ">=22.19.0",
-      "entry": {
-        "windows": "node.exe",
-        "default": "bin/node"
-      },
-      "managedRoot": "$AppData/dependencies/node",
+    "npm": {
+      "engine": ">=10.9.4",
+      "entry": "bin/npm-cli.js",
+      "managedRoot": "$AppData/dependencies/npm",
       "overridable": true
     },
     "pnpm": {

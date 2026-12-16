@@ -1,6 +1,6 @@
 name: Prepare offline bundle resources
 description: >-
-  Download and unpack the Electron asar dsh core, private Node/npm runtime and pnpm into
+  Download and unpack the Electron asar dsh core, private npm CLI and pnpm into
   apps/desktop/src-tauri/resources, then rewrite manifest.jsonc so every bundled dependency
   resolves through `$Resources/...`. The resulting `tauri build` produces an
   installer that needs no download on first launch.
@@ -123,7 +123,7 @@ runs:
         while IFS='|' read -r key name url sha; do
           [ -n "${key:-}" ] || continue
           case "$key" in
-            node) node_name="$name"; node_url="$url"; node_sha="$sha" ;;
+            npm) npm_name="$name"; npm_url="$url"; npm_sha="$sha" ;;
             dsh) dsh_name="$name"; dsh_url="$url" ;;
             pnpm) pnpm_name="$name"; pnpm_url="$url"; pnpm_sha="$sha" ;;
             git) git_name="$name"; git_url="$url"; git_sha="$sha" ;;
@@ -141,11 +141,11 @@ runs:
         dsh_archive="$(node scripts/bundle-metadata.mjs --archive-name --platform "$PLATFORM" --arch "$ARCH")"
         mv "${workdir}/dsh/${dsh_name%.zip}" "${workdir}/dsh/${dsh_archive}"
         install_tree "${workdir}/dsh" "apps/desktop/src-tauri/resources/dsh"
-        fetch "$node_url" "${workdir}/${node_name}"
-        verify "${workdir}/${node_name}" "$node_sha" "node ${node_name}"
-        extract "${workdir}/${node_name}" "${workdir}/node"
-        flatten "${workdir}/node"
-        install_tree "${workdir}/node" "apps/desktop/src-tauri/resources/node"
+        fetch "$npm_url" "${workdir}/${npm_name}"
+        verify "${workdir}/${npm_name}" "$npm_sha" "npm ${npm_name}"
+        extract "${workdir}/${npm_name}" "${workdir}/npm"
+        flatten "${workdir}/npm"
+        install_tree "${workdir}/npm" "apps/desktop/src-tauri/resources/npm"
         fetch "$pnpm_url" "${workdir}/${pnpm_name}"
         verify "${workdir}/${pnpm_name}" "$pnpm_sha" "pnpm ${pnpm_name}"
         extract "${workdir}/${pnpm_name}" "${workdir}/pnpm"
@@ -169,12 +169,7 @@ runs:
       run: |
         set -euo pipefail
         dsh_archive="$(node scripts/bundle-metadata.mjs --archive-name --platform "$PLATFORM" --arch "$ARCH")"
-        entries="pnpm/bin/pnpm.cjs dsh/${dsh_archive}"
-        if [ "$PLATFORM" = "windows" ]; then
-          entries="$entries node/node.exe"
-        else
-          entries="$entries node/bin/node"
-        fi
+        entries="npm/bin/npm-cli.js pnpm/bin/pnpm.cjs dsh/${dsh_archive}"
         if grep -q '"managedRoot": "$Resources/git"' apps/desktop/src-tauri/resources/manifest.jsonc; then
           entries="$entries git/cmd/git.exe"
         fi
@@ -189,6 +184,6 @@ runs:
 
         grep -q '"$Resources/' apps/desktop/src-tauri/resources/manifest.jsonc
         echo "--- bundled resources ---"
-        du -sh apps/desktop/src-tauri/resources/dsh apps/desktop/src-tauri/resources/pnpm apps/desktop/src-tauri/resources/node 2>/dev/null || true
+        du -sh apps/desktop/src-tauri/resources/dsh apps/desktop/src-tauri/resources/pnpm apps/desktop/src-tauri/resources/npm 2>/dev/null || true
         [ -d apps/desktop/src-tauri/resources/git ] && du -sh apps/desktop/src-tauri/resources/git || true
         sed -n '/"dependencies"/,/^  }/p' apps/desktop/src-tauri/resources/manifest.jsonc

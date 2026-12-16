@@ -456,7 +456,7 @@ pub fn resolve_with_probe(
     }
     if node.is_none() && bundled_mode(&inputs.mode) {
         if let Some(bundled) = inputs.bundled_node.as_deref() {
-            let outcome = probe.node(bundled);
+            let outcome = probe.bundled_node(bundled);
             push_candidate(&mut node_candidates, bundled, &outcome);
             if outcome.compatible {
                 node = Some((
@@ -494,7 +494,7 @@ pub fn resolve_with_probe(
     if node.is_none()
         && let Some(bundled) = inputs.bundled_node.as_deref()
     {
-        let outcome = probe.node(bundled);
+        let outcome = probe.bundled_node(bundled);
         push_candidate(&mut node_candidates, bundled, &outcome);
         if outcome.compatible {
             node = Some((
