@@ -87,6 +87,7 @@ impl Installable for Npm {
     }
     fn check_installed(&self, app: &AppHandle) -> bool {
         config::get_npm_cli_path(app).is_file()
+            || crate::service::toolchain::local_user_toolchain(app).is_some()
     }
     fn record_mapping(&self, app: &AppHandle) {
         if config::get_npm_cli_path(app).is_file() {
@@ -95,6 +96,8 @@ impl Installable for Npm {
                 InstallKind::Npm.dependency_key(),
                 Some(config::get_npm_install_path(app)),
             );
+        } else if crate::service::toolchain::local_user_toolchain(app).is_some() {
+            config::dependencies::record(app, InstallKind::Npm.dependency_key(), None);
         }
     }
 }

@@ -226,6 +226,22 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>)
     }
 }
 
+/// 移除不再使用的依赖映射键（例如已废弃的独立 Node 运行时）。
+pub fn remove<R: Runtime>(app: &AppHandle<R>, key: &str) {
+    let _guard = MAPPING_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let current = read_mapping(app);
+    if !current.0.contains_key(key) {
+        return;
+    }
+    let mut next = current;
+    next.0.remove(key);
+    if let Err(error) = write_mapping(app, &next) {
+        log::warn!("DEPENDENCY_MAPPING_REMOVE_FAILED: {key}: {error}");
+    }
+}
+
 /// 依赖根（`dependencies` 的父级，issue #1285）：用户自定义的绝对路径优先，否则
 /// `<AppData>[/dev]`。
 ///

@@ -15,7 +15,7 @@ mod probe;
 mod resolve;
 
 pub use probe::SystemProbe;
-pub use resolve::{ToolchainInputs, resolve_with_probe};
+pub use resolve::{ToolchainInputs, detect_user_toolchain, resolve_with_probe};
 
 pub const MIN_PNPM_MAJOR: u32 = 10;
 
@@ -309,6 +309,15 @@ pub fn inputs_for<R: tauri::Runtime>(
         bundled_npm_version: None,
         bundled_pnpm_version: None,
     }
+}
+
+/// 本机 PATH 上兼容的用户 Node 与伴随 npm CLI（都来自用户环境时才返回）。
+pub fn local_user_toolchain<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+) -> Option<(PathBuf, PathBuf)> {
+    let inputs = inputs_for(app_handle, None);
+    let (node, npm) = detect_user_toolchain(&inputs, &SystemProbe);
+    Some((node?.0, npm?.0))
 }
 
 /// 解析当前工具链并附带本机命令集成的所有权状态。

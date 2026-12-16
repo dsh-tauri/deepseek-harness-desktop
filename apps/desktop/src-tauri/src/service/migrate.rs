@@ -87,18 +87,10 @@ pub fn remove_legacy_node_runtime(app_handle: &crate::AppHandle) -> Result<(), S
             Err(error) => failures.push(format!("{}: {error}", legacy_dependency.display())),
         }
     }
-    let mapping = crate::config::dependencies::read_mapping(app_handle);
-    if mapping
-        .get(crate::config::dependencies::DEP_NODE)
-        .flatten()
-        .is_some_and(|path| path.starts_with(&legacy) || path == legacy_dependency)
-    {
-        crate::config::dependencies::record(
-            app_handle,
-            crate::config::dependencies::DEP_NODE,
-            None,
-        );
-    }
+    crate::config::dependencies::remove(
+        app_handle,
+        crate::config::dependencies::DEP_NODE,
+    );
     if failures.is_empty() {
         Ok(())
     } else {
