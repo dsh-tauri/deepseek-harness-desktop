@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import type { Translate } from '../locales/index.types'
 import type { RootRowView, SkillRowView } from '../types'
-import { Action, ArrowRotateRight, Button, Card, Checkbox, Field, FolderOpen, GraduationCap, Icon, Input, LogoGithub, Modal, Pill, Plus, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TrashBin, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
+import { Action, ArrowRotateRight, Button, Card, Checkbox, Field, FolderOpen, Icon, Input, LogoGithub, Modal, Pill, Plus, SegmentedControl, Switch, Tag, Text, Textarea, Toast, TriangleExclamation as Warning } from 'dsh-tauri-ui/client'
 import { orderBy, uniq } from 'dsh-tauri/client'
 import { useEffect, useMemo, useState } from 'react'
 import { deleteRoots, deleteSkill, getRoots, getSkill, getSkills, postOpenDir, postRoots, postSkill, postSkillPolicy, postSkillsRefresh } from '../apis'
@@ -12,7 +12,7 @@ import { failText } from './outcome.utils'
 import { isInteractiveTarget, matchesRootQuery, matchesSkillQuery, normalizeRepository, policyTag, skillKey } from './skills-tab.utils'
 
 const headerButton = 'w-full! h-[32px]! px-[12px]! rounded-md! text-[13px]! leading-[20px]! font-normal! gap-[4px]!'
-const gridListClass = 'grid grid-cols-2 max-[680px]:grid-cols-1 gap-[12px]'
+const gridListClass = 'grid grid-cols-[repeat(2,minmax(0,1fr))] items-stretch gap-[10px] max-[680px]:grid-cols-[minmax(0,1fr)]'
 const REPOS_FILTER = 'repos'
 
 export interface SkillEditorState {
@@ -500,7 +500,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                   <Button variant="link" className="text-[12px] leading-[18px]" disabled={busy || selectableCount === 0} onClick={toggleSelectAll}>
                     {allSelected ? t('deselectAll') : t('selectAll')}
                   </Button>
-                  <Button variant="danger" size="sm" disabled={busy || selectedCount === 0} onClick={requestBatchDelete}>
+                  <Button variant="link" className="text-[12px] leading-[18px] text-error" disabled={busy || selectedCount === 0} onClick={requestBatchDelete}>
                     {t('delete')}
                   </Button>
                   <Button variant="link" className="text-[12px] leading-[18px] text-secondary" disabled={busy} onClick={exitSelection}>
@@ -530,8 +530,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                     return (
                       <Card
                         key={root.id}
-                        variant="link"
-                        className={`mx-0 border transition-colors ${selected ? 'border-business bg-hover' : 'border-border-l2'} ${selectionMode ? 'cursor-pointer' : ''}`}
+                        className={`mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode ? 'cursor-pointer' : ''}`}
                         onClick={selectionMode
                           ? (event) => {
                               if (!busy && !isInteractiveTarget(event.target))
@@ -539,7 +538,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                             }
                           : undefined}
                       >
-                        <Card.Header className="flex-wrap gap-[10px] p-[10px]">
+                        <div className="flex items-center gap-[6px] flex-wrap">
                           {selectionMode && (
                             <Checkbox
                               checked={selected}
@@ -548,30 +547,22 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                               onChange={() => toggleRootSelection(root.id)}
                             />
                           )}
-                          <Card.Icon><Icon as={root.kind === 'git' ? LogoGithub : FolderOpen} size={24} /></Card.Icon>
-                          <Card.Content className="basis-[140px]">
-                            <Card.TitleRow>
-                              <Card.Title title={root.label}>{root.label}</Card.Title>
-                              {root.kind === 'local' && <Tag tone="neutral">{t('repositoryLocal')}</Tag>}
-                              {skillCount > 0 && <Tag tone="info">{t('repositorySkillCount', { count: skillCount })}</Tag>}
-                              {!root.live && <Tag tone="warning">{t('repositoryMissing')}</Tag>}
-                            </Card.TitleRow>
-                            <Card.Description title={subtitle}>{subtitle}</Card.Description>
-                          </Card.Content>
-                          <Card.End className="ml-auto max-w-full flex-wrap justify-end gap-[6px]">
-                            <Action
-                              variant="toolbar"
-                              icon={<Icon as={TrashBin} />}
-                              aria-label={t('delete')}
-                              title={t('delete')}
-                              disabled={busy}
-                              className="hover:not-disabled:text-error"
-                              onClick={() => setConfirm({ kind: 'roots', items: [root] })}
-                            />
-                            {root.live && <Action variant="toolbar" icon={<Icon as={FolderOpen} />} aria-label={t('openFolder')} title={t('openFolder')} onClick={() => void doOpen({ target: 'root', id: root.id })} />}
-                            {root.kind === 'git' && root.url !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(root.url, '_blank', 'noopener,noreferrer')} />}
-                          </Card.End>
-                        </Card.Header>
+                          <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={root.label}>{root.label}</Card.Title>
+                          {root.kind === 'local' && <Tag tone="neutral">{t('repositoryLocal')}</Tag>}
+                          {skillCount > 0 && <Tag tone="info">{t('repositorySkillCount', { count: skillCount })}</Tag>}
+                          {!root.live && <Tag tone="warning">{t('repositoryMissing')}</Tag>}
+                        </div>
+                        <Card.Description className="text-secondary line-clamp-2" title={subtitle}>{subtitle}</Card.Description>
+                        <div className="flex items-center gap-[6px] flex-wrap">
+                          {root.live && <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'root', id: root.id })}>{t('openFolder')}</Button>}
+                          <span className="flex-1" />
+                          {root.kind === 'git' && root.url !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(root.url, '_blank', 'noopener,noreferrer')} />}
+                          {!selectionMode && (
+                            <Button variant="link" className="text-[12px] leading-[18px] text-error" disabled={busy} onClick={() => setConfirm({ kind: 'roots', items: [root] })}>
+                              {t('delete')}
+                            </Button>
+                          )}
+                        </div>
                       </Card>
                     )
                   })}
@@ -593,8 +584,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                     return (
                       <Card
                         key={key}
-                        variant="link"
-                        className={`mx-0 border transition-colors ${selected ? 'border-business bg-hover' : 'border-border-l2'} ${selectionMode && skill.removable ? 'cursor-pointer' : ''}`}
+                        className={`mx-0 flex flex-col gap-[8px] px-[14px] py-[12px] ${selectionMode && skill.removable ? 'cursor-pointer' : ''}`}
                         onClick={selectionMode && skill.removable
                           ? (event) => {
                               if (!busy && !isInteractiveTarget(event.target))
@@ -602,7 +592,7 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                             }
                           : undefined}
                       >
-                        <Card.Header className="flex-wrap gap-[10px] p-[10px]">
+                        <div className="flex items-center gap-[6px] flex-wrap">
                           {selectionMode && (
                             <Checkbox
                               checked={selected}
@@ -612,31 +602,23 @@ export function SkillsTab({ t, createSkill }: SkillsTabProps): ReactElement {
                               onChange={() => toggleSkillSelection(key)}
                             />
                           )}
-                          <Card.Icon><Icon as={GraduationCap} size={24} /></Card.Icon>
-                          <Card.Content className="basis-[140px]">
-                            <Card.TitleRow>
-                              <Card.Title title={skill.name}>{skill.name}</Card.Title>
-                              {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
-                              {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
-                            </Card.TitleRow>
-                            <Card.Description title={skill.description}>{skill.description}</Card.Description>
-                          </Card.Content>
-                          <Card.End className="ml-auto max-w-full flex-wrap justify-end gap-[6px]">
-                            <Action
-                              variant="toolbar"
-                              icon={<Icon as={TrashBin} />}
-                              aria-label={t('delete')}
-                              title={skill.removable ? t('delete') : t('skillNotRemovable')}
-                              disabled={busy || !skill.removable}
-                              className={skill.removable ? 'hover:not-disabled:text-error' : undefined}
-                              onClick={() => setConfirm({ kind: 'skills', names: [skill.name] })}
-                            />
-                            {skill.dir && <Action variant="toolbar" icon={<Icon as={FolderOpen} />} aria-label={t('openFolder')} title={t('openFolder')} onClick={() => void doOpen({ target: 'skill', name: skill.name })} />}
-                            {githubUrl !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(githubUrl, '_blank', 'noopener,noreferrer')} />}
-                            <Button variant="outline" size="sm" disabled={busy} onClick={() => void openExisting(skill)}>{skill.editable ? t('edit') : t('view')}</Button>
-                            {skill.policyEditable && <Switch checked={skill.invocation.modelInvocable || skill.invocation.userInvocable} onChange={() => void doToggle(skill)} label={t('toggleSkill')} title={t('toggleSkillHint')} disabled={busy} />}
-                          </Card.End>
-                        </Card.Header>
+                          <Card.Title className="flex-1 min-w-0 font-semibold [font-family:var(--ds-font-family-code)]" title={skill.name}>{skill.name}</Card.Title>
+                          {skill.source === 'bundled' && <Tag tone="info">{t(SOURCE_LOCALE_KEYS[skill.source])}</Tag>}
+                          {tag.key && <Tag tone={tag.off ? 'warning' : 'neutral'}>{t(tag.key)}</Tag>}
+                        </div>
+                        <Card.Description className="text-secondary line-clamp-2" title={skill.description}>{skill.description}</Card.Description>
+                        <div className="flex items-center gap-[6px] flex-wrap">
+                          {skill.policyEditable && <Switch checked={skill.invocation.modelInvocable || skill.invocation.userInvocable} onChange={() => void doToggle(skill)} label={t('toggleSkill')} title={t('toggleSkillHint')} disabled={busy} />}
+                          {skill.dir && <Button variant="ghost" size="sm" onClick={() => void doOpen({ target: 'skill', name: skill.name })}>{t('openFolder')}</Button>}
+                          <span className="flex-1" />
+                          {githubUrl !== undefined && <Action variant="toolbar" icon={<Icon as={LogoGithub} />} aria-label={t('githubRepository')} title={t('githubRepository')} onClick={() => window.open(githubUrl, '_blank', 'noopener,noreferrer')} />}
+                          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void openExisting(skill)}>{skill.editable ? t('edit') : t('view')}</Button>
+                          {!selectionMode && skill.removable && (
+                            <Button variant="link" className="text-[12px] leading-[18px] text-error" disabled={busy} onClick={() => setConfirm({ kind: 'skills', names: [skill.name] })}>
+                              {t('delete')}
+                            </Button>
+                          )}
+                        </div>
                       </Card>
                     )
                   })}

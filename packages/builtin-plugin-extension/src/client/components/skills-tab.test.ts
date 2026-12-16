@@ -133,7 +133,7 @@ afterEach(() => {
 })
 
 describe('skillsTab', () => {
-  it('renders skills in a two-column grid with responsive single-column fallback and respects removable permission on delete buttons', async () => {
+  it('renders legacy skill cards with description clamp, bundled-only source tags and removable-only delete links', async () => {
     render(createElement(SkillsTab, { t, createSkill: async () => {} }))
 
     await waitFor(() => {
@@ -141,16 +141,12 @@ describe('skillsTab', () => {
     })
 
     const list = screen.getByRole('list')
-    expect(list.className).toContain('grid-cols-2')
-    expect(list.className).toContain('max-[680px]:grid-cols-1')
-    expect(list.className).toContain('gap-[12px]')
+    expect(list.className).toContain('grid-cols-[repeat(2,minmax(0,1fr))]')
+    expect(list.className).toContain('max-[680px]:grid-cols-[minmax(0,1fr)]')
+    expect(list.className).toContain('gap-[10px]')
 
     const builtinCard = screen.getByText('builtin-skill').closest('li') as HTMLElement
-    const builtinDelete = within(builtinCard).getByRole('button', { name: zh.delete }) as HTMLButtonElement
-    expect(builtinDelete.disabled).toBe(true)
-    expect(builtinDelete.title).toBe(zh.skillNotRemovable)
-    fireEvent.click(builtinDelete)
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(within(builtinCard).queryByRole('button', { name: zh.delete })).toBeNull()
     expect(mocks.deleteSkill).not.toHaveBeenCalled()
 
     const afterDelete = sampleSkills.filter(skill => skill.name !== 'user-alpha')
@@ -158,8 +154,11 @@ describe('skillsTab', () => {
     mocks.getSkills.mockResolvedValue({ skills: afterDelete })
 
     const alphaCard = screen.getByText('user-alpha').closest('li') as HTMLElement
+    expect(within(alphaCard).getByText('user-alpha description').className).toContain('line-clamp-2')
+    expect(within(alphaCard).queryByText(zh.sourceUserDsh)).toBeNull()
     const alphaDelete = within(alphaCard).getByRole('button', { name: zh.delete }) as HTMLButtonElement
     expect(alphaDelete.disabled).toBe(false)
+    expect(alphaDelete.className).toContain('text-error')
     fireEvent.click(alphaDelete)
 
     const dialog = screen.getByRole('dialog', { name: zh.confirmDelete })
@@ -185,6 +184,10 @@ describe('skillsTab', () => {
     expect(screen.getByText(t('selectedCount', { count: 0 }))).toBeInstanceOf(HTMLElement)
     const initialBatchDelete = screen.getAllByRole('button', { name: zh.delete }).find(button => button.textContent === zh.delete) as HTMLButtonElement
     expect(initialBatchDelete.disabled).toBe(true)
+    const alphaCard = screen.getByText('user-alpha').closest('li') as HTMLElement
+    expect(within(alphaCard).queryByRole('button', { name: zh.delete })).toBeNull()
+    expect(alphaCard.className).not.toContain('border-business')
+    expect(alphaCard.className).not.toContain('bg-hover')
 
     const builtinCheckbox = screen.getByRole('checkbox', { name: 'builtin-skill' }) as HTMLInputElement
     expect(builtinCheckbox.disabled).toBe(true)
@@ -203,6 +206,7 @@ describe('skillsTab', () => {
     fireEvent.click(screen.getByRole('button', { name: zh.cancel }))
     expect(screen.getByRole('button', { name: zh.select })).toBeInstanceOf(HTMLButtonElement)
     expect(screen.queryByRole('checkbox', { name: 'user-alpha' })).toBeNull()
+    expect(within(screen.getByText('user-alpha').closest('li') as HTMLElement).getByRole('button', { name: zh.delete })).toBeInstanceOf(HTMLButtonElement)
 
     const remaining = sampleSkills.filter(skill => !skill.removable)
     mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: remaining })
@@ -247,11 +251,15 @@ describe('skillsTab', () => {
     expect(screen.getByRole('status').textContent).toBe('2/2')
 
     const repoList = screen.getByRole('list')
-    expect(repoList.className).toContain('grid-cols-2')
-    expect(repoList.className).toContain('max-[680px]:grid-cols-1')
-    expect(repoList.className).toContain('gap-[12px]')
+    expect(repoList.className).toContain('grid-cols-[repeat(2,minmax(0,1fr))]')
+    expect(repoList.className).toContain('max-[680px]:grid-cols-[minmax(0,1fr)]')
+    expect(repoList.className).toContain('gap-[10px]')
 
     fireEvent.click(screen.getByRole('button', { name: zh.select }))
+    const repoCard = screen.getByText('org/repo-one').closest('li') as HTMLElement
+    expect(within(repoCard).queryByRole('button', { name: zh.delete })).toBeNull()
+    expect(repoCard.className).not.toContain('border-business')
+    expect(repoCard.className).not.toContain('bg-hover')
     fireEvent.click(screen.getByRole('button', { name: zh.selectAll }))
     expect(screen.getByText(t('selectedCount', { count: 2 }))).toBeInstanceOf(HTMLElement)
 
@@ -351,7 +359,9 @@ describe('skillsTab', () => {
     mocks.postSkillsRefresh.mockResolvedValueOnce({ skills: sampleSkills.filter(skill => skill.repository?.id !== 'repo-1') })
 
     const repoCard = screen.getByText('org/repo-one').closest('li') as HTMLElement
-    fireEvent.click(within(repoCard).getByRole('button', { name: zh.delete }))
+    const deleteLink = within(repoCard).getByRole('button', { name: zh.delete }) as HTMLButtonElement
+    expect(deleteLink.className).toContain('text-error')
+    fireEvent.click(deleteLink)
     const dialog = screen.getByRole('dialog', { name: zh.confirmDeleteRepository })
     expect(within(dialog).getByText('org/repo-one')).toBeInstanceOf(HTMLElement)
     fireEvent.click(within(dialog).getByRole('button', { name: zh.delete }))
