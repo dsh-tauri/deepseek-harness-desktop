@@ -75,7 +75,6 @@
 - [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — боковая панель редактора для каждой сессии
 - [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) — удалённый доступ к локальному Harness с веб- и мобильных клиентов по P2P / ретрансляции со сквозным шифрованием, без публичного порта
 - [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — офисные документы, PDF, презентации и таблицы
-- [DSH Market](https://github.com/dsh-market/dsh-market) — магазин плагинов сообщества
 - [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — откат диалога и резервные копии рабочей области
 - [DSH IM](https://github.com/xmanrui/dsh-im) — IM-каналы и управление ботами
 - [Billion Context](https://github.com/ranxianglei/billion-context) — сжатие контекста и восстановление истории

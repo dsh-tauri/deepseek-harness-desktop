@@ -75,7 +75,6 @@
 - [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) — 세션별 편집기 사이드바
 - [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) — 공개 포트 없이 웹과 모바일 클라이언트에서 쓰는 종단 간 암호화 P2P / 릴레이 원격 액세스
 - [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) — Office 문서, PDF, 프레젠테이션, 스프레드시트
-- [DSH Market](https://github.com/dsh-market/dsh-market) — 커뮤니티 플러그인 마켓
 - [DSH Rewind](https://github.com/SiriLee/dsh-rewind) — 대화 되감기와 작업 공간 백업
 - [DSH IM](https://github.com/xmanrui/dsh-im) — IM 채널과 봇 관리
 - [Billion Context](https://github.com/ranxianglei/billion-context) — 컨텍스트 압축과 기록 복원
