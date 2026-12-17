@@ -964,12 +964,23 @@ async fn ensure_inner(
     // `preset-plugins` 迁至 `internal-plugins` 后，旧 file:/link: 路径已不存在，pnpm
     // 会在真正改写依赖前以 ENOENT/254 退出。仅移除本轮即将重装的 internal 包声明
     // 与 bundle 引用，保留所有其它插件；add 成功后 dsh 会把它们按当前路径写回。
+    let manifest_before_install = manifest.clone();
+    let mut manifest_removed_for_install = false;
     if let Some(value) = manifest.as_mut() {
         let names: HashSet<&str> = need.iter().map(|(_, name, _)| name.as_str()).collect();
         if remove_internal_plugins_from_manifest(value, &names) {
             write_profile_manifest(&manifest_path, value)?;
+            manifest_removed_for_install = true;
         }
     }
+    let restore_removed_manifest = |manifest_path: &Path| {
+        if manifest_removed_for_install
+            && let Some(snapshot) = manifest_before_install.as_ref()
+            && let Err(error) = write_profile_manifest(manifest_path, snapshot)
+        {
+            log::warn!("INTERNAL_PLUGIN_MANIFEST_RESTORE_FAILED: {error}");
+        }
+    };
 
     // 必须等全部检查完成后再删除旧入口：多个 internal id 可能映射到同一 npm 包，
     // 边遍历边删除会让后续原本健康的别名被误判缺失。统一去重后只删一次。
@@ -1002,17 +1013,24 @@ async fn ensure_inner(
             );
             continue;
         }
-        remove_stale_plugin_entry(entry).map_err(|e| {
-            format!(
-                "INTERNAL_PLUGIN_STALE_ENTRY_REMOVE_FAILED: {}: {e}",
+        if let Err(error) = remove_stale_plugin_entry(entry) {
+            restore_removed_manifest(&manifest_path);
+            return Err(format!(
+                "INTERNAL_PLUGIN_STALE_ENTRY_REMOVE_FAILED: {}: {error}",
                 entry.display()
-            )
-        })?;
+            ));
+        }
     }
     // 复用常规安装编排（环境准备/补齐 pnpm/`dsh plugin add file:<dir>`）；
     // 启动阶段无持有进程，install 内部不会停服务。失败同样交给调用方告警。
     let install_result = install_internal(app_handle, &ids, cancel, owner, &operation).await;
-    let (_process, install_result) = finish_internal_install(install_result).await?;
+    let (_process, install_result) = match finish_internal_install(install_result).await {
+        Ok(result) => result,
+        Err(error) => {
+            restore_removed_manifest(&manifest_path);
+            return Err(error);
+        }
+    };
     if let Err(e) = install_result {
         // 即使 pnpm 失败也清掉旧 fallback，下一次重试必须从干净入口开始。
         remove_legacy_profile_module_fallback_best_effort(&profile);
@@ -1028,6 +1046,8 @@ async fn ensure_inner(
             Some("[harness] pnpm 的供应链校验拒绝了档案锁文件，内置插件改由应用直接建立链接…")
         } else if is_link_materialization_failure(&e, &need) {
             Some("[harness] pnpm 未把插件链接落盘，改由应用直接建立链接…")
+        } else if is_pnpm_execution_failure(&e) {
+            Some("[harness] pnpm 无法正常执行，内置插件改由应用直接建立链接…")
         } else {
             None
         };
@@ -1048,6 +1068,7 @@ async fn ensure_inner(
                 }
                 Err(fallback) => {
                     log::error!("INTERNAL_PLUGIN_OFFLINE_LINK_FAILED: {fallback}");
+                    restore_removed_manifest(&manifest_path);
                     return Err(format!(
                         "INTERNAL_PLUGIN_INSTALL_FAILED: {e}（离线自建链接兜底失败：{fallback}）\n{}",
                         link_readback_hint(&profile, redirection_guard)
@@ -1059,11 +1080,13 @@ async fn ensure_inner(
         // 兜底（免得把用户自己依赖的真实失败吞成成功），只给可操作的排除项提示。
         if is_untraceable_link_readback_failure(&e) {
             log::warn!("INTERNAL_PLUGIN_OFFLINE_LINK_UNATTRIBUTED: {e}");
+            restore_removed_manifest(&manifest_path);
             return Err(format!(
                 "INTERNAL_PLUGIN_INSTALL_FAILED: {e}\n{}",
                 link_readback_hint(&profile, redirection_guard)
             ));
         }
+        restore_removed_manifest(&manifest_path);
         return Err(format!("INTERNAL_PLUGIN_INSTALL_FAILED: {e}"));
     }
 
@@ -1183,6 +1206,34 @@ fn is_supply_chain_policy_failure(error: &str) -> bool {
     lower.contains("plugin_policy_blocked:")
         || lower.contains("err_pnpm_minimum_release_age_violation")
         || lower.contains("lockfile failed supply-chain policy check")
+}
+
+/// pnpm 进程本身无法正常执行（代理/命令不存在、启动失败、bundled pnpm 未就绪），
+/// 而非 pnpm 正常执行后返回的业务失败。内置插件产物随包分发，这类失败同样应走
+/// 离线自建链接，避免 profile 停在「依赖已移出但未写回」的半修复状态。
+fn is_pnpm_execution_failure(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("preinstall_spawn:")
+        || lower.contains("pnpm_download_failed:")
+        || lower.contains("pnpm_integrity_failed:")
+        || lower.contains("pnpm_extract_failed:")
+        || lower.contains("pnpm entry not found")
+        || lower.contains("shim_write_failed:")
+        || lower.contains("shim_mkdir_failed:")
+        || lower.contains("internal_shim_")
+    {
+        return true;
+    }
+    if !lower.contains("preinstall_failed:") {
+        return false;
+    }
+    lower.contains("not recognized as an internal or external command")
+        || lower.contains("不是内部或外部命令")
+        || lower.contains("command not found")
+        || lower.contains("enoent")
+        || lower.contains("cannot find module")
+        || lower.contains("exited with code 127")
+        || lower.contains("exited with code 9009")
 }
 
 /// 同类签名但诊断里读不到失败路径：无从确认失败的就是内置插件入口。
@@ -2111,6 +2162,37 @@ mod tests {
         assert!(is_supply_chain_policy_failure(
             "INTERNAL_PLUGIN_INSTALL_FAILED: PREINSTALL_FAILED: dsh plugin exited with code 1: Error: ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION"
         ));
+    }
+
+    #[test]
+    fn pnpm_execution_failure_covers_broken_proxy_spawn_and_missing_bundled() {
+        for error in [
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: 'C:\\Users\\me\\AppData\\Local\\Author' 不是内部或外部命令，也不是可运行的程序",
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: 'C:\\Users\\me\\AppData\\Local\\Author' is not recognized as an internal or external command",
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: Error: spawn pnpm ENOENT",
+            "PREINSTALL_FAILED: dsh plugin exited with code 127: sh: 1: pnpm: command not found",
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: [pnpm] pnpm entry not found: C:\\app\\pnpm.cjs",
+            "PREINSTALL_SPAWN: The system cannot find the file specified",
+            "PNPM_DOWNLOAD_FAILED: timeout",
+            "INTERNAL_PLUGIN_INSTALL_FAILED: PREINSTALL_FAILED: dsh plugin exited with code 9009: pnpm is not recognized",
+        ] {
+            assert!(is_pnpm_execution_failure(error), "{error}");
+        }
+    }
+
+    #[test]
+    fn pnpm_execution_failure_rejects_ordinary_install_and_policy_errors() {
+        for error in [
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: ERR_PNPM_SPEC_NOT_SUPPORTED",
+            "NETWORK_ERROR: plugin registry request failed; check network or proxy settings and retry.",
+            "PLUGIN_VERSION_INCOMPATIBLE: []",
+            "PLUGIN_POLICY_BLOCKED: [{\"name\":\"dsh-tauri\",\"version\":\"1.0.0\"}]",
+            "PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled",
+            "INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled",
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: ERR_PNPM_UNEXPECTED_STORE",
+        ] {
+            assert!(!is_pnpm_execution_failure(error), "{error}");
+        }
     }
 
     /// 其它失败一律不能命中：兜底会把用户自己的真实失败吞成「安装成功」。
