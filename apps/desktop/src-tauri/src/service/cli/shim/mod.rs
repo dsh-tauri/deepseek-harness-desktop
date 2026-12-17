@@ -14,7 +14,8 @@ mod templates;
 mod write;
 
 pub use write::{
-    ensure_internal_pnpm_shims, is_generated_shim, remove_shims, user_dsh_preserved, write_shims,
+    ensure_internal_pnpm_shims, is_generated_shim, remove_shims, trusted_public_pnpm_shim_dir,
+    user_dsh_preserved, write_shims,
 };
 
 /// Windows 下 shim 文件名（cmd 为主入口，ps1 供 PowerShell 原生体验）

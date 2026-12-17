@@ -32,6 +32,29 @@ fn prepend_path_dir(envs: &mut HashMap<String, String>, dir: &Path) -> Result<()
     Ok(())
 }
 
+fn resolve_internal_pnpm_shim(
+    prefer_bundled_pnpm: bool,
+    ensure_internal: impl FnOnce() -> Result<PathBuf, String>,
+    trusted_public: impl FnOnce() -> Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    if !prefer_bundled_pnpm {
+        return Ok(None);
+    }
+    match ensure_internal() {
+        Ok(dir) => Ok(Some(dir)),
+        Err(error) => match trusted_public() {
+            Some(dir) => {
+                log::warn!(
+                    "internal pnpm shim unavailable ({error}); falling back to existing trusted public pnpm shim at {}",
+                    dir.display()
+                );
+                Ok(Some(dir))
+            }
+            None => Err(error),
+        },
+    }
+}
+
 /// 构建 `dsh plugin` 子进程的环境变量：隔离 $DSH_HOME、关闭遥测与颜色、
 /// 注入预检解析出的 node 路径（`DSH_NODE`，shim 优先采用，见 shim.rs）、
 /// PATH 前置 shim、node 与桌面端自动配置的 Git 目录；用户 pnpm 过旧时强制
@@ -80,11 +103,11 @@ pub(crate) fn build_plugin_envs(
     if prefer_bundled_pnpm {
         envs.insert("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string());
     }
-    let internal_shim_dir = if prefer_bundled_pnpm {
-        Some(cli::ensure_internal_pnpm_shims(app_handle)?)
-    } else {
-        None
-    };
+    let internal_shim_dir = resolve_internal_pnpm_shim(
+        prefer_bundled_pnpm,
+        || cli::ensure_internal_pnpm_shims(app_handle),
+        || cli::trusted_public_pnpm_shim_dir(app_handle),
+    )?;
 
     // 捆绑 pnpm 的绝对路径也显式下传（shim 优先采用 `DSH_PNPM_BIN`）：shim 内
     // 烘焙的字面量要经 cmd.exe/PowerShell 的代码页解析，用户名含非 ASCII（如
@@ -482,5 +505,47 @@ mod tests {
         assert_eq!(entries[0].as_path(), internal_shim_dir);
         assert_eq!(entries[1].as_path(), nvm_shim_dir);
         assert_eq!(entries[2].as_path(), toolchain_node_dir);
+    }
+
+    #[test]
+    fn bundled_pnpm_shim_prefers_internal_then_trusted_public_and_fails_closed() {
+        let internal = PathBuf::from("internal-shim-dir");
+        let public = PathBuf::from("public-bin-dir");
+        assert_eq!(
+            resolve_internal_pnpm_shim(
+                true,
+                || Ok(internal.clone()),
+                || panic!("trusted public shim must not be needed"),
+            )
+            .unwrap(),
+            Some(internal)
+        );
+        assert_eq!(
+            resolve_internal_pnpm_shim(
+                true,
+                || Err("INTERNAL_SHIM_FOREIGN_FILE: occupied".to_string()),
+                || Some(public.clone()),
+            )
+            .unwrap(),
+            Some(public)
+        );
+        assert_eq!(
+            resolve_internal_pnpm_shim(
+                true,
+                || Err("INTERNAL_SHIM_WRITE_FAILED: readonly".to_string()),
+                || None,
+            )
+            .unwrap_err(),
+            "INTERNAL_SHIM_WRITE_FAILED: readonly"
+        );
+        assert_eq!(
+            resolve_internal_pnpm_shim(
+                false,
+                || panic!("must not write shim when bundled pnpm is not requested"),
+                || panic!("must not inspect fallback when bundled pnpm is not requested"),
+            )
+            .unwrap(),
+            None
+        );
     }
 }

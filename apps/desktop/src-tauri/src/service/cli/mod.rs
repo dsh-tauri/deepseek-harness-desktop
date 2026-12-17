@@ -48,3 +48,4 @@ pub(crate) use path::{find_user_pnpm, pnpm_env_value};
 #[cfg(unix)]
 pub(crate) use path::{strip_rc_block, upsert_rc_block, write_rc_with_backup};
 pub use shim::is_generated_shim;
+pub(crate) use shim::trusted_public_pnpm_shim_dir;

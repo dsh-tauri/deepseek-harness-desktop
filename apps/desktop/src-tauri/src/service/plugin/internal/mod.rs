@@ -678,6 +678,12 @@ fn read_profile_manifest(manifest_path: &Path) -> Result<Option<serde_json::Valu
 }
 
 fn seed_installed_connectors(path: &Path) -> Result<(), String> {
+    let Some(mut value) = read_profile_manifest(path)? else {
+        return Ok(());
+    };
+    if !manifest::seed_connectors(&mut value) {
+        return Ok(());
+    }
     let Some(profile) = path.parent() else {
         return Ok(());
     };
@@ -1270,18 +1276,35 @@ fn restore_removed_internal_entries(
             .and_then(serde_json::Value::as_object_mut)
     {
         for (name, spec) in removed_dependencies {
-            if !dependencies.contains_key(name) {
-                dependencies.insert(name.clone(), serde_json::Value::String(spec.clone()));
-                changed = true;
+            if dependencies.contains_key(name) {
+                continue;
             }
+            if manifest::is_local_link_dep(spec)
+                && !manifest::local_link_target_exists(spec, profile)
+            {
+                log::warn!(
+                    "INTERNAL_PLUGIN_MANIFEST_RESTORE_SKIPPED: {name} 的旧本地链接已失效: {spec}"
+                );
+                continue;
+            }
+            dependencies.insert(name.clone(), serde_json::Value::String(spec.clone()));
+            changed = true;
         }
     }
+    let dependency_names: std::collections::HashSet<String> = manifest
+        .get("dependencies")
+        .and_then(serde_json::Value::as_object)
+        .map(|dependencies| dependencies.keys().cloned().collect())
+        .unwrap_or_default();
     if !removed_bundles.is_empty()
         && let Some(bundles) = manifest
             .pointer_mut("/dsh/profile/bundles")
             .and_then(serde_json::Value::as_array_mut)
     {
         for (index, name) in removed_bundles {
+            if !dependency_names.contains(name) {
+                continue;
+            }
             if !bundles
                 .iter()
                 .any(|bundle| bundle.as_str() == Some(name.as_str()))
@@ -2283,6 +2306,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("profile");
         std::fs::create_dir_all(&profile).unwrap();
+        let bundled = root.path().join("bundled").join("dsh-tauri");
+        std::fs::create_dir_all(&bundled).unwrap();
+        let restored_spec = format!("link:{}", bundled.display());
         let manifest_path = profile.join("package.json");
         std::fs::write(
             &manifest_path,
@@ -2301,19 +2327,13 @@ mod tests {
         restore_removed_internal_entries(
             &profile,
             &manifest_path,
-            &[(
-                "dsh-tauri".to_string(),
-                "link:C:/resources/dsh-tauri".to_string(),
-            )],
+            &[("dsh-tauri".to_string(), restored_spec.clone())],
             &[(1, "dsh-tauri".to_string())],
         );
 
         let after: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
-        assert_eq!(
-            after["dependencies"]["dsh-tauri"],
-            "link:C:/resources/dsh-tauri"
-        );
+        assert_eq!(after["dependencies"]["dsh-tauri"], restored_spec);
         assert_eq!(after["dependencies"]["cli-plugin"], "2.0.0");
         assert_eq!(after["dependencies"]["user-plugin"], "1.0.0");
         assert_eq!(
@@ -2332,12 +2352,112 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
         assert_eq!(
             after_superseded["dependencies"]["dsh-tauri"],
-            "link:C:/resources/dsh-tauri"
+            restored_spec
         );
         assert_eq!(
             after_superseded["dsh"]["profile"]["bundles"],
             serde_json::json!(["user-plugin", "dsh-tauri", "cli-plugin"])
         );
+    }
+
+    #[test]
+    fn manifest_restore_skips_stale_local_links_and_their_bundles() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let manifest_path = profile.join("package.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "dependencies": { "user-plugin": "1.0.0" },
+                "dsh": { "profile": { "bundles": ["user-plugin"] } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let missing = root.path().join("removed-bundle").join("dsh-old");
+        let stale_spec = format!("link:{}", missing.display());
+
+        restore_removed_internal_entries(
+            &profile,
+            &manifest_path,
+            &[
+                ("dsh-old".to_string(), stale_spec),
+                ("dsh-registry".to_string(), "1.2.3".to_string()),
+            ],
+            &[
+                (1, "dsh-old".to_string()),
+                (2, "dsh-registry".to_string()),
+            ],
+        );
+
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        assert!(after["dependencies"].get("dsh-old").is_none());
+        assert_eq!(after["dependencies"]["dsh-registry"], "1.2.3");
+        assert_eq!(
+            after["dsh"]["profile"]["bundles"],
+            serde_json::json!(["user-plugin", "dsh-registry"])
+        );
+    }
+
+    #[test]
+    fn seed_installed_connectors_skips_lock_when_already_initialized() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let manifest_path = profile.join("package.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "dsh": {
+                    "profile": {
+                        "bundles": [
+                            "dsh-tauri-extension",
+                            "@deepseek-ai/dsh-client-ui-connectors"
+                        ]
+                    }
+                },
+                "dshTauriConnectorsInitialized": true
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let held =
+            crate::service::plugin::process::acquire_plugin_writer_lock(&profile).unwrap();
+
+        seed_installed_connectors(&manifest_path).unwrap();
+
+        drop(held);
+    }
+
+    #[test]
+    fn seed_installed_connectors_registers_connectors_when_needed() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let manifest_path = profile.join("package.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "dsh": { "profile": { "bundles": ["dsh-tauri-extension"] } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        seed_installed_connectors(&manifest_path).unwrap();
+
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        assert_eq!(
+            after["dsh"]["profile"]["bundles"],
+            serde_json::json!([
+                "dsh-tauri-extension",
+                "@deepseek-ai/dsh-client-ui-connectors"
+            ])
+        );
+        assert_eq!(after["dshTauriConnectorsInitialized"], true);
     }
 
     /// 其它失败一律不能命中：兜底会把用户自己的真实失败吞成「安装成功」。

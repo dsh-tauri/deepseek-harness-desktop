@@ -762,6 +762,35 @@ pub fn ensure_internal_pnpm_shims<R: Runtime>(
     Ok((shim_dir, written))
 }
 
+/// 公共 bin 目录中由 DSH 生成且可执行的 pnpm shim 所在目录；外来文件不可信。
+pub fn trusted_public_pnpm_shim_dir<R: Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
+    let bin_dir = super::super::get_bin_dir(app_handle);
+    trusted_pnpm_shim_dir(&bin_dir).then_some(bin_dir)
+}
+
+fn trusted_pnpm_shim_dir(bin_dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        [PNPM_SHIM_CMD_NAME, PNPM_SHIM_PS1_NAME].iter().all(|name| {
+            let path = bin_dir.join(name);
+            path.is_file() && is_generated_shim(&path)
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let path = bin_dir.join(PNPM_SHIM_SH_NAME);
+        path.is_file()
+            && is_generated_shim(&path)
+            && path
+                .metadata()
+                .map(|metadata| {
+                    use std::os::unix::fs::PermissionsExt;
+                    metadata.permissions().mode() & 0o111 != 0
+                })
+                .unwrap_or(false)
+    }
+}
+
 /// [`write_shims_at`] 的逆操作：删除本应用写入 bin 目录的全部 shim。
 ///
 /// 关闭命令行集成后必须连 `node` 启动器一起删（issue #1486）：残留的 `node.cmd`
@@ -1726,6 +1755,28 @@ mod tests {
                 .mode();
             assert_ne!(mode & 0o111, 0, "{name} must be executable: {mode:o}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trusted_public_pnpm_shim_dir_requires_generated_pnpm_shims() {
+        let dir = temp_dir("trusted-public-pnpm");
+        let bin_dir = dir.join("bin");
+        assert!(!trusted_pnpm_shim_dir(&bin_dir));
+
+        let mut paths = shim_paths_for(&dir.join("app"));
+        paths.node_takeover = false;
+        paths.npm_takeover = false;
+        paths.pnpm_takeover = true;
+        write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+        assert!(trusted_pnpm_shim_dir(&bin_dir));
+
+        #[cfg(windows)]
+        let name = PNPM_SHIM_CMD_NAME;
+        #[cfg(not(windows))]
+        let name = PNPM_SHIM_SH_NAME;
+        std::fs::write(bin_dir.join(name), "user supplied pnpm command\n").unwrap();
+        assert!(!trusted_pnpm_shim_dir(&bin_dir));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
