@@ -87,7 +87,7 @@ use artifact::{ensure_plugin_entry_built, verify_installed_products};
 use diagnose::{
     diagnostic_suffix, git_transport_hint, network_error_hint,
     pick_error_message, policy_blocked_versions, policy_verification_network_failure,
-    release_age_policy_rejected, store_mismatch_hint,
+    pnpm_execution_failed, release_age_policy_rejected, store_mismatch_hint,
 };
 
 /// Desktop carrier 启动参数：所有 `dsh plugin --profile ...` 调用都必须经过它，
@@ -744,6 +744,15 @@ async fn install_with_guard(
             );
             return Err(format!(
                 "PREINSTALL_FAILED: dsh plugin exited with code {exit_code} ({store_hint})"
+            ));
+        }
+        if pnpm_execution_failed(&last_attempt) {
+            log::warn!(
+                "pnpm execution failure detected during plugin install (exit code {exit_code})"
+            );
+            return Err(format!(
+                "PREINSTALL_PNPM_EXECUTION_FAILED: dsh plugin exited with code {exit_code}{}",
+                diagnostic_suffix(&detail)
             ));
         }
         let detail = pick_error_message(&last_output, None);

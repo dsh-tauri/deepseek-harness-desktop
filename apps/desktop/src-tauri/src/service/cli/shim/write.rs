@@ -4,7 +4,9 @@
 use crate::AppHandle;
 use crate::config;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::Runtime;
 
 #[cfg(windows)]
@@ -136,9 +138,82 @@ fn write_shim_file(target: &Path, content: &str) -> Result<bool, String> {
         );
         return Ok(false);
     }
-    fs::write(target, encode_shim(target, content))
-        .map_err(|e| format!("SHIM_WRITE_FAILED: write {} failed: {e}", target.display()))?;
+    let bytes = encode_shim(target, content);
+    write_shim_file_atomic(target, &bytes)?;
     Ok(true)
+}
+
+static SHIM_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+fn shim_temp_path(target: &Path) -> PathBuf {
+    let sequence = SHIM_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "shim".to_string());
+    target.with_file_name(format!(
+        ".{name}.{}.{sequence}.{nanos}.tmp",
+        std::process::id()
+    ))
+}
+
+fn write_shim_file_atomic_with(
+    target: &Path,
+    write_temp: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let temp = shim_temp_path(target);
+    let result = write_temp(&temp).and_then(|()| replace_shim_file(&temp, target));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+fn write_shim_file_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_shim_file_atomic_with(target, |temp| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })
+    .map_err(|e| format!("SHIM_WRITE_FAILED: write {} failed: {e}", target.display()))
+}
+
+#[cfg(not(windows))]
+fn replace_shim_file(temp: &Path, target: &Path) -> std::io::Result<()> {
+    fs::rename(temp, target)
+}
+
+#[cfg(windows)]
+fn replace_shim_file(temp: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain(Some(0)).collect()
+    }
+    let temp = wide(temp);
+    let target = wide(target);
+    let moved = unsafe {
+        MoveFileExW(
+            temp.as_ptr(),
+            target.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if moved == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 fn remove_owned_shim(bin_dir: &Path, name: &str) -> Result<bool, String> {
@@ -259,10 +334,7 @@ fn write_registered_shim(
             );
             return Ok(false);
         }
-        Err(error) => {
-            restore_previous_shim(target, &previous);
-            return Err(error);
-        }
+        Err(error) => return Err(error),
     }
     let bytes = encode_shim(target, content);
     if let Err(error) =
@@ -1539,5 +1611,71 @@ mod tests {
         assert!(combined.contains("with space"), "{combined}");
         assert!(!combined.contains("NVM_PROXY_RAN"), "{combined}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn has_temp_shim_files(dir: &Path) -> bool {
+        fs::read_dir(dir)
+            .map(|entries| {
+                entries.filter_map(Result::ok).any(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .ends_with(".tmp")
+                })
+            })
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn failed_atomic_shim_write_preserves_existing_target_and_removes_temp_file() {
+        let dir = temp_dir("atomic-preserve");
+        let target = dir.join("pnpm.cmd");
+        fs::write(&target, b"old shim content").unwrap();
+
+        let error = write_shim_file_atomic_with(&target, |temp| {
+            fs::write(temp, b"partial")?;
+            Err(std::io::Error::other("injected write failure"))
+        })
+        .unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert_eq!(fs::read(&target).unwrap(), b"old shim content");
+        assert!(!has_temp_shim_files(&dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_first_atomic_shim_write_leaves_no_foreign_target_and_retry_succeeds() {
+        let dir = temp_dir("atomic-first-failure");
+        let target = dir.join("pnpm.cmd");
+
+        write_shim_file_atomic_with(&target, |temp| {
+            fs::write(temp, b"partial")?;
+            Err(std::io::Error::other("injected write failure"))
+        })
+        .unwrap_err();
+
+        assert!(!target.exists());
+        assert!(!has_temp_shim_files(&dir));
+
+        write_shim_file_atomic(&target, b"fresh shim").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"fresh shim");
+        assert!(!has_temp_shim_files(&dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_atomic_shim_replace_keeps_existing_target_and_removes_temp_file() {
+        let dir = temp_dir("atomic-replace-failure");
+        let target = dir.join("target-directory");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("keep"), b"existing").unwrap();
+
+        write_shim_file_atomic(&target, b"new shim").unwrap_err();
+
+        assert!(target.is_dir());
+        assert_eq!(fs::read(target.join("keep")).unwrap(), b"existing");
+        assert!(!has_temp_shim_files(&dir));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
