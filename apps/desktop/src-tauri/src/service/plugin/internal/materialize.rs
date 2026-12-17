@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use super::manifest::{
     internal_plugin_entry_is_ready, remove_stale_plugin_entry, write_profile_manifest,
 };
+use super::super::process::acquire_plugin_writer_lock;
 
 /// 一个待自建的内置插件入口（`spec` 为写入清单的 `link:` 依赖值）。
 pub(super) struct OfflineLink {
@@ -35,6 +36,9 @@ pub(super) struct OfflineLink {
 /// 强制重建（而不是复用既有入口）是必须的：既有入口可能正是 pnpm 建好后无法
 /// 回读的那一个，保留它等于把同一失败带进下一轮启动。
 pub(super) fn materialize_links(profile: &Path, links: &[OfflineLink]) -> Result<(), String> {
+    let _writer_lock = acquire_plugin_writer_lock(profile).map_err(|error| {
+        format!("INTERNAL_PLUGIN_OFFLINE_MANIFEST_LOCK_FAILED: {error}")
+    })?;
     let node_modules = profile.join("node_modules");
     std::fs::create_dir_all(&node_modules).map_err(|e| {
         format!(
@@ -325,5 +329,27 @@ mod tests {
             error.starts_with("INTERNAL_PLUGIN_OFFLINE_MANIFEST_INVALID:"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn materialize_links_holds_profile_writer_lock_and_releases_it() {
+        let (root, profile, links) = fixture("writer-lock", &["dsh-tauri"]);
+        let held = crate::service::plugin::process::acquire_plugin_writer_lock(&profile).unwrap();
+
+        let error = materialize_links(&profile, &links)
+            .expect_err("materialization must not read or write manifest without the writer lock");
+
+        assert!(
+            error.starts_with("INTERNAL_PLUGIN_OFFLINE_MANIFEST_LOCK_FAILED:"),
+            "{error}"
+        );
+        assert!(!internal_plugin_entry_is_ready(&links[0].entry));
+        drop(held);
+
+        materialize_links(&profile, &links).unwrap();
+        let _reacquired = crate::service::plugin::process::acquire_plugin_writer_lock(&profile)
+            .expect("successful materialization must release the writer lock");
+        drop(_reacquired);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

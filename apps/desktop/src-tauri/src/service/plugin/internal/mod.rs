@@ -678,6 +678,11 @@ fn read_profile_manifest(manifest_path: &Path) -> Result<Option<serde_json::Valu
 }
 
 fn seed_installed_connectors(path: &Path) -> Result<(), String> {
+    let Some(profile) = path.parent() else {
+        return Ok(());
+    };
+    let _lock = super::process::acquire_plugin_writer_lock(profile)
+        .map_err(|error| format!("INTERNAL_PLUGIN_CONNECTOR_MANIFEST_LOCK_FAILED: {error}"))?;
     if let Some(mut value) = read_profile_manifest(path)?
         && manifest::seed_connectors(&mut value)
     {

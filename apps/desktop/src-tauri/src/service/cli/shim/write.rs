@@ -181,6 +181,11 @@ fn write_shim_file_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
             .open(temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o755))?;
+        }
         Ok(())
     })
     .map_err(|e| format!("SHIM_WRITE_FAILED: write {} failed: {e}", target.display()))
@@ -660,20 +665,6 @@ pub fn write_shims_at(
             paths.pnpm_cli.as_deref().unwrap_or(&paths.pnpm_bin),
             build_pnpm_sh_shim(paths)
         );
-        // 仅对本应用生成/覆盖过的 shim 设置可执行位；保留的用户文件不动
-        let chmod_names: &[&str] = if cfg!(debug_assertions) {
-            &[NODE_SHIM_SH_NAME, PNPM_SHIM_SH_NAME]
-        } else {
-            &[SHIM_SH_NAME, NODE_SHIM_SH_NAME, PNPM_SHIM_SH_NAME]
-        };
-        for name in chmod_names {
-            let path = bin_dir.join(name);
-            if path.is_file() && !is_foreign_file(&path) {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-                    .map_err(|e| format!("SHIM_CHMOD_FAILED: chmod shim failed: {e}"))?;
-            }
-        }
     }
     Ok(written)
 }
@@ -756,9 +747,6 @@ pub fn write_internal_pnpm_shim_at(
                 target.display()
             ));
         }
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o755))
-            .map_err(|e| format!("INTERNAL_SHIM_CHMOD_FAILED: chmod pnpm shim failed: {e}"))?;
         written.push(PNPM_SHIM_SH_NAME.to_string());
     }
     Ok(written)
@@ -1550,7 +1538,20 @@ mod tests {
         #[cfg(windows)]
         assert!(internal_dir.join(PNPM_SHIM_CMD_NAME).is_file());
         #[cfg(unix)]
-        assert!(internal_dir.join(PNPM_SHIM_SH_NAME).is_file());
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let internal_shim = internal_dir.join(PNPM_SHIM_SH_NAME);
+            assert!(internal_shim.is_file());
+            assert_ne!(
+                std::fs::metadata(&internal_shim)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o111,
+                0,
+                "internal pnpm shim must be executable before replacement"
+            );
+        }
 
         #[cfg(windows)]
         let system32 = {
@@ -1677,5 +1678,54 @@ mod tests {
         assert_eq!(fs::read(target.join("keep")).unwrap(), b"existing");
         assert!(!has_temp_shim_files(&dir));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_shim_write_installs_executable_permissions_before_replace() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("atomic-exec-mode");
+        let target = dir.join("pnpm");
+        std::fs::write(&target, b"old shim").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        write_shim_file_atomic(&target, b"new shim").unwrap();
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"new shim");
+        assert_eq!(
+            std::fs::metadata(&target)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o755
+        );
+        assert!(!has_temp_shim_files(&dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_shims_at_marks_all_generated_unix_shims_executable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("unix-exec-shims");
+        let bin_dir = dir.join("bin");
+        let mut paths = shim_paths_for(&dir.join("app"));
+        paths.node_takeover = true;
+        paths.pnpm_takeover = true;
+
+        let written = write_shims_at(&bin_dir, &paths, &dir.join("home")).unwrap();
+
+        assert!(written.iter().any(|name| name == "pnpm"), "{written:?}");
+        for name in written {
+            let mode = std::fs::metadata(bin_dir.join(&name))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_ne!(mode & 0o111, 0, "{name} must be executable: {mode:o}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
