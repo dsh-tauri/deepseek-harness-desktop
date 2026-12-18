@@ -91,6 +91,7 @@ pub async fn update_app_config(
     backup_retention_count: Option<u32>,
     backup_include_credentials: Option<bool>,
     plugin_registry: Option<String>,
+    core_npm_registry: Option<String>,
 ) -> Result<config::Setting, String> {
     let proxy_url = proxy_url
         .as_deref()
@@ -107,6 +108,21 @@ pub async fn update_app_config(
                     .map(Some)
                     .ok_or_else(|| {
                         "PLUGIN_REGISTRY_INVALID: expected an http(s) registry URL".to_string()
+                    })
+            }
+        })
+        .transpose()?;
+    // 空串 = 交回按地区自动选择；非空必须是可用的 http(s) registry 根。
+    let core_npm_registry = core_npm_registry
+        .map(|value| {
+            let value = value.trim();
+            if value.is_empty() {
+                Ok(None)
+            } else {
+                config::normalize_plugin_registry(value)
+                    .map(Some)
+                    .ok_or_else(|| {
+                        "CORE_NPM_REGISTRY_INVALID: expected an http(s) registry URL".to_string()
                     })
             }
         })
@@ -167,6 +183,9 @@ pub async fn update_app_config(
         }
         if let Some(registry) = plugin_registry {
             attempted.plugin_registry = registry;
+        }
+        if let Some(registry) = core_npm_registry {
+            attempted.core_npm_registry = registry;
         }
         if let Some(enabled) = cli_link_enabled {
             if enabled {

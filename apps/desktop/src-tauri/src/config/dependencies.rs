@@ -262,6 +262,20 @@ pub(crate) fn deps_root_from(base: &Path, recorded: Option<&str>) -> PathBuf {
         .unwrap_or_else(|| base.join(DEPS_DIR_NAME))
 }
 
+/// npm 渠道安装的核心目录根：与 asar 核心的 `dependencies` 并列存放，互不覆盖。
+pub fn npm_deps_root<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
+    npm_deps_root_from(&deps_root(app))
+}
+
+pub(crate) fn npm_deps_root_from(deps: &Path) -> PathBuf {
+    let name = deps
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(DEPS_DIR_NAME);
+    deps.with_file_name(format!("{name}.npm"))
+}
+
 /// 未自定义时依赖根所在的位置（面板展示「默认在哪里」）。
 pub fn default_deps_root<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
     super::runtime::get_base_dir(app).join(DEPS_DIR_NAME)
@@ -697,4 +711,17 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn npm_deps_root_sits_beside_the_asar_dependencies_root() {
+        assert_eq!(
+            super::npm_deps_root_from(Path::new("/data/dsh/dependencies")),
+            Path::new("/data/dsh/dependencies.npm")
+        );
+        assert_eq!(
+            super::npm_deps_root_from(Path::new("/data/dsh/custom")),
+            Path::new("/data/dsh/custom.npm")
+        );
+    }
+
 }

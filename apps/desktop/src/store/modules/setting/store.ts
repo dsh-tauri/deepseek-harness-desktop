@@ -26,6 +26,8 @@ export const setting = defineStore({
     backup_retention_count: 10,
     backup_include_credentials: false,
     plugin_registry: null as string | null,
+    core_npm_registry: null as string | null,
+    core_asar: true as boolean,
     language: null as string | null,
     hydrated: false,
   }),

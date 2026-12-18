@@ -26,7 +26,7 @@ vi.mock('../harness', () => ({
   },
 }))
 
-const UPDATE = { tag: 'dsh-0.2.2-rc.3-43434887577', commit: '4343488757' }
+const UPDATE = { version: '0.2.2-rc.3' }
 
 let harnessUpdater: (typeof import('./store'))['harnessUpdater']
 
@@ -59,14 +59,13 @@ it('keeps the failed check observable instead of throwing into the caller', asyn
   warn.mockRestore()
 })
 
-it('renders the prompt with the normalized version and replays the update action', async () => {
+it('renders the prompt with the version and replays the update action', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const onUpdate = vi.fn()
   harnessUpdater.showToast(onUpdate)
   expect(mocks.toast).toHaveBeenCalledTimes(1)
   const [message, options] = mocks.toast.mock.calls[0] as [string, { actionProps: { onPress: () => void }, description?: string }]
-  // 气泡只显示版本号，tag 里的 build-id 不进入文案，也不再单独占一行 description
   expect(message).toBe('update.available:0.2.2-rc.3')
   expect(options.description).toBeUndefined()
   options.actionProps.onPress()
@@ -85,25 +84,11 @@ it('keeps the prompt reference stable while the same version keeps coming back',
   expect(mocks.toast).toHaveBeenCalledTimes(1)
 })
 
-it('re-announces a same-version hotfix that only differs by build id', async () => {
-  mocks.invoke.mockResolvedValue(UPDATE)
-  await harnessUpdater.checkForUpdate()
-  const announced = harnessUpdater.updateInfo
-  const hotfix = { tag: 'dsh-0.2.2-rc.3-43440000000', commit: '4344000000' }
-  mocks.invoke.mockResolvedValue(hotfix)
-  await harnessUpdater.checkForUpdate()
-  // 同版本热修的版本号一样，气泡文案看不出差异，但判定必须照旧弹
-  expect(harnessUpdater.updateInfo).not.toBe(announced)
-  expect(harnessUpdater.updateInfo).toEqual(hotfix)
-  harnessUpdater.showToast(() => {})
-  expect(mocks.toast.mock.calls[0][0]).toBe('update.available:0.2.2-rc.3')
-})
-
 it('surfaces a newer release after the announced one', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const announced = harnessUpdater.updateInfo
-  const newer = { tag: 'dsh-0.2.2-rc.4-43450000000', commit: '4345000000' }
+  const newer = { version: '0.2.2-rc.4' }
   mocks.invoke.mockResolvedValue(newer)
   await harnessUpdater.checkForUpdate()
   expect(harnessUpdater.updateInfo).not.toBe(announced)
