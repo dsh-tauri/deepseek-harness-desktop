@@ -48,8 +48,7 @@ pub async fn install_into(
     } else {
         return Err("PNPM_MISSING: pnpm is required to install the core".to_string());
     };
-    std::fs::create_dir_all(dir)
-        .map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
+    std::fs::create_dir_all(dir).map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
     let manifest = dir.join(config::DSH_MANIFEST_RELATIVE);
     if !manifest.is_file() {
         std::fs::write(&manifest, "{\"name\":\"dsh-core\",\"private\":true}\n")
@@ -141,7 +140,9 @@ pub async fn resolve_target(app: &AppHandle, target: Option<&str>) -> Result<Str
     versions
         .into_iter()
         .find(|version| !npm::is_preview_version(version))
-        .ok_or_else(|| "CORE_VERSION_UNAVAILABLE: npm registry lists no installable core".to_string())
+        .ok_or_else(|| {
+            "CORE_VERSION_UNAVAILABLE: npm registry lists no installable core".to_string()
+        })
 }
 
 pub fn format_pending(app: &AppHandle) -> bool {
@@ -171,11 +172,7 @@ mod tests {
 
     #[test]
     fn build_allowlist_keeps_native_modules_and_blocks_protobufjs() {
-        for allowed in [
-            "@deepseek-ai/dsh-subprocess-local",
-            "koffi",
-            "node-pty",
-        ] {
+        for allowed in ["@deepseek-ai/dsh-subprocess-local", "koffi", "node-pty"] {
             assert!(
                 ALLOW_BUILDS
                     .lines()

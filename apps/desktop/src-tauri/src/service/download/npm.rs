@@ -30,11 +30,11 @@ pub fn is_preview_version(version: &str) -> bool {
         return false;
     };
     const PREVIEW_MARKERS: [&str; 5] = ["preview", "beta", "alpha", "canary", "next"];
-    parsed
-        .pre
-        .as_str()
-        .split('.')
-        .any(|identifier| PREVIEW_MARKERS.iter().any(|marker| identifier.starts_with(marker)))
+    parsed.pre.as_str().split('.').any(|identifier| {
+        PREVIEW_MARKERS
+            .iter()
+            .any(|marker| identifier.starts_with(marker))
+    })
 }
 
 pub fn sorted_versions(versions: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -85,7 +85,9 @@ pub async fn fetch_versions(app: &AppHandle) -> Result<Vec<String>, String> {
         .get("versions")
         .and_then(|value| value.as_object())
         .ok_or_else(|| "NPM_REGISTRY_INVALID: package document has no versions".to_string())?;
-    Ok(sorted_versions(versions.keys().cloned().collect::<Vec<_>>()))
+    Ok(sorted_versions(
+        versions.keys().cloned().collect::<Vec<_>>(),
+    ))
 }
 
 pub async fn fetch_dist_tags(app: &AppHandle) -> Result<BTreeMap<String, String>, String> {
@@ -111,8 +113,14 @@ mod tests {
 
     #[test]
     fn registry_follows_region_and_keeps_package_identity() {
-        assert_eq!(registry_base_for_region(config::Region::Overseas), NPM_REGISTRY_URL);
-        assert_eq!(registry_base_for_region(config::Region::Domestic), NPM_MIRROR_URL);
+        assert_eq!(
+            registry_base_for_region(config::Region::Overseas),
+            NPM_REGISTRY_URL
+        );
+        assert_eq!(
+            registry_base_for_region(config::Region::Domestic),
+            NPM_MIRROR_URL
+        );
         assert_eq!(
             package_document_url(NPM_REGISTRY_URL, "@deepseek-ai/dsh"),
             "https://registry.npmjs.org/@deepseek-ai%2Fdsh"
@@ -137,7 +145,12 @@ mod tests {
 
     #[test]
     fn preview_detection_keeps_rc_on_the_update_channel() {
-        for preview in ["0.2.3-alpha.1", "0.2.3-beta.2", "0.2.3-canary.9", "0.3.0-next.1"] {
+        for preview in [
+            "0.2.3-alpha.1",
+            "0.2.3-beta.2",
+            "0.2.3-canary.9",
+            "0.3.0-next.1",
+        ] {
             assert!(is_preview_version(preview), "{preview} must be preview");
         }
         for stable in ["0.2.2", "0.2.2-rc.5", "0.2.3-rc.10"] {
