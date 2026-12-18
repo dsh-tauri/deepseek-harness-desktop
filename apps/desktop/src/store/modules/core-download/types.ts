@@ -3,6 +3,8 @@ export type CoreDownloadStatus = 'running' | 'success' | 'failed' | 'switching'
 export interface CoreDownloadTask {
   tag: string
   version: string
+  /** 任务开始时的 `core_asar`：切换格式后旧任务的回调不再生效 */
+  format: boolean
   coreId: string
   status: CoreDownloadStatus
   percentage: number

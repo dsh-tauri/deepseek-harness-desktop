@@ -11,6 +11,7 @@ import { queryKeys } from '@/config/query-keys'
 import { installPercent } from '@/utils/install-percent'
 import { toast } from '@/utils/toast'
 import { harness } from '../harness'
+import { setting } from '../setting'
 import { coreDownloadDescription } from './progress'
 
 function taskIdentity(task: { tag: string, version: string }): string {
@@ -30,11 +31,11 @@ export const coreDownload = defineStore({
     progressKey: null as string | null,
   }),
   actions: {
-    async start(tag: string, version: string): Promise<boolean> {
+    async start(tag: string, version: string, format = setting.core_asar): Promise<boolean> {
       const current = this.task
       if (current && (current.status === 'running' || current.status === 'switching'))
         return false
-      this.task = { tag, version, coreId: '', status: 'running', percentage: 0, detail: '', error: '' }
+      this.task = { tag, version, format, coreId: '', status: 'running', percentage: 0, detail: '', error: '' }
       this.syncProgress()
       return await this.run()
     },
@@ -43,6 +44,8 @@ export const coreDownload = defineStore({
     async retry(identity: string): Promise<boolean> {
       const current = this.task
       if (!current || taskIdentity(current) !== identity || current.status !== 'failed')
+        return false
+      if (current.format !== setting.core_asar)
         return false
       this.task = { ...current, status: 'running', percentage: 0, detail: '', error: '' }
       this.syncProgress()
@@ -151,6 +154,8 @@ export const coreDownload = defineStore({
     async activate(identity: string): Promise<boolean> {
       const current = this.task
       if (!current || taskIdentity(current) !== identity || current.status !== 'success')
+        return false
+      if (current.format !== setting.core_asar)
         return false
       this.task = { ...current, status: 'switching' }
       try {

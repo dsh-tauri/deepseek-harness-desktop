@@ -48,6 +48,7 @@ export function ConfigCore() {
 
   const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
   const activeCoreAsar = asarDraft ?? coreAsar ?? true
+  const [busyId, setBusyId] = useState<string | null>(null)
 
   function invalidate() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.cores })
@@ -78,7 +79,7 @@ export function ConfigCore() {
     },
   })
 
-  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending
+  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending || busyId !== null
 
   const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
     queryKey: [...queryKeys.cores, activeCoreAsar],
@@ -89,7 +90,6 @@ export function ConfigCore() {
   const loading = isLoading
   const error = coreError ? String(coreError) : ''
 
-  const [busyId, setBusyId] = useState<string | null>(null)
   /** 「不兼容版本」分组是否展开：默认折叠，旧版本不参与首选 */
   const [showIncompatible, setShowIncompatible] = useState(false)
   const [refreshing, toggleRefreshing] = useToggle()
@@ -237,7 +237,7 @@ export function ConfigCore() {
   }
 
   async function onSwitch(core: HarnessCore) {
-    if (core.active || busy || busyId !== null || isUnavailableApp(core))
+    if (core.active || busy || isUnavailableApp(core))
       return
     if (isUnsupportedLocal(core)) {
       toast(t('core.local_unsupported_toast'), {
@@ -277,7 +277,7 @@ export function ConfigCore() {
       await runBusy(core.id, async () => {
         if (needsInstall) {
           const identity = core.tag || version
-          const installed = await store.coreDownload.start(core.tag, version)
+          const installed = await store.coreDownload.start(core.tag, version, activeCoreAsar)
           if (!installed)
             throw new Error('CORE_DOWNLOAD_FAILED')
           const activated = await store.coreDownload.activate(identity)
