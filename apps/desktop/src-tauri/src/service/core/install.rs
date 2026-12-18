@@ -3,11 +3,9 @@ use crate::config;
 use crate::service::download::{self, npm};
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::process::Command;
 
 const ALLOW_BUILDS: &str = "packages:\n  - '.'\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: false\n";
-static NODE_SHIM_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn output_tail(stdout: &[u8], stderr: &[u8]) -> String {
     let mut lines: Vec<String> = stdout
@@ -29,20 +27,16 @@ fn is_asar_core(dir: &Path) -> bool {
     config::core_archive_in(dir).is_some()
 }
 
-fn create_node_shim(program: &Path) -> Result<std::path::PathBuf, String> {
-    let sequence = NODE_SHIM_SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "dsh-core-node-shim-{}-{sequence}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir)
+fn create_node_shim(program: &Path) -> Result<tempfile::TempDir, String> {
+    let dir = tempfile::Builder::new()
+        .prefix("dsh-core-node-shim-")
+        .tempdir_in(std::env::temp_dir())
         .map_err(|error| format!("CORE_INSTALL_NODE_SHIM_FAILED: {error}"))?;
     #[cfg(windows)]
     {
         let program = program.to_string_lossy().replace('%', "%%");
         let script = format!("@echo off\r\n\"{program}\" %*\r\n");
-        std::fs::write(dir.join("node.cmd"), script)
+        std::fs::write(dir.path().join("node.cmd"), script)
             .map_err(|error| format!("CORE_INSTALL_NODE_SHIM_FAILED: {error}"))?;
     }
     #[cfg(not(windows))]
@@ -50,7 +44,7 @@ fn create_node_shim(program: &Path) -> Result<std::path::PathBuf, String> {
         use std::os::unix::fs::PermissionsExt;
         let escaped = program.to_string_lossy().replace('\'', "'\\''");
         let script = format!("#!/bin/sh\nexec '{escaped}' \"$@\"\n");
-        let shim = dir.join("node");
+        let shim = dir.path().join("node");
         std::fs::write(&shim, script)
             .map_err(|error| format!("CORE_INSTALL_NODE_SHIM_FAILED: {error}"))?;
         std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
@@ -130,9 +124,9 @@ pub async fn install_into(
     let log_err = log_file
         .try_clone()
         .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
-    let shim_dir = create_node_shim(&node)?;
+    let shim = create_node_shim(&node)?;
     if let Some(path) = std::env::var_os("PATH") {
-        let mut entries = vec![shim_dir.clone()];
+        let mut entries = vec![shim.path().to_path_buf()];
         if let Some(parent) = program.parent() {
             entries.push(parent.to_path_buf());
         }
@@ -148,7 +142,9 @@ pub async fn install_into(
         .stderr(Stdio::from(log_err))
         .status()
         .await;
-    let _ = std::fs::remove_dir_all(&shim_dir);
+    if let Err(error) = shim.close() {
+        log::warn!("CORE_INSTALL_NODE_SHIM_CLEANUP_FAILED: {error}");
+    }
     let status = match status_result {
         Ok(status) => status,
         Err(error) => {

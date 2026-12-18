@@ -393,42 +393,58 @@ pub fn validate_target(source: &Path, target: &Path) -> Result<(), String> {
             target.display()
         ));
     }
-    let resolved_source = resolved_path(source)?;
-    let resolved_target = resolved_path(target)?;
-    let source = resolved_source.as_path();
-    let target = resolved_target.as_path();
-    if same_path(source, target) {
-        return Err(format!("DEPS_ROOT_SAME_AS_SOURCE: {}", target.display()));
-    }
-    if is_within(target, source) {
-        return Err(format!(
-            "DEPS_ROOT_TARGET_INSIDE_SOURCE: {}",
-            target.display()
-        ));
-    }
-    if is_within(source, target) {
-        return Err(format!(
-            "DEPS_ROOT_SOURCE_INSIDE_TARGET: {}",
-            target.display()
-        ));
-    }
-    if target.is_file() {
-        return Err(format!("DEPS_ROOT_TARGET_NOT_DIR: {}", target.display()));
-    }
-    if !super::data_dir::is_dir_empty(target) {
-        return Err(format!("DEPS_ROOT_TARGET_NOT_EMPTY: {}", target.display()));
-    }
+    let npm_source = crate::config::dependencies::npm_deps_root_from(source);
     let npm_target = crate::config::dependencies::npm_deps_root_from(target);
-    if npm_target.is_file() {
+    let resolved_source = resolved_path(source)?;
+    let resolved_npm_source = resolved_path(&npm_source)?;
+    let resolved_target = resolved_path(target)?;
+    let resolved_npm_target = resolved_path(&npm_target)?;
+    let source_roots = [resolved_source.as_path(), resolved_npm_source.as_path()];
+    let target_roots = [resolved_target.as_path(), resolved_npm_target.as_path()];
+    for target_root in target_roots {
+        for source_root in source_roots {
+            if same_path(source_root, target_root) {
+                return Err(format!(
+                    "DEPS_ROOT_SAME_AS_SOURCE: {}",
+                    target_root.display()
+                ));
+            }
+            if is_within(target_root, source_root) {
+                return Err(format!(
+                    "DEPS_ROOT_TARGET_INSIDE_SOURCE: {}",
+                    target_root.display()
+                ));
+            }
+            if is_within(source_root, target_root) {
+                return Err(format!(
+                    "DEPS_ROOT_SOURCE_INSIDE_TARGET: {}",
+                    target_root.display()
+                ));
+            }
+        }
+    }
+    if resolved_target.is_file() {
         return Err(format!(
             "DEPS_ROOT_TARGET_NOT_DIR: {}",
-            npm_target.display()
+            resolved_target.display()
         ));
     }
-    if !super::data_dir::is_dir_empty(&npm_target) {
+    if !super::data_dir::is_dir_empty(&resolved_target) {
         return Err(format!(
             "DEPS_ROOT_TARGET_NOT_EMPTY: {}",
-            npm_target.display()
+            resolved_target.display()
+        ));
+    }
+    if resolved_npm_target.is_file() {
+        return Err(format!(
+            "DEPS_ROOT_TARGET_NOT_DIR: {}",
+            resolved_npm_target.display()
+        ));
+    }
+    if !super::data_dir::is_dir_empty(&resolved_npm_target) {
+        return Err(format!(
+            "DEPS_ROOT_TARGET_NOT_EMPTY: {}",
+            resolved_npm_target.display()
         ));
     }
     probe_writable(target)
@@ -645,6 +661,39 @@ mod tests {
         std::fs::write(npm_target.join("core.txt"), "existing").unwrap();
         assert!(
             matches!(validate_target(&source, &target), Err(ref error) if error.starts_with("DEPS_ROOT_TARGET_NOT_EMPTY:")),
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_rejects_targets_overlapping_the_npm_source_root() {
+        let root = temp_dir("validate-overlap");
+        let source = root.join("dependencies");
+        let npm_source = crate::config::dependencies::npm_deps_root_from(&source);
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&npm_source).unwrap();
+        assert!(validate_target(&source, &npm_source).is_err());
+        assert!(validate_target(&source, &npm_source.join("nested-deps")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validate_checks_the_npm_sibling_of_the_raw_target_path() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_dir("validate-link");
+        let source = root.join("dependencies");
+        let real_target = root.join("real-deps");
+        let linked_target = root.join("linked-deps");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&real_target).unwrap();
+        symlink(&real_target, &linked_target).unwrap();
+        let linked_npm = crate::config::dependencies::npm_deps_root_from(&linked_target);
+        std::fs::create_dir_all(&linked_npm).unwrap();
+        std::fs::write(linked_npm.join("existing"), "keep").unwrap();
+        assert!(
+            matches!(validate_target(&source, &linked_target), Err(ref error) if error.starts_with("DEPS_ROOT_TARGET_NOT_EMPTY:")),
         );
         let _ = std::fs::remove_dir_all(&root);
     }
