@@ -3,9 +3,11 @@ use crate::config;
 use crate::service::download::{self, npm};
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::process::Command;
 
 const ALLOW_BUILDS: &str = "packages:\n  - '.'\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: false\n";
+static NODE_SHIM_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn output_tail(stdout: &[u8], stderr: &[u8]) -> String {
     let mut lines: Vec<String> = stdout
@@ -27,6 +29,36 @@ fn is_asar_core(dir: &Path) -> bool {
     config::core_archive_in(dir).is_some()
 }
 
+fn create_node_shim(program: &Path) -> Result<std::path::PathBuf, String> {
+    let sequence = NODE_SHIM_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "dsh-core-node-shim-{}-{sequence}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("CORE_INSTALL_NODE_SHIM_FAILED: {error}"))?;
+    #[cfg(windows)]
+    {
+        let program = program.to_string_lossy().replace('%', "%%");
+        let script = format!("@echo off\r\n\"{program}\" %*\r\n");
+        std::fs::write(dir.join("node.cmd"), script)
+            .map_err(|error| format!("CORE_INSTALL_NODE_SHIM_FAILED: {error}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let escaped = program.to_string_lossy().replace('\'', "'\\''");
+        let script = format!("#!/bin/sh\nexec '{escaped}' \"$@\"\n");
+        let shim = dir.join("node");
+        std::fs::write(&shim, script)
+            .map_err(|error| format!("CORE_INSTALL_NODE_SHIM_FAILED: {error}"))?;
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
+            .map_err(|error| format!("CORE_INSTALL_NODE_SHIM_FAILED: {error}"))?;
+    }
+    Ok(dir)
+}
+
 pub async fn install_into(
     app: &AppHandle,
     dir: &Path,
@@ -42,7 +74,7 @@ pub async fn install_into(
     let node = crate::service::workflow::electron_executable(app)?;
     let bundled_pnpm = config::get_pnpm_binary_path(app);
     let (program, prefix) = if bundled_pnpm.is_file() {
-        (node, Some(bundled_pnpm))
+        (node.clone(), Some(bundled_pnpm))
     } else if let Some(user_pnpm) = crate::service::cli::find_user_pnpm(app) {
         (user_pnpm, None)
     } else {
@@ -69,9 +101,11 @@ pub async fn install_into(
     );
 
     let registry = npm::registry_base(app);
+    let proxy_setting = config::get_store_dat_setting(app);
+    let proxy_env =
+        config::proxy::proxy_child_env(&proxy_setting.proxy_url, proxy_setting.service_host());
     let mut command = Command::new(&program);
     if let Some(pnpm) = &prefix {
-        command.env("ELECTRON_RUN_AS_NODE", "1");
         command.arg(pnpm);
     }
     command
@@ -80,10 +114,25 @@ pub async fn install_into(
         .arg("--config.confirmModulesPurge=false")
         .arg("--reporter=append-only")
         .current_dir(dir)
+        .env("ELECTRON_RUN_AS_NODE", "1")
         .env("npm_config_registry", &registry)
+        .env("pnpm_config_registry", &registry)
         .env_remove("NODE_OPTIONS");
+    for (key, value) in proxy_env {
+        command.env(key, value);
+    }
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+
+    let log_path = dir.join(".core-install.log");
+    let log_file = std::fs::File::create(&log_path)
+        .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
+    let log_err = log_file
+        .try_clone()
+        .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
+    let shim_dir = create_node_shim(&node)?;
     if let Some(path) = std::env::var_os("PATH") {
-        let mut entries = Vec::new();
+        let mut entries = vec![shim_dir.clone()];
         if let Some(parent) = program.parent() {
             entries.push(parent.to_path_buf());
         }
@@ -92,23 +141,21 @@ pub async fn install_into(
             command.env("PATH", joined);
         }
     }
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
-
     // 把 pnpm 输出落到核心目录内的临时日志，失败时读回尾部作为错误详情。
-    let log_path = dir.join(".core-install.log");
-    let log_file = std::fs::File::create(&log_path)
-        .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
-    let log_err = log_file
-        .try_clone()
-        .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
-    let status = command
+    let status_result = command
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_file))
         .stderr(Stdio::from(log_err))
         .status()
-        .await
-        .map_err(|error| format!("CORE_INSTALL_FAILED: {error}"))?;
+        .await;
+    let _ = std::fs::remove_dir_all(&shim_dir);
+    let status = match status_result {
+        Ok(status) => status,
+        Err(error) => {
+            let _ = std::fs::remove_file(&log_path);
+            return Err(format!("CORE_INSTALL_FAILED: {error}"));
+        }
+    };
     let output = std::fs::read(&log_path).unwrap_or_default();
     let _ = std::fs::remove_file(&log_path);
     if !status.success() {
@@ -147,6 +194,7 @@ pub async fn resolve_target(app: &AppHandle, target: Option<&str>) -> Result<Str
 pub fn format_pending(app: &AppHandle) -> bool {
     config::dependencies::bundled_core_dir(app).is_none()
         && config::core_entry_exists(&config::get_dsh_binary_path(app))
+        && crate::service::core::app_core_meets_baseline(app)
         && (config::core_archive_in(&config::get_dsh_install_path(app)).is_some()
             != config::get_store_dat_setting(app).core_asar)
 }

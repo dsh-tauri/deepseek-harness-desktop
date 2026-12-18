@@ -158,7 +158,6 @@ pub async fn install_dependencies(
         .then(|| installed_dsh_version(&app_handle))
         .flatten();
     let core_asar = config::get_store_dat_setting(&app_handle).core_asar;
-    let format_pending = crate::service::core::format_pending(&app_handle);
     let (dsh_latest, dsh_version, dsh_need_install) = if core_asar {
         let dsh_latest = download::fetch_latest_dsh_pkg_info(&app_handle).await;
         // 已装核心高于最新稳定版（用户主动装了预览版/更高版本）时保持本地安装：
@@ -169,8 +168,7 @@ pub async fn install_dependencies(
             .and_then(|latest| download::parse_version_from_tag(&latest.tag));
         let preserve_installed =
             version_order(installed_version.as_deref(), latest_version.as_deref())
-                == Some(std::cmp::Ordering::Greater)
-                || format_pending;
+                == Some(std::cmp::Ordering::Greater);
         let dsh_latest = if preserve_installed {
             log::info!(
                 "Keeping installed dsh version: {}",
@@ -247,8 +245,7 @@ pub async fn install_dependencies(
         let latest_version = latest.as_ref().ok().cloned().flatten();
         let preserve_installed =
             version_order(installed_version.as_deref(), latest_version.as_deref())
-                == Some(std::cmp::Ordering::Greater)
-                || format_pending;
+                == Some(std::cmp::Ordering::Greater);
         if preserve_installed {
             log::info!(
                 "Keeping installed dsh version above the latest npm release: {}",
@@ -276,9 +273,6 @@ pub async fn install_dependencies(
         };
         (None, target, need)
     };
-    let dsh_need_install = dsh_need_install && !format_pending;
-
-
     if !dsh_need_install && npm_ok && pnpm_ok && git_ok {
         log::info!("Dependencies already installed and up to date, skipping installation");
         let mut setting = config::get_store_dat_setting(&app_handle);
@@ -419,10 +413,18 @@ fn update_prompt(preview_active: bool, latest: Option<&str>, active: Option<&str
 /// 既不提示、也不许自动更新覆盖它。必须同时确认生效的是托管核心——本地核心
 /// 生效时 store 里的 tag 属于上一次下载，拿它判定会把本地核心也一起静音。
 fn active_is_preview_core(app_handle: &AppHandle) -> bool {
-    core::active_source(app_handle) == core::CoreSource::App
-        && active_dsh_version(app_handle)
+    if core::active_source(app_handle) != core::CoreSource::App {
+        return false;
+    }
+    if config::get_store_dat_setting(app_handle).core_asar {
+        config::get_dsh_pkg_tag(app_handle)
+            .as_deref()
+            .is_some_and(download::is_preview_tag)
+    } else {
+        active_dsh_version(app_handle)
             .as_deref()
             .is_some_and(npm::is_preview_version)
+    }
 }
 
 /// 启动 Harness 服务

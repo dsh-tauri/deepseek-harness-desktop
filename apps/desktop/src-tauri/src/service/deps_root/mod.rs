@@ -97,6 +97,10 @@ pub fn preview(app_handle: &AppHandle, target: &Path) -> Result<DependenciesRoot
     if source.is_dir() {
         super::data_dir::scan_tree(&source, &mut stats)?;
     }
+    let npm_source = crate::config::dependencies::npm_deps_root_from(&source);
+    if npm_source.is_dir() {
+        super::data_dir::scan_tree(&npm_source, &mut stats)?;
+    }
     let free = super::data_dir::free_bytes(target);
     let needed = stats.bytes + stats.bytes / 100 * SPACE_MARGIN_PERCENT;
     Ok(DependenciesRootPreview {
@@ -151,11 +155,20 @@ pub(super) fn run(
 ) -> Result<DependenciesMigrationOutcome, String> {
     validate_target(source, target)?;
     emit(step("scan", 0, 0, 0, 0));
+    let npm_source = crate::config::dependencies::npm_deps_root_from(source);
+    let npm_target = crate::config::dependencies::npm_deps_root_from(target);
+    let has_npm = npm_source.is_dir();
     let mut expected = TreeStats::default();
     super::data_dir::scan_tree(source, &mut expected)?;
+    let mut npm_expected = TreeStats::default();
+    if has_npm {
+        super::data_dir::scan_tree(&npm_source, &mut npm_expected)?;
+    }
+    let total_files = expected.files + npm_expected.files;
+    let total_bytes = expected.bytes + npm_expected.bytes;
 
     let free = super::data_dir::free_bytes(target);
-    let needed = expected.bytes + expected.bytes / 100 * SPACE_MARGIN_PERCENT;
+    let needed = total_bytes + total_bytes / 100 * SPACE_MARGIN_PERCENT;
     if free.is_some_and(|available| available < needed) {
         return Err(format!(
             "DEPS_ROOT_NO_SPACE: {} 可用 {} 字节，至少需要 {} 字节",
@@ -166,22 +179,29 @@ pub(super) fn run(
     }
 
     let tick = |files: u64, bytes: u64| {
-        emit(step("copy", files, bytes, expected.files, expected.bytes));
+        emit(step("copy", files, bytes, total_files, total_bytes));
     };
     let progress = CopyProgress::new(&tick);
     super::data_dir::copy_tree(source, target, &progress)?;
+    if has_npm {
+        super::data_dir::copy_tree(&npm_source, &npm_target, &progress)?;
+    }
     let copied = progress.stats();
 
     emit(step(
         "verify",
         copied.files,
         copied.bytes,
-        expected.files,
-        expected.bytes,
+        total_files,
+        total_bytes,
     ));
     let mut actual = TreeStats::default();
     super::data_dir::scan_tree(target, &mut actual)?;
-    if !actual.covers(&expected) {
+    let mut npm_actual = TreeStats::default();
+    if has_npm {
+        super::data_dir::scan_tree(&npm_target, &mut npm_actual)?;
+    }
+    if !actual.covers(&expected) || !npm_actual.covers(&npm_expected) {
         // 目标少于源：绝不继续改名，也绝不删目标（可能只是磁盘满，用户能腾出空间重试）
         return Err(format!(
             "DEPS_ROOT_COPY_INCOMPLETE: {} -> {}: {} files/{} bytes, expected {} files/{} bytes",
@@ -189,8 +209,8 @@ pub(super) fn run(
             target.display(),
             actual.files,
             actual.bytes,
-            expected.files,
-            expected.bytes
+            total_files,
+            total_bytes
         ));
     }
 
@@ -198,8 +218,8 @@ pub(super) fn run(
         "finalize",
         copied.files,
         copied.bytes,
-        expected.files,
-        expected.bytes,
+        total_files,
+        total_bytes,
     ));
     let previous = crate::config::get_store_dat_setting(app_handle).dependencies_root;
     // 保存失败必须在这里就停住：旧根还没退役，源与目标都完好，报错让用户重试即可。
@@ -210,15 +230,23 @@ pub(super) fn run(
     // 映射表里的旧绝对路径也要一起搬，否则旧根改名后那些键解析失败，会回落到清单默认
     // 根——用户选定的核心被悄悄换掉。
     let before_mapping = crate::config::dependencies::read_mapping(app_handle);
-    let relocated = match crate::config::dependencies::relocate_mapping(app_handle, source, target) {
-        Ok(keys) => keys,
-        Err(error) => {
-            let _ = crate::config::try_update_store_dat_setting(app_handle, |setting| {
-                setting.dependencies_root = previous.clone();
-            });
-            return Err(format!("DEPS_ROOT_TASK: {error}"));
+    let mut relocated = Vec::new();
+    for (from, to) in [(source, target), (npm_source.as_path(), npm_target.as_path())] {
+        match crate::config::dependencies::relocate_mapping(app_handle, from, to) {
+            Ok(keys) => relocated.extend(keys),
+            Err(error) => {
+                let entries: Vec<(String, Option<PathBuf>)> = relocated
+                    .iter()
+                    .filter_map(|key| before_mapping.get(key).map(|value| (key.clone(), value)))
+                    .collect();
+                let _ = crate::config::dependencies::restore_mapping(app_handle, &entries);
+                let _ = crate::config::try_update_store_dat_setting(app_handle, |setting| {
+                    setting.dependencies_root = previous.clone();
+                });
+                return Err(format!("DEPS_ROOT_TASK: {error}"));
+            }
         }
-    };
+    }
     let rollback_mapping = || {
         let entries: Vec<(String, Option<PathBuf>)> = relocated
             .iter()
@@ -226,9 +254,26 @@ pub(super) fn run(
             .collect();
         let _ = crate::config::dependencies::restore_mapping(app_handle, &entries);
     };
+    let moved_npm = if has_npm {
+        match retire_old_root(&npm_source) {
+            Ok(moved) => Some(moved),
+            Err(error) => {
+                rollback_mapping();
+                let _ = crate::config::try_update_store_dat_setting(app_handle, |setting| {
+                    setting.dependencies_root = previous.clone();
+                });
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
     let moved = match retire_old_root(source) {
         Ok(moved) => moved,
         Err(error) => {
+            if let Some(moved_npm) = moved_npm {
+                restore_retired_root(&npm_source, &moved_npm);
+            }
             rollback_mapping();
             let _ = crate::config::try_update_store_dat_setting(app_handle, |setting| {
                 setting.dependencies_root = previous.clone();
@@ -241,8 +286,8 @@ pub(super) fn run(
         "done",
         copied.files,
         copied.bytes,
-        expected.files,
-        expected.bytes,
+        total_files,
+        total_bytes,
     ));
     Ok(DependenciesMigrationOutcome {
         source: source.to_string_lossy().into_owned(),
@@ -253,6 +298,14 @@ pub(super) fn run(
         files: copied.files,
         bytes: copied.bytes,
     })
+}
+
+fn restore_retired_root(original: &Path, moved: &Option<PathBuf>) {
+    if let Some(backup) = moved {
+        let _ = std::fs::rename(backup, original);
+    } else {
+        let _ = std::fs::create_dir_all(original);
+    }
 }
 
 /// 旧根退役：空根直接删，非空改名为 `<原名>.moved-<时间戳>`，永远不删内容。
@@ -364,6 +417,19 @@ pub fn validate_target(source: &Path, target: &Path) -> Result<(), String> {
     }
     if !super::data_dir::is_dir_empty(target) {
         return Err(format!("DEPS_ROOT_TARGET_NOT_EMPTY: {}", target.display()));
+    }
+    let npm_target = crate::config::dependencies::npm_deps_root_from(target);
+    if npm_target.is_file() {
+        return Err(format!(
+            "DEPS_ROOT_TARGET_NOT_DIR: {}",
+            npm_target.display()
+        ));
+    }
+    if !super::data_dir::is_dir_empty(&npm_target) {
+        return Err(format!(
+            "DEPS_ROOT_TARGET_NOT_EMPTY: {}",
+            npm_target.display()
+        ));
     }
     probe_writable(target)
 }
@@ -565,6 +631,21 @@ mod tests {
         std::fs::write(&file, "preserve").unwrap();
         assert!(validate_target(&source, &file.join("copy")).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "preserve");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_rejects_a_filled_npm_sibling_target() {
+        let root = temp_dir("validate-npm");
+        let source = root.join("dependencies");
+        std::fs::create_dir_all(&source).unwrap();
+        let target = root.join("moved-deps");
+        let npm_target = crate::config::dependencies::npm_deps_root_from(&target);
+        std::fs::create_dir_all(&npm_target).unwrap();
+        std::fs::write(npm_target.join("core.txt"), "existing").unwrap();
+        assert!(
+            matches!(validate_target(&source, &target), Err(ref error) if error.starts_with("DEPS_ROOT_TARGET_NOT_EMPTY:")),
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

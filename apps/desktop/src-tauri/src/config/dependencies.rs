@@ -199,11 +199,12 @@ pub fn restore_mapping<R: Runtime>(
     write_mapping(app, &next)
 }
 
-/// 记录单个依赖的安装根（`None` = 系统环境）。
-///
-/// 映射表的唯一写入口；写入失败只告警——解析链路在下次启动时按清单默认根兜底，
-/// 不该因为一次落盘失败阻断安装/启动。
-pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>) {
+/// 写入单个依赖的安装根并返回错误，供调用方把活动根切换与映射落盘作为一次提交。
+pub fn try_record<R: Runtime>(
+    app: &AppHandle<R>,
+    key: &str,
+    value: Option<PathBuf>,
+) -> Result<(), String> {
     let _guard = MAPPING_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -211,18 +212,26 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>)
     let mut next = current.clone();
     next.set(key, value);
     if next.0 == current.0 {
-        return;
+        return Ok(());
     }
-    if let Err(error) = write_mapping(app, &next) {
+    write_mapping(app, &next)?;
+    log::info!(
+        "dependency mapping updated: {key} = {}",
+        next.0
+            .get(key)
+            .and_then(|value| value.clone())
+            .unwrap_or_else(|| "<system>".to_string())
+    );
+    Ok(())
+}
+
+/// 记录单个依赖的安装根（`None` = 系统环境）。
+///
+/// 写入失败只告警——解析链路在下次启动时按清单默认根兜底，
+/// 不该因为一次落盘失败阻断安装/启动。需要感知失败的活动核心切换使用 [`try_record`]。
+pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>) {
+    if let Err(error) = try_record(app, key, value) {
         log::warn!("DEPENDENCY_MAPPING_RECORD_FAILED: {key}: {error}");
-    } else {
-        log::info!(
-            "dependency mapping updated: {key} = {}",
-            next.0
-                .get(key)
-                .and_then(|value| value.clone())
-                .unwrap_or_else(|| "<system>".to_string())
-        );
     }
 }
 

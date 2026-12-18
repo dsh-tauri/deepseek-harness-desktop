@@ -50,12 +50,21 @@ pub async fn install(
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     log::debug!("Main window obtained");
     // 依赖任务清单的唯一构造点在下载层，安装流程与映射回写共用同一组任务。
-    let tasks = download::tasks();
+    let core_asar = config::get_store_dat_setting(app_handle).core_asar;
+    let mut tasks = download::tasks();
+    if !core_asar {
+        if let Some(index) = tasks
+            .iter()
+            .position(|task| task.kind() == download::InstallKind::Pnpm)
+        {
+            let pnpm = tasks.remove(index);
+            tasks.insert(0, pnpm);
+        }
+    }
     // 必须在下载前解析 release 元数据：下载地址和摘要必须属于同一固定 tag。
     // 若先下载 latest、再因 API 限流从 Atom/HTML 解析 tag，latest 在两次请求间
     // 发生切换就会把另一份资产拿来匹配摘要，最终触发 INTEGRITY_CHECK_FAILED。
     let dsh_missing = !download::Dsh.check_installed(app_handle);
-    let core_asar = config::get_store_dat_setting(app_handle).core_asar;
     if core_asar && dsh_latest.is_none() && dsh_missing {
         for attempt in 0..3 {
             // 安装目标跟随最新稳定发行版（推荐版本策略已废弃）：否则「提示有稳定版更新」
@@ -144,7 +153,17 @@ pub async fn install(
             log::info!("Installing npm core {version} into {}", dest.display());
             crate::service::core::install_into(app_handle, &dest, &version, &mut tracker).await?;
             tracker.skip_phases(1);
-            config::dependencies::record(app_handle, config::dependencies::DEP_DSH, Some(dest));
+            crate::service::core::ensure_app_core_supported(
+                &dest,
+                Some(&version),
+                config::manifest::minimum_dsh_version(app_handle).as_deref(),
+            )?;
+            config::dependencies::try_record(
+                app_handle,
+                config::dependencies::DEP_DSH,
+                Some(dest),
+            )
+            .map_err(|error| format!("CORE_INSTALL_FAILED: {error}"))?;
             config::set_dsh_core_version(app_handle, &version);
             dsh_updated = true;
             continue;

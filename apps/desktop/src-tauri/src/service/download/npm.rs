@@ -41,6 +41,7 @@ pub fn sorted_versions(versions: impl IntoIterator<Item = String>) -> Vec<String
     let mut parsed: Vec<(semver::Version, String)> = versions
         .into_iter()
         .filter_map(|version| {
+            crate::service::fs_guard::validate_id(&version).ok()?;
             semver::Version::parse(&version)
                 .ok()
                 .map(|parsed| (parsed, version))
@@ -167,6 +168,7 @@ mod tests {
             "0.2.3".to_string(),
             "0.2.2-rc.9".to_string(),
             "garbage".to_string(),
+            "0.3.0+build.1".to_string(),
         ]);
         assert_eq!(versions, ["0.2.3", "0.2.2-rc.10", "0.2.2-rc.9"]);
     }

@@ -35,6 +35,13 @@ fn dependencies_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     config::dependencies::deps_root(app_handle)
 }
 
+fn same_dir(left: &Path, right: &Path) -> bool {
+    match (dunce::canonicalize(left), dunce::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => dunce::simplified(left) == dunce::simplified(right),
+    }
+}
+
 fn npm_dependencies_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     config::dependencies::npm_deps_root(app_handle)
 }
@@ -233,21 +240,24 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
         );
     }
 
-    // 激活的预打包信息：tag（可空，旧安装无记录）+ 安装目录状态
+    // 激活的预打包信息：tag（可空，旧安装无记录）+ 原地的 ASAR 目录状态。
+    // ASAR 核心固定保留在 `dependencies/dsh`，即使当前生效的是 npm 或本地核心也要
+    // 如实列出它的版本行；是否「当前使用」由实际活动根单独判断。
     let active_tag = config::get_store_dat_setting(app_handle).dsh_pkg_tag;
-    let active_dir = config::get_dsh_install_path(app_handle);
-    let active_present = config::core_entry_exists(&config::get_dsh_binary_path(app_handle));
+    let active_dir = dependencies_dir(app_handle).join("dsh");
+    let actual_active = config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
+    let active_running = source == CoreSource::App && same_dir(&actual_active, &active_dir);
+    let active_present = config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle));
     // 激活核心按「版本」而非 tag 匹配版本行：pkg 仓库会对同一版本重打包/打
     // 测试 tag，版本行去重后保留的 tag 未必等于本机安装时的记录 tag。按 tag
     // 精确匹配会让激活版本行误标「未下载」并在列表底部多出一条重复激活行。
     // 激活副本的引擎版本：发行包清单里 `dependencies["@deepseek-ai/dsh"]` 是打包时钉住的
     // 引擎版本（版本行的版本号就是它），顶层 `version` 还滞后一个发行版。旧记录没有版本
     // 号时从激活目录兜底读取。
-    let manifest_version = config::get_dsh_version(app_handle).or_else(|| {
-        (source == CoreSource::App && active_present)
-            .then(|| read_manifest_dsh_version(&active_dir))
-            .flatten()
-    });
+    let manifest_version = active_present
+        .then(|| read_manifest_dsh_version(&active_dir))
+        .flatten()
+        .or_else(|| config::get_dsh_version(app_handle));
     // 就地安装的激活副本（`dependencies/dsh` 那一份目录）的 release 身份只认 store 里的
     // tag 记录：引擎版本号只是"版本行的版本号"，凭它认领版本行会把这份目录标成另一个
     // tag 的已装行——切换找不到槽位（CORE_VERSION_NOT_DOWNLOADED）、卸载找不到目录
@@ -293,7 +303,6 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
         // 已安装的预打包核心：即使本次以本地核心运行（source=Local）也要如实标为
         // "已安装"，避免本地核心出现后预打包被当作未下载/消失（issue #54）。
         let in_place = installed_release.as_deref() == Some(version.as_str());
-        let is_active = in_place && source == CoreSource::App;
         // 就地安装的副本没有槽位目录，它的 release 身份取 store 里的 tag 记录：同版本被
         // 重打包时版本行去重后保留的 tag 未必是本机安装时的那个，按它生成的 id 切换/
         // 卸载会找不到目录（issue #790）。
@@ -302,12 +311,15 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
         } else {
             catalog_tag.as_str()
         };
-        if in_place {
-            active_rendered = true;
-        }
         let slot =
             existing_slot_dir(app_handle, tag).filter(|slot| installed_asar_slot(slot, app_handle));
-        let removable = !in_place && slot.is_some();
+        let slot_active = source == CoreSource::App
+            && slot.as_ref().is_some_and(|slot| same_dir(&actual_active, slot));
+        let is_active = (in_place && active_running) || slot_active;
+        if is_active {
+            active_rendered = true;
+        }
+        let removable = !in_place && !slot_active && slot.is_some();
         let (present, path, dir) = if in_place {
             let s = active_dir.to_string_lossy().into_owned();
             (active_present, s.clone(), s)
@@ -341,7 +353,7 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
     // 避免"本地核心出现后预打包消失"。
     // 随包内核已独立成行时不再兜底：`active_dir` 就是随包目录，再补一行会把下载版本
     // 的旧 tag 指向随包目录，出现重复且错误的「当前使用中」。
-    if !active_rendered && (active_present || active_legacy) && !bundled_active {
+    if !active_rendered && (active_running || active_legacy) && !bundled_active {
         rows.push(HarnessCore {
             id: "app".to_string(),
             source: CoreSource::App,
@@ -350,7 +362,7 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
             path: active_dir.to_string_lossy().into_owned(),
             dir: active_dir.to_string_lossy().into_owned(),
             present: true,
-            active: source == CoreSource::App && !active_legacy,
+            active: active_running && !active_legacy,
             removable: false,
             orphaned: active_legacy,
             bundled: false,
@@ -772,11 +784,11 @@ async fn rename_active_with_resweep(
 }
 
 fn active_asar_in_place<R: tauri::Runtime>(app_handle: &AppHandle<R>, slot: &str) -> bool {
+    let active_dir = dependencies_dir(app_handle).join("dsh");
     config::get_store_dat_setting(app_handle).dsh_pkg_tag.as_deref() == Some(slot)
-        && config::core_entry_exists(&config::dsh_binary_at(
-            &dependencies_dir(app_handle).join("dsh"),
-            app_handle,
-        ))
+        && config::core_entry_exists(&config::dsh_binary_at(&active_dir, app_handle))
+        && trusted_release_version(Some(slot), read_manifest_dsh_version(&active_dir).as_deref())
+            .is_some()
 }
 
 async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), String> {
@@ -807,8 +819,10 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
         Some(target_version.as_str()),
         config::manifest::minimum_dsh_version(app_handle).as_deref(),
     )?;
-    let already_running = running_npm(app_handle)
-        && config::get_dsh_core_version(app_handle).as_deref() == Some(slot);
+    let actual_active = config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
+    let already_running = active_source(app_handle) == CoreSource::App
+        && running_npm(app_handle)
+        && same_dir(&actual_active, &target_dir);
     if already_running {
         config::update_store_dat_setting(app_handle, |setting| {
             setting.active_core = Some(CoreSource::App.as_str().to_string());
@@ -816,15 +830,16 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
         return Ok(());
     }
     stop_harness_for_core_switch(app_handle).await?;
+    config::dependencies::try_record(
+        app_handle,
+        config::dependencies::DEP_DSH,
+        Some(target_dir),
+    )
+    .map_err(|error| format!("CORE_SWITCH_FAILED: {error}"))?;
     config::update_store_dat_setting(app_handle, |setting| {
         setting.active_core = Some(CoreSource::App.as_str().to_string());
         setting.dsh_core_version = Some(target_version);
     });
-    config::dependencies::record(
-        app_handle,
-        config::dependencies::DEP_DSH,
-        Some(target_dir),
-    );
     Ok(())
 }
 
@@ -1088,6 +1103,7 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
                 .to_string(),
         );
     }
+    let _transition_guard = workflow::acquire_core_transition().await?;
     let retired = id.strip_prefix("app-retired-");
     let Some(tag) = retired.or_else(|| id.strip_prefix("app-")) else {
         return Err(format!("CORE_INVALID_ID: {id}"));
@@ -1095,18 +1111,16 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
     // 路径安全：tag 需通过字符集白名单（tag 形如 `dsh-0.1.0-rc.8-<commit>`），
     // 拒绝 `..`、分隔符等，防止 `remove_core("app-..")` 把目标推出依赖根目录。
     fs_guard::validate_id(tag)?;
-    let asar_dir = existing_slot_dir(app_handle, tag);
-    let npm_dir = existing_npm_slot_dir(app_handle, tag);
-    let (dir, is_asar_slot) = match (asar_dir, npm_dir) {
-        (Some(dir), _) => (dir, true),
-        (None, Some(dir)) => (dir, false),
+    let dir = match (
+        existing_slot_dir(app_handle, tag),
+        existing_npm_slot_dir(app_handle, tag),
+    ) {
+        (Some(dir), _) => dir,
+        (None, Some(dir)) => dir,
         (None, None) => return Err(format!("CORE_VERSION_NOT_FOUND: {tag}")),
     };
-    let active_here = if is_asar_slot {
-        running_asar(app_handle) && config::get_dsh_pkg_tag(app_handle).as_deref() == Some(tag)
-    } else {
-        running_npm(app_handle) && config::get_dsh_core_version(app_handle).as_deref() == Some(tag)
-    };
+    let active_root = config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH);
+    let active_here = active_source(app_handle) == CoreSource::App && same_dir(&active_root, &dir);
     if retired.is_none() && active_here {
         return Err(format!(
             "CORE_ACTIVE_VERSION: cannot remove in-use version {tag}"
