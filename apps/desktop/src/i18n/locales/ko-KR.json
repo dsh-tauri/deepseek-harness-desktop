@@ -17,6 +17,7 @@
   "preinstall.title": "추천 플러그인 설치",
   "preinstall.subtitle": "시작하기 전에 설치할 플러그인을 선택하십시오. 나중에 설정 → 플러그인 마켓에서 관리할 수 있습니다.",
   "preinstall.recommend": "권장",
+  "preinstall.new": "신규",
   "preinstall.transfer": "릴레이",
   "preinstall.fix": "수정",
   "preinstall.installed": "설치됨",

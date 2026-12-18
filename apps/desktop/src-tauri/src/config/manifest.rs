@@ -6,7 +6,7 @@
 //! 空清单——插件目录不是启动硬依赖；依赖映射的读写见 [`super::dependencies`]。
 
 use crate::AppHandle;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -61,7 +61,7 @@ pub struct PluginEntry {
     pub id: String,
     pub spec: String,
     pub name: String,
-    pub description: String,
+    pub description: PluginDescription,
     /// 仓库地址（历史字段名 `repoUrl`）
     pub repo: String,
     /// profile `dependencies`/`bundles` 中的实际包名；缺省与 `id` 相同
@@ -69,6 +69,7 @@ pub struct PluginEntry {
     pub recommended: bool,
     /// 「修复」类项（Windows 极简模式），默认勾选
     pub fix: bool,
+    pub new: bool,
     /// 首次引导默认勾选
     pub checked: bool,
     /// 仅 Windows 列出
@@ -77,6 +78,65 @@ pub struct PluginEntry {
     /// 版本区间声明：`"latest"` 字符串或（插件版本区间 ↔ 核心版本区间）配对矩阵
     #[serde(default, deserialize_with = "deserialize_version")]
     pub version: Option<PluginVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PluginDescription {
+    Text(String),
+    Localized(LocalizedDescription),
+}
+
+impl Default for PluginDescription {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+
+impl From<String> for PluginDescription {
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+
+impl From<&str> for PluginDescription {
+    fn from(value: &str) -> Self {
+        Self::Text(value.to_string())
+    }
+}
+
+impl From<LocalizedDescription> for PluginDescription {
+    fn from(value: LocalizedDescription) -> Self {
+        Self::Localized(value)
+    }
+}
+
+impl PluginDescription {
+    pub fn localized(&self) -> LocalizedDescription {
+        match self {
+            Self::Text(text) => LocalizedDescription {
+                en: text.clone(),
+                cn: String::new(),
+            },
+            Self::Localized(description) => description.clone(),
+        }
+    }
+
+    pub fn fallback_text(&self) -> &str {
+        match self {
+            Self::Text(text) => text,
+            Self::Localized(description) if !description.en.is_empty() => &description.en,
+            Self::Localized(description) => &description.cn,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalizedDescription {
+    pub en: String,
+    #[serde(default)]
+    pub cn: String,
 }
 
 /// 插件版本声明
@@ -647,6 +707,60 @@ mod tests {
                 "windows".to_string(),
                 "node.exe".to_string()
             )]))
+        );
+    }
+
+    #[test]
+    fn plugin_description_accepts_legacy_string_and_localized_object() {
+        let manifest = parse(
+            r#"{"plugins":{"preset":[
+                {"id":"plain","spec":"plain","name":"Plain","description":"Plain text","repo":"u"},
+                {"id":"localized","spec":"localized","name":"Localized","description":{"en":"English","cn":"中文"},"new":true,"repo":"u"}
+            ]}}"#,
+        )
+        .expect("manifest should parse");
+        let plain = &manifest.plugins.preset[0];
+        let localized = &manifest.plugins.preset[1];
+        assert_eq!(
+            plain.description,
+            PluginDescription::Text("Plain text".into())
+        );
+        assert!(!plain.new);
+        assert_eq!(
+            localized.description,
+            PluginDescription::Localized(LocalizedDescription {
+                en: "English".into(),
+                cn: "中文".into(),
+            })
+        );
+        assert!(localized.new);
+    }
+
+    #[test]
+    fn plugin_description_localizes_plain_text_and_falls_back_to_available_language() {
+        let plain = PluginDescription::Text("Plain text".into());
+        assert_eq!(
+            plain.localized(),
+            LocalizedDescription {
+                en: "Plain text".into(),
+                cn: String::new(),
+            }
+        );
+        assert_eq!(plain.fallback_text(), "Plain text");
+        let localized = PluginDescription::Localized(LocalizedDescription {
+            en: String::new(),
+            cn: "中文".into(),
+        });
+        assert_eq!(localized.fallback_text(), "中文");
+    }
+
+    #[test]
+    fn localized_description_rejects_unknown_keys() {
+        assert!(
+            parse(
+                r#"{"plugins":{"preset":[{"id":"x","spec":"x","name":"X","description":{"en":"E","cn":"C","zh":"Z"},"repo":"u"}]}}"#,
+            )
+            .is_err()
         );
     }
 

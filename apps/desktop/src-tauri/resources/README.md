@@ -175,9 +175,13 @@ To propose a new preset plugin, open a PR that adds one entry:
   "id": "npm-package-name",
   "spec": "npm-package-name | github:owner/repo",
   "name": "Display name",
-  "description": "English description. · 中文描述",
+  "description": {
+    "en": "English description.",
+    "cn": "中文描述。"
+  },
   "repo": "https://github.com/owner/repo",
   "recommended": true,
+  "new": true,
   "checked": true,
   "version": [{ "version": "^0.19.1", "dsh": "^0.1.7-rc.1" }]
 }
@@ -189,10 +193,11 @@ To propose a new preset plugin, open a PR that adds one entry:
 | `spec`        | yes      | Dependency form passed to `dsh plugin add` (npm name or `github:owner/repo`) |
 | `package`     | no       | Real npm package name when it differs from `id`                          |
 | `name`        | yes      | Display name                                                            |
-| `description` | yes      | Shown in the wizard; bilingual (`en. · 中文`) is encouraged             |
+| `description` | yes      | Localized object with `en` and `cn`; the wizard picks `cn` for Chinese and `en` otherwise, falling back when one is missing. A plain string is still accepted for compatibility |
 | `repo`        | yes      | Repository page, opened via the "open repo" button                      |
 | `recommended` | no       | Green "recommended" chip (defaults to `false`)                          |
 | `fix`         | no       | Yellow "fix" chip, checked by default — reserved for Windows minimal-mode fixes (defaults to `false`) |
+| `new`         | no       | Blue "new" chip shown after the status chips in the wizard (defaults to `false`) |
 | `checked`     | no       | Pre-checked in the first-run wizard (defaults to `false`)                |
 | `winOnly`     | no       | Only listed on Windows (defaults to `false`)                            |
 | `version`     | no       | Version-range declaration: a plain string (e.g. `"latest"`) or a matrix of `{ "version": <plugin range>, "dsh": <core range> }` pairs |

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use crate::AppHandle;
+use crate::config::manifest::LocalizedDescription;
 
 use super::preset::{load_deprecated_ids, load_presets, PreinstallPluginInfo};
 
@@ -89,11 +90,12 @@ pub(crate) fn is_installed(app_handle: &AppHandle, id: &str) -> bool {
 pub struct PreinstallPlugin {
     pub id: String,
     pub name: String,
-    pub description: String,
+    pub description: LocalizedDescription,
     pub repo_url: String,
     pub recommended: bool,
     /// 是否为「修复」类项（前端渲染黄色 chip，默认勾选）
     pub fix: bool,
+    pub new: bool,
     /// 无 chip 但默认勾选（首次引导直接勾上，不标「推荐」）
     pub default_checked: bool,
     /// 显式声明首次引导不默认勾选（仍可标「推荐」chip，但不预选）
@@ -133,10 +135,11 @@ pub fn list(app_handle: &AppHandle) -> Vec<PreinstallPlugin> {
             PreinstallPlugin {
                 id: p.id,
                 name: p.name,
-                description: p.description,
+                description: p.description.localized(),
                 repo_url: p.repo_url,
                 recommended: p.recommended,
                 fix: p.fix,
+                new: p.new,
                 default_checked: p.default_checked,
                 default_unchecked: p.default_unchecked,
                 installed: is_installed,
@@ -281,10 +284,11 @@ mod tests {
             spec: "github:baihejiangnan/dsh-session-context-menu".into(),
             package: Some("@baihejiangnan/dsh-session-context-menu".into()),
             name: "DSH Session Context Menu".into(),
-            description: String::new(),
+            description: String::new().into(),
             repo_url: String::new(),
             recommended: false,
             fix: false,
+            new: false,
             default_checked: true,
             default_unchecked: false,
             version: None,
@@ -303,5 +307,31 @@ mod tests {
             ..installed
         };
         assert_eq!(installed_name(&plain), "dsh-session-context-menu");
+    }
+
+    #[test]
+    fn preinstall_plugin_serializes_localized_description_and_new_flag() {
+        let plugin = PreinstallPlugin {
+            id: "x".into(),
+            name: "X".into(),
+            description: LocalizedDescription {
+                en: "English".into(),
+                cn: "中文".into(),
+            },
+            repo_url: String::new(),
+            recommended: true,
+            fix: false,
+            new: true,
+            default_checked: true,
+            default_unchecked: false,
+            installed: false,
+            unsupported: false,
+        };
+        let json = serde_json::to_value(plugin).expect("serialize preinstall plugin");
+        assert_eq!(
+            json["description"],
+            serde_json::json!({ "en": "English", "cn": "中文" })
+        );
+        assert_eq!(json["new"], true);
     }
 }

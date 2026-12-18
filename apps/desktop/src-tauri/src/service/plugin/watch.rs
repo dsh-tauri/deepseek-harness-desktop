@@ -206,7 +206,7 @@ pub(crate) fn parse_plugins(profile: &Path, presets: &[PreinstallPluginInfo]) ->
                 description: meta
                     .as_ref()
                     .and_then(|m| m.description.clone())
-                    .or_else(|| preset.map(|p| p.description.clone()))
+                    .or_else(|| preset.map(|p| p.description.fallback_text().to_string()))
                     .unwrap_or_default(),
                 repo_url,
                 bundled: bundled.contains(id.as_str()),
@@ -386,10 +386,15 @@ mod tests {
             id: "dshmarket".into(),
             spec: "dshmarket".into(),
             name: "DSH Market".into(),
-            description: "Visual plugin market".into(),
+            description: crate::config::manifest::LocalizedDescription {
+                en: "Visual plugin market".into(),
+                cn: "可视化插件市场".into(),
+            }
+            .into(),
             repo_url: "https://github.com/dsh-market/dsh-market".into(),
             recommended: true,
             fix: false,
+            new: false,
             default_checked: false,
             default_unchecked: false,
             version: None,
@@ -518,6 +523,7 @@ mod tests {
             repo_url: "https://github.com/dsh-tauri/dsh-tauri".into(),
             recommended: true,
             fix: false,
+            new: false,
             default_checked: false,
             default_unchecked: false,
             version: None,

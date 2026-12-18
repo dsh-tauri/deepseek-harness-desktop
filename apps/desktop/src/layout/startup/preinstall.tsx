@@ -1,7 +1,6 @@
-import type { IconComponent } from './loadable'
 import type { PluginProcess } from '@/store/modules/plugins'
 import type { PreinstallPlugin } from '@/store/modules/preinstall'
-import { ArrowUpRightFromSquare, ArrowUturnCcwLeft, BranchesRightArrowRight, Comments, Copy, Cubes3Overlap, FaceRobot, FileText, Gear, Globe, Layers, LayoutSideContentLeft, PlugConnection, ShoppingCart, Sparkles, Xmark } from '@gravity-ui/icons'
+import { ArrowUpRightFromSquare, Copy, PlugConnection, Xmark } from '@gravity-ui/icons'
 import { Button, Card, Checkbox, Chip, ScrollShadow, Spinner, Switch, Typography } from '@heroui/react'
 import { useMount } from '@reause/core'
 import { invoke } from '@tauri-apps/api/core'
@@ -16,6 +15,7 @@ import { useListen } from '@/hooks/use-listen'
 import { useDshPluginsManager } from '@/hooks/use-plugins-manager'
 import { store } from '@/store'
 import { writeClipboardText } from '@/utils/clipboard'
+import { PLUGIN_ICONS } from './preinstall.icons'
 
 /**
  * 预装插件引导页：首次安装（或老版本升级）后展示推荐插件列表，
@@ -50,20 +50,12 @@ function initialCheckedSet(plugins: readonly PreinstallPlugin[], isFirstTime: bo
 
 const TRANSFER_PLUGINS = new Set(['dsh-neartoken'])
 
-/** 预设插件标识 → 图标；清单新增预设时回落通用图标，不因缺映射而空白 */
-const PLUGIN_ICONS: Record<string, IconComponent | undefined> = {
-  'dshmarket': ShoppingCart,
-  'dsh-better-sidebar': LayoutSideContentLeft,
-  'ds-bot': FaceRobot,
-  'ds-harness-remote': Globe,
-  'dsh-rewind-plugin': ArrowUturnCcwLeft,
-  'billion-context': Cubes3Overlap,
-  'dsh-office-kit': FileText,
-  'dsh-niub': Gear,
-  'dsh-third-kernel': BranchesRightArrowRight,
-  '@xmanrui/dsh-im': Comments,
-  '@changfenhuang/dsh-genui': Sparkles,
-  'dsh-context': Layers,
+function localizedDescription(description: PreinstallPlugin['description'], language: string): string {
+  const chinese = language.toLowerCase().startsWith('zh')
+  const preferred = (chinese ? description.cn : description.en)?.trim()
+  if (preferred)
+    return preferred
+  return (chinese ? description.en : description.cn)?.trim() ?? ''
 }
 
 /** 插件卡片：图标 + 名称 + 状态 chip 在顶，描述居中，开关居底部右侧 */
@@ -76,9 +68,10 @@ function PluginCard({ plugin, checked, toUninstall, disabled, onToggle, onOpenRe
   onToggle: (id: string, checked: boolean) => void
   onOpenRepo: (id: string) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const PluginIcon = PLUGIN_ICONS[plugin.id] ?? PlugConnection
   const transfer = TRANSFER_PLUGINS.has(plugin.id)
+  const description = localizedDescription(plugin.description, i18n.resolvedLanguage || i18n.language || '')
 
   return (
     <Card
@@ -119,11 +112,16 @@ function PluginCard({ plugin, checked, toUninstall, disabled, onToggle, onOpenRe
             {t('preinstall.to_uninstall')}
           </Chip>
         </If>
+        <If cond={plugin.new}>
+          <Chip size="sm" variant="soft" color="accent" className="shrink-0 font-medium">
+            {t('preinstall.new')}
+          </Chip>
+        </If>
       </div>
 
-      <If cond={plugin.description !== ''}>
+      <If cond={description !== ''}>
         <Ellipsis lineClamp={2} className="text-[11px] leading-[17px] text-muted my-auto" tooltipClassName="bg-panel text-ink border border-line">
-          {plugin.description}
+          {description}
         </Ellipsis>
       </If>
 

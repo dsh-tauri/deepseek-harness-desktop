@@ -17,6 +17,7 @@
   "preinstall.title": "Установить рекомендуемые плагины",
   "preinstall.subtitle": "Выберите плагины для установки перед запуском. Управлять ими можно позже в Настройки → Магазин плагинов.",
   "preinstall.recommend": "Рекомендуемые",
+  "preinstall.new": "Новое",
   "preinstall.transfer": "Ретранслятор",
   "preinstall.fix": "Исправить",
   "preinstall.installed": "Установлено",

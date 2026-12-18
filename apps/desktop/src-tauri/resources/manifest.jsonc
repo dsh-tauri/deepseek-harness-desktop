@@ -137,7 +137,10 @@
         "id": "dsh-neartoken",
         "spec": "dsh-neartoken",
         "name": "DSH NearToken",
-        "description": "把 New API 站点接入 DSH 的模型供应商：设备授权登录、按渠道分组的三级模型/分组/推理强度选择器与模型白名单。 ｜ Sign in to a New API deployment (NearToken) from the settings page: device authorization, a three-level model / group / reasoning-effort picker, and a model whitelist.",
+        "description": {
+          "en": "Sign in to a New API deployment (NearToken) from the settings page: device authorization, a three-level model / group / reasoning-effort picker, and a model whitelist.",
+          "cn": "把 New API 站点接入 DSH 的模型供应商：设备授权登录、按渠道分组的三级模型/分组/推理强度选择器与模型白名单。"
+        },
         "repo": "https://github.com/HuanLinOTO/dsh-neartoken",
         "recommended": true,
         "checked": true,
@@ -147,7 +150,10 @@
         "id": "dsh-better-sidebar",
         "spec": "dsh-better-sidebar",
         "name": "DSH Better Sidebar",
-        "description": "开放的侧边栏底座，支持三方拓展注册新侧边栏页面。内置文件渲染编辑/终端/侧边对话/Git/子代理页面 ｜ Open sidebar foundation, supports third-party extensions to register new sidebar pages. Built-in file rendering/editing, terminal, side chat, Git, and sub-agent pages.",
+        "description": {
+          "en": "Open sidebar foundation, supports third-party extensions to register new sidebar pages. Built-in file rendering/editing, terminal, side chat, Git, and sub-agent pages.",
+          "cn": "开放的侧边栏底座，支持三方拓展注册新侧边栏页面。内置文件渲染编辑/终端/侧边对话/Git/子代理页面"
+        },
         "repo": "https://github.com/omdsh-dev/DSH-better-sidebar",
         "recommended": true,
         "checked": true,
@@ -157,9 +163,13 @@
         "id": "ds-bot",
         "spec": "ds-bot",
         "name": "DS Bot",
-        "description": "把 DSH 变成一支长期在线的机器人团队：主机器人、机器人之间互发消息与群聊，手机和浏览器也可接入。 ｜ Turn DSH into a team of long-lived bots with a main bot, bot-to-bot messages and group chats, plus mobile and browser access.",
+        "description": {
+          "en": "Turn DSH into a team of long-lived bots with a main bot, bot-to-bot messages and group chats, plus mobile and browser access.",
+          "cn": "把 DSH 变成一支长期在线的机器人团队：主机器人、机器人之间互发消息与群聊，手机和浏览器也可接入。"
+        },
         "repo": "https://github.com/Fei-Craft/DS-Bot",
         "recommended": true,
+        "new": true,
         "checked": false,
         "version": "latest"
       },
@@ -167,7 +177,10 @@
         "id": "ds-harness-remote",
         "spec": "ds-harness-remote",
         "name": "DSH Harness Remote",
-        "description": "把本机 Harness 通过端到端加密的 P2P / 中继开放给网页与手机客户端，不需要公网端口 · End-to-end encrypted remote access to your local Harness from web and mobile clients, no public port needed.",
+        "description": {
+          "en": "End-to-end encrypted remote access to your local Harness from web and mobile clients, no public port needed.",
+          "cn": "把本机 Harness 通过端到端加密的 P2P / 中继开放给网页与手机客户端，不需要公网端口"
+        },
         "repo": "https://github.com/liguobao/ds-harness-remote",
         "recommended": true,
         "checked": false,
@@ -177,7 +190,10 @@
         "id": "dsh-rewind-plugin",
         "spec": "dsh-rewind-plugin",
         "name": "DSH Rewind",
-        "description": "便捷无感的同窗口内对话回退，从不新建分支；自带轻量工作区备份，可一并还原文件（Claude Code /rewind 语义）。 · DSH plugin: effortless in-window conversation rewind — never forking a new session; ships a lightweight workspace backup that restores files together with the rewind (Claude Code /rewind semantics).",
+        "description": {
+          "en": "DSH plugin: effortless in-window conversation rewind — never forking a new session; ships a lightweight workspace backup that restores files together with the rewind (Claude Code /rewind semantics).",
+          "cn": "便捷无感的同窗口内对话回退，从不新建分支；自带轻量工作区备份，可一并还原文件（Claude Code /rewind 语义）。"
+        },
         "repo": "https://github.com/SiriLee/dsh-rewind",
         "recommended": true,
         "checked": true,
@@ -187,7 +203,10 @@
         "id": "dsh-office-kit",
         "spec": "dsh-office-kit",
         "name": "DSH Office Kit",
-        "description": "Office documents, PDF, presentations, and spreadsheets for DeepSeek Harness",
+        "description": {
+          "en": "Office documents, PDF, presentations, and spreadsheets for DeepSeek Harness",
+          "cn": "为 DeepSeek Harness 提供 Office 文档、PDF、演示文稿和电子表格处理能力"
+        },
         "repo": "https://github.com/hairyf/dsh-office-kit",
         "recommended": true,
         "checked": false,
@@ -197,7 +216,10 @@
         "id": "dsh-third-kernel",
         "spec": "dsh-third-kernel@0.1.0",
         "name": "DSH Third Kernel",
-        "description": "接入本机已登录的 Codex 与 Claude Code，切换第三方内核会话、模型与推理强度，沿用 DSH 会话权限。 ｜ Use local Codex and Claude Code kernels with native model selection, reasoning controls, and DSH session permissions.",
+        "description": {
+          "en": "Use local Codex and Claude Code kernels with native model selection, reasoning controls, and DSH session permissions.",
+          "cn": "接入本机已登录的 Codex 与 Claude Code，切换第三方内核会话、模型与推理强度，沿用 DSH 会话权限。"
+        },
         "repo": "https://github.com/hairyf/dsh-third-kernel",
         "recommended": false,
         "checked": false
@@ -206,29 +228,39 @@
         "id": "dsh-niub",
         "spec": "dsh-niub",
         "name": "DSH Niubash",
-        "description": "隐藏 Windows 上的 pwsh 并添加原生 Niubash Bash 工具。 ｜ Hide Windows pwsh and add a native Niubash Bash tool to DeepSeek Harness.",
+        "description": {
+          "en": "Hide Windows pwsh and add a native Niubash Bash tool to DeepSeek Harness.",
+          "cn": "隐藏 Windows 上的 pwsh 并添加原生 Niubash Bash 工具。"
+        },
         "repo": "https://github.com/hairyf/dsh-niub",
         "recommended": true,
+        "new": true,
         "checked": true,
         "winOnly": true,
-        "version": "latest"
-      },
-      {
-        "id": "dsh-pet-lite",
-        "spec": "dsh-pet-lite",
-        "name": "DSH Pet Lite",
-        "description": "轻量桌宠插件：设置页分区、会话活动驱动的动画，以及一个透明置顶的桌宠窗口。 ｜ Lightweight desktop pet with a settings section, session-activity animations, and a transparent always-on-top window.",
-        "repo": "https://github.com/hairyf/dsh-pet-lite",
-        "recommended": false,
-        "checked": false,
         "version": "latest"
       },
       {
         "id": "@xmanrui/dsh-im",
         "spec": "@xmanrui/dsh-im",
         "name": "DSH IM",
-        "description": "通过扫码或机器人凭据把IM机器人接入DeepSeek Harness（支持飞书、微信、钉钉、企业微信、QQ、Slack、Telegram、Discord和WhatsApp）。 Connect IM bots to DeepSeek Harness via QR code or credentials (9 channels).",
+        "description": {
+          "en": "Connect IM bots to DeepSeek Harness via QR code or credentials (9 channels).",
+          "cn": "通过扫码或机器人凭据把 IM 机器人接入 DeepSeek Harness（支持飞书、微信、钉钉、企业微信、QQ、Slack、Telegram、Discord 和 WhatsApp）。"
+        },
         "repo": "https://github.com/xmanrui/dsh-im",
+        "recommended": false,
+        "checked": false,
+        "version": "latest"
+      },
+      {
+        "id": "dsh-pet-lite",
+        "spec": "dsh-pet-lite",
+        "name": "DSH Pet Lite",
+        "description": {
+          "en": "Lightweight desktop pet with a settings section, session-activity animations, and a transparent always-on-top window.",
+          "cn": "轻量桌宠插件：设置页分区、会话活动驱动的动画，以及一个透明置顶的桌宠窗口。"
+        },
+        "repo": "https://github.com/hairyf/dsh-pet-lite",
         "recommended": false,
         "checked": false,
         "version": "latest"
@@ -238,7 +270,10 @@
         "spec": "dshmarket",
         "name": "DSH Market",
         "repo": "https://github.com/dsh-market/dsh-market",
-        "description": "The plugin market inside DeepSeek Harness — browse, search, one-click install · DSH 可视化插件市场",
+        "description": {
+          "en": "The plugin market inside DeepSeek Harness — browse, search, one-click install",
+          "cn": "DSH 可视化插件市场"
+        },
         "recommended": false,
         "checked": false,
         "version": "latest"
@@ -247,7 +282,10 @@
         "id": "@changfenhuang/dsh-genui",
         "spec": "@changfenhuang/dsh-genui",
         "name": "DSH GenUI",
-        "description": "交互式界面插件，通过 dsh-ui 代码块在助手回复中直接呈现布局、图表、绘图、表单、测验、Mermaid 和 3D 场景，并将交互事件回传模型。内含宿主插件、浏览器渲染器和 genui 技能。 ｜ GenUI for DeepSeek Harness: interactive UI components rendered inline in assistant replies via the dsh-ui fence — layout, charts, plots, forms, quizzes, mermaid, 3D scenes, and an action event loop back to the model. Ships the fence-teaching host plugin, the browser renderer (client half), and the genui skill.",
+        "description": {
+          "en": "GenUI for DeepSeek Harness: interactive UI components rendered inline in assistant replies via the dsh-ui fence — layout, charts, plots, forms, quizzes, mermaid, 3D scenes, and an action event loop back to the model. Ships the fence-teaching host plugin, the browser renderer (client half), and the genui skill.",
+          "cn": "交互式界面插件，通过 dsh-ui 代码块在助手回复中直接呈现布局、图表、绘图、表单、测验、Mermaid 和 3D 场景，并将交互事件回传模型。内含宿主插件、浏览器渲染器和 genui 技能。"
+        },
         "repo": "https://github.com/omdsh-dev/dsh-genui",
         "recommended": false,
         "checked": false,
@@ -257,7 +295,10 @@
         "id": "dsh-context",
         "spec": "dsh-context",
         "name": "DSH Context",
-        "description": "一站式 DeepSeek Harness 上下文可视化插件，Context 面板及浏览器和侧边栏与 Context 命令，透视上下文组成、演进、压缩、剪枝等事件与动作。 ｜ The best DeepSeek Harness plugin for context insight and management, with context dashboard / browser / sidebar and context command, for context statistics, composition, breakdown, evolution details, understanding how the context is made of, and how it evolves.",
+        "description": {
+          "en": "The best DeepSeek Harness plugin for context insight and management, with context dashboard / browser / sidebar and context command, for context statistics, composition, breakdown, evolution details, understanding how the context is made of, and how it evolves.",
+          "cn": "一站式 DeepSeek Harness 上下文可视化插件，Context 面板及浏览器和侧边栏与 Context 命令，透视上下文组成、演进、压缩、剪枝等事件与动作。"
+        },
         "repo": "https://github.com/bowenliang123/dsh-context",
         "recommended": false,
         "checked": false,
@@ -267,7 +308,10 @@
         "id": "billion-context",
         "spec": "billion-context",
         "name": "Billion Context",
-        "description": "基本稳定可用。上下文压缩插件，兼顾小窗口（100K 上下文足矣）、节省 Token（用量减少至约五分之一）和超长会话（数月级别、几十亿 Token 单会话）。 ｜ A context-compression plugin for small context windows (a 100K context is enough), token savings (5x fewer tokens), and month-long single sessions (billions of tokens). billion-context is all you need",
+        "description": {
+          "en": "A context-compression plugin for small context windows (a 100K context is enough), token savings (5x fewer tokens), and month-long single sessions (billions of tokens). billion-context is all you need",
+          "cn": "基本稳定可用。上下文压缩插件，兼顾小窗口（100K 上下文足矣）、节省 Token（用量减少至约五分之一）和超长会话（数月级别、几十亿 Token 单会话）。"
+        },
         "repo": "https://github.com/ranxianglei/billion-context",
         "recommended": false,
         "checked": false,

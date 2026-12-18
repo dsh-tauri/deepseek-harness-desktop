@@ -1,12 +1,18 @@
 /** 预装插件列表项（与 Rust service::plugin::PreinstallPlugin 对齐） */
+export interface PreinstallDescription {
+  en: string
+  cn?: string
+}
+
 export interface PreinstallPlugin {
   id: string
   name: string
-  description: string
+  description: PreinstallDescription
   repo_url: string
   recommended: boolean
   /** “修复”类项（Windows 极简模式修复）：黄色 chip，默认勾选 */
   fix: boolean
+  new: boolean
   /** 无 chip 但默认勾选（首次引导直接勾上，不标「推荐」） */
   defaultChecked: boolean
   /** 显式声明首次引导不默认勾选（仍可标「推荐」chip，但不预选） */

@@ -3,6 +3,7 @@ export type { BlockedRefusal } from './store'
 export type {
   IncompatibleVersion,
   PolicyBlockedVersion,
+  PreinstallDescription,
   PreinstallLogPayload,
   PreinstallPlugin,
   PreinstallSelection,

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 use crate::config;
-use crate::config::manifest::{Manifest, PluginEntry, PluginVersion};
+use crate::config::manifest::{Manifest, PluginDescription, PluginEntry, PluginVersion};
 
 /// 插件静态信息，对应清单中的条目
 #[derive(Debug, Clone)]
@@ -29,12 +29,14 @@ pub struct PreinstallPluginInfo {
     /// 默认与 `id` 相同；scoped 包或 id 与包名不同时显式指定。
     pub package: Option<String>,
     pub name: String,
-    pub description: String,
+    pub description: PluginDescription,
     pub repo_url: String,
     /// 绿色「推荐」chip，默认勾选
     pub recommended: bool,
     /// 黄色「修复」chip，默认勾选（Windows 极简模式修复项）
     pub fix: bool,
+    /// 预设新增标记
+    pub new: bool,
     /// 无 chip 但默认勾选（不标「推荐」，首次引导仍直接勾上）
     pub default_checked: bool,
     /// 显式声明首次引导不默认勾选：仍可标「推荐」chip，但不预选（如 dsh-im）
@@ -70,6 +72,7 @@ fn plugin_info(entry: PluginEntry, internal: bool) -> PreinstallPluginInfo {
         repo_url: entry.repo,
         recommended: entry.recommended,
         fix: entry.fix,
+        new: entry.new,
         default_checked: checked && !entry.recommended,
         default_unchecked: !checked,
         win_only: entry.win_only,
@@ -188,10 +191,11 @@ fn discover_dev_internal_plugins_at(root: &Path) -> Vec<DevPluginCandidate> {
                 internal: true,
                 package: Some(name.clone()),
                 name: name.clone(),
-                description: manifest.description.unwrap_or_default(),
+                description: manifest.description.unwrap_or_default().into(),
                 repo_url,
                 recommended: false,
                 fix: false,
+                new: false,
                 default_checked: false,
                 default_unchecked: false,
                 version: None,
@@ -654,7 +658,7 @@ pub(crate) fn presets_from_manifest(
     let internal = merge_dev_internal_plugins(internal);
     plugins.extend(internal.into_iter().map(|mut plugin| {
         if let Some(description) = bundled_plugin_description(resources, &plugin.id) {
-            plugin.description = description;
+            plugin.description = description.into();
         }
         plugin
     }));
@@ -774,6 +778,25 @@ mod tests {
             assert_eq!(plugins[0].version, expected);
             assert_eq!(plugins[0].spec, "dshmarket");
         }
+    }
+
+    #[test]
+    fn plugin_localized_description_and_new_flag_are_projected() {
+        let raw = r#"{"plugins":{"preset":[{"id":"x","spec":"y","name":"X","description":{"en":"English","cn":"中文"},"new":true,"repo":"u"}]}}"#;
+        let plugins = plugin_infos_from(raw, false);
+        assert_eq!(plugins[0].description.fallback_text(), "English");
+        assert_eq!(plugins[0].description.localized().en, "English");
+        assert_eq!(plugins[0].description.localized().cn, "中文");
+        assert!(plugins[0].new);
+    }
+
+    #[test]
+    fn plugin_legacy_string_description_defaults_new_flag_to_false() {
+        let raw = r#"{"plugins":{"preset":[{"id":"x","spec":"y","name":"X","description":"Legacy","repo":"u"}]}}"#;
+        let plugins = plugin_infos_from(raw, false);
+        assert_eq!(plugins[0].description.localized().en, "Legacy");
+        assert_eq!(plugins[0].description.localized().cn, "");
+        assert!(!plugins[0].new);
     }
 
     /// 回归：Windows 安装包（NSIS/MSI）与开发产物把资源按 `resources/**` 前缀落盘到
@@ -1189,6 +1212,7 @@ mod tests {
                 repo_url: "static".into(),
                 recommended: false,
                 fix: false,
+                new: false,
                 default_checked: false,
                 default_unchecked: false,
                 version: None,
@@ -1200,10 +1224,11 @@ mod tests {
                 internal: true,
                 package: Some("keep-static".into()),
                 name: "keep-static".into(),
-                description: String::new(),
+                description: String::new().into(),
                 repo_url: String::new(),
                 recommended: false,
                 fix: false,
+                new: false,
                 default_checked: false,
                 default_unchecked: false,
                 version: None,
@@ -1215,7 +1240,7 @@ mod tests {
         let ids: std::collections::HashSet<&str> = merged.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids.len(), 3);
         let dsh = merged.iter().find(|p| p.id == "dsh-tauri").unwrap();
-        assert_eq!(dsh.description, "desc"); // dev 覆盖静态
+        assert_eq!(dsh.description, "desc".into()); // dev 覆盖静态
         assert!(merged.iter().any(|p| p.id == "brand-new")); // 追加上去
         assert!(merged.iter().any(|p| p.id == "keep-static")); // 静态未覆盖项保留
         std::fs::remove_dir_all(&root).ok();
@@ -1236,10 +1261,11 @@ mod tests {
             internal: true,
             package: Some("dsh-tauri-experimental".into()),
             name: "DSH Tauri Experimental".into(),
-            description: String::new(),
+            description: String::new().into(),
             repo_url: String::new(),
             recommended: false,
             fix: false,
+            new: false,
             default_checked: false,
             default_unchecked: false,
             version: Some(declared.clone()),
@@ -1253,7 +1279,7 @@ mod tests {
             .expect("merged entry must exist");
         assert_eq!(renamed.version.as_ref(), Some(&declared));
         assert_eq!(renamed.spec, "dsh-tauri-experimental");
-        assert_eq!(renamed.description, "desc");
+        assert_eq!(renamed.description, "desc".into());
         assert!(!renamed.unsupported_on(Some("0.1.7-alpha.0")));
         assert!(renamed.unsupported_on(Some("0.2.0")));
         // dev 覆盖语义不变：条目仍来自仓库源码
