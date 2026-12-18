@@ -1669,6 +1669,26 @@ mod tests {
                 .iter()
                 .all(|row| row.id != format!("app-{version}"))
         );
+        let asar_dir = dependencies_dir(app).join("dsh");
+        write_core_archive(&asar_dir);
+        let asar_tag = format!("dsh-{version}-43048423223");
+        config::update_store_dat_setting(app, |setting| {
+            setting.dsh_pkg_tag = Some(asar_tag.clone());
+        });
+        let asar_rows = rows_with_release_catalog(
+            app,
+            vec![download::DshPkgReleaseMeta {
+                tag: asar_tag.clone(),
+                prerelease: false,
+            }],
+            true,
+        );
+        let preserved = asar_rows
+            .iter()
+            .find(|row| row.id == format!("app-{asar_tag}"))
+            .expect("preserved in-place asar row");
+        assert!(preserved.present && !preserved.active && !preserved.removable);
+        assert_eq!(preserved.dir, asar_dir.to_string_lossy());
     }
 
 }
