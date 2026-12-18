@@ -199,11 +199,12 @@ pub fn restore_mapping<R: Runtime>(
     write_mapping(app, &next)
 }
 
-/// 记录单个依赖的安装根（`None` = 系统环境）。
-///
-/// 映射表的唯一写入口；写入失败只告警——解析链路在下次启动时按清单默认根兜底，
-/// 不该因为一次落盘失败阻断安装/启动。
-pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>) {
+/// 写入单个依赖的安装根并返回错误，供调用方把活动根切换与映射落盘作为一次提交。
+pub fn try_record<R: Runtime>(
+    app: &AppHandle<R>,
+    key: &str,
+    value: Option<PathBuf>,
+) -> Result<(), String> {
     let _guard = MAPPING_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -211,18 +212,26 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>)
     let mut next = current.clone();
     next.set(key, value);
     if next.0 == current.0 {
-        return;
+        return Ok(());
     }
-    if let Err(error) = write_mapping(app, &next) {
+    write_mapping(app, &next)?;
+    log::info!(
+        "dependency mapping updated: {key} = {}",
+        next.0
+            .get(key)
+            .and_then(|value| value.clone())
+            .unwrap_or_else(|| "<system>".to_string())
+    );
+    Ok(())
+}
+
+/// 记录单个依赖的安装根（`None` = 系统环境）。
+///
+/// 写入失败只告警——解析链路在下次启动时按清单默认根兜底，
+/// 不该因为一次落盘失败阻断安装/启动。需要感知失败的活动核心切换使用 [`try_record`]。
+pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>) {
+    if let Err(error) = try_record(app, key, value) {
         log::warn!("DEPENDENCY_MAPPING_RECORD_FAILED: {key}: {error}");
-    } else {
-        log::info!(
-            "dependency mapping updated: {key} = {}",
-            next.0
-                .get(key)
-                .and_then(|value| value.clone())
-                .unwrap_or_else(|| "<system>".to_string())
-        );
     }
 }
 
@@ -260,6 +269,20 @@ pub(crate) fn deps_root_from(base: &Path, recorded: Option<&str>) -> PathBuf {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| base.join(DEPS_DIR_NAME))
+}
+
+/// npm 渠道安装的核心目录根：与 asar 核心的 `dependencies` 并列存放，互不覆盖。
+pub fn npm_deps_root<R: Runtime>(app: &AppHandle<R>) -> PathBuf {
+    npm_deps_root_from(&deps_root(app))
+}
+
+pub(crate) fn npm_deps_root_from(deps: &Path) -> PathBuf {
+    let name = deps
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(DEPS_DIR_NAME);
+    deps.with_file_name(format!("{name}.npm"))
 }
 
 /// 未自定义时依赖根所在的位置（面板展示「默认在哪里」）。
@@ -697,4 +720,17 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn npm_deps_root_sits_beside_the_asar_dependencies_root() {
+        assert_eq!(
+            super::npm_deps_root_from(Path::new("/data/dsh/dependencies")),
+            Path::new("/data/dsh/dependencies.npm")
+        );
+        assert_eq!(
+            super::npm_deps_root_from(Path::new("/data/dsh/custom")),
+            Path::new("/data/dsh/custom.npm")
+        );
+    }
+
 }

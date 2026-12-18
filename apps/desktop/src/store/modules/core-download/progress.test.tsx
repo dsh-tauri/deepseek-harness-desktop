@@ -11,6 +11,7 @@ vi.mock('i18next', () => ({
 const task: CoreDownloadTask = {
   tag: 'dsh-0.2.3',
   version: '0.2.3',
+  format: true,
   coreId: '',
   status: 'running',
   percentage: 42,

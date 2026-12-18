@@ -35,13 +35,19 @@ export function ConfigCore() {
   // 写操作（切换/下载/卸载/更新）落盘后后端会触发 `setting_updated`，这里监听该事件
   // 一并失效重拉，保证「核心被外部 CLI 更新后重开面板即最新」。
   const queryClient = useQueryClient()
-  const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
-    queryKey: queryKeys.cores,
-    queryFn: () => invoke<HarnessCore[]>('get_cores'),
-  })
+  const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
   const { data: coreAsar, isPending: asarLoading } = useQuery({
     queryKey: queryKeys.coreAsar,
     queryFn: () => invoke<boolean>('get_core_asar'),
+  })
+  const activeCoreAsar = asarDraft ?? coreAsar ?? true
+  const storedCoreAsar = coreAsar ?? true
+  const formatDraftPending = activeCoreAsar !== storedCoreAsar
+  const showAsarList = storedCoreAsar || activeCoreAsar
+  const { data: coreList, isLoading, error: coreError, refetch } = useQuery({
+    queryKey: [...queryKeys.cores, showAsarList ? 'asar' : 'npm'],
+    queryFn: () => showAsarList ? invoke<HarnessCore[]>('get_cores') : invoke<HarnessCore[]>('get_cores', { coreAsar: false }),
   })
   const { data: depsRoot } = useQuery({
     queryKey: queryKeys.dependenciesRoot,
@@ -50,10 +56,6 @@ export function ConfigCore() {
   useInvalidateOnSettingUpdated(queryKeys.cores)
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
-
-  const [asarDraft, setAsarDraft] = useState<boolean | null>(null)
-  const activeCoreAsar = asarDraft ?? coreAsar ?? true
-  const formatDraftPending = activeCoreAsar !== (coreAsar ?? true)
   const formatSwitchToastRef = useRef<{ key: string, version: string } | null>(null)
 
   function invalidate() {
@@ -90,10 +92,8 @@ export function ConfigCore() {
   const loading = isLoading
   const error = coreError ? String(coreError) : ''
   /** 操作进行中标记（任一写操作 pending） */
-  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending
+  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending || busyId !== null
 
-  /** 行内操作进行中的核心 id（该行的下载/卸载按钮显示 Spinner 并禁用重复点击） */
-  const [busyId, setBusyId] = useState<string | null>(null)
   /** 「不兼容版本」分组是否展开：默认折叠，旧版本不参与首选 */
   const [showIncompatible, setShowIncompatible] = useState(false)
   const [refreshing, toggleRefreshing] = useToggle()
@@ -310,6 +310,63 @@ export function ConfigCore() {
     void store.coreDownload.start(core.tag, displayVersion(core))
   }
 
+  async function onSwitchNpm(core: HarnessCore) {
+    if (core.active || busy || busyId !== null || isUnavailableApp(core))
+      return
+    if (isUnsupportedLocal(core)) {
+      toast(t('core.local_unsupported_toast'), {
+        variant: 'warning',
+        description: t('core.local_unsupported_hint', { series: MIN_SUPPORTED_CORE_SERIES, version: MIN_SUPPORTED_CORE_VERSION }),
+        timeout: 10_000,
+      })
+      return
+    }
+    const needsInstall = !core.present
+    const version = displayVersion(core)
+    try {
+      await openDialog({
+        status: 'warning',
+        title: t('core.switch_confirm_title'),
+        description: <p>{t('core.switch_confirm_desc', { version })}</p>,
+      })
+    }
+    catch (e) {
+      silence(e, 'core switch: dialog cancelled')
+      return
+    }
+    try {
+      await runBusy(core.id, async () => {
+        if (needsInstall) {
+          const identity = core.tag || version
+          const installed = await store.coreDownload.start(core.tag, version, activeCoreAsar)
+          if (!installed)
+            throw new Error('CORE_DOWNLOAD_FAILED')
+          const activated = await store.coreDownload.activate(identity)
+          if (!activated)
+            throw new Error('CORE_SWITCH_FAILED')
+          return
+        }
+        await activate.mutateAsync(core.id)
+        const key = toast(t('core.activate_toast', { version }), {
+          variant: 'accent',
+          description: t('core.switch_restart_hint'),
+          timeout: 10_000,
+        })
+        try {
+          await store.harness.restart()
+          toast.close(key)
+        }
+        catch (e) {
+          silence(e, 'core switch: restart failure already shown by app error state')
+        }
+      })
+    }
+    catch (err) {
+      console.error('[ConfigCore] switch failed:', err)
+      toast(t('core.switch_failed'), {})
+    }
+  }
+
   /** 打开核心所在目录（文件夹图标） */
   async function openCoreDir(core: HarnessCore) {
     if (!core.dir || busy)
@@ -420,6 +477,12 @@ export function ConfigCore() {
         enabled: targetAsar,
         ...(core.tag ? { tag: core.tag } : {}),
       })
+      try {
+        await store.setting.refresh()
+      }
+      catch (refreshError) {
+        console.error('[ConfigCore] failed to refresh settings after core format change:', refreshError)
+      }
       formatSwitchToastRef.current = null
       toast.close(progressKey)
       const key = toast(t(targetAsar ? 'core.asar_enabled_toast' : 'core.asar_disabled_toast'), {
@@ -605,7 +668,9 @@ export function ConfigCore() {
               </If>
               <Item
                 className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
-                onClick={!formatDraftPending && core.present && !core.active && !isUnavailableApp(core) ? () => onActivate(core) : undefined}
+                onClick={showAsarList
+                  ? (!formatDraftPending && core.present && !core.active && !isUnavailableApp(core) ? () => onActivate(core) : undefined)
+                  : (core.present && !core.active && !isUnavailableApp(core) ? () => void onSwitchNpm(core) : undefined)}
                 footer={(
                   <If cond={core.source === 'app' && !!core.error}>
                     <Description className="text-xs text-danger">
@@ -656,7 +721,7 @@ export function ConfigCore() {
                         <FolderOpen className="size-3.5" />
                       </Button>
                     </If>
-                    <If cond={!core.present && !formatDraftPending}>
+                    <If cond={showAsarList && !core.present && !formatDraftPending}>
                       <Description className="min-w-0 text-xs text-muted">
                         {t('core.not_downloaded')}
                       </Description>
@@ -665,85 +730,147 @@ export function ConfigCore() {
                 )}
                 right={(
                   <>
-                    <If cond={formatDraftPending && core.source === 'app' && !core.bundled && !core.orphaned && !isUnavailableApp(core)}>
-                      <Button
-                        size="sm"
-                        variant="primary"
-                        className="h-7 text-xs"
-                        isDisabled={busy}
-                        aria-label={`${t('core.switch')} ${displayVersion(core)}`}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          void onFormatSwitch(core)
-                        }}
-                      >
-                        <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
-                        {t('core.switch')}
-                      </Button>
+                    <If cond={showAsarList}>
+                      <Fragment>
+                        <If cond={formatDraftPending && core.source === 'app' && !core.bundled && !core.orphaned && !isUnavailableApp(core)}>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            className="h-7 text-xs"
+                            isDisabled={busy}
+                            aria-label={`${t('core.switch')} ${displayVersion(core)}`}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              void onFormatSwitch(core)
+                            }}
+                          >
+                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
+                            {t('core.switch')}
+                          </Button>
+                        </If>
+                        {/* 已下载：切换（选中当前使用版本） */}
+                        <If cond={!formatDraftPending && core.present}>
+                          <Checkbox
+                            isSelected={core.active}
+                            isDisabled={busy || isUnavailableApp(core)}
+                            onChange={() => onActivate(core)}
+                            aria-label={core.version || core.id}
+                            className="shrink-0"
+                          >
+                            <Checkbox.Content>
+                              <Checkbox.Control>
+                                <Checkbox.Indicator />
+                              </Checkbox.Control>
+                            </Checkbox.Content>
+                          </Checkbox>
+                        </If>
+                        {/* 未下载（app 版本）：下载入口（进度与日志在右下角浮窗展示） */}
+                        <If cond={!formatDraftPending && !core.present && core.source === 'app'}>
+                          <Button
+                            size="sm"
+                            variant="tertiary"
+                            className="h-7 text-xs"
+                            isDisabled={busy}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              onDownload(core)
+                            }}
+                          >
+                            <DownloadIcon className="size-3.5" />
+                            {t('core.download')}
+                          </Button>
+                        </If>
+                        {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}
+                        <If cond={!formatDraftPending && core.present && !core.active && core.removable}>
+                          <Button
+                            size="sm"
+                            variant="tertiary"
+                            className="h-7 text-xs"
+                            isDisabled={busy}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              onRemove(core)
+                            }}
+                          >
+                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
+                            {t('core.uninstall')}
+                          </Button>
+                        </If>
+                        {/* 本地核心：已是最新时不显示；有新版时提供更新入口（与预打包行同栏，统一布局） */}
+                        <If cond={!formatDraftPending && core.source === 'local' && core.present && hasLocalUpdate}>
+                          <Button
+                            size="sm"
+                            variant="tertiary"
+                            className="h-7 text-xs"
+                            isDisabled={busy}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              onUpdateLocal()
+                            }}
+                          >
+                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} else={<ArrowRotateRight className="size-3.5" />} />
+                            {t('core.update_local')}
+                          </Button>
+                        </If>
+                      </Fragment>
                     </If>
-                    {/* 已下载：切换（选中当前使用版本） */}
-                    <If cond={!formatDraftPending && core.present}>
-                      <Checkbox
-                        isSelected={core.active}
-                        isDisabled={busy || isUnavailableApp(core)}
-                        onChange={() => onActivate(core)}
-                        aria-label={core.version || core.id}
-                        className="shrink-0"
-                      >
-                        <Checkbox.Content>
-                          <Checkbox.Control>
-                            <Checkbox.Indicator />
-                          </Checkbox.Control>
-                        </Checkbox.Content>
-                      </Checkbox>
-                    </If>
-                    {/* 未下载（app 版本）：下载入口（进度与日志在右下角浮窗展示） */}
-                    <If cond={!formatDraftPending && !core.present && core.source === 'app'}>
-                      <Button
-                        size="sm"
-                        variant="tertiary"
-                        className="h-7 text-xs"
-                        isDisabled={busy}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          onDownload(core)
-                        }}
-                      >
-                        <DownloadIcon className="size-3.5" />
-                        {t('core.download')}
-                      </Button>
-                    </If>
-                    {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}
-                    <If cond={!formatDraftPending && core.present && !core.active && core.removable}>
-                      <Button
-                        size="sm"
-                        variant="tertiary"
-                        className="h-7 text-xs"
-                        isDisabled={busy}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          onRemove(core)
-                        }}
-                      >
-                        <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
-                        {t('core.uninstall')}
-                      </Button>
-                    </If>
-                    {/* 本地核心：已是最新时不显示；有新版时提供更新入口（与预打包行同栏，统一布局） */}
-                    <If cond={!formatDraftPending && core.source === 'local' && core.present && hasLocalUpdate}>
-                      <Button
-                        size="sm"
-                        variant="tertiary"
-                        className="h-7 text-xs"
-                        isDisabled={busy}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          onUpdateLocal()
-                        }}
-                      >
-                        <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} else={<ArrowRotateRight className="size-3.5" />} />
-                        {t('core.update_local')}
-                      </Button>
+                    <If cond={!showAsarList}>
+                      <Fragment>
+                        {/* 使用中：状态标记，不再提供切换入口 */}
+                        <If cond={core.active}>
+                          <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium">
+                            {t('core.active')}
+                          </Chip>
+                        </If>
+                        {/* 未使用中：一个「切换」动作；未下载的版本行先安装再激活（进度在右下角浮窗展示） */}
+                        <If cond={!core.active}>
+                          <Button
+                            size="sm"
+                            variant="tertiary"
+                            className="h-7 text-xs"
+                            isDisabled={busy || busyId !== null || isUnavailableApp(core)}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              void onSwitchNpm(core)
+                            }}
+                          >
+                            <If cond={busyId === core.id} then={<Spinner size="sm" color="current" />} />
+                            {t('core.switch')}
+                          </Button>
+                        </If>
+                        {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}
+                        <If cond={core.present && !core.active && core.removable}>
+                          <Button
+                            size="sm"
+                            variant="tertiary"
+                            className="h-7 text-xs"
+                            isDisabled={busy}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              onRemove(core)
+                            }}
+                          >
+                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
+                            {t('core.uninstall')}
+                          </Button>
+                        </If>
+                        {/* 本地核心：已是最新时不显示；有新版时提供更新入口（与预打包行同栏，统一布局） */}
+                        <If cond={core.source === 'local' && core.present && hasLocalUpdate}>
+                          <Button
+                            size="sm"
+                            variant="tertiary"
+                            className="h-7 text-xs"
+                            isDisabled={busy}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              onUpdateLocal()
+                            }}
+                          >
+                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} else={<ArrowRotateRight className="size-3.5" />} />
+                            {t('core.update_local')}
+                          </Button>
+                        </If>
+                      </Fragment>
                     </If>
                   </>
                 )}

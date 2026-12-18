@@ -44,6 +44,8 @@ pub(crate) use path::{
     delete_user_env, expand_env, notify_environment_change, read_user_env, write_user_env,
 };
 pub use path::get_bin_dir;
+#[cfg(windows)]
+pub(crate) use path::find_user_node;
 pub(crate) use path::{find_user_pnpm, pnpm_env_value};
 #[cfg(unix)]
 pub(crate) use path::{strip_rc_block, upsert_rc_block, write_rc_with_backup};

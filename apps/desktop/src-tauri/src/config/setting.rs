@@ -41,6 +41,9 @@ pub struct Setting {
     /// 用于甄别“记录滞后于文件”与“同版本热修”两种不一致）
     #[serde(default)]
     pub dsh_pkg_tag: Option<String>,
+    /// 通过 npm 渠道安装的 Harness 核心版本（关闭 ASAR 时使用）
+    #[serde(default)]
+    pub dsh_core_version: Option<String>,
     /// 命令行集成开关：安装后在用户 PATH 中注册 `dsh` 命令
     #[serde(default = "default_cli_link_enabled")]
     pub cli_link_enabled: bool,
@@ -114,6 +117,9 @@ pub struct Setting {
     /// 后续接入消费侧时再读这份值。空值表示未填写。
     #[serde(default)]
     pub plugin_registry: Option<String>,
+    /// 核心 npm 渠道使用的 registry 地址；空值表示按地区自动选择官方源或 npmmirror。
+    #[serde(default)]
+    pub core_npm_registry: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -267,6 +273,10 @@ fn normalize_setting(setting: &mut Setting) {
         .plugin_registry
         .take()
         .and_then(|value| normalize_plugin_registry(&value));
+    setting.core_npm_registry = setting
+        .core_npm_registry
+        .take()
+        .and_then(|value| normalize_plugin_registry(&value));
 }
 
 /// 数据源只保存 http(s) registry 根；空串与非法值都按未设置处理。
@@ -316,6 +326,7 @@ impl Default for Setting {
             language_explicit: false,
             dsh_pkg_commit: None,
             dsh_pkg_tag: None,
+            dsh_core_version: None,
             cli_link_enabled: default_cli_link_enabled(),
             toolchain_mode: default_toolchain_mode(),
             tool_takeover: ToolTakeoverSetting::default(),
@@ -335,6 +346,7 @@ impl Default for Setting {
             core_asar: default_core_asar(),
             dependencies_root: None,
             plugin_registry: None,
+            core_npm_registry: None,
         }
     }
 }
@@ -478,6 +490,8 @@ fn preserve_persisted_fields(mut replacement: Setting, current: &Setting) -> Set
     replacement.toolchain_selected = current.toolchain_selected.clone();
     replacement.dependencies_root.clone_from(&current.dependencies_root);
     replacement.plugin_registry.clone_from(&current.plugin_registry);
+    replacement.dsh_core_version.clone_from(&current.dsh_core_version);
+    replacement.core_npm_registry.clone_from(&current.core_npm_registry);
     replacement
 }
 
@@ -686,6 +700,50 @@ pub fn set_dsh_pkg_identity(app_handle: &AppHandle, commit: String, tag: String)
         setting.dsh_pkg_commit = Some(commit);
         setting.dsh_pkg_tag = Some(tag);
     });
+}
+
+pub fn get_dsh_core_version(app_handle: &AppHandle) -> Option<String> {
+    get_store_dat_setting(app_handle)
+        .dsh_core_version
+        .and_then(|value| normalize_core_version(&value))
+}
+
+pub fn set_dsh_core_version(app_handle: &AppHandle, version: &str) {
+    update_store_dat_setting(app_handle, |setting| {
+        setting.dsh_core_version = Some(version.to_string());
+    });
+}
+
+pub fn normalize_core_version(value: &str) -> Option<String> {
+    let raw = value.trim();
+    let mut version = raw;
+    let mut build_suffix = false;
+    if let Some(rest) = raw.strip_prefix("dsh-") {
+        version = rest.strip_prefix("src-").unwrap_or(rest);
+        build_suffix = true;
+    } else if let Some(rest) = raw.strip_prefix("src-") {
+        version = rest;
+    }
+    let without_build = || {
+        version
+            .rsplit_once('-')
+            .filter(|(_, tail)| !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()))
+            .map(|(head, _)| head)
+    };
+    let candidate = if build_suffix {
+        without_build().unwrap_or(version)
+    } else if semver::Version::parse(version).is_ok() {
+        version
+    } else {
+        without_build().unwrap_or(version)
+    };
+    semver::Version::parse(candidate)
+        .ok()
+        .map(|parsed| parsed.to_string())
+}
+
+pub fn get_core_npm_registry(app_handle: &AppHandle) -> Option<String> {
+    get_store_dat_setting(app_handle).core_npm_registry
 }
 
 #[cfg(test)]
@@ -1384,6 +1442,23 @@ mod tests {
             "quit",
             "写入 store 再读回后关闭行为应保持不变"
         );
+    }
+
+    #[test]
+    fn core_version_normalization_accepts_versions_and_release_tags() {
+        assert_eq!(
+            super::normalize_core_version("0.3.0-rc.4").as_deref(),
+            Some("0.3.0-rc.4")
+        );
+        assert_eq!(
+            super::normalize_core_version("dsh-0.3.0-rc.4-123").as_deref(),
+            Some("0.3.0-rc.4")
+        );
+        assert_eq!(
+            super::normalize_core_version("src-0.3.0-alpha.1").as_deref(),
+            Some("0.3.0-alpha.1")
+        );
+        assert_eq!(super::normalize_core_version("not-a-version"), None);
     }
 
 }

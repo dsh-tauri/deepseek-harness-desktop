@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   listenInstallProgress: vi.fn(async () => () => {}),
   prepareInstall: vi.fn(),
   fail: vi.fn(),
+  setting: { core_asar: true },
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
@@ -25,8 +26,9 @@ vi.mock('../harness', () => ({
     status: 'ready',
   },
 }))
+vi.mock('../setting', () => ({ setting: mocks.setting }))
 
-const UPDATE = { tag: 'dsh-0.2.2-rc.3-43434887577', commit: '4343488757' }
+const UPDATE = { version: '0.2.2-rc.3', core_asar: true }
 
 let harnessUpdater: (typeof import('./store'))['harnessUpdater']
 
@@ -34,6 +36,7 @@ beforeEach(async () => {
   vi.resetModules()
   mocks.invoke.mockReset()
   mocks.toast.mockReset()
+  mocks.setting.core_asar = true
   ;({ harnessUpdater } = await import('./store'))
 })
 
@@ -59,14 +62,13 @@ it('keeps the failed check observable instead of throwing into the caller', asyn
   warn.mockRestore()
 })
 
-it('renders the prompt with the normalized version and replays the update action', async () => {
+it('renders the prompt with the version and replays the update action', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const onUpdate = vi.fn()
   harnessUpdater.showToast(onUpdate)
   expect(mocks.toast).toHaveBeenCalledTimes(1)
   const [message, options] = mocks.toast.mock.calls[0] as [string, { actionProps: { onPress: () => void }, description?: string }]
-  // 气泡只显示版本号，tag 里的 build-id 不进入文案，也不再单独占一行 description
   expect(message).toBe('update.available:0.2.2-rc.3')
   expect(options.description).toBeUndefined()
   options.actionProps.onPress()
@@ -85,27 +87,24 @@ it('keeps the prompt reference stable while the same version keeps coming back',
   expect(mocks.toast).toHaveBeenCalledTimes(1)
 })
 
-it('re-announces a same-version hotfix that only differs by build id', async () => {
-  mocks.invoke.mockResolvedValue(UPDATE)
-  await harnessUpdater.checkForUpdate()
-  const announced = harnessUpdater.updateInfo
-  const hotfix = { tag: 'dsh-0.2.2-rc.3-43440000000', commit: '4344000000' }
-  mocks.invoke.mockResolvedValue(hotfix)
-  await harnessUpdater.checkForUpdate()
-  // 同版本热修的版本号一样，气泡文案看不出差异，但判定必须照旧弹
-  expect(harnessUpdater.updateInfo).not.toBe(announced)
-  expect(harnessUpdater.updateInfo).toEqual(hotfix)
-  harnessUpdater.showToast(() => {})
-  expect(mocks.toast.mock.calls[0][0]).toBe('update.available:0.2.2-rc.3')
-})
-
 it('surfaces a newer release after the announced one', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const announced = harnessUpdater.updateInfo
-  const newer = { tag: 'dsh-0.2.2-rc.4-43450000000', commit: '4345000000' }
+  const newer = { version: '0.2.2-rc.4', core_asar: true }
   mocks.invoke.mockResolvedValue(newer)
   await harnessUpdater.checkForUpdate()
   expect(harnessUpdater.updateInfo).not.toBe(announced)
   expect(harnessUpdater.updateInfo).toEqual(newer)
+})
+
+it('discards a stale update prompt after the core channel changes', async () => {
+  harnessUpdater.updateInfo = UPDATE
+  mocks.setting.core_asar = false
+  mocks.invoke.mockResolvedValueOnce(null)
+
+  expect(await harnessUpdater.handleUpdate()).toBe(false)
+  expect(mocks.invoke).toHaveBeenCalledWith('check_dsh_update')
+  expect(mocks.invoke).not.toHaveBeenCalledWith('install_dependencies')
+  expect(harnessUpdater.updateInfo).toBeNull()
 })

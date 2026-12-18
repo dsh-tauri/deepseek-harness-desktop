@@ -2,6 +2,7 @@ mod core;
 mod extractor;
 mod github;
 mod installable;
+pub mod npm;
 mod progress;
 mod utils;
 
