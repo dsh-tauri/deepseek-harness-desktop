@@ -134,9 +134,17 @@ pub(crate) async fn install_into_with_registry(
     let log_err = log_file
         .try_clone()
         .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
-    let shim = create_node_shim(&node)?;
+    let shim =
+        if crate::service::cli::find_user_node(&crate::service::cli::get_bin_dir(app)).is_none() {
+            Some(create_node_shim(&node)?)
+        } else {
+            None
+        };
     if let Some(path) = std::env::var_os("PATH") {
-        let mut entries = vec![shim.path().to_path_buf()];
+        let mut entries = Vec::new();
+        if let Some(shim) = &shim {
+            entries.push(shim.path().to_path_buf());
+        }
         if let Some(parent) = program.parent() {
             entries.push(parent.to_path_buf());
         }
@@ -152,7 +160,9 @@ pub(crate) async fn install_into_with_registry(
         .stderr(Stdio::from(log_err))
         .status()
         .await;
-    if let Err(error) = shim.close() {
+    if let Some(shim) = shim
+        && let Err(error) = shim.close()
+    {
         log::warn!("CORE_INSTALL_NODE_SHIM_CLEANUP_FAILED: {error}");
     }
     let status = match status_result {
