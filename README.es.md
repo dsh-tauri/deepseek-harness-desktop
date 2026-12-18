@@ -82,7 +82,7 @@ El asistente inicial ofrece estos presets comunitarios, y se reabren desde **Con
 | [DS Bot](https://github.com/Fei-Craft/DS-Bot) | Equipo de bots permanente con mensajes entre bots y chats grupales | Recomendado, no preseleccionado |
 | [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | Acceso remoto P2P / retransmisión cifrado de extremo a extremo para web y móvil | Recomendado, no preseleccionado |
 | [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Documentos de Office, PDF, presentaciones y hojas de cálculo | Recomendado, no preseleccionado |
-| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | Usa los núcleos locales Codex y Claude Code | Opcional |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | Usa los núcleos locales Codex, Claude Code y Antigravity (agy) con detección automática, instalación/actualización con un clic, inicio de sesión guiado y cambio nativo de modelo y razonamiento | Opcional |
 | [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | Plugin de mascota de escritorio ligero | Opcional |
 | [DSH IM](https://github.com/xmanrui/dsh-im) | Canales IM y gestión de bots (9 canales) | Opcional |
 | [DSH Market](https://github.com/dsh-market/dsh-market) | Mercado de plugins comunitarios | Opcional |

@@ -82,7 +82,7 @@ The first-run wizard offers these community presets, and they can be reopened fr
 | [DS Bot](https://github.com/Fei-Craft/DS-Bot) | Long-running bot team with bot-to-bot messages and group chats | Recommended, not pre-selected |
 | [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | End-to-end encrypted P2P / relay remote access for web and mobile clients | Recommended, not pre-selected |
 | [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Office documents, PDF, presentations, and spreadsheets | Recommended, not pre-selected |
-| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | Use local Codex and Claude Code kernels | Optional |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | Use local Codex, Claude Code, and Antigravity (agy) kernels with auto-detection, one-click install/update, guided login, and native model/reasoning switching | Optional |
 | [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | Lightweight desktop pet plugin | Optional |
 | [DSH IM](https://github.com/xmanrui/dsh-im) | IM channels and bot management (9 channels) | Optional |
 | [DSH Market](https://github.com/dsh-market/dsh-market) | Community plugin market | Optional |

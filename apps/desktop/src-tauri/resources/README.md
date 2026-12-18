@@ -197,7 +197,7 @@ To propose a new preset plugin, open a PR that adds one entry:
 | `repo`        | yes      | Repository page, opened via the "open repo" button                      |
 | `recommended` | no       | Green "recommended" chip (defaults to `false`)                          |
 | `fix`         | no       | Yellow "fix" chip, checked by default — reserved for Windows minimal-mode fixes (defaults to `false`) |
-| `new`         | no       | Blue "new" chip shown after the status chips in the wizard (defaults to `false`) |
+| `new`         | no       | Yellow "new" chip shown after the status chips in the wizard (defaults to `false`) |
 | `checked`     | no       | Pre-checked in the first-run wizard (defaults to `false`)                |
 | `winOnly`     | no       | Only listed on Windows (defaults to `false`)                            |
 | `version`     | no       | Version-range declaration: a plain string (e.g. `"latest"`) or a matrix of `{ "version": <plugin range>, "dsh": <core range> }` pairs |

@@ -82,7 +82,7 @@
 | [DS Bot](https://github.com/Fei-Craft/DS-Bot) | 상시 온라인 봇 팀, 봇 간 메시지와 그룹 채팅 | 추천, 미선택 |
 | [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | 웹과 모바일 클라이언트용 종단 간 암호화 P2P / 릴레이 원격 액세스 | 추천, 미선택 |
 | [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Office 문서, PDF, 프레젠테이션, 스프레드시트 | 추천, 미선택 |
-| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | 로컬 Codex 및 Claude Code 커널 연결 | 선택 |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | 로컬 Codex, Claude Code, Antigravity (agy) 커널을 연결하고 자동 감지, 원클릭 설치/업데이트, 로그인 안내, 네이티브 모델 및 추론 강도 전환 지원 | 선택 |
 | [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | 가벼운 데스크톱 펫 플러그인 | 선택 |
 | [DSH IM](https://github.com/xmanrui/dsh-im) | IM 채널과 봇 관리 (9개 채널) | 선택 |
 | [DSH Market](https://github.com/dsh-market/dsh-market) | 커뮤니티 플러그인 마켓 | 선택 |

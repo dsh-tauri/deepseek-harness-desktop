@@ -160,16 +160,15 @@
         "version": "latest"
       },
       {
-        "id": "ds-bot",
-        "spec": "ds-bot",
-        "name": "DS Bot",
+        "id": "dsh-office-kit",
+        "spec": "dsh-office-kit",
+        "name": "DSH Office Kit",
         "description": {
-          "en": "Turn DSH into a team of long-lived bots with a main bot, bot-to-bot messages and group chats, plus mobile and browser access.",
-          "cn": "把 DSH 变成一支长期在线的机器人团队：主机器人、机器人之间互发消息与群聊，手机和浏览器也可接入。"
+          "en": "Office documents, PDF, presentations, and spreadsheets for DeepSeek Harness",
+          "cn": "为 DeepSeek Harness 提供 Office 文档、PDF、演示文稿和电子表格处理能力"
         },
-        "repo": "https://github.com/Fei-Craft/DS-Bot",
+        "repo": "https://github.com/hairyf/dsh-office-kit",
         "recommended": true,
-        "new": true,
         "checked": false,
         "version": "latest"
       },
@@ -200,15 +199,16 @@
         "version": "latest"
       },
       {
-        "id": "dsh-office-kit",
-        "spec": "dsh-office-kit",
-        "name": "DSH Office Kit",
+        "id": "ds-bot",
+        "spec": "ds-bot",
+        "name": "DS Bot",
         "description": {
-          "en": "Office documents, PDF, presentations, and spreadsheets for DeepSeek Harness",
-          "cn": "为 DeepSeek Harness 提供 Office 文档、PDF、演示文稿和电子表格处理能力"
+          "en": "Turn DSH into a team of long-lived bots with a main bot, bot-to-bot messages and group chats, plus mobile and browser access.",
+          "cn": "把 DSH 变成一支长期在线的机器人团队：主机器人、机器人之间互发消息与群聊，手机和浏览器也可接入。"
         },
-        "repo": "https://github.com/hairyf/dsh-office-kit",
+        "repo": "https://github.com/Fei-Craft/DS-Bot",
         "recommended": true,
+        "new": true,
         "checked": false,
         "version": "latest"
       },
@@ -217,8 +217,8 @@
         "spec": "dsh-third-kernel@0.1.0",
         "name": "DSH Third Kernel",
         "description": {
-          "en": "Use local Codex and Claude Code kernels with native model selection, reasoning controls, and DSH session permissions.",
-          "cn": "接入本机已登录的 Codex 与 Claude Code，切换第三方内核会话、模型与推理强度，沿用 DSH 会话权限。"
+          "en": "Use local Codex, Claude Code, and Antigravity (agy) kernels with auto-detection, one-click install/update, guided login, and native model and reasoning-effort switching.",
+          "cn": "接入本机 Codex、Claude Code 与 Antigravity (agy) 三种第三方内核，支持自动识别、一键安装/更新、引导登录，以及原生模型与思考强度切换。"
         },
         "repo": "https://github.com/hairyf/dsh-third-kernel",
         "recommended": false,

@@ -257,7 +257,16 @@ describe('preinstall 推荐卡片', () => {
     const fresh = chipOf('preinstall.new')!
     expect(recommend.compareDocumentPosition(fix)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(fix.compareDocumentPosition(fresh)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(fresh.getAttribute('data-color')).toBe('accent')
+    expect(fresh.getAttribute('data-color')).toBe('warning')
+  })
+
+  it('将 DSH Office Kit 与 DS Bot 交换位置，其余预设相对顺序不变', () => {
+    const { preset } = readManifest().plugins as { preset: { id: string }[] }
+    const ids = preset.map(entry => entry.id)
+    expect(ids.indexOf('dsh-office-kit')).toBeLessThan(ids.indexOf('ds-harness-remote'))
+    expect(ids.indexOf('ds-harness-remote')).toBeLessThan(ids.indexOf('dsh-rewind-plugin'))
+    expect(ids.indexOf('dsh-rewind-plugin')).toBeLessThan(ids.indexOf('ds-bot'))
+    expect(ids.indexOf('ds-bot')).toBeLessThan(ids.indexOf('dsh-third-kernel'))
   })
 
   it('未标记新增的预设不显示新 Chip', () => {

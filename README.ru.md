@@ -82,7 +82,7 @@
 | [DS Bot](https://github.com/Fei-Craft/DS-Bot) | Долгоживущая команда ботов с сообщениями между ботами и групповыми чатами | Рекомендуется, не выбран |
 | [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | Удалённый доступ P2P / ретрансляция со сквозным шифрованием для веб- и мобильных клиентов | Рекомендуется, не выбран |
 | [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Офисные документы, PDF, презентации и таблицы | Рекомендуется, не выбран |
-| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | Подключить локальные ядра Codex и Claude Code | Необязательно |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | Подключение локальных ядер Codex, Claude Code и Antigravity (agy) с автоопределением, установкой/обновлением в один клик, пошаговым входом и переключением модели и глубины рассуждений | Необязательно |
 | [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | Лёгкий плагин питомца на рабочем столе | Необязательно |
 | [DSH IM](https://github.com/xmanrui/dsh-im) | IM-каналы и управление ботами (9 каналов) | Необязательно |
 | [DSH Market](https://github.com/dsh-market/dsh-market) | Магазин плагинов сообщества | Необязательно |

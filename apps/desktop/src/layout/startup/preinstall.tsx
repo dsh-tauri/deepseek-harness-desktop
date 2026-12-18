@@ -113,7 +113,7 @@ function PluginCard({ plugin, checked, toUninstall, disabled, onToggle, onOpenRe
           </Chip>
         </If>
         <If cond={plugin.new}>
-          <Chip size="sm" variant="soft" color="accent" className="shrink-0 font-medium">
+          <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
             {t('preinstall.new')}
           </Chip>
         </If>

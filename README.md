@@ -81,7 +81,7 @@
 | [DS Bot](https://github.com/Fei-Craft/DS-Bot) | 长期在线的机器人团队、互发消息与群聊 | 推荐，不预选 |
 | [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | 端到端加密的 P2P / 中继远程访问，网页与手机客户端可用 | 推荐，不预选 |
 | [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Office 文档、PDF、演示文稿与表格 | 推荐，不预选 |
-| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | 接入本机 Codex 与 Claude Code 内核 | 可选 |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | 接入本机 Codex、Claude Code 与 Antigravity (agy) 内核，支持自动识别、一键安装/更新、引导登录与原生模型/思考强度切换 | 可选 |
 | [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | 轻量桌宠插件 | 可选 |
 | [DSH IM](https://github.com/xmanrui/dsh-im) | IM 渠道与机器人管理（9 个渠道） | 可选 |
 | [DSH Market](https://github.com/dsh-market/dsh-market) | 社区插件市场 | 可选 |
