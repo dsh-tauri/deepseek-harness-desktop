@@ -81,8 +81,8 @@ export function SettingsTrigger({ wide, useSessions }: SettingsTriggerProps): Re
       }}
       data-settings-trigger="dsh-tauri-ui"
       className={cn(
-        'box-border flex flex-none items-center gap-[8px] w-[calc(100%+4px)] h-[42px] my-[4px] -mx-[2px] pr-[10px] pl-[8px] border-none rounded-[12px] bg-transparent [font-family:inherit] text-[14px] leading-[22px] text-primary overflow-hidden cursor-pointer hover:bg-hover',
-        !wide && 'justify-center gap-0 w-[36px] h-[36px] mt-[8px] mb-[10px] mx-0 p-0 rounded-full',
+        'box-border flex flex-none items-center gap-[8px] w-[calc(100%+4px)] h-[42px] -mx-[2px] pr-[10px] pl-[8px] border-none rounded-[12px] bg-transparent [font-family:inherit] text-[14px] leading-[22px] text-primary overflow-hidden cursor-pointer hover:bg-hover',
+        !wide && 'justify-center gap-0 w-[36px] h-[36px] mx-0 p-0 rounded-full',
       )}
     >
       <SlotOutlet slotKey={SETTINGS_TRIGGER_SLOT} ownerProps={{ wide }} />
@@ -91,38 +91,40 @@ export function SettingsTrigger({ wide, useSessions }: SettingsTriggerProps): Re
 
   return (
     <>
-      {launcherAvailable
-        ? (
-            <SlotOutlet
-              slotKey={SETTINGS_LAUNCHER_SLOT}
-              ownerProps={{
-                wide,
-                settingsOpen: open,
-                ...launcherShortcut === undefined ? {} : { settingsShortcut: launcherShortcut },
-                openSettings: () => store.settings.openAt(),
-                openOnboarding: (id: string) => store.settings.openAt(id),
-              }}
-              opts={{ fallback: trigger }}
-            />
-          )
-        : (
-            <Menu
-              open={menuOpen}
-              side="top"
-              align="start"
-              portal
-              autoFocus
-              className="block! w-full!"
-              items={menuItems}
-              anchor={trigger}
-              onSelect={(id: string) => {
-                setMenuOpen(false)
-                if (id === 'settings')
-                  store.settings.openAt()
-              }}
-              onClose={() => setMenuOpen(false)}
-            />
-          )}
+      <div className={cn('triggerRow', !wide && 'railRow')}>
+        {launcherAvailable
+          ? (
+              <SlotOutlet
+                slotKey={SETTINGS_LAUNCHER_SLOT}
+                ownerProps={{
+                  wide,
+                  settingsOpen: open,
+                  ...launcherShortcut === undefined ? {} : { settingsShortcut: launcherShortcut },
+                  openSettings: () => store.settings.openAt(),
+                  openOnboarding: (id: string) => store.settings.openAt(id),
+                }}
+                opts={{ fallback: trigger }}
+              />
+            )
+          : (
+              <Menu
+                open={menuOpen}
+                side="top"
+                align="start"
+                portal
+                autoFocus
+                className="block! w-full!"
+                items={menuItems}
+                anchor={trigger}
+                onSelect={(id: string) => {
+                  setMenuOpen(false)
+                  if (id === 'settings')
+                    store.settings.openAt()
+                }}
+                onClose={() => setMenuOpen(false)}
+              />
+            )}
+      </div>
       {step !== undefined && (
         <SlotOutlet
           slotKey={SETTINGS_ONBOARDING_SLOT}
