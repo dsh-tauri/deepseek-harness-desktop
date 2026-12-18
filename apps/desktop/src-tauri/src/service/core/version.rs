@@ -771,10 +771,23 @@ async fn rename_active_with_resweep(
     download::rename_with_retry(active_dir, backup_dir).await
 }
 
+fn active_asar_in_place<R: tauri::Runtime>(app_handle: &AppHandle<R>, slot: &str) -> bool {
+    config::get_store_dat_setting(app_handle).dsh_pkg_tag.as_deref() == Some(slot)
+        && config::core_entry_exists(&config::dsh_binary_at(
+            &dependencies_dir(app_handle).join("dsh"),
+            app_handle,
+        ))
+}
+
 async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), String> {
     let _transition_guard = workflow::acquire_core_transition().await?;
     workflow::instances::require_exclusive_profile()?;
     fs_guard::validate_id(slot)?;
+
+    let active_asar_dir = dependencies_dir(app_handle).join("dsh");
+    if active_asar_in_place(app_handle, slot) {
+        return switch_asar_version(app_handle, slot, &active_asar_dir).await;
+    }
 
     if let Some(target_dir) = existing_slot_dir(app_handle, slot) {
         if !installed_asar_slot(&target_dir, app_handle) {
@@ -1445,6 +1458,74 @@ mod tests {
             .find(|row| row.active)
             .expect("directory core must stay active");
         assert!(!active_row.orphaned && active_row.present);
+    }
+
+    #[test]
+    fn in_place_asar_slot_remains_activatable() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let bin = scratch.path().join("bin");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "service::core::version::tests::in_place_asar_slot_child",
+                "--nocapture",
+            ])
+            .env("DSH_TEST_INPLACE_ROOT", scratch.path())
+            .env("DSH_DOWNLOAD_CACHE_DIR", scratch.path().join("cache"))
+            .env("DSH_E2E_HOME", &home)
+            .env("TAURI_WEBDRIVER_PORT", "4446")
+            .env(
+                "DSH_CLI_PATH",
+                bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" }),
+            )
+            .env("PATH", &bin)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("APPDATA", home.join("AppData/Roaming"))
+            .env("LOCALAPPDATA", home.join("AppData/Local"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn in_place_asar_slot_child() {
+        let Some(root) = std::env::var_os("DSH_TEST_INPLACE_ROOT") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(root.join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let app = app.handle();
+        let active = dependencies_dir(app).join("dsh");
+        write_core_archive(&active);
+        let tag = format!("dsh-{}-43048423223", test_core_version());
+        config::update_store_dat_setting(app, |setting| {
+            setting.dsh_pkg_tag = Some(tag.clone());
+        });
+        assert!(active_asar_in_place(app, &tag));
+        assert!(!active_asar_in_place(
+            app,
+            &format!("dsh-{}-43048423224", test_core_version())
+        ));
+        assert!(existing_slot_dir(app, &tag).is_none());
+        std::fs::remove_dir_all(&active).unwrap();
+        assert!(!active_asar_in_place(app, &tag));
     }
 
     #[test]
