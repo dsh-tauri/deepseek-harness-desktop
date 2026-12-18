@@ -78,6 +78,7 @@ export const coreDownload = defineStore({
       if (!pending)
         return false
       let unlisten: UnlistenFn | null = null
+      let invalidated = false
       try {
         unlisten = await listen<InstallProgress>('install-progress', (event) => {
           const current = this.task
@@ -95,8 +96,13 @@ export const coreDownload = defineStore({
           : await invoke<HarnessCore>('install_core', { version: pending.version })
         const current = this.task
         if (current && taskIdentity(current) === taskIdentity(pending)) {
-          this.task = { ...current, coreId: core.id, status: 'success', percentage: 100 }
           this.hideProgress()
+          await queryClient.invalidateQueries({ queryKey: queryKeys.cores })
+          invalidated = true
+          const finished = this.task
+          if (!finished || taskIdentity(finished) !== taskIdentity(pending))
+            return false
+          this.task = { ...finished, coreId: core.id, status: 'success', percentage: 100 }
           this.presentDownloaded()
           return true
         }
@@ -114,7 +120,8 @@ export const coreDownload = defineStore({
       }
       finally {
         unlisten?.()
-        await queryClient.invalidateQueries({ queryKey: queryKeys.cores })
+        if (!invalidated)
+          await queryClient.invalidateQueries({ queryKey: queryKeys.cores })
       }
     },
 

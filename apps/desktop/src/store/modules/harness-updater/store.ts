@@ -5,6 +5,7 @@ import i18next, { t } from 'i18next'
 import { defineStore } from 'valtio-define'
 import { toast } from '@/utils/toast'
 import { harness } from '../harness'
+import { setting } from '../setting'
 
 /**
  * 版本更新模块：后台静默检查 + 手动更新安装。
@@ -38,6 +39,11 @@ export const harnessUpdater = defineStore({
     async handleUpdate(): Promise<boolean> {
       if (this.updating)
         return false
+      if (this.updateInfo && this.updateInfo.core_asar !== setting.core_asar) {
+        this.updateInfo = null
+        await this.checkForUpdate()
+        return false
+      }
       this.updating = true
       let unlistenInstall: UnlistenFn | null = null
       let installed = false

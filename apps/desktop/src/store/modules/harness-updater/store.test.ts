@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   listenInstallProgress: vi.fn(async () => () => {}),
   prepareInstall: vi.fn(),
   fail: vi.fn(),
+  setting: { core_asar: true },
 }))
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }))
@@ -25,8 +26,9 @@ vi.mock('../harness', () => ({
     status: 'ready',
   },
 }))
+vi.mock('../setting', () => ({ setting: mocks.setting }))
 
-const UPDATE = { version: '0.2.2-rc.3' }
+const UPDATE = { version: '0.2.2-rc.3', core_asar: true }
 
 let harnessUpdater: (typeof import('./store'))['harnessUpdater']
 
@@ -34,6 +36,7 @@ beforeEach(async () => {
   vi.resetModules()
   mocks.invoke.mockReset()
   mocks.toast.mockReset()
+  mocks.setting.core_asar = true
   ;({ harnessUpdater } = await import('./store'))
 })
 
@@ -88,9 +91,20 @@ it('surfaces a newer release after the announced one', async () => {
   mocks.invoke.mockResolvedValue(UPDATE)
   await harnessUpdater.checkForUpdate()
   const announced = harnessUpdater.updateInfo
-  const newer = { version: '0.2.2-rc.4' }
+  const newer = { version: '0.2.2-rc.4', core_asar: true }
   mocks.invoke.mockResolvedValue(newer)
   await harnessUpdater.checkForUpdate()
   expect(harnessUpdater.updateInfo).not.toBe(announced)
   expect(harnessUpdater.updateInfo).toEqual(newer)
+})
+
+it('discards a stale update prompt after the core channel changes', async () => {
+  harnessUpdater.updateInfo = UPDATE
+  mocks.setting.core_asar = false
+  mocks.invoke.mockResolvedValueOnce(null)
+
+  expect(await harnessUpdater.handleUpdate()).toBe(false)
+  expect(mocks.invoke).toHaveBeenCalledWith('check_dsh_update')
+  expect(mocks.invoke).not.toHaveBeenCalledWith('install_dependencies')
+  expect(harnessUpdater.updateInfo).toBeNull()
 })

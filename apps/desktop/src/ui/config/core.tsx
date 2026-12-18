@@ -265,6 +265,12 @@ export function ConfigCore() {
     if (activeCoreAsar !== storedAsar) {
       try {
         await setCoreAsar.mutateAsync(activeCoreAsar)
+        try {
+          await store.setting.refresh()
+        }
+        catch (refreshError) {
+          console.error('[ConfigCore] failed to refresh settings after core format change:', refreshError)
+        }
       }
       catch (err) {
         console.error('[ConfigCore] switch core format failed:', err)

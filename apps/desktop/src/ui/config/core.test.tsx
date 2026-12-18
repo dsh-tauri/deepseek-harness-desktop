@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   toast: Object.assign(vi.fn(), { close: vi.fn() }),
   coreStart: vi.fn(async () => true),
   coreActivate: vi.fn(async () => true),
+  settingRefresh: vi.fn(async () => {}),
   loadRemoteMachines: vi.fn(),
   getCoreCurrent: vi.fn(),
   getCoreProfiles: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('@/store', () => ({
   store: {
     harness: { restart: mocks.restart },
     coreDownload: { start: mocks.coreStart, activate: mocks.coreActivate },
+    setting: { refresh: mocks.settingRefresh },
   },
 }))
 vi.mock('@/utils/toast', () => ({ toast: mocks.toast }))
