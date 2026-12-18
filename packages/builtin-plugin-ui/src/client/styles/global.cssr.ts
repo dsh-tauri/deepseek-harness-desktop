@@ -62,6 +62,19 @@ export default c([
   c('[class*="collapsed"] [class$="logoRow"]', {
     justifyContent: 'flex-start !important',
   }),
+  c('.triggerRow', {
+    position: 'relative',
+    flex: 'none',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    width: '100%',
+    margin: '4px 0',
+  }),
+  c('.triggerRow.railRow', {
+    width: '36px',
+    margin: '8px 0 10px',
+  }),
   c('[data-slot-sidebar="dsh-tauri-ui"]', [
     c('[data-slot="settings.section"] > [data-slot-item] > :is(div, section, main, article, form)', {
       boxSizing: 'border-box',
