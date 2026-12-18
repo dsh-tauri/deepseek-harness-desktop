@@ -678,6 +678,17 @@ fn read_profile_manifest(manifest_path: &Path) -> Result<Option<serde_json::Valu
 }
 
 fn seed_installed_connectors(path: &Path) -> Result<(), String> {
+    let Some(mut value) = read_profile_manifest(path)? else {
+        return Ok(());
+    };
+    if !manifest::seed_connectors(&mut value) {
+        return Ok(());
+    }
+    let Some(profile) = path.parent() else {
+        return Ok(());
+    };
+    let _lock = super::process::acquire_plugin_writer_lock(profile)
+        .map_err(|error| format!("INTERNAL_PLUGIN_CONNECTOR_MANIFEST_LOCK_FAILED: {error}"))?;
     if let Some(mut value) = read_profile_manifest(path)?
         && manifest::seed_connectors(&mut value)
     {
@@ -964,12 +975,44 @@ async fn ensure_inner(
     // `preset-plugins` 迁至 `internal-plugins` 后，旧 file:/link: 路径已不存在，pnpm
     // 会在真正改写依赖前以 ENOENT/254 退出。仅移除本轮即将重装的 internal 包声明
     // 与 bundle 引用，保留所有其它插件；add 成功后 dsh 会把它们按当前路径写回。
+    let mut removed_dependencies: Vec<(String, String)> = Vec::new();
+    let mut removed_bundles: Vec<(usize, String)> = Vec::new();
     if let Some(value) = manifest.as_mut() {
         let names: HashSet<&str> = need.iter().map(|(_, name, _)| name.as_str()).collect();
+        if let Some(dependencies) = value.get("dependencies").and_then(serde_json::Value::as_object) {
+            for name in &names {
+                if let Some(spec) = dependencies
+                    .get(*name)
+                    .and_then(serde_json::Value::as_str)
+                {
+                    removed_dependencies.push(((*name).to_string(), spec.to_string()));
+                }
+            }
+        }
+        if let Some(bundles) = value
+            .pointer("/dsh/profile/bundles")
+            .and_then(serde_json::Value::as_array)
+        {
+            for (index, bundle) in bundles.iter().enumerate() {
+                if let Some(name) = bundle.as_str()
+                    && names.contains(name)
+                {
+                    removed_bundles.push((index, name.to_string()));
+                }
+            }
+        }
         if remove_internal_plugins_from_manifest(value, &names) {
             write_profile_manifest(&manifest_path, value)?;
         }
     }
+    let restore_removed_manifest = || {
+        restore_removed_internal_entries(
+            &profile,
+            &manifest_path,
+            &removed_dependencies,
+            &removed_bundles,
+        );
+    };
 
     // 必须等全部检查完成后再删除旧入口：多个 internal id 可能映射到同一 npm 包，
     // 边遍历边删除会让后续原本健康的别名被误判缺失。统一去重后只删一次。
@@ -1002,17 +1045,21 @@ async fn ensure_inner(
             );
             continue;
         }
-        remove_stale_plugin_entry(entry).map_err(|e| {
-            format!(
-                "INTERNAL_PLUGIN_STALE_ENTRY_REMOVE_FAILED: {}: {e}",
+        if let Err(error) = remove_stale_plugin_entry(entry) {
+            restore_removed_manifest();
+            return Err(format!(
+                "INTERNAL_PLUGIN_STALE_ENTRY_REMOVE_FAILED: {}: {error}",
                 entry.display()
-            )
-        })?;
+            ));
+        }
     }
     // 复用常规安装编排（环境准备/补齐 pnpm/`dsh plugin add file:<dir>`）；
     // 启动阶段无持有进程，install 内部不会停服务。失败同样交给调用方告警。
     let install_result = install_internal(app_handle, &ids, cancel, owner, &operation).await;
-    let (_process, install_result) = finish_internal_install(install_result).await?;
+    let (_process, install_result) = match finish_internal_install(install_result).await {
+        Ok(result) => result,
+        Err(error) => return Err(error),
+    };
     if let Err(e) = install_result {
         // 即使 pnpm 失败也清掉旧 fallback，下一次重试必须从干净入口开始。
         remove_legacy_profile_module_fallback_best_effort(&profile);
@@ -1028,6 +1075,8 @@ async fn ensure_inner(
             Some("[harness] pnpm 的供应链校验拒绝了档案锁文件，内置插件改由应用直接建立链接…")
         } else if is_link_materialization_failure(&e, &need) {
             Some("[harness] pnpm 未把插件链接落盘，改由应用直接建立链接…")
+        } else if is_pnpm_execution_failure(&e) {
+            Some("[harness] pnpm 无法正常执行，内置插件改由应用直接建立链接…")
         } else {
             None
         };
@@ -1048,6 +1097,7 @@ async fn ensure_inner(
                 }
                 Err(fallback) => {
                     log::error!("INTERNAL_PLUGIN_OFFLINE_LINK_FAILED: {fallback}");
+                    restore_removed_manifest();
                     return Err(format!(
                         "INTERNAL_PLUGIN_INSTALL_FAILED: {e}（离线自建链接兜底失败：{fallback}）\n{}",
                         link_readback_hint(&profile, redirection_guard)
@@ -1059,11 +1109,13 @@ async fn ensure_inner(
         // 兜底（免得把用户自己依赖的真实失败吞成成功），只给可操作的排除项提示。
         if is_untraceable_link_readback_failure(&e) {
             log::warn!("INTERNAL_PLUGIN_OFFLINE_LINK_UNATTRIBUTED: {e}");
+            restore_removed_manifest();
             return Err(format!(
                 "INTERNAL_PLUGIN_INSTALL_FAILED: {e}\n{}",
                 link_readback_hint(&profile, redirection_guard)
             ));
         }
+        restore_removed_manifest();
         return Err(format!("INTERNAL_PLUGIN_INSTALL_FAILED: {e}"));
     }
 
@@ -1183,6 +1235,106 @@ fn is_supply_chain_policy_failure(error: &str) -> bool {
     lower.contains("plugin_policy_blocked:")
         || lower.contains("err_pnpm_minimum_release_age_violation")
         || lower.contains("lockfile failed supply-chain policy check")
+}
+
+/// 失败回退：只补回本轮移除且当前清单中仍缺失的声明与 bundle 条目，
+/// 在 profile 写锁内基于最新清单合并，避免覆盖其它写入者的并发变更。
+fn restore_removed_internal_entries(
+    profile: &Path,
+    manifest_path: &Path,
+    removed_dependencies: &[(String, String)],
+    removed_bundles: &[(usize, String)],
+) {
+    if removed_dependencies.is_empty() && removed_bundles.is_empty() {
+        return;
+    }
+    let _lock = match super::process::acquire_plugin_writer_lock(profile) {
+        Ok(lock) => lock,
+        Err(error) => {
+            log::warn!("INTERNAL_PLUGIN_MANIFEST_RESTORE_SKIPPED: {error}");
+            return;
+        }
+    };
+    let raw = match std::fs::read_to_string(manifest_path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            log::warn!("INTERNAL_PLUGIN_MANIFEST_RESTORE_READ_FAILED: {error}");
+            return;
+        }
+    };
+    let mut manifest: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(error) => {
+            log::warn!("INTERNAL_PLUGIN_MANIFEST_RESTORE_PARSE_FAILED: {error}");
+            return;
+        }
+    };
+    let mut changed = false;
+    if !removed_dependencies.is_empty()
+        && let Some(dependencies) = manifest
+            .get_mut("dependencies")
+            .and_then(serde_json::Value::as_object_mut)
+    {
+        for (name, spec) in removed_dependencies {
+            if dependencies.contains_key(name) {
+                continue;
+            }
+            if manifest::is_local_link_dep(spec)
+                && !manifest::local_link_target_exists(spec, profile)
+            {
+                log::warn!(
+                    "INTERNAL_PLUGIN_MANIFEST_RESTORE_SKIPPED: {name} 的旧本地链接已失效: {spec}"
+                );
+                continue;
+            }
+            dependencies.insert(name.clone(), serde_json::Value::String(spec.clone()));
+            changed = true;
+        }
+    }
+    let dependency_names: std::collections::HashSet<String> = manifest
+        .get("dependencies")
+        .and_then(serde_json::Value::as_object)
+        .map(|dependencies| dependencies.keys().cloned().collect())
+        .unwrap_or_default();
+    if !removed_bundles.is_empty()
+        && let Some(bundles) = manifest
+            .pointer_mut("/dsh/profile/bundles")
+            .and_then(serde_json::Value::as_array_mut)
+    {
+        for (index, name) in removed_bundles {
+            if !dependency_names.contains(name) {
+                continue;
+            }
+            if !bundles
+                .iter()
+                .any(|bundle| bundle.as_str() == Some(name.as_str()))
+            {
+                let insert_at = (*index).min(bundles.len());
+                bundles.insert(insert_at, serde_json::Value::String(name.clone()));
+                changed = true;
+            }
+        }
+    }
+    if changed
+        && let Err(error) = write_profile_manifest(manifest_path, &manifest)
+    {
+        log::warn!("INTERNAL_PLUGIN_MANIFEST_RESTORE_FAILED: {error}");
+    }
+    drop(_lock);
+}
+
+/// pnpm 进程本身无法正常执行（可执行文件或其入口缺失、bundled pnpm 未就绪），
+/// 而非 pnpm 正常执行后返回的业务失败。内置插件产物随包分发，这类失败同样应走
+/// 离线自建链接，避免 profile 停在「依赖已移出但未写回」的半修复状态。
+fn is_pnpm_execution_failure(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    lower.contains("preinstall_pnpm_execution_failed:")
+        || lower.contains("pnpm_integrity_failed:")
+        || lower.contains("pnpm_extract_failed:")
+        || lower.contains("pnpm_download_failed:")
+        || lower.contains("shim_write_failed:")
+        || lower.contains("shim_mkdir_failed:")
+        || lower.contains("internal_shim_")
 }
 
 /// 同类签名但诊断里读不到失败路径：无从确认失败的就是内置插件入口。
@@ -2111,6 +2263,201 @@ mod tests {
         assert!(is_supply_chain_policy_failure(
             "INTERNAL_PLUGIN_INSTALL_FAILED: PREINSTALL_FAILED: dsh plugin exited with code 1: Error: ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION"
         ));
+    }
+
+    #[test]
+    fn pnpm_execution_failure_covers_broken_proxy_spawn_and_missing_bundled() {
+        for error in [
+            "PREINSTALL_PNPM_EXECUTION_FAILED: dsh plugin exited with code 1: 'C:\\Users\\me\\AppData\\Local\\Author' 不是内部或外部命令，也不是可运行的程序",
+            "INTERNAL_PLUGIN_INSTALL_FAILED: PREINSTALL_PNPM_EXECUTION_FAILED: dsh plugin exited with code 1: spawn pnpm ENOENT",
+            "PNPM_DOWNLOAD_FAILED: timeout",
+            "PNPM_INTEGRITY_FAILED: bad digest",
+            "PNPM_EXTRACT_FAILED: bad archive",
+            "INTERNAL_SHIM_WRITE_FAILED: disk full",
+            "SHIM_WRITE_FAILED: write pnpm.cmd failed",
+            "SHIM_MKDIR_FAILED: create bin dir failed",
+        ] {
+            assert!(is_pnpm_execution_failure(error), "{error}");
+        }
+    }
+
+    #[test]
+    fn pnpm_execution_failure_rejects_ordinary_install_and_policy_errors() {
+        for error in [
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: ERR_PNPM_SPEC_NOT_SUPPORTED",
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: Git is not installed or not on PATH (pnpm could not spawn git: ENOENT). Install git",
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: ENOENT: no such file or directory, open 'C:\\profile\\plugins\\missing\\package.json'",
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: Cannot find module 'C:\\profile\\node_modules\\user-plugin\\index.js'",
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: 'C:\\Users\\me\\AppData\\Local\\Author' 不是内部或外部命令，也不是可运行的程序",
+            "PREINSTALL_SPAWN: The system cannot find the file specified",
+            "NETWORK_ERROR: plugin registry request failed; check network or proxy settings and retry.",
+            "PLUGIN_VERSION_INCOMPATIBLE: []",
+            "PLUGIN_POLICY_BLOCKED: [{\"name\":\"dsh-tauri\",\"version\":\"1.0.0\"}]",
+            "PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled",
+            "INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled",
+            "PREINSTALL_FAILED: dsh plugin exited with code 1: ERR_PNPM_UNEXPECTED_STORE",
+        ] {
+            assert!(!is_pnpm_execution_failure(error), "{error}");
+        }
+    }
+
+    #[test]
+    fn manifest_restore_merges_removed_entries_without_overwriting_concurrent_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let bundled = root.path().join("bundled").join("dsh-tauri");
+        std::fs::create_dir_all(&bundled).unwrap();
+        let restored_spec = format!("link:{}", bundled.display());
+        let manifest_path = profile.join("package.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "dependencies": {
+                    "user-plugin": "1.0.0",
+                    "cli-plugin": "2.0.0"
+                },
+                "dsh": { "profile": { "bundles": ["user-plugin", "cli-plugin"] } },
+                "custom": { "keep": true }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        restore_removed_internal_entries(
+            &profile,
+            &manifest_path,
+            &[("dsh-tauri".to_string(), restored_spec.clone())],
+            &[(1, "dsh-tauri".to_string())],
+        );
+
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        assert_eq!(after["dependencies"]["dsh-tauri"], restored_spec);
+        assert_eq!(after["dependencies"]["cli-plugin"], "2.0.0");
+        assert_eq!(after["dependencies"]["user-plugin"], "1.0.0");
+        assert_eq!(
+            after["dsh"]["profile"]["bundles"],
+            serde_json::json!(["user-plugin", "dsh-tauri", "cli-plugin"])
+        );
+        assert_eq!(after["custom"], serde_json::json!({ "keep": true }));
+
+        restore_removed_internal_entries(
+            &profile,
+            &manifest_path,
+            &[("dsh-tauri".to_string(), "link:old".to_string())],
+            &[(0, "dsh-tauri".to_string())],
+        );
+        let after_superseded: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        assert_eq!(
+            after_superseded["dependencies"]["dsh-tauri"],
+            restored_spec
+        );
+        assert_eq!(
+            after_superseded["dsh"]["profile"]["bundles"],
+            serde_json::json!(["user-plugin", "dsh-tauri", "cli-plugin"])
+        );
+    }
+
+    #[test]
+    fn manifest_restore_skips_stale_local_links_and_their_bundles() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let manifest_path = profile.join("package.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "dependencies": { "user-plugin": "1.0.0" },
+                "dsh": { "profile": { "bundles": ["user-plugin"] } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let missing = root.path().join("removed-bundle").join("dsh-old");
+        let stale_spec = format!("link:{}", missing.display());
+
+        restore_removed_internal_entries(
+            &profile,
+            &manifest_path,
+            &[
+                ("dsh-old".to_string(), stale_spec),
+                ("dsh-registry".to_string(), "1.2.3".to_string()),
+            ],
+            &[
+                (1, "dsh-old".to_string()),
+                (2, "dsh-registry".to_string()),
+            ],
+        );
+
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        assert!(after["dependencies"].get("dsh-old").is_none());
+        assert_eq!(after["dependencies"]["dsh-registry"], "1.2.3");
+        assert_eq!(
+            after["dsh"]["profile"]["bundles"],
+            serde_json::json!(["user-plugin", "dsh-registry"])
+        );
+    }
+
+    #[test]
+    fn seed_installed_connectors_skips_lock_when_already_initialized() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let manifest_path = profile.join("package.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "dsh": {
+                    "profile": {
+                        "bundles": [
+                            "dsh-tauri-extension",
+                            "@deepseek-ai/dsh-client-ui-connectors"
+                        ]
+                    }
+                },
+                "dshTauriConnectorsInitialized": true
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let held =
+            crate::service::plugin::process::acquire_plugin_writer_lock(&profile).unwrap();
+
+        seed_installed_connectors(&manifest_path).unwrap();
+
+        drop(held);
+    }
+
+    #[test]
+    fn seed_installed_connectors_registers_connectors_when_needed() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let manifest_path = profile.join("package.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "dsh": { "profile": { "bundles": ["dsh-tauri-extension"] } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        seed_installed_connectors(&manifest_path).unwrap();
+
+        let after: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        assert_eq!(
+            after["dsh"]["profile"]["bundles"],
+            serde_json::json!([
+                "dsh-tauri-extension",
+                "@deepseek-ai/dsh-client-ui-connectors"
+            ])
+        );
+        assert_eq!(after["dshTauriConnectorsInitialized"], true);
     }
 
     /// 其它失败一律不能命中：兜底会把用户自己的真实失败吞成「安装成功」。

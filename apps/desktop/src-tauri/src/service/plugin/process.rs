@@ -23,6 +23,28 @@ use crate::service::workflow;
 #[cfg(not(windows))]
 use std::process::{Command, Stdio};
 
+/// 插件子进程里由桌面端统一接管的 pnpm 环境交接变量。
+///
+/// 这些变量决定 shim 或 pnpm 包装器最终执行哪份 pnpm：继承自父进程的旧值会把
+/// 探测选中的 bundled pnpm 悄悄换回用户 pnpm（例如 nvm-windows 的代理）。
+/// `build_plugin_envs` 只显式写入本次要用的键；其余键在 spawn 边界从继承环境里整条剔除。
+pub(crate) const PNPM_CHILD_ENV_VARS: &[&str] = &[
+    "DSH_PREFER_BUNDLED_PNPM",
+    "DSH_PNPM_BIN",
+    "DSH_PNPM",
+    "DSH_PNPM_CLI",
+    "DSH_TOOLCHAIN_PNPM_CLI",
+    "DSH_TOOLCHAIN_PNPM_NATIVE",
+];
+
+fn plugin_env_removals(envs: &HashMap<String, String>) -> Vec<&'static str> {
+    PNPM_CHILD_ENV_VARS
+        .iter()
+        .copied()
+        .filter(|key| !envs.contains_key(*key))
+        .collect()
+}
+
 /// 前端监听的控制台事件名（进程输出行）
 pub(crate) const PREINSTALL_LOG_EVENT: &str = "preinstall-log";
 
@@ -531,12 +553,19 @@ pub(crate) async fn run_plugin_process(
     };
     let process_guard = acquire_process_lock().await?;
     let captured = Arc::new(Mutex::new(String::new()));
+    let removals = plugin_env_removals(envs);
 
     #[cfg(windows)]
     {
         let (stdout, stderr, pid, handle) =
-            workflow::win_spawn::spawn_with_hidden_console_owned(node, args, Some(cwd), envs, &[])
-                .map_err(|e| format!("PREINSTALL_SPAWN: {e}"))?;
+            workflow::win_spawn::spawn_with_hidden_console_owned(
+                node,
+                args,
+                Some(cwd),
+                envs,
+                &removals,
+            )
+            .map_err(|e| format!("PREINSTALL_SPAWN: {e}"))?;
         let pid_guard = PidGuard::set(owner, pid);
         log::info!("dsh plugin install started, pid {pid}");
 
@@ -574,7 +603,8 @@ pub(crate) async fn run_plugin_process(
     #[cfg(not(windows))]
     {
         use std::os::unix::process::CommandExt;
-        let mut child = Command::new(node)
+        let mut command = Command::new(node);
+        command
             .args(args)
             .envs(envs)
             .current_dir(cwd)
@@ -582,7 +612,11 @@ pub(crate) async fn run_plugin_process(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             // 独立进程组：取消时可用 `kill(-pid, ...)` 一次结束整棵安装进程树
-            .process_group(0)
+            .process_group(0);
+        for key in &removals {
+            command.env_remove(key);
+        }
+        let mut child = command
             .spawn()
             .map_err(|e| format!("PREINSTALL_SPAWN: {e}"))?;
 
@@ -922,6 +956,29 @@ mod tests {
             *captured.lock().unwrap_err().into_inner(),
             "retained output"
         );
+    }
+
+    #[test]
+    fn plugin_env_removals_strips_inherited_pnpm_routing_unless_explicitly_set() {
+        let envs = HashMap::from([
+            ("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string()),
+            ("DSH_PNPM_BIN".to_string(), "C:\\app\\pnpm.cjs".to_string()),
+            ("DSH_HOME".to_string(), "C:\\home".to_string()),
+        ]);
+
+        let removals = plugin_env_removals(&envs);
+
+        assert!(!removals.contains(&"DSH_PREFER_BUNDLED_PNPM"));
+        assert!(!removals.contains(&"DSH_PNPM_BIN"));
+        assert!(!removals.contains(&"DSH_HOME"));
+        for key in [
+            "DSH_PNPM",
+            "DSH_PNPM_CLI",
+            "DSH_TOOLCHAIN_PNPM_CLI",
+            "DSH_TOOLCHAIN_PNPM_NATIVE",
+        ] {
+            assert!(removals.contains(&key), "{key} must not leak from parent env");
+        }
     }
 
     #[tokio::test]

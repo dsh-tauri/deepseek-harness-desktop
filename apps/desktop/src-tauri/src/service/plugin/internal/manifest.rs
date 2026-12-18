@@ -319,7 +319,7 @@ pub(super) fn collect_dangling_local_link_deps(
 }
 
 /// 本地链接依赖的目标目录是否存在（相对值按 profile 目录解析，容忍 verbatim 前缀）。
-fn local_link_target_exists(spec: &str, profile: &Path) -> bool {
+pub(super) fn local_link_target_exists(spec: &str, profile: &Path) -> bool {
     let Some(raw) = spec
         .strip_prefix("link:")
         .or_else(|| spec.strip_prefix("file:"))

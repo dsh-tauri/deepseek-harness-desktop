@@ -638,6 +638,9 @@ fn pnpm_probe_command(
     #[cfg(windows)]
     command.arg(WINDOWS_SPACE_PROBE_ARG);
     command.args(args);
+    for key in super::super::process::PNPM_CHILD_ENV_VARS {
+        command.env_remove(key);
+    }
     if let Some(path) = pnpm_probe_path(pnpm, node, bin_dir) {
         command.env("PATH", path);
     }
@@ -1888,5 +1891,34 @@ virtualStoreDir: node_modules/.pnpm
             .collect();
         assert_eq!(entries[0], "/opt/node/bin");
         assert_eq!(entries[1], "/user/bin");
+    }
+
+    #[test]
+    fn pnpm_probe_command_drops_inherited_pnpm_handoff_vars() {
+        let command = pnpm_probe_command(Path::new("pnpm"), &["--version"], None, None);
+        let removed: Vec<String> = command
+            .get_envs()
+            .filter_map(|(key, value)| {
+                if value.is_none() {
+                    Some(key.to_string_lossy().into_owned())
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        for key in [
+            "DSH_PREFER_BUNDLED_PNPM",
+            "DSH_PNPM_BIN",
+            "DSH_PNPM",
+            "DSH_PNPM_CLI",
+            "DSH_TOOLCHAIN_PNPM_CLI",
+            "DSH_TOOLCHAIN_PNPM_NATIVE",
+        ] {
+            assert!(
+                removed.iter().any(|removed| removed == key),
+                "{key} must not leak into the probe environment: {removed:?}"
+            );
+        }
     }
 }

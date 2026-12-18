@@ -32,7 +32,8 @@ pub use core::{
     CliLinkStatus,
 };
 pub(crate) use core::{
-    ensure_locked, remove_locked, revoke_locked, sync_from_settings_locked, with_cli_sync,
+    ensure_internal_pnpm_shims, ensure_locked, remove_locked, revoke_locked,
+    sync_from_settings_locked, with_cli_sync,
 };
 // 数据目录（issue #871）在 Unix 上复用同一套「标记块 + 备份写回」原语，
 // 免得再抄一份 rc 文件读写的实现。
@@ -47,3 +48,4 @@ pub(crate) use path::{find_user_pnpm, pnpm_env_value};
 #[cfg(unix)]
 pub(crate) use path::{strip_rc_block, upsert_rc_block, write_rc_with_backup};
 pub use shim::is_generated_shim;
+pub(crate) use shim::trusted_public_pnpm_shim_dir;

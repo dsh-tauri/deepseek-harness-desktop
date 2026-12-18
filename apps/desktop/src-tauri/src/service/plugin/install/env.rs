@@ -9,6 +9,52 @@ use crate::AppHandle;
 use crate::config;
 use crate::service::cli;
 
+use super::super::process::PNPM_CHILD_ENV_VARS;
+
+fn clear_bundled_pnpm_routing_envs(envs: &mut HashMap<String, String>) {
+    for key in PNPM_CHILD_ENV_VARS {
+        if !matches!(*key, "DSH_PREFER_BUNDLED_PNPM" | "DSH_PNPM_BIN") {
+            envs.remove(*key);
+        }
+    }
+}
+
+fn prepend_path_dir(envs: &mut HashMap<String, String>, dir: &Path) -> Result<(), String> {
+    let mut paths = vec![dir.to_path_buf()];
+    if let Some(existing) = envs.get("PATH") {
+        paths.extend(std::env::split_paths(existing));
+    } else if let Some(existing) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    let joined = std::env::join_paths(paths)
+        .map_err(|error| format!("PLUGIN_ENV_PATH_INVALID: {error}"))?;
+    envs.insert("PATH".to_string(), joined.to_string_lossy().into_owned());
+    Ok(())
+}
+
+fn resolve_internal_pnpm_shim(
+    prefer_bundled_pnpm: bool,
+    ensure_internal: impl FnOnce() -> Result<PathBuf, String>,
+    trusted_public: impl FnOnce() -> Option<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    if !prefer_bundled_pnpm {
+        return Ok(None);
+    }
+    match ensure_internal() {
+        Ok(dir) => Ok(Some(dir)),
+        Err(error) => match trusted_public() {
+            Some(dir) => {
+                log::warn!(
+                    "internal pnpm shim unavailable ({error}); falling back to existing trusted public pnpm shim at {}",
+                    dir.display()
+                );
+                Ok(Some(dir))
+            }
+            None => Err(error),
+        },
+    }
+}
+
 /// 构建 `dsh plugin` 子进程的环境变量：隔离 $DSH_HOME、关闭遥测与颜色、
 /// 注入预检解析出的 node 路径（`DSH_NODE`，shim 优先采用，见 shim.rs）、
 /// PATH 前置 shim、node 与桌面端自动配置的 Git 目录；用户 pnpm 过旧时强制
@@ -57,6 +103,11 @@ pub(crate) fn build_plugin_envs(
     if prefer_bundled_pnpm {
         envs.insert("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string());
     }
+    let internal_shim_dir = resolve_internal_pnpm_shim(
+        prefer_bundled_pnpm,
+        || cli::ensure_internal_pnpm_shims(app_handle),
+        || cli::trusted_public_pnpm_shim_dir(app_handle),
+    )?;
 
     // 捆绑 pnpm 的绝对路径也显式下传（shim 优先采用 `DSH_PNPM_BIN`）：shim 内
     // 烘焙的字面量要经 cmd.exe/PowerShell 的代码页解析，用户名含非 ASCII（如
@@ -113,10 +164,13 @@ pub(crate) fn build_plugin_envs(
     }
     let scope = crate::service::profile::active_profile(app_handle);
     let toolchain = crate::service::toolchain::apply_to_env(app_handle, Some(&scope), &mut envs);
-    if !prefer_bundled_pnpm
-        && let Some(pnpm) = toolchain.pnpm_cli.as_deref()
-    {
+    if prefer_bundled_pnpm {
+        clear_bundled_pnpm_routing_envs(&mut envs);
+    } else if let Some(pnpm) = toolchain.pnpm_cli.as_deref() {
         envs.insert("DSH_PNPM".to_string(), pnpm.to_string());
+    }
+    if let Some(dir) = internal_shim_dir.as_deref() {
+        prepend_path_dir(&mut envs, dir)?;
     }
     // 桌面端代理设置（issue #110）：核心只在启动时读 `http_proxy` 系环境变量，
     // 桌面端直接 spawn 的 `dsh plugin` 子进程拿不到配置页里的代理，内网机拉取
@@ -384,5 +438,114 @@ mod tests {
             "core.autocrlf true\nuser.name=x\nurl.https://github.com/.insteadof git@github.com:\n";
         assert!(!has_github_ssh_rewrite_in_output(clean));
         assert!(!has_github_ssh_rewrite_in_output(""));
+    }
+
+    #[test]
+    fn bundled_pnpm_env_drops_inherited_user_routing_and_keeps_bundled_handoff() {
+        let mut envs = HashMap::from([
+            ("DSH_PREFER_BUNDLED_PNPM".to_string(), "1".to_string()),
+            ("DSH_PNPM_BIN".to_string(), "C:\\app\\pnpm.cjs".to_string()),
+            ("DSH_PNPM".to_string(), "C:\\nvm\\pnpm.exe".to_string()),
+            ("DSH_PNPM_CLI".to_string(), "C:\\nvm\\pnpm.cjs".to_string()),
+            (
+                "DSH_TOOLCHAIN_PNPM_CLI".to_string(),
+                "C:\\nvm\\pnpm.exe".to_string(),
+            ),
+            (
+                "DSH_TOOLCHAIN_PNPM_NATIVE".to_string(),
+                "1".to_string(),
+            ),
+            ("DSH_NODE".to_string(), "C:\\app\\electron.exe".to_string()),
+        ]);
+
+        clear_bundled_pnpm_routing_envs(&mut envs);
+
+        for key in [
+            "DSH_PNPM",
+            "DSH_PNPM_CLI",
+            "DSH_TOOLCHAIN_PNPM_CLI",
+            "DSH_TOOLCHAIN_PNPM_NATIVE",
+        ] {
+            assert!(!envs.contains_key(key), "{key} must be cleared");
+        }
+        assert_eq!(
+            envs.get("DSH_PREFER_BUNDLED_PNPM").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            envs.get("DSH_PNPM_BIN").map(String::as_str),
+            Some("C:\\app\\pnpm.cjs")
+        );
+        assert_eq!(
+            envs.get("DSH_NODE").map(String::as_str),
+            Some("C:\\app\\electron.exe")
+        );
+    }
+
+    #[test]
+    fn bundled_pnpm_shim_dir_precedes_toolchain_and_user_pnpm_paths() {
+        let nvm_shim_dir = Path::new("nvm-shim-dir");
+        let toolchain_node_dir = Path::new("toolchain-node-dir");
+        let internal_shim_dir = Path::new("internal-shim-dir");
+        let user_path = std::env::join_paths([
+            nvm_shim_dir,
+            toolchain_node_dir,
+            Path::new("system-dir"),
+        ])
+        .unwrap();
+        let mut envs = HashMap::from([(
+            "PATH".to_string(),
+            user_path.to_string_lossy().into_owned(),
+        )]);
+
+        prepend_path_dir(&mut envs, internal_shim_dir).unwrap();
+
+        let entries: Vec<PathBuf> =
+            std::env::split_paths(envs.get("PATH").unwrap()).collect();
+        assert_eq!(entries[0].as_path(), internal_shim_dir);
+        assert_eq!(entries[1].as_path(), nvm_shim_dir);
+        assert_eq!(entries[2].as_path(), toolchain_node_dir);
+    }
+
+    #[test]
+    fn bundled_pnpm_shim_prefers_internal_then_trusted_public_and_fails_closed() {
+        let internal = PathBuf::from("internal-shim-dir");
+        let public = PathBuf::from("public-bin-dir");
+        assert_eq!(
+            resolve_internal_pnpm_shim(
+                true,
+                || Ok(internal.clone()),
+                || panic!("trusted public shim must not be needed"),
+            )
+            .unwrap(),
+            Some(internal)
+        );
+        assert_eq!(
+            resolve_internal_pnpm_shim(
+                true,
+                || Err("INTERNAL_SHIM_FOREIGN_FILE: occupied".to_string()),
+                || Some(public.clone()),
+            )
+            .unwrap(),
+            Some(public)
+        );
+        assert_eq!(
+            resolve_internal_pnpm_shim(
+                true,
+                || Err("INTERNAL_SHIM_WRITE_FAILED: readonly".to_string()),
+                || None,
+            )
+            .unwrap_err(),
+            "INTERNAL_SHIM_WRITE_FAILED: readonly"
+        );
+        assert_eq!(
+            resolve_internal_pnpm_shim(
+                false,
+                || panic!("must not write shim when bundled pnpm is not requested"),
+                || panic!("must not inspect fallback when bundled pnpm is not requested"),
+            )
+            .unwrap(),
+            None
+        );
     }
 }

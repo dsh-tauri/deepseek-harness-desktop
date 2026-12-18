@@ -341,6 +341,44 @@ pub(super) fn git_transport_hint(output: &str) -> Option<&'static str> {
         .map(|(_, hint)| *hint)
 }
 
+/// 诊断是否表明 pnpm 可执行文件或其入口根本无法启动/解析。
+///
+/// 只接受明确的 pnpm 执行失败证据（shim 入口缺失、pnpm 命令不存在、pnpm.cjs
+/// 模块缺失、Windows shell 的命令不可运行），不把任意依赖缺失产生的 ENOENT 或
+/// `Cannot find module` 误判成 pnpm 启动失败；pnpm 已经运行并输出进度或错误码时
+/// 也一律不算。
+pub(super) fn pnpm_execution_failed(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    if lower.contains("err_pnpm_")
+        || lower.contains("progress: resolved")
+        || lower.contains("elifecycle")
+        || lower.contains("failed at the")
+        || lower.contains("git is not installed")
+        || lower.contains("spawn git enoent")
+        || lower.contains("command failed with enoent: git")
+    {
+        return false;
+    }
+    if lower.contains("[pnpm] pnpm entry not found")
+        || lower.contains("pnpm entry not found:")
+        || lower.contains("spawn pnpm enoent")
+        || lower.contains("spawn pnpm.cjs enoent")
+        || lower.contains("command failed with enoent: pnpm")
+        || lower.contains("pnpm.exe: no such file")
+        || lower.contains("pnpm.cjs: no such file")
+        || lower.contains("pnpm: command not found")
+        || lower.contains("pnpm: not found")
+        || (lower.contains("cannot find module")
+            && (lower.contains("pnpm.cjs")
+                || lower.contains("pnpm.mjs")
+                || lower.contains("pnpm/bin/pnpm")))
+    {
+        return true;
+    }
+    lower.contains("not recognized as an internal or external command")
+        || lower.contains("不是内部或外部命令")
+}
+
 /// pnpm `reportUnexpectedStore` / `reportUnexpectedVirtualStoreDir` 正文里分别给出
 /// 「档案记录的位置」与「当前解析出的位置」，路径用双引号包裹。
 const RECORDED_PATH_MARKERS: &[&str] = &[
@@ -764,5 +802,36 @@ pnpm now wants to use the virtual store at "/new/.pnpm" to link dependencies fro
         assert!(picked.contains("Unexpected store location"));
         assert!(!picked.contains("store/v10"));
         assert!(!picked.contains("store/v11"));
+    }
+
+    #[test]
+    fn pnpm_execution_failed_detects_missing_pnpm_entry_and_command() {
+        for output in [
+            "'C:\\Users\\me\\AppData\\Local\\Author' 不是内部或外部命令，也不是可运行的程序",
+            "'C:\\Users\\me\\AppData\\Local\\Author' is not recognized as an internal or external command",
+            "sh: 1: pnpm: command not found",
+            "Error: spawn pnpm ENOENT",
+            "Error: spawn pnpm.cjs ENOENT",
+            "Error: Cannot find module 'C:\\app\\dependencies\\pnpm\\bin\\pnpm.cjs'",
+            "[pnpm] pnpm entry not found: C:\\app\\dependencies\\pnpm\\bin\\pnpm.cjs",
+        ] {
+            assert!(pnpm_execution_failed(output), "{output}");
+        }
+    }
+
+    #[test]
+    fn pnpm_execution_failed_rejects_dependency_and_pnpm_runtime_failures() {
+        for output in [
+            "Git is not installed or not on PATH (pnpm could not spawn git: ENOENT). Install git",
+            "spawn git ENOENT",
+            "Command failed with ENOENT: git ls-remote origin HEAD",
+            "Error: Cannot find module 'C:\\profile\\node_modules\\user-plugin\\index.js'",
+            "ENOENT: no such file or directory, open 'C:\\profile\\plugins\\missing\\package.json'",
+            "Progress: resolved 10, reused 0\nERR_PNPM_SPEC_NOT_SUPPORTED foo",
+            "ERR_PNPM_UNEXPECTED_STORE Unexpected store location",
+            "'foo' 不是内部或外部命令，也不是可运行的程序\nELIFECYCLE  user-plugin@1.0.0 postinstall: `foo`",
+        ] {
+            assert!(!pnpm_execution_failed(output), "{output}");
+        }
     }
 }
