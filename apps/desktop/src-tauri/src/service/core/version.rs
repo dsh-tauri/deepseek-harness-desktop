@@ -1018,6 +1018,166 @@ fn record_switch_identity(
     });
 }
 
+fn record_managed_core(app_handle: &AppHandle) {
+    config::dependencies::record(
+        app_handle,
+        config::dependencies::DEP_DSH,
+        Some(dependencies_dir(app_handle).join("dsh")),
+    );
+}
+
+fn validate_format_switch<R: tauri::Runtime>(
+    core: &Path,
+    app_handle: &AppHandle<R>,
+    tag: &str,
+    asar: bool,
+) -> Result<(), String> {
+    if config::core_archive_in(core).is_some() != asar
+        || !config::core_entry_exists(&config::dsh_binary_at(core, app_handle))
+        || trusted_release_version(Some(tag), read_manifest_dsh_version(core).as_deref()).is_none()
+    {
+        return Err(format!(
+            "CORE_ASAR_SWITCH_FAILED: the downloaded core does not match {tag} and the requested format"
+        ));
+    }
+    ensure_app_core_supported(
+        core,
+        Some(tag),
+        config::manifest::minimum_dsh_version(app_handle).as_deref(),
+    )
+}
+
+/// 执行基线的 ASAR 开关切换：目标为 ASAR 时走原来的 pkg 归档下载与目录替换；
+/// 目标为 npm 通道时用 pnpm 安装对应版本到 `dependencies.npm/<version>` 并切活动根。
+pub(crate) async fn switch_format_to(
+    app_handle: &AppHandle,
+    asar: bool,
+    requested_tag: Option<&str>,
+) -> Result<(), String> {
+    let transition = workflow::acquire_core_transition().await?;
+    workflow::instances::require_exclusive_profile()?;
+    let setting = config::get_store_dat_setting(app_handle);
+    if config::dependencies::bundled_core_dir(app_handle).is_some()
+        || active_source(app_handle) != CoreSource::App
+    {
+        return Err("CORE_ASAR_SWITCH_UNSUPPORTED: select an installed managed release to switch its format".into());
+    }
+    if asar == setting.core_asar {
+        return Ok(());
+    }
+    if asar {
+        let Some(tag) = requested_tag else {
+            return Err("CORE_ASAR_SWITCH_UNSUPPORTED: select an ASAR core version to switch to".into());
+        };
+        fs_guard::validate_id(tag)?;
+        if download::parse_version_from_tag(tag).is_none() {
+            return Err(format!(
+                "CORE_ASAR_SWITCH_UNSUPPORTED: invalid core release tag {tag}"
+            ));
+        }
+        let deps = dependencies_dir(app_handle);
+        let staging = tempfile::Builder::new()
+            .prefix(".core-format-")
+            .tempdir_in(&deps)
+            .map_err(|error| format!("CORE_ASAR_SWITCH_FAILED: {error}"))?;
+        let staged_core = staging.path().join("core");
+        download_core_into(app_handle, tag, &staged_core).await?;
+        validate_format_switch(&staged_core, app_handle, tag, true)?;
+        let target = deps.join("dsh");
+        let backup = target.with_file_name(".dsh.backup");
+        let old_entry = config::dsh_binary_at(&target, app_handle);
+        let was_running = workflow::has_owned_process();
+        let result = async {
+            stop_harness_for_core_switch(app_handle).await?;
+            download::commit_staged_install(&staged_core, &target, &backup).await
+        }
+        .await;
+        if let Err(error) = result {
+            drop(transition);
+            if was_running
+                && !workflow::has_owned_process()
+                && config::core_entry_exists(&old_entry)
+                && let Err(restart) = workflow::start(app_handle.clone()).await
+            {
+                return Err(format!(
+                    "CORE_ASAR_SWITCH_FAILED: {error}; restarting the previous core failed: {restart}"
+                ));
+            }
+            return Err(format!("CORE_ASAR_SWITCH_FAILED: {error}"));
+        }
+        let commit = if setting.dsh_pkg_tag.as_deref() == Some(tag) {
+            setting.dsh_pkg_commit.clone()
+        } else {
+            resolve_tag_commit(app_handle, tag, true).await
+        };
+        config::update_store_dat_setting(app_handle, |setting| {
+            setting.core_asar = true;
+            setting.active_core = Some(CoreSource::App.as_str().to_string());
+            setting.dsh_pkg_tag = Some(tag.to_string());
+            setting.dsh_pkg_commit = commit;
+        });
+        record_managed_core(app_handle);
+        return Ok(());
+    }
+
+    let version = if let Some(tag) = requested_tag {
+        download::parse_version_from_tag(tag)
+            .filter(|version| fs_guard::validate_id(version).is_ok())
+    } else {
+        read_manifest_dsh_version(&dependencies_dir(app_handle).join("dsh"))
+            .or_else(|| config::get_dsh_version(app_handle))
+            .filter(|version| fs_guard::validate_id(version).is_ok())
+    }
+    .ok_or_else(|| {
+        "CORE_ASAR_SWITCH_UNSUPPORTED: select a core release to switch to the npm channel"
+            .to_string()
+    })?;
+    let root = config::dependencies::npm_deps_root(app_handle);
+    let dest = safe_slot_path(&root, &version)?;
+    if !installed_npm_slot(&dest, app_handle) {
+        let window = crate::utils::operation_window(app_handle)
+            .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
+        let mut tracker = download::ProgressTracker::new(&window, 1);
+        super::install_into(app_handle, &dest, &version, &mut tracker).await?;
+    }
+    ensure_app_core_supported(
+        &dest,
+        Some(&version),
+        config::manifest::minimum_dsh_version(app_handle).as_deref(),
+    )?;
+    let old_entry = config::dsh_binary_at(&dependencies_dir(app_handle).join("dsh"), app_handle);
+    let was_running = workflow::has_owned_process();
+    let result = async {
+        stop_harness_for_core_switch(app_handle).await?;
+        config::dependencies::try_record(
+            app_handle,
+            config::dependencies::DEP_DSH,
+            Some(dest),
+        )
+        .map_err(|error| format!("CORE_ASAR_SWITCH_FAILED: {error}"))
+    }
+    .await;
+    if let Err(error) = result {
+        drop(transition);
+        if was_running
+            && !workflow::has_owned_process()
+            && config::core_entry_exists(&old_entry)
+            && let Err(restart) = workflow::start(app_handle.clone()).await
+        {
+            return Err(format!(
+                "{error}; restarting the previous core failed: {restart}"
+            ));
+        }
+        return Err(error);
+    }
+    config::update_store_dat_setting(app_handle, |setting| {
+        setting.core_asar = false;
+        setting.active_core = Some(CoreSource::App.as_str().to_string());
+        setting.dsh_core_version = Some(version);
+    });
+    Ok(())
+}
+
 pub async fn download_version(app_handle: &AppHandle, tag: &str) -> Result<HarnessCore, String> {
     if !config::get_store_dat_setting(app_handle).core_asar {
         return Err(
