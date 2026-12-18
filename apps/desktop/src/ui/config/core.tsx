@@ -237,7 +237,7 @@ export function ConfigCore() {
   }
 
   async function onSwitch(core: HarnessCore) {
-    if (core.active || busy || isUnavailableApp(core))
+    if (core.active || busy || busyId !== null || isUnavailableApp(core))
       return
     if (isUnsupportedLocal(core)) {
       toast(t('core.local_unsupported_toast'), {
@@ -249,11 +249,12 @@ export function ConfigCore() {
     }
     const needsInstall = !core.present
     const storedAsar = coreAsar ?? true
+    const version = displayVersion(core)
     try {
       await openDialog({
         status: 'warning',
         title: t('core.switch_confirm_title'),
-        description: t('core.switch_confirm_desc', { version: displayVersion(core) }),
+        description: t('core.switch_confirm_desc', { version }),
       })
     }
     catch (e) {
@@ -275,13 +276,17 @@ export function ConfigCore() {
     try {
       await runBusy(core.id, async () => {
         if (needsInstall) {
-          const identity = core.tag
-          await store.coreDownload.start(identity, displayVersion(core))
-          await store.coreDownload.activate(identity)
+          const identity = core.tag || version
+          const installed = await store.coreDownload.start(core.tag, version)
+          if (!installed)
+            throw new Error('CORE_DOWNLOAD_FAILED')
+          const activated = await store.coreDownload.activate(identity)
+          if (!activated)
+            throw new Error('CORE_SWITCH_FAILED')
           return
         }
         await activate.mutateAsync(core.id)
-        const key = toast(t('core.activate_toast', { version: displayVersion(core) }), {
+        const key = toast(t('core.activate_toast', { version }), {
           variant: 'accent',
           description: t('core.switch_restart_hint'),
           timeout: 10_000,
