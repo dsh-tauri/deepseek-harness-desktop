@@ -27,6 +27,20 @@ fn is_asar_core(dir: &Path) -> bool {
     config::core_archive_in(dir).is_some()
 }
 
+fn system_node_available(app: &AppHandle) -> bool {
+    #[cfg(windows)]
+    {
+        crate::service::cli::find_user_node(&crate::service::cli::get_bin_dir(app)).is_some()
+    }
+    #[cfg(not(windows))]
+    {
+        let bin_dir = crate::service::cli::get_bin_dir(app);
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|dir| dir != bin_dir && dir.join("node").is_file())
+        })
+    }
+}
+
 fn create_node_shim(program: &Path) -> Result<tempfile::TempDir, String> {
     let dir = tempfile::Builder::new()
         .prefix("dsh-core-node-shim-")
@@ -134,12 +148,11 @@ pub(crate) async fn install_into_with_registry(
     let log_err = log_file
         .try_clone()
         .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
-    let shim =
-        if crate::service::cli::find_user_node(&crate::service::cli::get_bin_dir(app)).is_none() {
-            Some(create_node_shim(&node)?)
-        } else {
-            None
-        };
+    let shim = if !system_node_available(app) {
+        Some(create_node_shim(&node)?)
+    } else {
+        None
+    };
     if let Some(path) = std::env::var_os("PATH") {
         let mut entries = Vec::new();
         if let Some(shim) = &shim {
