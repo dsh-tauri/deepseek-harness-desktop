@@ -95,8 +95,7 @@ pub async fn install_into(
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
 
-    // pnpm 的 lifecycle 脚本在 Windows 上要求可读的输出流；管道会让它报
-    // "readStream must be readable"，这里改写日志文件，失败时读回尾部。
+    // 把 pnpm 输出落到核心目录内的临时日志，失败时读回尾部作为错误详情。
     let log_path = dir.join(".core-install.log");
     let log_file = std::fs::File::create(&log_path)
         .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
