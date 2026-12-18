@@ -71,14 +71,13 @@ export function Setup() {
 
   const { core_npm_registry: npmRegistry, core_asar: coreAsar } = useStore(store.setting)
   const [savingSource, setSavingSource] = useState(false)
-  const sourceValue = coreAsar ? 'pkg' : (npmRegistry ?? 'auto')
+  const sourceValue = npmRegistry ?? 'auto'
   const sourceOptions = [
-    { value: 'pkg', label: t('setup.core_source_pkg') },
     { value: 'auto', label: t('setup.npm_registry_auto') },
     { value: 'https://registry.npmmirror.com/', label: t('setup.npm_registry_npmmirror') },
     { value: 'https://registry.npmjs.org/', label: t('setup.npm_registry_npmjs') },
   ]
-  if (!coreAsar && npmRegistry && !sourceOptions.some(item => item.value === npmRegistry))
+  if (npmRegistry && !sourceOptions.some(item => item.value === npmRegistry))
     sourceOptions.splice(1, 0, { value: npmRegistry, label: npmRegistry })
 
   async function changeSource(value: string) {
@@ -86,13 +85,7 @@ export function Setup() {
       return
     setSavingSource(true)
     try {
-      if (value === 'pkg') {
-        await invoke('set_core_asar', { enabled: true })
-      }
-      else {
-        await store.setting.update({ coreNpmRegistry: value === 'auto' ? '' : value })
-        await invoke('set_core_asar', { enabled: false })
-      }
+      await store.setting.update({ coreNpmRegistry: value === 'auto' ? '' : value })
       await store.setting.refresh()
       toast(t('setup.core_source_saved'), { timeout: 3000 })
     }
@@ -118,7 +111,7 @@ export function Setup() {
       {hint && (
         <p className="m-0 text-xs leading-[18px] break-all text-load-muted">{hint}</p>
       )}
-      <If cond={installing || error}>
+      <If cond={!coreAsar && (installing || error)}>
         <div className="flex flex-col items-center gap-1">
           <label className="flex items-center gap-2 text-xs text-load-muted">
             <span>{t('setup.core_source')}</span>
@@ -135,7 +128,6 @@ export function Setup() {
               ))}
             </select>
           </label>
-          <p className="m-0 max-w-[360px] text-[11px] leading-4 text-load-muted">{t('setup.core_source_hint')}</p>
         </div>
       </If>
       <If cond={error}>
