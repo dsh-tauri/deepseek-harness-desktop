@@ -55,6 +55,7 @@ pub fn sorted_versions(versions: impl IntoIterator<Item = String>) -> Vec<String
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct UpdateInfo {
     pub version: String,
+    pub core_asar: bool,
 }
 
 fn client(app: &AppHandle) -> Result<reqwest::Client, String> {

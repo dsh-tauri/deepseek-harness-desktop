@@ -51,6 +51,7 @@ pub async fn install(
     log::debug!("Main window obtained");
     // 依赖任务清单的唯一构造点在下载层，安装流程与映射回写共用同一组任务。
     let core_asar = config::get_store_dat_setting(app_handle).core_asar;
+    let npm_registry = crate::service::download::npm::registry_base(app_handle);
     let mut tasks = download::tasks();
     if !core_asar {
         if let Some(index) = tasks
@@ -151,7 +152,14 @@ pub async fn install(
             };
             let dest = crate::service::core::install_dir(app_handle, false, &version);
             log::info!("Installing npm core {version} into {}", dest.display());
-            crate::service::core::install_into(app_handle, &dest, &version, &mut tracker).await?;
+            crate::service::core::install_into_with_registry(
+                app_handle,
+                &dest,
+                &version,
+                &mut tracker,
+                &npm_registry,
+            )
+            .await?;
             tracker.skip_phases(1);
             crate::service::core::ensure_app_core_supported(
                 &dest,

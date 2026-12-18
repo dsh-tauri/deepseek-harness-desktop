@@ -7,6 +7,7 @@ mod source;
 mod version;
 
 pub use install::{format_pending, install_dir, install_into, resolve_target as resolve_install_target};
+pub(crate) use install::install_into_with_registry;
 pub(crate) use legacy::is_directory_core;
 pub use legacy::retire_directory_core;
 pub use local::{local_core_package_dir, update_local_core};

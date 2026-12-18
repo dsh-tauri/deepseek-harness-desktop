@@ -59,6 +59,17 @@ pub async fn install_into(
     version: &str,
     tracker: &mut download::ProgressTracker<'_, tauri_runtime_electron::ElectronRuntime>,
 ) -> Result<(), String> {
+    let registry = npm::registry_base(app);
+    install_into_with_registry(app, dir, version, tracker, &registry).await
+}
+
+pub(crate) async fn install_into_with_registry(
+    app: &AppHandle,
+    dir: &Path,
+    version: &str,
+    tracker: &mut download::ProgressTracker<'_, tauri_runtime_electron::ElectronRuntime>,
+    registry: &str,
+) -> Result<(), String> {
     if is_asar_core(dir) {
         return Err(format!(
             "CORE_INSTALL_CONFLICT: {} already holds an asar core",
@@ -94,7 +105,6 @@ pub async fn install_into(
         format!("pnpm add {spec} in {}", dir.display()),
     );
 
-    let registry = npm::registry_base(app);
     let proxy_setting = config::get_store_dat_setting(app);
     let proxy_env =
         config::proxy::proxy_child_env(&proxy_setting.proxy_url, proxy_setting.service_host());
@@ -109,8 +119,8 @@ pub async fn install_into(
         .arg("--reporter=append-only")
         .current_dir(dir)
         .env("ELECTRON_RUN_AS_NODE", "1")
-        .env("npm_config_registry", &registry)
-        .env("pnpm_config_registry", &registry)
+        .env("npm_config_registry", registry)
+        .env("pnpm_config_registry", registry)
         .env_remove("NODE_OPTIONS");
     for (key, value) in proxy_env {
         command.env(key, value);

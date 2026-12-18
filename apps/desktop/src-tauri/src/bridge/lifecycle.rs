@@ -329,7 +329,8 @@ pub async fn check_dsh_update(
 
     let preview_active = active_is_preview_core(&app_handle);
     let active = active_dsh_version(&app_handle);
-    let latest = if config::get_store_dat_setting(&app_handle).core_asar {
+    let core_asar = config::get_store_dat_setting(&app_handle).core_asar;
+    let latest = if core_asar {
         match download::fetch_latest_dsh_pkg_info(&app_handle).await {
             Ok(latest) => download::parse_version_from_tag(&latest.tag),
             Err(e) => {
@@ -363,7 +364,10 @@ pub async fn check_dsh_update(
                 latest,
                 active.as_deref().unwrap_or_default()
             );
-            Ok(Some(npm::UpdateInfo { version: latest }))
+            Ok(Some(npm::UpdateInfo {
+                version: latest,
+                core_asar,
+            }))
         }
         UpdatePrompt::NotNewer => {
             log::info!(
