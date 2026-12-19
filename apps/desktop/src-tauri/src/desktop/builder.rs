@@ -2028,6 +2028,17 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
                 if let Some(profile) =
                     crate::service::workflow::instances::release_window(window.label())
                 {
+                    let keep_running = window.label() == MAIN_WINDOW_LABEL
+                        && !crate::service::workflow::should_stop_on_window_destroyed(
+                            crate::EXIT_REQUESTED
+                                .load(std::sync::atomic::Ordering::SeqCst),
+                        );
+                    if keep_running {
+                        log::warn!(
+                            "WINDOW_DESTROYED: keeping detached Harness alive after unexpected UI loss (profile={profile})"
+                        );
+                        return;
+                    }
                     let app = window.app_handle().clone();
                     tauri::async_runtime::spawn(async move {
                         if let Ok(_transition) =

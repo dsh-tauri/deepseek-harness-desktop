@@ -659,6 +659,10 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
         log::info!("Owned Harness process is already running, skipping launch");
         return Ok(());
     }
+    if super::daemon::adopt_existing(&app_handle) {
+        log::info!("Adopted detached Harness process, skipping launch");
+        return Ok(());
+    }
     if launch_guard()
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
@@ -1200,9 +1204,10 @@ pub(super) async fn launch_prepared(
         .spawn(move || {
             super::instances::scope_sync(active_profile.clone(), || {
                 let mut started = Some(started_tx);
+                let exit_pid_path = pid_path.clone();
                 let result = supervise_harness(
                     |pid, code, report_path| {
-                        on_owned_process_exit_at(
+                        let released = on_owned_process_exit_at(
                             pid,
                             |_| {
                                 if let Some(report_path) = report_path {
@@ -1221,6 +1226,9 @@ pub(super) async fn launch_prepared(
                                 }
                             },
                         );
+                        if released.is_some() {
+                            super::daemon::remove_marker_for_pid(&exit_pid_path, pid);
+                        }
                     },
                     &log_path,
                     &mut started,
@@ -1292,10 +1300,7 @@ pub(super) async fn launch_prepared(
                                 .args(args)
                                 .envs(&envs)
                                 .current_dir(&core_dir)
-                                .stdin(Stdio::null())
-                                .stdout(Stdio::piped())
-                                .stderr(Stdio::piped())
-                                .process_group(0);
+                                .stdin(Stdio::null());
                             #[cfg(target_os = "linux")]
                             if let Some(path) = &appimage_library_path {
                                 command.env("LD_LIBRARY_PATH", path);
@@ -1303,21 +1308,80 @@ pub(super) async fn launch_prepared(
                             for name in &removed_env {
                                 command.env_remove(name);
                             }
-                            let mut child = command
-                                .spawn()
-                                .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
-                            let pid = child.id();
-                            let signature = spawn_output_readers(
-                                child.stdout.take(),
-                                child.stderr.take(),
-                                log_path.clone(),
-                            );
-                            Ok((OwnedProcess { pid }, child, signature))
+                            if super::daemon::isolated_harness_enabled() {
+                                let log = fs::OpenOptions::new()
+                                    .create(true)
+                                    .append(true)
+                                    .open(&log_path)
+                                    .map_err(|error| {
+                                        format!("PROCESS_START_FAILED: open Harness log: {error}")
+                                    })?;
+                                let stderr_log = log.try_clone().map_err(|error| {
+                                    format!(
+                                        "PROCESS_START_FAILED: duplicate Harness log handle: {error}"
+                                    )
+                                })?;
+                                let start_offset =
+                                    log.metadata().map(|meta| meta.len()).unwrap_or(0);
+                                command
+                                    .stdout(Stdio::from(log))
+                                    .stderr(Stdio::from(stderr_log));
+                                unsafe {
+                                    command.pre_exec(|| {
+                                        if libc::setsid() == -1 {
+                                            Err(std::io::Error::last_os_error())
+                                        } else {
+                                            Ok(())
+                                        }
+                                    });
+                                }
+                                let mut child = command
+                                    .spawn()
+                                    .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
+                                let pid = child.id();
+                                let marker = super::daemon::HarnessMarker {
+                                    pid,
+                                    port,
+                                    launch_url: None,
+                                };
+                                if let Err(error) = super::daemon::write_marker(&pid_path, &marker)
+                                {
+                                    let _ = child.kill();
+                                    let _ = child.wait();
+                                    return Err(format!(
+                                        "HARNESS_MARKER_WRITE_FAILED: {}: {error}",
+                                        pid_path.display()
+                                    ));
+                                }
+                                let signature = super::utils::spawn_detached_output_reader(
+                                    log_path.clone(),
+                                    start_offset,
+                                    pid,
+                                    port,
+                                    pid_path.clone(),
+                                );
+                                Ok((OwnedProcess { pid }, child, signature))
+                            } else {
+                                command
+                                    .stdout(Stdio::piped())
+                                    .stderr(Stdio::piped())
+                                    .process_group(0);
+                                let mut child = command
+                                    .spawn()
+                                    .map_err(|error| format!("PROCESS_START_FAILED: {error}"))?;
+                                let pid = child.id();
+                                let signature = spawn_output_readers(
+                                    child.stdout.take(),
+                                    child.stderr.take(),
+                                    log_path.clone(),
+                                );
+                                Ok((OwnedProcess { pid }, child, signature))
+                            }
                         }
                     },
                     || reset_active_profile_root(&profile_root),
                     |pid| {
-                        let _ = fs::write(&pid_path, format!("{pid}\n{port}\n"));
+                        super::daemon::persist_marker(&pid_path, pid, port);
                     },
                     wait_harness,
                 );
