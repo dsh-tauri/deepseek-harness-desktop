@@ -2,6 +2,10 @@ import { cssr } from '../utils/cssr'
 
 export const GLOBAL_STYLE_ID = 'dsh-tauri-ui-global-styles'
 
+export const EXTERNAL_LINK_MENU_ICON_SELECTOR = '[data-context-menu] [class$="viewport"]:has(> [class$="itemWrap"]:nth-child(1) > button > [class$="itemIcon"]:not(:empty)):has(> [class$="itemWrap"]:nth-child(2) > button > [class$="itemIcon"]:empty):has(> [class$="itemWrap"]:nth-child(3) > button > [class$="itemIcon"]:not(:empty)) > [class$="itemWrap"]:nth-child(2) > button > [class$="itemIcon"]:empty'
+
+const EXTERNAL_LINK_ICON = 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 16 16\' fill=\'none\' stroke-width=\'1\'%3E%3Cpath d=\'M11.7256 2.77441C12.5538 2.77469 13.2256 3.44616 13.2256 4.27441V10.1416H12.2256V4.27441C12.2256 3.99844 12.0015 3.77469 11.7256 3.77441H5.7207V2.77441H11.7256Z\' fill=\'black\'/%3E%3Cpath vector-effect=\'non-scaling-stroke\' d=\'M2.77441 13.2255L12.3756 3.62427\' stroke=\'black\'/%3E%3C/svg%3E")'
+
 const { c } = cssr
 
 export default c([
@@ -38,6 +42,23 @@ export default c([
   c('[data-dsh-dock-fallback]', {
     display: 'none !important',
   }),
+  c(EXTERNAL_LINK_MENU_ICON_SELECTOR, [
+    c('&::before', {
+      content: '""',
+      display: 'block',
+      width: '14px',
+      height: '14px',
+      backgroundColor: 'currentColor',
+      WebkitMaskImage: EXTERNAL_LINK_ICON,
+      WebkitMaskRepeat: 'no-repeat',
+      WebkitMaskPosition: 'center',
+      WebkitMaskSize: '14px 14px',
+      maskImage: EXTERNAL_LINK_ICON,
+      maskRepeat: 'no-repeat',
+      maskPosition: 'center',
+      maskSize: '14px 14px',
+    }),
+  ]),
   c('[data-dsh-toggle-cluster], .nArs4W_toggleCluster', {
     top: '6px !important',
     right: '6px !important',
