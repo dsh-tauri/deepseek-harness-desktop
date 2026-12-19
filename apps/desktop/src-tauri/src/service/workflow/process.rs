@@ -52,6 +52,22 @@ pub(super) struct OwnedProcess {
     pub(super) handle: Arc<OwnedHandle>,
 }
 
+impl OwnedProcess {
+    /// 认领一个已脱离本进程的 Harness（Unix 只有 PID；Windows 需要进程句柄，
+    /// 不在此路径认领）。
+    pub(super) fn adopted(pid: u32) -> Option<Self> {
+        #[cfg(windows)]
+        {
+            let _ = pid;
+            None
+        }
+        #[cfg(not(windows))]
+        {
+            Some(Self { pid })
+        }
+    }
+}
+
 /// 本次启动是否已按 dsh 入口路径清扫过历史残留。
 ///
 /// 启动期的两处清扫（setup 的 sweep_orphan_harness 与 launch 前的那次）读的是同一份
@@ -421,8 +437,8 @@ fn command_line_has_argument(cmdline: &str, argument: &str) -> bool {
 }
 
 /// 判断一个参数是否紧跟在另一个完整参数之后。
-#[cfg_attr(windows, allow(dead_code))] // 仅 Unix 清场分支与测试使用
-fn command_line_has_argument_after(cmdline: &str, preceding: &str, argument: &str) -> bool {
+#[cfg_attr(windows, allow(dead_code))] // 仅 Unix 清场/认领分支与测试使用
+pub(super) fn command_line_has_argument_after(cmdline: &str, preceding: &str, argument: &str) -> bool {
     if preceding.is_empty() || argument.is_empty() {
         return false;
     }
@@ -1203,6 +1219,19 @@ pub fn core_dir_holders(core_dir: &Path) -> Vec<String> {
         let _ = core_dir;
         Vec::new()
     }
+}
+
+/// 命令行是否为本应用同一档案、同一端口的 Harness 服务（认领独立进程前校验）。
+#[cfg_attr(windows, allow(dead_code))] // 仅 Unix 认领分支与测试使用
+pub(super) fn is_adoptable_harness_command_line(
+    cmdline: &str,
+    dsh_bin: &str,
+    profile: &str,
+    port: u16,
+) -> bool {
+    is_harness_command_line(cmdline, dsh_bin)
+        && command_line_has_argument_after(cmdline, "--profile", profile)
+        && command_line_has_argument_after(cmdline, "--port", &port.to_string())
 }
 
 /// 判断命令行是否为「从本应用 dsh 安装目录启动的 Harness 服务」。
@@ -2281,6 +2310,27 @@ mod tests {
         assert!(is_harness_command_line(
             &format!("node {bin} --profile web --port 3083"),
             bin
+        ));
+    }
+
+    #[test]
+    fn adoption_matches_only_the_same_profile_and_port() {
+        let dsh_bin = "/home/user/.dsh/dependencies/dsh/core.asar/lib/bin.js";
+        let cmdline = "/opt/dsh/electron --input-type=module --eval=carrier /home/user/.dsh/dependencies/dsh/core.asar/lib/bin.js --profile desktop --port 3080 --no-open";
+        assert!(super::is_adoptable_harness_command_line(cmdline, dsh_bin, "desktop", 3080));
+        assert!(!super::is_adoptable_harness_command_line(cmdline, dsh_bin, "work", 3080));
+        assert!(!super::is_adoptable_harness_command_line(cmdline, dsh_bin, "desktop", 3081));
+        assert!(!super::is_adoptable_harness_command_line(
+            &cmdline.replace("--profile desktop", "--profile desktop2"),
+            dsh_bin,
+            "desktop",
+            3080
+        ));
+        assert!(!super::is_adoptable_harness_command_line(
+            "/opt/dsh/electron /home/user/.dsh/dependencies/dsh/core.asar/lib/bin.js plugin add x --profile desktop --port 3080",
+            dsh_bin,
+            "desktop",
+            3080
         ));
     }
 

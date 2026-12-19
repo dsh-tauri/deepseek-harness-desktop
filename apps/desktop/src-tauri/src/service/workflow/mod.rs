@@ -7,6 +7,7 @@
 //!   Windows 隐藏控制台启动）
 //! - [`sweep`]：孤儿 Harness 清扫（`.harness.pid` + 端口/PID 双重确认）与
 //!   Windows RedirectionGuard(448) 逃逸重拉
+//! - [`daemon`]：Linux 下 Harness 独立会话与启动认领（脱离桌面壳 stdio 生命周期）
 //! - [`install`]：安装环境（Harness 发行版 + pnpm + npm CLI + MinGit）
 //! - [`health`]：健康检查（Rust 代理，避免 WebView CORS 问题）
 //! - [`status`] / [`utils`] / [`win_inspector`] / [`win_spawn`]：既有子模块
@@ -19,6 +20,7 @@ pub(crate) mod win_inspector;
 pub(crate) mod win_spawn;
 
 pub(crate) mod auth;
+mod daemon;
 mod health;
 mod heap;
 mod install;
@@ -40,6 +42,7 @@ pub use process::{
     stop_on_exit, terminate_stale_harness_processes,
 };
 pub use sweep::sweep_orphan_harness;
+pub(crate) use daemon::{should_stop_on_exit, should_stop_on_window_destroyed};
 
 /// 当前进程是否继承了 Windows RedirectionGuard 强制执行策略（非 Windows 恒为 false）。
 pub(crate) fn redirection_trust_enforced() -> bool {

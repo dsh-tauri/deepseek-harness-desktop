@@ -3,6 +3,9 @@ pub type WebviewWindow<R = tauri_runtime_electron::ElectronRuntime> = tauri::Web
 pub type Webview<R = tauri_runtime_electron::ElectronRuntime> = tauri::Webview<R>;
 pub type Window<R = tauri_runtime_electron::ElectronRuntime> = tauri::Window<R>;
 
+pub(crate) static EXIT_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 mod bridge;
 mod config;
 pub mod desktop;
@@ -109,7 +112,10 @@ pub fn run() -> Result<(), String> {
             }
             // 正常退出请求发生在窗口销毁之前；此时把内存里的窗口几何落盘一次，
             // 避免 Windows 最后一个移动/缩放事件尚未写入就退出而丢失尺寸。
-            tauri::RunEvent::ExitRequested { .. } => {
+            tauri::RunEvent::ExitRequested { code, .. } => {
+                if code.is_some() {
+                    EXIT_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 use tauri_plugin_window_state::AppHandleExt;
                 if let Err(error) =
                     app_handle.save_window_state(desktop::builder::WINDOW_STATE_FLAGS)
@@ -129,14 +135,25 @@ pub fn run() -> Result<(), String> {
                 // Exit 在一个进程生命周期内只发生一次，这条日志是「内核为什么被杀」
                 // 的唯一线索：desktop 的 stderr 在 .desktop 启动下会被丢弃（issue #1466）。
                 let setting = config::get_store_dat_setting(app_handle);
+                let pending_installer =
+                    service::update::pending_installer_path(app_handle).is_some();
                 log::warn!(
                     "RUN_EVENT_EXIT: installed={} auto_update={} pending_installer={}",
                     setting.installed,
                     setting.auto_update,
-                    service::update::pending_installer_path(app_handle).is_some()
+                    pending_installer
                 );
-                if setting.installed {
+                if setting.installed
+                    && service::workflow::should_stop_on_exit(
+                        EXIT_REQUESTED.load(std::sync::atomic::Ordering::SeqCst),
+                        pending_installer,
+                    )
+                {
                     service::workflow::stop_on_exit(app_handle);
+                } else if setting.installed {
+                    log::warn!(
+                        "RUN_EVENT_EXIT: keeping detached Harness process alive after unexpected UI exit"
+                    );
                 }
                 // 已下载但用户没在应用内安装过更新 → 退出后自动打开安装器：
                 // 静默下载不打扰用户，代价是用户可能一直不主动升级，这里补上
