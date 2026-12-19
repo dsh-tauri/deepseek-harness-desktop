@@ -129,9 +129,34 @@ fn append_unix_dsh_dirs(dirs: &mut Vec<PathBuf>, home: &Path) {
     let xdg = std::env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
+    let pnpm_home = std::env::var_os("PNPM_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    append_pnpm_bin_dirs(&mut append, home, pnpm_home.as_deref(), xdg.as_deref());
     for root in fnm_version_roots(home, xdg.as_deref()) {
         append_version_dirs(&mut append, &root);
     }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn append_pnpm_bin_dirs(
+    append: &mut impl FnMut(PathBuf),
+    home: &Path,
+    pnpm_home: Option<&Path>,
+    xdg_data_home: Option<&Path>,
+) {
+    if let Some(pnpm_home) = pnpm_home {
+        append(pnpm_home.join("bin"));
+        append(pnpm_home.to_path_buf());
+    }
+    if let Some(xdg) = xdg_data_home {
+        append(xdg.join("pnpm").join("bin"));
+        append(xdg.join("pnpm"));
+    }
+    append(home.join(".local").join("share").join("pnpm").join("bin"));
+    append(home.join(".local").join("share").join("pnpm"));
+    append(home.join("Library").join("pnpm").join("bin"));
+    append(home.join("Library").join("pnpm"));
 }
 
 /// fnm 的 `node-versions` 根目录候选（按优先级）：`$XDG_DATA_HOME/fnm`，以及
@@ -183,7 +208,6 @@ fn append_version_dirs(append: &mut impl FnMut(PathBuf), root: &Path) {
 
 /// 版本目录名的排序键：解析为 `(semver, 原名)`，解析失败时 semver 视为最小，
 /// 从而排在所有可解析版本之后（`Option<Version>` 的 `Ord` 已满足该语义）。
-#[cfg(unix)]
 fn version_key(dir: &Path) -> (Option<semver::Version>, String) {
     let name = dir
         .file_name()
@@ -217,6 +241,7 @@ fn append_windows_dsh_dirs(dirs: &mut Vec<PathBuf>) {
         append(PathBuf::from(appdata).join("npm"));
     }
     if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+        append(PathBuf::from(&local_app_data).join("pnpm"));
         let fnm_versions = PathBuf::from(&local_app_data)
             .join("fnm")
             .join("node-versions");
@@ -234,12 +259,48 @@ fn append_windows_dsh_dirs(dirs: &mut Vec<PathBuf>) {
             }
         }
     }
+    for variable in ["PNPM_HOME", "NPM_CONFIG_PREFIX", "npm_config_prefix"] {
+        if let Some(value) = std::env::var_os(variable) {
+            let root = PathBuf::from(value);
+            append(root.join("bin"));
+            append(root);
+        }
+    }
 }
 
 /// 在给定前缀下探测 `node_modules/@deepseek-ai/dsh` 包目录。
 fn probe_package_dir(prefix: &Path) -> Option<PathBuf> {
     let p = prefix.join("node_modules").join("@deepseek-ai").join("dsh");
     p.join("package.json").is_file().then_some(p)
+}
+
+fn probe_pnpm_global(prefix: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(prefix.join("global")).ok()?;
+    let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    versions.sort_by_key(|dir| std::cmp::Reverse(version_key(dir)));
+    for version in versions {
+        if let Some(dir) = probe_package_dir(&version) {
+            return Some(dir);
+        }
+        let Ok(entries) = std::fs::read_dir(&version) else {
+            continue;
+        };
+        let mut children: Vec<(bool, PathBuf)> = entries
+            .flatten()
+            .map(|entry| {
+                let path = entry.path();
+                let real_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+                (!real_dir, path)
+            })
+            .collect();
+        children.sort();
+        for (_, child) in children {
+            if let Some(dir) = probe_package_dir(&child) {
+                return Some(dir);
+            }
+        }
+    }
+    None
 }
 
 /// 由 dsh 可执行文件路径推导候选"安装前缀"（npm/pnpm 全局安装根目录）：
@@ -282,7 +343,8 @@ fn prefix_candidates(bin: &Path) -> Vec<PathBuf> {
 /// 1. npm 布局 `<prefix>/node_modules/@deepseek-ai/dsh`；
 /// 2. npm 标准全局布局 `<prefix>/lib/node_modules/@deepseek-ai/dsh`
 ///    （bin 位于 `<prefix>/bin`，包目录位于 `<prefix>/lib`）；
-/// 3. pnpm 全局布局 `<prefix>/global/<n>/node_modules/@deepseek-ai/dsh`。
+/// 3. pnpm 全局布局 `<prefix>/global/<n>/node_modules/@deepseek-ai/dsh`，以及
+///    pnpm 11+ 在 `<n>` 下多一层隔离目录 `<hash>` 的布局。
 fn user_dsh_package_dir<R: Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
     let bin = find_user_dsh_bin(app_handle)?;
     package_dir_from_bin(&bin)
@@ -301,14 +363,10 @@ fn package_dir_from_bin(bin: &Path) -> Option<PathBuf> {
             return Some(dir);
         }
     }
-    // pnpm 布局：`<prefix>/global/<n>/node_modules/@deepseek-ai/dsh`
+    // pnpm 布局：`<prefix>/global/<n>/node_modules` 与 11+ 的 `<hash>/node_modules`
     for prefix in &prefixes {
-        if let Ok(entries) = std::fs::read_dir(prefix.join("global")) {
-            for entry in entries.flatten() {
-                if let Some(dir) = probe_package_dir(&entry.path()) {
-                    return Some(dir);
-                }
-            }
+        if let Some(dir) = probe_pnpm_global(prefix) {
+            return Some(dir);
         }
     }
     None
@@ -348,21 +406,18 @@ fn local_core_uses_pnpm<R: Runtime>(app_handle: &AppHandle<R>) -> bool {
     let Some(bin) = find_user_dsh_bin(app_handle) else {
         return false;
     };
-    let prefixes = prefix_candidates(&bin);
+    local_core_uses_pnpm_bin(&bin)
+}
+
+fn local_core_uses_pnpm_bin(bin: &Path) -> bool {
+    let prefixes = prefix_candidates(bin);
     // npm 布局命中（node_modules 包存在）→ npm 管理
     let npm_layout = prefixes
         .iter()
         .any(|p| probe_package_dir(p).is_some() || probe_package_dir(&p.join("lib")).is_some());
-    // pnpm 布局：`<prefix>/global/<n>/node_modules/@deepseek-ai/dsh` 命中 → pnpm 管理
-    let pnpm_layout = prefixes.iter().any(|p| {
-        std::fs::read_dir(p.join("global"))
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .any(|e| probe_package_dir(&e.path()).is_some())
-            })
-            .unwrap_or(false)
-    });
+    let pnpm_layout = prefixes
+        .iter()
+        .any(|p| probe_pnpm_global(p).is_some());
     !npm_layout && pnpm_layout
 }
 
@@ -815,5 +870,70 @@ mod tests {
         let older_pos = dirs.iter().position(|d| d == &older).unwrap();
         assert!(newer_pos < older_pos, "v24 应排在 v9 之前: {dirs:?}");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn package_dir_from_bin_resolves_pnpm_isolated_layout() {
+        let root = temp_dir("pnpm-isolated");
+        let pkg = root.join(
+            "global/v11/366a1d-18f20063dec3b9c2-0/node_modules/@deepseek-ai/dsh",
+        );
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.1"}"#,
+        )
+        .unwrap();
+        let bin = root.join("bin").join("dsh");
+        assert!(local_core_uses_pnpm_bin(&bin));
+        assert_eq!(package_dir_from_bin(&bin), Some(pkg));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn package_dir_from_bin_resolves_pnpm_isolated_symlink_entry() {
+        use std::os::unix::fs::symlink;
+        let root = temp_dir("pnpm-isolated-symlink");
+        let target = root.join("store/366a1d-18f20063dec3b9c2-0");
+        let pkg = target.join("node_modules/@deepseek-ai/dsh");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.1"}"#,
+        )
+        .unwrap();
+        let alias = root.join("global/v11/b5347fd16c");
+        std::fs::create_dir_all(alias.parent().unwrap()).unwrap();
+        symlink(&target, &alias).unwrap();
+        let bin = root.join("bin").join("dsh");
+        assert_eq!(
+            package_dir_from_bin(&bin),
+            Some(alias.join("node_modules/@deepseek-ai/dsh"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn append_pnpm_bin_dirs_covers_pnpm_home_and_default_layouts() {
+        let home = temp_dir("unix-pnpm-home");
+        let default_bin = home.join(".local/share/pnpm/bin");
+        let custom_home = temp_dir("unix-pnpm-custom");
+        let custom_bin = custom_home.join("bin");
+        std::fs::create_dir_all(&default_bin).unwrap();
+        std::fs::create_dir_all(&custom_bin).unwrap();
+        let mut dirs = Vec::new();
+        {
+            let mut append = |dir: PathBuf| {
+                if dir.is_absolute() && dir.is_dir() && !dirs.contains(&dir) {
+                    dirs.push(dir);
+                }
+            };
+            append_pnpm_bin_dirs(&mut append, &home, Some(&custom_home), None);
+        }
+        assert_eq!(dirs.first(), Some(&custom_bin));
+        assert!(dirs.contains(&default_bin));
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&custom_home);
     }
 }

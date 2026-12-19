@@ -7,6 +7,35 @@ use crate::service::download::Installable;
 
 use super::process::{has_owned_process, stop, terminate_stale_harness_processes};
 
+pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
+    app_handle: &crate::AppHandle<R>,
+    core_asar: bool,
+    dsh_latest: Option<&download::LatestDshPkg>,
+    dsh_version: Option<&str>,
+) -> bool {
+    let installed_version = crate::service::core::installed_core_version(app_handle);
+    let local_active =
+        crate::service::core::active_source(app_handle) == crate::service::core::CoreSource::Local;
+    if core_asar {
+        dsh_latest.is_some_and(|info| {
+            let latest_version = download::parse_version_from_tag(&info.tag);
+            let version_differs = match (installed_version.as_deref(), latest_version.as_deref()) {
+                (Some(a), Some(b)) => a != b,
+                _ => false,
+            };
+            version_differs
+                || (!local_active
+                    && !download::record_matches_latest_release(
+                        config::get_dsh_pkg_commit(app_handle).as_deref(),
+                        config::get_dsh_pkg_tag(app_handle).as_deref(),
+                        info,
+                    ))
+        })
+    } else {
+        dsh_version.is_some_and(|target| installed_version.as_deref() != Some(target))
+    }
+}
+
 /// 安装环境（打包的 Harness 发行版 + pnpm + 私有 npm CLI；Windows 缺失
 /// 系统 Git 时再自动安装免安装 MinGit）。
 ///
@@ -111,27 +140,12 @@ pub async fn install(
         // rc.7 误判为"已最新"而跳过下载——日志表现为"All installation tasks
         // completed"但实际什么都没下载，重启后仍是旧版，且前端丢掉更新提示。
         let outdated = kind == download::InstallKind::Dsh
-            && if core_asar {
-                dsh_latest.as_ref().is_some_and(|info| {
-                    let installed_version = config::get_dsh_version(app_handle);
-                    let latest_version = download::parse_version_from_tag(&info.tag);
-                    let version_differs =
-                        match (installed_version.as_deref(), latest_version.as_deref()) {
-                            (Some(a), Some(b)) => a != b,
-                            _ => false,
-                        };
-                    version_differs
-                        || !download::record_matches_latest_release(
-                            config::get_dsh_pkg_commit(app_handle).as_deref(),
-                            config::get_dsh_pkg_tag(app_handle).as_deref(),
-                            info,
-                        )
-                })
-            } else {
-                dsh_version.as_ref().is_some_and(|target| {
-                    config::get_dsh_version(app_handle).as_deref() != Some(target.as_str())
-                })
-            };
+            && dsh_task_outdated(
+                app_handle,
+                core_asar,
+                dsh_latest.as_ref(),
+                dsh_version.as_deref(),
+            );
         if task.check_installed(app_handle) && !outdated {
             log::debug!(
                 "Task {} already installed and up to date, skipping",

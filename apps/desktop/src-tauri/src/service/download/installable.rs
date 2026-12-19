@@ -1,7 +1,9 @@
 use crate::AppHandle;
 use crate::config;
+use crate::service::core::CoreSource;
 use async_trait::async_trait;
 use std::path::PathBuf;
+use tauri::Runtime;
 
 /// 安装任务的类型标识：下载源选择、完整性校验与版本记录都按它分支，
 /// 而不是按任务在 `tasks` 向量里的位置索引（重排向量不应改变行为）。
@@ -113,6 +115,13 @@ pub fn record_mappings(app: &AppHandle) {
 mod tests {
     use super::{tasks, InstallKind};
 
+    fn dsh_core_installed<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> bool {
+        let dsh = super::Dsh;
+        crate::config::core_entry_exists(&crate::service::core::active_dsh_binary(app))
+            && crate::service::core::app_core_meets_baseline(app)
+            && !dsh.format_mismatch(app)
+    }
+
     #[test]
     fn startup_tasks_do_not_download_a_standalone_node_runtime() {
         let tasks = tasks();
@@ -128,18 +137,160 @@ mod tests {
             }
         }
     }
+
+    const ISOLATION_CHILD: &str = "DSH_TEST_INSTALLABLE_ISOLATION";
+
+    #[test]
+    fn pnpm_isolated_local_core_satisfies_runtime_checks_without_managed_core() {
+        let scratch = match std::env::var_os(ISOLATION_CHILD) {
+            Some(root) => std::path::PathBuf::from(root),
+            None => {
+                let scratch = tempfile::tempdir().unwrap();
+                let user_bin = scratch.path().join("user-bin");
+                std::fs::create_dir_all(&user_bin).unwrap();
+                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+                command
+                    .args([
+                        "--exact",
+                        "service::download::installable::tests::pnpm_isolated_local_core_satisfies_runtime_checks_without_managed_core",
+                        "--nocapture",
+                    ])
+                    .env(ISOLATION_CHILD, scratch.path())
+                    .env("PATH", &user_bin)
+                    .env("PNPM_HOME", scratch.path().join("pnpm-home"))
+                    .env("HOME", scratch.path())
+                    .env("USERPROFILE", scratch.path())
+                    .env("APPDATA", scratch.path().join("AppData/Roaming"))
+                    .env("LOCALAPPDATA", scratch.path().join("AppData/Local"))
+                    .env("XDG_DATA_HOME", scratch.path().join(".local/share"))
+                    .env("DSH_HOME", scratch.path().join(".dsh"))
+                    .env("DSH_E2E_HOME", scratch.path())
+                    .env("DSH_DOWNLOAD_CACHE_DIR", scratch.path().join("dependencies"))
+                    .env("TAURI_WEBDRIVER_PORT", "4445")
+                    .env_remove("NPM_CONFIG_PREFIX")
+                    .env_remove("npm_config_prefix")
+                    .env_remove("MISE_DATA_DIR");
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    command.creation_flags(0x08000000);
+                }
+                let output = command.output().unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                return;
+            }
+        };
+        let pnpm_home = scratch.join("pnpm-home");
+        let local_bin = pnpm_home.join("bin").join(if cfg!(windows) {
+            "dsh.cmd"
+        } else {
+            "dsh"
+        });
+        std::fs::create_dir_all(local_bin.parent().unwrap()).unwrap();
+        std::fs::write(&local_bin, "local dsh fixture").unwrap();
+        let package = pnpm_home.join(
+            "global/v11/366a1d-18f20063dec3b9c2-0/node_modules/@deepseek-ai/dsh",
+        );
+        std::fs::create_dir_all(package.join("lib")).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.1"}"#,
+        )
+        .unwrap();
+        std::fs::write(package.join("lib/bin.js"), "local entry").unwrap();
+        let user_pnpm = scratch.join("user-bin").join(if cfg!(windows) {
+            "pnpm.cmd"
+        } else {
+            "pnpm"
+        });
+        std::fs::write(&user_pnpm, "user pnpm fixture").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&user_pnpm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Root(
+                scratch.join("app-data"),
+            ));
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let app = app.handle();
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::Local
+        );
+        assert_eq!(
+            crate::service::core::active_version(app).as_deref(),
+            Some("0.3.1")
+        );
+        assert_eq!(
+            crate::service::core::installed_core_version(app).as_deref(),
+            Some("0.3.1")
+        );
+        assert_eq!(
+            crate::service::core::active_dsh_binary(app),
+            package.join("lib/bin.js")
+        );
+        assert!(dsh_core_installed(app));
+        assert!(super::pnpm_installed(app));
+        let same_version = crate::service::download::LatestDshPkg {
+            tag: "dsh-0.3.1-49897955952".into(),
+            commit: "49897955952".into(),
+            asset_url: "https://example.invalid/core.asar.zip".into(),
+            digest: Some("digest".into()),
+        };
+        assert!(!crate::service::workflow::dsh_task_outdated(
+            app,
+            true,
+            Some(&same_version),
+            None
+        ));
+        let newer_version = crate::service::download::LatestDshPkg {
+            tag: "dsh-0.3.2-49897955953".into(),
+            commit: "49897955953".into(),
+            asset_url: "https://example.invalid/core.asar.zip".into(),
+            digest: Some("digest".into()),
+        };
+        assert!(crate::service::workflow::dsh_task_outdated(
+            app,
+            true,
+            Some(&newer_version),
+            None
+        ));
+        std::fs::remove_file(&user_pnpm).unwrap();
+        assert!(!super::pnpm_installed(app));
+        let managed = crate::config::get_pnpm_binary_path(app);
+        std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
+        std::fs::write(&managed, "managed pnpm fixture").unwrap();
+        assert!(super::pnpm_installed(app));
+        let _ = local_bin;
+    }
 }
 
 // --- DeepSeek Harness 实现 ---
 pub struct Dsh;
 
+fn dsh_format_mismatch<R: Runtime>(app: &AppHandle<R>) -> bool {
+    crate::service::core::active_source(app) == CoreSource::App
+        && config::dependencies::bundled_core_dir(app).is_none()
+        && config::core_archive_in(&config::get_dsh_install_path(app)).is_some()
+            != config::get_store_dat_setting(app).core_asar
+}
+
 impl Dsh {
     /// 托管核心的磁盘形态是否已与 `core_asar` 设置不符：切换核心格式后必须重新下载。
     /// 随包内核随安装包分发、无法重下，不参与判定。
-    pub fn format_mismatch(&self, app: &AppHandle) -> bool {
-        config::dependencies::bundled_core_dir(app).is_none()
-            && config::core_archive_in(&config::get_dsh_install_path(app)).is_some()
-                != config::get_store_dat_setting(app).core_asar
+    pub fn format_mismatch<R: Runtime>(&self, app: &AppHandle<R>) -> bool {
+        dsh_format_mismatch(app)
     }
 }
 
@@ -185,6 +336,11 @@ impl Installable for Dsh {
 // --- pnpm 实现（dsh 的 plugin 命令依赖） ---
 pub struct Pnpm;
 
+pub(crate) fn pnpm_installed<R: Runtime>(app: &AppHandle<R>) -> bool {
+    config::get_pnpm_binary_path(app).exists()
+        || crate::service::cli::find_user_pnpm(app).is_some()
+}
+
 #[async_trait]
 impl Installable for Pnpm {
     fn kind(&self) -> InstallKind {
@@ -200,8 +356,7 @@ impl Installable for Pnpm {
         config::get_pnpm_install_path(app)
     }
     fn check_installed(&self, app: &AppHandle) -> bool {
-        // 自带 pnpm 始终安装：用户运行时缺失/失败时兜底，也支持终端接管开关
-        config::get_pnpm_binary_path(app).exists()
+        pnpm_installed(app)
     }
     fn record_mapping(&self, app: &AppHandle) {
         let managed = config::get_pnpm_install_path(app);

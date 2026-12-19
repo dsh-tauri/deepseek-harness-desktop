@@ -6,6 +6,16 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
+fn fixture_package(scratch: &Path, case: &str) -> PathBuf {
+    match case {
+        "pnpm-success" => scratch.join("bin/global/5/node_modules/@deepseek-ai/dsh"),
+        "pnpm-v11-success" => {
+            scratch.join("global/v11/366a1d-18f20063dec3b9c2-0/node_modules/@deepseek-ai/dsh")
+        }
+        _ => scratch.join("node_modules/@deepseek-ai/dsh"),
+    }
+}
+
 #[test]
 fn local_update_isolation_checks_real_state_before_running_the_package_manager() {
     for case in [
@@ -18,6 +28,7 @@ fn local_update_isolation_checks_real_state_before_running_the_package_manager()
         "unchanged-version",
         "missing-version",
         "pnpm-success",
+        "pnpm-v11-success",
         "query-failure",
         "query-invalid",
         "query-array",
@@ -145,11 +156,7 @@ fn local_update_package_manager_child() {
         eprintln!("fixture package manager failed");
         std::process::exit(1);
     }
-    let package = if case == "pnpm-success" {
-        scratch.join("bin/global/5/node_modules/@deepseek-ai/dsh")
-    } else {
-        scratch.join("node_modules/@deepseek-ai/dsh")
-    };
+    let package = fixture_package(&scratch, &case);
     if case == "unchanged-version" {
         return;
     }
@@ -179,11 +186,7 @@ fn local_update_isolation_child() {
         .build(context)
         .unwrap();
     assert!(app.path().app_data_dir().unwrap().starts_with(&scratch));
-    let package = if case == "pnpm-success" {
-        scratch.join("bin/global/5/node_modules/@deepseek-ai/dsh")
-    } else {
-        scratch.join("node_modules/@deepseek-ai/dsh")
-    };
+    let package = fixture_package(&scratch, &case);
     std::fs::create_dir_all(package.join("lib")).unwrap();
     std::fs::write(package.join("lib/bin.js"), "local entry").unwrap();
     let local_version = if matches!(
@@ -193,7 +196,7 @@ fn local_update_isolation_child() {
         "0.3.1"
     } else if matches!(
         case.as_str(),
-        "unchanged-version" | "missing-version" | "pnpm-success"
+        "unchanged-version" | "missing-version" | "pnpm-success" | "pnpm-v11-success"
     ) {
         "0.3.0"
     } else if case == "newer-local" {
@@ -424,7 +427,7 @@ fn local_update_isolation_child() {
         );
         assert_eq!(
             std::fs::read_to_string(&marker).unwrap().trim(),
-            if case == "pnpm-success" {
+            if matches!(case.as_str(), "pnpm-success" | "pnpm-v11-success") {
                 "add -g @deepseek-ai/dsh@0.3.1"
             } else {
                 "install -g @deepseek-ai/dsh@0.3.1"
