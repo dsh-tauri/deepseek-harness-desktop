@@ -30,6 +30,7 @@ mod sweep;
 pub use health::{proxy_health_check, recheck_ownership, HealthCheck};
 pub(crate) use heap::{heap_limit_info, HeapLimitInfo};
 pub use install::install;
+pub(crate) use install::dsh_task_outdated;
 pub use launch::{launch, restart, start};
 pub(crate) use launch::escape_inherited_redirection_guard;
 pub(crate) use runtime::{electron_executable, node_command, runtime_heap_cap};

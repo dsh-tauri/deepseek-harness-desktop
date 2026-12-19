@@ -224,7 +224,7 @@ pub fn active_is_bundled<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
 }
 
 /// 当前活动核心的版本号（`--no-open` 等按版本判定的能力以它为准）。
-pub fn active_version(app_handle: &AppHandle) -> Option<String> {
+pub fn active_version<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<String> {
     match active_source(app_handle) {
         CoreSource::Local => local_core(app_handle).map(|c| c.version),
         CoreSource::App => {
@@ -245,12 +245,12 @@ pub fn active_version(app_handle: &AppHandle) -> Option<String> {
     }
 }
 
-pub(crate) fn running_npm_root(app_handle: &AppHandle) -> bool {
+pub(crate) fn running_npm_root<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
     config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH)
         .starts_with(config::dependencies::npm_deps_root(app_handle))
 }
 
-pub(crate) fn recorded_core_identity(app_handle: &AppHandle) -> Option<String> {
+pub(crate) fn recorded_core_identity<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<String> {
     if running_npm_root(app_handle) {
         config::get_dsh_core_version(app_handle)
     } else {
@@ -258,7 +258,7 @@ pub(crate) fn recorded_core_identity(app_handle: &AppHandle) -> Option<String> {
     }
 }
 
-pub fn app_core_meets_baseline(app_handle: &AppHandle) -> bool {
+pub fn app_core_meets_baseline<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
     if active_source(app_handle) != CoreSource::App {
         return true;
     }
@@ -272,6 +272,17 @@ pub fn app_core_meets_baseline(app_handle: &AppHandle) -> bool {
         .unwrap_or_default(),
         baseline.as_deref(),
     )
+}
+
+pub(crate) fn installed_core_version<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<String> {
+    if active_source(app_handle) == CoreSource::Local {
+        return active_version(app_handle);
+    }
+    app_core_version(
+        &config::get_dsh_install_path(app_handle),
+        config::get_dsh_pkg_tag(app_handle).as_deref(),
+    )
+    .or_else(|| config::get_dsh_version(app_handle))
 }
 
 #[cfg(test)]

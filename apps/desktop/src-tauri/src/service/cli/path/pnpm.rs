@@ -14,7 +14,7 @@ use super::get_bin_dir;
 /// "用户优先"策略：安装时（`Pnpm::check_installed`）用户已有 pnpm 则跳过
 /// 捆绑安装；Unix GUI 额外检查 mise 标准数据目录，生成的 `pnpm` shim 也会
 /// 优先转发到探测出的精确路径。
-pub fn find_user_pnpm(app_handle: &AppHandle) -> Option<PathBuf> {
+pub fn find_user_pnpm<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
     #[cfg(unix)]
     let home = app_handle.path().home_dir().ok();
     #[cfg(not(unix))]

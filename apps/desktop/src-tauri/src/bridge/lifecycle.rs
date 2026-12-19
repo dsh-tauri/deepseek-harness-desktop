@@ -23,17 +23,39 @@ fn active_dsh_version(app_handle: &AppHandle) -> Option<String> {
     core::active_version(app_handle).or_else(|| config::get_dsh_version(app_handle))
 }
 
-/// 托管安装目录里实际落盘的核心版本。
-///
-/// 自动更新替换的是这个目录，而不是当前选中的核心：本地核心生效时
-/// `active_dsh_version` 给出的是用户自己包管理器那份，拿它判断「是否高于最新稳定版」
-/// 会把托管目录里更高的版本（用户手动下载的预览版）覆盖成更旧的稳定版。
-fn installed_dsh_version(app_handle: &AppHandle) -> Option<String> {
-    core::app_core_version(
-        &config::get_dsh_install_path(app_handle),
-        config::get_dsh_pkg_tag(app_handle).as_deref(),
-    )
-    .or_else(|| config::get_dsh_version(app_handle))
+fn preserve_installed_version(
+    installed_version: Option<&str>,
+    managed_version: Option<&str>,
+    latest_version: Option<&str>,
+) -> Option<String> {
+    let latest = latest_version?;
+    for candidate in [installed_version, managed_version] {
+        if version_order(candidate, Some(latest)) == Some(std::cmp::Ordering::Greater) {
+            return candidate.map(str::to_string);
+        }
+    }
+    None
+}
+
+fn resolve_installed_update(
+    local_active: bool,
+    record_commit: Option<&str>,
+    record_tag: Option<&str>,
+    installed_version: Option<&str>,
+    latest: &download::LatestDshPkg,
+    legacy_tags: &[(String, String)],
+) -> download::UpdateCheck {
+    if local_active {
+        download::resolve_update(None, None, installed_version, latest, &[])
+    } else {
+        download::resolve_update(
+            record_commit,
+            record_tag,
+            installed_version,
+            latest,
+            legacy_tags,
+        )
+    }
 }
 
 /// 比较两个版本的先后（`candidate` 相对 `baseline`）。
@@ -155,8 +177,13 @@ pub async fn install_dependencies(
     }
 
     let installed_version = dsh_files_ok
-        .then(|| installed_dsh_version(&app_handle))
+        .then(|| core::installed_core_version(&app_handle))
         .flatten();
+    let managed_version = core::app_core_version(
+        &config::get_dsh_install_path(&app_handle),
+        config::get_dsh_pkg_tag(&app_handle).as_deref(),
+    )
+    .or_else(|| config::get_dsh_version(&app_handle));
     let core_asar = config::get_store_dat_setting(&app_handle).core_asar;
     let (dsh_latest, dsh_version, dsh_need_install) = if core_asar {
         let dsh_latest = download::fetch_latest_dsh_pkg_info(&app_handle).await;
@@ -166,13 +193,15 @@ pub async fn install_dependencies(
             .as_ref()
             .ok()
             .and_then(|latest| download::parse_version_from_tag(&latest.tag));
-        let preserve_installed =
-            version_order(installed_version.as_deref(), latest_version.as_deref())
-                == Some(std::cmp::Ordering::Greater);
-        let dsh_latest = if preserve_installed {
+        let preserve_installed = preserve_installed_version(
+            installed_version.as_deref(),
+            managed_version.as_deref(),
+            latest_version.as_deref(),
+        );
+        let dsh_latest = if let Some(version) = preserve_installed {
             log::info!(
                 "Keeping installed dsh version: {}",
-                installed_version.as_deref().unwrap_or_default()
+                version
             );
             None
         } else {
@@ -185,14 +214,14 @@ pub async fn install_dependencies(
             Some(Ok(latest)) if dsh_files_ok => {
                 let record_commit = config::get_dsh_pkg_commit(&app_handle);
                 let record_tag = config::get_dsh_pkg_tag(&app_handle);
-                // 老记录没有 tag，反查 pkg 仓库 tags 列表确认记录对应的发布版本；
-                // 反查失败时由 resolve_update 回退到“以实际文件为准”的保守分支
-                let legacy_tags = if record_tag.is_none() {
+                let local_active = core::active_source(&app_handle) == core::CoreSource::Local;
+                let legacy_tags = if record_tag.is_none() && !local_active {
                     download::fetch_dsh_pkg_tags(&app_handle).await.unwrap_or_default()
                 } else {
                     Vec::new()
                 };
-                match download::resolve_update(
+                match resolve_installed_update(
+                    local_active,
                     record_commit.as_deref(),
                     record_tag.as_deref(),
                     installed_version.as_deref(),
@@ -200,8 +229,9 @@ pub async fn install_dependencies(
                     &legacy_tags,
                 ) {
                     download::UpdateCheck::UpToDate | download::UpdateCheck::HealUpToDate => {
-                        if record_tag.as_deref() != Some(latest.tag.as_str())
-                            || record_commit.as_deref() != Some(latest.commit.as_str())
+                        if !local_active
+                            && (record_tag.as_deref() != Some(latest.tag.as_str())
+                                || record_commit.as_deref() != Some(latest.commit.as_str()))
                         {
                             log::info!(
                                 "Installed Harness files already at latest release, healing stale record: {} ({})",
@@ -243,17 +273,22 @@ pub async fn install_dependencies(
     } else {
         let latest = npm::fetch_latest(&app_handle).await;
         let latest_version = latest.as_ref().ok().cloned().flatten();
-        let preserve_installed =
-            version_order(installed_version.as_deref(), latest_version.as_deref())
-                == Some(std::cmp::Ordering::Greater);
-        if preserve_installed {
+        let preserve_installed = preserve_installed_version(
+            installed_version.as_deref(),
+            managed_version.as_deref(),
+            latest_version.as_deref(),
+        );
+        if let Some(version) = &preserve_installed {
             log::info!(
                 "Keeping installed dsh version above the latest npm release: {}",
-                installed_version.as_deref().unwrap_or_default()
+                version
             );
         }
-        let target = (!preserve_installed).then(|| latest_version.clone()).flatten();
-        let need = if preserve_installed {
+        let target = preserve_installed
+            .is_none()
+            .then(|| latest_version.clone())
+            .flatten();
+        let need = if preserve_installed.is_some() {
             false
         } else {
             match (&latest, &target) {
@@ -540,7 +575,10 @@ pub fn runtime_ready(app_handle: AppHandle) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{install_lock, is_update_suppressed, version_order};
+    use super::{
+        install_lock, is_update_suppressed, preserve_installed_version, resolve_installed_update,
+        version_order,
+    };
     use std::cmp::Ordering;
 
     #[test]
@@ -617,5 +655,70 @@ mod tests {
         assert!(preserve("0.1.1-rc.3", "0.1.1-rc.2"));
         assert!(!preserve("0.1.1-rc.2", "0.1.1-rc.2"));
         assert!(!preserve("0.1.1-rc.1", "0.1.1-rc.2"));
+    }
+
+    #[test]
+    fn local_core_update_check_ignores_managed_record() {
+        let latest_same = crate::service::download::LatestDshPkg {
+            tag: "dsh-0.3.1-49897955952".into(),
+            commit: "49897955952".into(),
+            asset_url: "https://example.invalid/core.asar.zip".into(),
+            digest: Some("digest".into()),
+        };
+        assert_ne!(
+            resolve_installed_update(
+                true,
+                Some("old-commit"),
+                Some("dsh-0.3.1-49897955951"),
+                Some("0.3.1"),
+                &latest_same,
+                &[],
+            ),
+            crate::service::download::UpdateCheck::UpdateAvailable
+        );
+        assert_eq!(
+            resolve_installed_update(
+                false,
+                Some("old-commit"),
+                Some("dsh-0.3.1-49897955951"),
+                Some("0.3.1"),
+                &latest_same,
+                &[],
+            ),
+            crate::service::download::UpdateCheck::UpdateAvailable
+        );
+        let latest_newer = crate::service::download::LatestDshPkg {
+            tag: "dsh-0.3.2-49897955953".into(),
+            commit: "49897955953".into(),
+            asset_url: "https://example.invalid/core.asar.zip".into(),
+            digest: Some("digest".into()),
+        };
+        assert_eq!(
+            resolve_installed_update(
+                true,
+                None,
+                None,
+                Some("0.3.1"),
+                &latest_newer,
+                &[],
+            ),
+            crate::service::download::UpdateCheck::UpdateAvailable
+        );
+    }
+
+    #[test]
+    fn higher_managed_preview_still_blocks_stable_downgrade_when_local_is_active() {
+        assert_eq!(
+            preserve_installed_version(Some("0.3.1"), Some("0.4.0"), Some("0.3.2")).as_deref(),
+            Some("0.4.0")
+        );
+        assert_eq!(
+            preserve_installed_version(Some("0.4.0"), Some("0.3.1"), Some("0.3.2")).as_deref(),
+            Some("0.4.0")
+        );
+        assert_eq!(
+            preserve_installed_version(Some("0.3.1"), Some("0.3.1"), Some("0.3.2")),
+            None
+        );
     }
 }
