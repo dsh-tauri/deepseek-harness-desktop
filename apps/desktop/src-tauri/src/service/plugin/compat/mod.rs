@@ -37,10 +37,24 @@ pub fn is_dsh_package(name: &str) -> bool {
     name == DSH_PACKAGE || name.starts_with("@deepseek-ai/dsh-")
 }
 
+pub fn is_deprecated(manifest: &serde_json::Value) -> bool {
+    manifest
+        .get("deprecated")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|message| !message.is_empty())
+}
+
 fn parse_runtime(raw: &str) -> Option<Version> {
     let trimmed = raw.trim();
     let trimmed = trimmed.strip_prefix('v').unwrap_or(trimmed);
-    Version::parse(trimmed).ok()
+    let version = Version::parse(trimmed).ok()?;
+    if version.major > range::MAX_SAFE_INTEGER
+        || version.minor > range::MAX_SAFE_INTEGER
+        || version.patch > range::MAX_SAFE_INTEGER
+    {
+        return None;
+    }
+    Some(version)
 }
 
 fn satisfies_range(version: &Version, raw: &str) -> bool {
@@ -154,7 +168,7 @@ pub(super) fn install_version(registry: &serde_json::Value, runtime: &str) -> Op
         .iter()
         .filter_map(|(raw, manifest)| {
             let version = Version::parse(raw).ok()?;
-            if manifest.get("deprecated").is_some() || !installable(manifest, runtime) {
+            if is_deprecated(manifest) || !installable(manifest, runtime) {
                 return None;
             }
             Some(version)
@@ -175,7 +189,7 @@ pub(super) fn recovery_upgrade(
         .filter_map(|(raw, manifest)| {
             let version = Version::parse(raw).ok()?;
             if version.cmp_precedence(installed) != std::cmp::Ordering::Greater
-                || manifest.get("deprecated").is_some()
+                || is_deprecated(manifest)
             {
                 return None;
             }
@@ -537,6 +551,63 @@ mod tests {
             "1.1.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0"}},
             "1.2.0": {"deprecated": "removed", "dependencies": {"@deepseek-ai/dsh-llm": "^0.3.0-rc.1"}}
         }});
+        let current = Version::parse("0.9.0").unwrap();
+        assert_eq!(
+            recovery_upgrade(&registry, "0.3.0-rc.4", &current).map(|v| v.to_string()),
+            Some("1.0.0".to_string())
+        );
+    }
+
+    #[test]
+    fn numeric_components_must_fit_node_safe_integer() {
+        let max = "9007199254740991";
+        let over = "9007199254740992";
+        let max_version = format!("{max}.0.0");
+        assert_eq!(range_matches(&max_version, &max_version), Some(true));
+        assert_eq!(range_matches(&format!("{max}.0"), &max_version), Some(true));
+        assert_eq!(
+            range_matches(&format!("~{max}.0"), &max_version),
+            Some(true)
+        );
+        assert_eq!(range_matches(&format!(">={max}"), &max_version), Some(true));
+        assert_eq!(
+            range_matches(&format!("{max}.0.0 - {max}.0.0"), &max_version),
+            Some(true)
+        );
+        for range in [
+            format!("{over}.0.0"),
+            format!("0.{over}.0"),
+            format!("0.0.{over}"),
+            format!("^{max}.0.0"),
+            format!("{max}.x"),
+            format!("<={max}"),
+            format!("~{max}"),
+        ] {
+            assert!(
+                range_matches(&range, "0.3.0-rc.4").is_none(),
+                "{range:?} must be rejected"
+            );
+        }
+        assert_eq!(range_matches("*", &format!("{over}.0.0")), None);
+        assert_eq!(
+            evaluate_manifest(&json!({"engines": {"dsh": "*"}}), &format!("{over}.0.0")),
+            Verdict::UnknownRuntime
+        );
+    }
+
+    #[test]
+    fn empty_deprecated_message_does_not_hide_a_candidate() {
+        assert!(!is_deprecated(&json!({"deprecated": ""})));
+        assert!(!is_deprecated(&json!({})));
+        assert!(is_deprecated(&json!({"deprecated": "removed"})));
+        let registry = json!({"versions": {
+            "1.0.0": {"engines": {"dsh": "^0.3.0-rc.1"}, "deprecated": ""},
+            "1.1.0": {"engines": {"dsh": "^0.3.0-rc.1"}, "deprecated": "removed"}
+        }});
+        assert_eq!(
+            install_version(&registry, "0.3.0-rc.4").as_deref(),
+            Some("1.0.0")
+        );
         let current = Version::parse("0.9.0").unwrap();
         assert_eq!(
             recovery_upgrade(&registry, "0.3.0-rc.4", &current).map(|v| v.to_string()),

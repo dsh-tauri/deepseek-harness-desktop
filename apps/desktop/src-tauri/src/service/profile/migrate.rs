@@ -124,8 +124,7 @@ fn is_registry_range(raw: &str) -> bool {
 pub(crate) fn pick_nearest(packument: &serde_json::Value, runtime: &str) -> Option<String> {
     let mut best: Option<Version> = None;
     for (raw, manifest) in packument.get("versions")?.as_object()? {
-        if manifest.get("deprecated").is_some()
-            || !compat::compatible_for_upgrade(manifest, runtime)
+        if compat::is_deprecated(manifest) || !compat::compatible_for_upgrade(manifest, runtime)
         {
             continue;
         }
@@ -500,6 +499,22 @@ mod tests {
         assert_eq!(
             pick_nearest(&packument, "0.3.0-rc.4").as_deref(),
             Some("1.0.0")
+        );
+    }
+
+    #[test]
+    fn pick_nearest_treats_only_non_empty_deprecated_as_deprecated() {
+        let packument = json!({
+            "versions": {
+                "1.0.0": { "engines": { "dsh": "^0.3.0-rc.1" } },
+                "1.1.0": { "engines": { "dsh": "^0.3.0-rc.1" }, "deprecated": "" },
+                "1.2.0": { "engines": { "dsh": "^0.3.0-rc.1" }, "deprecated": "removed" }
+            }
+        });
+
+        assert_eq!(
+            pick_nearest(&packument, "0.3.0-rc.4").as_deref(),
+            Some("1.1.0")
         );
     }
 

@@ -55,6 +55,13 @@ pub(crate) async fn packument(app_handle: &AppHandle, name: &str) -> Option<serd
         .timeout(INSPECT_TIMEOUT)
         .build()
         .ok()?;
+    request_packument(&client, name).await
+}
+
+async fn request_packument(
+    client: &reqwest::Client,
+    name: &str,
+) -> Option<serde_json::Value> {
     let url = format!("https://registry.npmjs.org/{}", encode_registry_name(name));
     let response = client
         .get(&url)
@@ -67,6 +74,23 @@ pub(crate) async fn packument(app_handle: &AppHandle, name: &str) -> Option<serd
         return None;
     }
     response.json::<serde_json::Value>().await.ok()
+}
+
+fn inspection_target(
+    raw: &str,
+    requested: Option<&str>,
+    exact: Option<&str>,
+    packument: Option<&serde_json::Value>,
+    runtime: Option<&str>,
+) -> String {
+    if requested.is_none()
+        && spec::is_bare_package_spec(raw)
+        && let (Some(runtime), Some(packument)) = (runtime, packument)
+        && let Some(version) = compat::install_version(packument, runtime)
+    {
+        return version;
+    }
+    exact.unwrap_or("latest").to_string()
 }
 
 /// 单条 spec：本地目录离线读清单；静态解析不出 registry 包名的来源（`github:`
@@ -92,7 +116,21 @@ async fn inspect_one(
     let exact = requested
         .as_deref()
         .filter(|value| Version::parse(value).is_ok());
-    let target = exact.unwrap_or("latest");
+    let packument = if requested.is_none()
+        && runtime.is_some()
+        && spec::is_bare_package_spec(raw)
+    {
+        request_packument(client, &name).await
+    } else {
+        None
+    };
+    let target = inspection_target(
+        raw,
+        requested.as_deref(),
+        exact,
+        packument.as_ref(),
+        runtime,
+    );
     let url = format!(
         "https://registry.npmjs.org/{}/{}",
         encode_registry_name(&name),
@@ -427,5 +465,40 @@ mod tests {
             assert_eq!(result.compatible, None, "{spec}");
             assert_eq!(result.name, None, "{spec}");
         }
+    }
+
+    #[test]
+    fn inspection_target_for_bare_spec_uses_install_version_selection() {
+        let packument = serde_json::json!({"versions": {
+            "1.0.0": {"engines": {"dsh": "^0.3.0-rc.1"}},
+            "2.0.0": {"engines": {"dsh": "^0.4.0"}}
+        }});
+        assert_eq!(
+            inspection_target("dsh-demo", None, None, Some(&packument), Some("0.3.0-rc.4")),
+            "1.0.0"
+        );
+        assert_eq!(
+            inspection_target("dsh-demo@latest", Some("latest"), None, Some(&packument), Some("0.3.0-rc.4")),
+            "latest"
+        );
+        assert_eq!(
+            inspection_target("dsh-demo@2.0.0", Some("2.0.0"), Some("2.0.0"), Some(&packument), Some("0.3.0-rc.4")),
+            "2.0.0"
+        );
+        assert_eq!(
+            inspection_target("dsh-demo", None, None, None, Some("0.3.0-rc.4")),
+            "latest"
+        );
+        assert_eq!(
+            inspection_target("dsh-demo", None, None, Some(&packument), None),
+            "latest"
+        );
+        let only_incompatible = serde_json::json!({"versions": {
+            "2.0.0": {"engines": {"dsh": "^0.4.0"}}
+        }});
+        assert_eq!(
+            inspection_target("dsh-demo", None, None, Some(&only_incompatible), Some("0.3.0-rc.4")),
+            "latest"
+        );
     }
 }

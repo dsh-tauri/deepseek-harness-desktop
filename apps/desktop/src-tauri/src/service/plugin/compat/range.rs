@@ -2,6 +2,8 @@ use std::cmp::Ordering;
 
 use semver::{Prerelease, Version};
 
+pub(super) const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Op {
     Less,
@@ -93,7 +95,9 @@ fn strip_build_metadata(raw: &str) -> String {
 }
 
 fn next(value: u64) -> Option<u64> {
-    value.checked_add(1)
+    value
+        .checked_add(1)
+        .filter(|next| *next <= MAX_SAFE_INTEGER)
 }
 
 fn version_of(major: u64, minor: u64, patch: u64, pre: Option<&str>) -> Option<Version> {
@@ -135,7 +139,11 @@ fn parse_partial(raw: &str) -> Option<Partial> {
         if part.len() > 1 && part.starts_with('0') {
             return None;
         }
-        numbers[index] = Some(part.parse::<u64>().ok()?);
+        let number = part.parse::<u64>().ok()?;
+        if number > MAX_SAFE_INTEGER {
+            return None;
+        }
+        numbers[index] = Some(number);
     }
     let pre = match pre {
         Some(value) => {
