@@ -65,17 +65,18 @@ const hadLegacyExtension = names.includes('dsh-tauri-extension')
   || legacyExtensionLink
   || doc.dsh.profile.bundles.includes('dsh-tauri-extension')
   || Object.prototype.hasOwnProperty.call(doc.dependencies, 'dsh-tauri-extension')
-if (hadLegacyExtension && doc.dshTauriConnectorsInitialized !== true) {
-  const connectors = '@deepseek-ai/dsh-client-ui-connectors'
-  if (!doc.dsh.profile.bundles.includes(connectors)) doc.dsh.profile.bundles.push(connectors)
-  doc.dshTauriConnectorsInitialized = true
-}
 for (const name of names) {
   doc.dependencies[name] = 'link:' + path.join(base, name)
   if (!doc.dsh.profile.bundles.includes(name)) doc.dsh.profile.bundles.push(name)
   const link = path.join(profileModules, name)
   fs.rmSync(link, { recursive: true, force: true })
   fs.symlinkSync(path.join(base, name), link, 'dir')
+}
+// 旧扩展可能已从新清单纯掉，但只要档案还引用过它，就先按旧版接线语义补齐连接器，再解绑旧包。
+if (hadLegacyExtension && doc.dshTauriConnectorsInitialized !== true) {
+  const connectors = '@deepseek-ai/dsh-client-ui-connectors'
+  if (!doc.dsh.profile.bundles.includes(connectors)) doc.dsh.profile.bundles.push(connectors)
+  doc.dshTauriConnectorsInitialized = true
 }
 for (const name of Object.keys(doc.dependencies)) {
   if (names.includes(name)) continue

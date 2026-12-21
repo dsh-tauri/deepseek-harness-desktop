@@ -469,7 +469,7 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
     expect(first.status, first.stderr).toBe(0)
     const doc = JSON.parse(readFileSync(options.profilePkg, 'utf8'))
     expect(doc.dshTauriConnectorsInitialized).toBe(true)
-    expect(doc.dsh.profile.bundles).toEqual(['custom', '@deepseek-ai/dsh-client-ui-connectors', 'dsh-tauri'])
+    expect(doc.dsh.profile.bundles).toEqual(['custom', 'dsh-tauri', '@deepseek-ai/dsh-client-ui-connectors'])
     expect(doc.dependencies).toEqual({ 'dsh-tauri': `link:${join(base, 'dsh-tauri')}` })
 
     const initializedProfile = join(root, 'initialized-profile')
