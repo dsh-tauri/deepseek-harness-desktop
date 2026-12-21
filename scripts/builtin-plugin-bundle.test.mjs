@@ -27,8 +27,8 @@ describe('内置插件清单', () => {
 
     const bundle = JSON.parse(readFileSync(new URL('../packages/builtin-plugin-bundle/package.json', import.meta.url), 'utf8'))
     expect(bundle.dependencies).toMatchObject({
-      'dsh-unified-model': 'latest',
-      'dsh-unified-provider': 'latest',
+      'dsh-unified-model': 'catalog:',
+      'dsh-unified-provider': 'catalog:',
     })
     expect(bundle.dependencies).not.toHaveProperty('dsh-tauri-extension')
     expect(existsSync(new URL('../packages/builtin-plugin-extension/package.json', import.meta.url))).toBe(false)

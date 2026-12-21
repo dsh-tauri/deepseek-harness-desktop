@@ -10,7 +10,7 @@
     "dsh-tauri-notification": "workspace:*",
     "dsh-tauri-remote": "workspace:*",
     "dsh-tauri-ui": "workspace:*",
-    "dsh-unified-model": "latest",
-    "dsh-unified-provider": "latest"
+    "dsh-unified-model": "catalog:",
+    "dsh-unified-provider": "catalog:"
   }
 }
