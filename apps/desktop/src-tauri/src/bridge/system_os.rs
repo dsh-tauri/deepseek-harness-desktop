@@ -67,6 +67,7 @@ pub async fn open_in_browser(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<(), String> {
+    ensure_local_login_document(&app_handle, window.label())?;
     let url = crate::service::workflow::auth::login_url(&app_handle, window.label())?;
     let client = app_handle.state::<tauri_runtime_electron::ElectronClient>();
     tauri_runtime_electron::open_external(client.inner(), &url).await
@@ -81,10 +82,29 @@ pub async fn copy_login_link(
     copy_login_link_for_window(&app_handle, window.label()).await
 }
 
+fn local_document_allowed(remote: bool) -> Result<(), String> {
+    if remote {
+        return Err(
+            "LOGIN_LINK_LOCAL_ONLY: the login link belongs to the local desktop document".into(),
+        );
+    }
+    Ok(())
+}
+
+fn ensure_local_login_document<R: tauri::Runtime>(
+    app_handle: &crate::AppHandle<R>,
+    window_label: &str,
+) -> Result<(), String> {
+    local_document_allowed(
+        crate::desktop::window::remote_shell_state(app_handle, window_label).is_some(),
+    )
+}
+
 pub(crate) async fn copy_login_link_for_window<R: tauri::Runtime>(
     app_handle: &crate::AppHandle<R>,
     window_label: &str,
 ) -> Result<(), String> {
+    ensure_local_login_document(app_handle, window_label)?;
     let url = crate::service::workflow::auth::login_url(app_handle, window_label)?;
     crate::bridge::write_clipboard_text(url).await
 }
@@ -383,9 +403,51 @@ pub async fn open_external_url(app_handle: AppHandle, url: String) -> Result<(),
 
 #[cfg(test)]
 mod tests {
-    use super::format_env_info;
-    use super::is_frontend_log_line;
-    use super::tail_bytes;
+    use super::{
+        copy_login_link_for_window, ensure_local_login_document, format_env_info,
+        is_frontend_log_line, local_document_allowed, tail_bytes,
+    };
+    use crate::desktop::window::{RemoteShellState, set_remote_shell};
+
+    #[test]
+    fn login_link_command_rejects_remote_documents() {
+        assert!(local_document_allowed(false).is_ok());
+        assert!(
+            local_document_allowed(true)
+                .unwrap_err()
+                .starts_with("LOGIN_LINK_LOCAL_ONLY")
+        );
+    }
+
+    #[tokio::test]
+    async fn login_link_delivery_rejects_remote_document_windows() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let handle = app.handle().clone();
+        assert!(ensure_local_login_document(&handle, "main").is_ok());
+        set_remote_shell(
+            &handle,
+            "main",
+            Some(RemoteShellState {
+                machine_id: "remote-machine".into(),
+                trusted_origin: "http://127.0.0.1:4100".into(),
+            }),
+        );
+        assert!(
+            ensure_local_login_document(&handle, "main")
+                .unwrap_err()
+                .starts_with("LOGIN_LINK_LOCAL_ONLY")
+        );
+        assert!(
+            copy_login_link_for_window(&handle, "main")
+                .await
+                .unwrap_err()
+                .starts_with("LOGIN_LINK_LOCAL_ONLY")
+        );
+        set_remote_shell(&handle, "main", None);
+        assert!(ensure_local_login_document(&handle, "main").is_ok());
+    }
 
     #[test]
     fn log_tail_filters_frontend_before_selecting_last_lines() {

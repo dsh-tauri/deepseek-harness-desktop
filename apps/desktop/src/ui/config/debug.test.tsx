@@ -206,8 +206,8 @@ describe('配置面板服务地址', () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('messages.login_link_copied', expect.objectContaining({
       description: 'messages.login_link_warning',
     })))
-    expect(mocks.invoke).not.toHaveBeenCalledWith('write_clipboard_text', expect.anything())
-    expect(mocks.invoke).not.toHaveBeenCalledWith('read_clipboard_text', expect.anything())
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'write_clipboard_text')).toBe(false)
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'read_clipboard_text')).toBe(false)
   })
 
   it('复制登录链接失败时提示错误且不报成功', async () => {
