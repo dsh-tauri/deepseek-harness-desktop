@@ -99,6 +99,7 @@ commands.allow = [
   "revoke_toolchain",
   "open_in_browser",
   "copy_service_url",
+  "copy_login_link",
   "reveal_data_dir",
   "get_data_dir_status",
   "pick_data_dir",

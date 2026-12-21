@@ -278,6 +278,7 @@ fn pick(key: &str, lang: Lang) -> String {
         "menu.new_chat" => ("新聊天", "New Chat", "새 채팅", "Новый чат", "محادثة جديدة"),
         "menu.open_folder" => ("打开文件夹", "Open Folder", "폴더 열기", "Открыть папку", "فتح مجلد"),
         "menu.open_panel" => ("打开面板", "Open Panel", "패널 열기", "Открыть панель", "فتح اللوحة"),
+        "menu.copy_login_link" => ("复制登录链接", "Copy Login Link", "로그인 링크 복사", "Копировать ссылку для входа", "نسخ رابط تسجيل الدخول"),
         "menu.close" => ("关闭", "Close", "닫기", "Закрыть", "إغلاق"),
         "menu.quit" => ("退出", "Quit", "종료", "Выход", "إنهاء"),
         "menu.documentation" => ("文档", "Documentation", "문서", "Документация", "التوثيق"),
@@ -476,6 +477,11 @@ mod tests {
     #[test]
     fn tray_menu_keys_are_translated() {
         assert_ne!(t("menu.open_panel"), "menu.open_panel");
+        assert_eq!(pick("menu.copy_login_link", Lang::Zh), "复制登录链接");
+        assert_eq!(pick("menu.copy_login_link", Lang::En), "Copy Login Link");
+        assert_eq!(pick("menu.copy_login_link", Lang::Ko), "로그인 링크 복사");
+        assert_eq!(pick("menu.copy_login_link", Lang::Ru), "Копировать ссылку для входа");
+        assert_eq!(pick("menu.copy_login_link", Lang::Ar), "نسخ رابط تسجيل الدخول");
         assert_ne!(t("menu.quit"), "menu.quit");
     }
 

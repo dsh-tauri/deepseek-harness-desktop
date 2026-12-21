@@ -1,5 +1,5 @@
 import type { RuntimeInfo } from '@/types'
-import { ArrowRotateRight, ArrowsRotateRight, ArrowUpRightFromSquare, Copy, Power } from '@gravity-ui/icons'
+import { ArrowRotateRight, ArrowsRotateRight, ArrowUpRightFromSquare, Copy, Link, Power } from '@gravity-ui/icons'
 import { Button, Chip, Input, Spinner } from '@heroui/react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
@@ -89,6 +89,20 @@ function LocalApplication() {
     onError: (err: unknown) => {
       console.error('[ConfigDebug] copy url failed:', err)
       toast(t('messages.copy_failed'), { variant: 'danger' })
+    },
+  })
+
+  const { mutate: onCopyLoginLink, isPending: copyingLoginLink } = useMutation({
+    mutationFn: async () => {
+      await invoke('copy_login_link')
+      toast(t('messages.login_link_copied'), {
+        description: t('messages.login_link_warning'),
+        timeout: 8_000,
+      })
+    },
+    onError: (err: unknown) => {
+      console.error('[ConfigDebug] copy login link failed:', err)
+      toast(t('messages.login_link_failed'), { variant: 'danger' })
     },
   })
 
@@ -228,6 +242,17 @@ function LocalApplication() {
               {t('buttons.save')}
             </Button>
           </div>
+          <Button
+            size="sm"
+            variant="tertiary"
+            className="w-full h-8"
+            onPress={() => onCopyLoginLink()}
+            isDisabled={copyingLoginLink || busyAction !== null || !serviceRunning}
+            data-testid="dsh-config-copy-login-link"
+          >
+            <If cond={copyingLoginLink} then={<Spinner size="sm" color="current" />} else={<Link className="size-3.5" />} />
+            {t('app.copy_login_link')}
+          </Button>
         </div>
       </div>
       <div className="flex items-center gap-2">

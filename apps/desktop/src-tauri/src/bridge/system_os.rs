@@ -61,22 +61,32 @@ pub async fn get_runtime_info(
     .await
 }
 
-/// 在系统浏览器中打开 Harness 界面
+/// 在系统浏览器中打开带当前有效登录令牌的 Harness 界面
 #[tauri::command]
 pub async fn open_in_browser(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let url = config::get_dsh_service_url(
-            crate::service::workflow::instances::host(&app_handle),
-            crate::service::workflow::instances::port(&app_handle),
-        );
-        let client = app_handle.state::<tauri_runtime_electron::ElectronClient>();
-        tauri_runtime_electron::open_external(client.inner(), &url).await
-    })
-    .await
+    let url = crate::service::workflow::auth::login_url(&app_handle, window.label())?;
+    let client = app_handle.state::<tauri_runtime_electron::ElectronClient>();
+    tauri_runtime_electron::open_external(client.inner(), &url).await
+}
+
+/// 把当前有效的 Harness 登录链接复制到剪贴板，令牌不经过页面脚本
+#[tauri::command]
+pub async fn copy_login_link(
+    window: crate::Window,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    copy_login_link_for_window(&app_handle, window.label()).await
+}
+
+pub(crate) async fn copy_login_link_for_window<R: tauri::Runtime>(
+    app_handle: &crate::AppHandle<R>,
+    window_label: &str,
+) -> Result<(), String> {
+    let url = crate::service::workflow::auth::login_url(app_handle, window_label)?;
+    crate::bridge::write_clipboard_text(url).await
 }
 
 /// 复制 Harness 服务地址到剪贴板

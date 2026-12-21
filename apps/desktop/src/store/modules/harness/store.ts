@@ -1126,6 +1126,7 @@ export const harness = defineStore({
       }
       catch (err) {
         console.error('[Harness] open in browser failed:', err)
+        toast(i18next.t('messages.open_link_failed'), { variant: 'danger' })
       }
       finally {
         this.busyAction = null
