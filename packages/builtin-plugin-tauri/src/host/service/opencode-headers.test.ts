@@ -40,7 +40,7 @@ const openCodeGo: PiAiRequestHeaderContext = {
 }
 
 describe('opencode 会话请求头适配', () => {
-  it('仅将 provider 前缀或主机为 opencode.ai 的路由识别为 OpenCode', () => {
+  it('按 provider id（含自定义网关）或官方 opencode.ai 主机识别 OpenCode 路由', () => {
     expect(isOpenCodeRoute('opencode-go', 'https://example.com')).toBe(true)
     expect(isOpenCodeRoute('OpenCode', undefined)).toBe(true)
     expect(isOpenCodeRoute('custom', 'https://opencode.ai/zen/go/v1')).toBe(true)

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
-import { applyBundleManifest, bundleAssets, dshArchiveName, dshAssetName, npmAssetName, readBuildConstants, readManifest, resolveLatestStableDshTag, toAssetTable } from './bundle-metadata.mjs'
+import { applyBundleManifest, bundleAssets, dshArchiveName, dshAssetName, isSupportedDshVersion, npmAssetName, readBuildConstants, readManifest, resolveLatestStableDshTag, toAssetTable } from './bundle-metadata.mjs'
 
 it('loads remote build engine definitions from the repository manifest without building plugins', async () => {
   const { default: configure } = await import('../packages/builtin-plugin-remote/tsdown.config.ts')
@@ -73,12 +73,26 @@ it.each([
     .toBe('dsh-0.3.0-101')
 })
 
-it.each(['dsh-0.3.0-100', 'dsh-0.3.0-rc.0-100', 'dsh-0.3.0-rc.1-100', `dsh-${CORE_BASELINE}-100`, 'dsh-0.3.1-100'])('accepts supported stable tag %s', async (tag) => {
+it.each(['dsh-0.3.0-100', 'dsh-0.3.0-rc.1-100', 'dsh-0.3.0-rc.2-100', 'dsh-0.3.0-rc.10-100', `dsh-${CORE_BASELINE}-100`, 'dsh-0.3.1-100'])('accepts supported stable tag %s', async (tag) => {
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
 })
 
-it.each(['dsh-0.3.0-preview.1-100', 'dsh-0.3.0-alpha.0-100', 'dsh-0.3.0-beta.1-100', 'dsh-0.3.0-rc.1.preview-100', 'dsh-0.2.3-alpha.4-100', 'dsh-0.2.2-rc.5-100', 'dsh-0.4.0-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
+it.each(['dsh-0.3.0-rc.0-100', 'dsh-0.3.0-preview.1-100', 'dsh-0.3.0-alpha.0-100', 'dsh-0.3.0-beta.1-100', 'dsh-0.3.0-rc.1.preview-100', 'dsh-0.2.3-alpha.4-100', 'dsh-0.2.2-rc.5-100', 'dsh-0.4.0-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).rejects.toThrow(/no supported 0\.3 core.*asar/)
+})
+
+it('rejects versions below the manifest engines.dsh.minimum while keeping promoted and stable releases', () => {
+  expect(isSupportedDshVersion('0.3.0-rc.0', '0.3.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.2.9-rc.1', '0.3.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.3.0-rc.1', '0.3.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.3.0-rc.2', '0.3.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.3.0-rc.10', '0.3.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.3.0', '0.3.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.3.1-alpha.1', '0.3.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.3.1', '0.3.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.4.0', '0.3.0-rc.1')).toBe(false)
+  expect(() => bundleAssets({ platform: 'linux', arch: 'x64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.3.0-rc.0-100' }))
+    .toThrow(/unsupported.*0\.3 core/)
 })
 
 it('rejects malformed GitHub release responses', async () => {

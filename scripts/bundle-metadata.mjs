@@ -260,18 +260,59 @@ function promotedVersions() {
   return promotedPreviewVersions
 }
 
-function isSupportedDshVersion(version) {
+function parseDshVersion(version) {
   if (typeof version !== 'string')
-    return false
-  const match = /^0\.3\.\d+(?:-([0-9a-z.-]+))?(?:\+[0-9a-z.-]+)?$/i.exec(version)
+    return null
+  const match = /^0\.3\.(\d+)(?:-([0-9a-z.-]+))?(?:\+[0-9a-z.-]+)?$/i.exec(version)
   if (!match)
+    return null
+  return { patch: Number(match[1]), prerelease: match[2] === undefined ? [] : match[2].split('.') }
+}
+
+function compareDshVersions(left, right) {
+  if (left.patch !== right.patch)
+    return left.patch < right.patch ? -1 : 1
+  if (left.prerelease.length === 0 || right.prerelease.length === 0) {
+    if (left.prerelease.length === right.prerelease.length)
+      return 0
+    return left.prerelease.length === 0 ? 1 : -1
+  }
+  for (let index = 0; index < Math.max(left.prerelease.length, right.prerelease.length); index += 1) {
+    const leftId = left.prerelease[index]
+    const rightId = right.prerelease[index]
+    if (leftId === undefined)
+      return -1
+    if (rightId === undefined)
+      return 1
+    const leftNumeric = /^\d+$/.test(leftId)
+    const rightNumeric = /^\d+$/.test(rightId)
+    if (leftNumeric && rightNumeric) {
+      const difference = Number(leftId) - Number(rightId)
+      if (difference !== 0)
+        return difference < 0 ? -1 : 1
+      continue
+    }
+    if (leftNumeric !== rightNumeric)
+      return leftNumeric ? -1 : 1
+    if (leftId !== rightId)
+      return leftId < rightId ? -1 : 1
+  }
+  return 0
+}
+
+export function isSupportedDshVersion(version, minimum = readManifest().engines?.dsh?.minimum) {
+  const parsed = parseDshVersion(version)
+  if (parsed === null)
     return false
-  const prerelease = match[1]
-  if (prerelease === undefined)
-    return true
-  if (promotedVersions().has(version))
-    return true
-  return !prerelease.split('.').some(id => /^(?:preview|beta|alpha|canary|next)/.test(id))
+  if (parsed.prerelease.length > 0
+    && !promotedVersions().has(version)
+    && parsed.prerelease.some(id => /^(?:preview|beta|alpha|canary|next)/.test(id))) {
+    return false
+  }
+  const floor = parseDshVersion(minimum)
+  if (floor === null)
+    throw bundleError(`invalid manifest engines.dsh.minimum: ${String(minimum)}`)
+  return compareDshVersions(parsed, floor) >= 0
 }
 
 export async function resolveLatestStableDshTag(fetchJson = githubJson) {
