@@ -32,6 +32,20 @@ export type JsonBody = Record<string, unknown>
 
 export type WebServerService = WebServer
 
+export interface PiAiRequestHeaderContext {
+  readonly provider: string
+  readonly model: string
+  readonly baseURL: string
+  readonly sessionId?: string
+  readonly purpose?: string
+}
+
+export type PiAiRequestHeadersListener = (
+  request: PiAiRequestHeaderContext,
+  headers: Headers,
+  next: () => Headers,
+) => Headers
+
 export interface HostPluginLoader {
   import: (name: string) => Promise<unknown>
   unwrapExports: (exports: unknown) => unknown
@@ -45,5 +59,7 @@ export type HostContext = Context & {
   sessions: SessionStore
   webServer: WebServerService
   loader: HostPluginLoader
-  on: Context['on'] & ((event: 'webserver/index-inject', listener: (table: IndexInjectRow[]) => void) => () => void)
+  on: Context['on']
+    & ((event: 'webserver/index-inject', listener: (table: IndexInjectRow[]) => void) => () => void)
+    & ((event: 'llm-pi-ai/request-headers', listener: PiAiRequestHeadersListener) => () => void)
 }
