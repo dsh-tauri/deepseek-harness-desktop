@@ -30,7 +30,7 @@ if (isDarwin) {
 describe.runIf(isDarwin)('macOS settings page window chrome', () => {
   it('keeps the back entry below the native window control strip with its own hit area', async () => {
     const page = app!.get().window.page
-    await page.locator(SHELL_ROOT).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS }).catch(() => {})
+    await page.locator(SHELL_ROOT).waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
     const info = await invoke<{ service_url: string }>(page, 'get_runtime_info')
     await expect.poll(() => new URL(page.url()).origin, { timeout: WINDOW_TIMEOUT_MS, message: '必须导航到真实 Harness 文档' }).toBe(new URL(info.service_url).origin)
     await page.locator('div[class$="_frame"]').waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
@@ -77,6 +77,40 @@ describe.runIf(isDarwin)('macOS settings page window chrome', () => {
     expect(layout.height).toBeGreaterThanOrEqual(32)
     expect(layout.label).toMatch(/返回应用|Back to app/)
     expect(layout.hitPoints, '「返回应用」的可点击区域必须全部命中按钮自身').toEqual(Array.from({ length: 9 }).fill(true))
+    const fallback = await page.evaluate((token) => {
+      const dialog = document.querySelector('[data-slot-sidebar="dsh-tauri-ui"]') as HTMLElement
+      const rail = dialog.firstElementChild as HTMLElement
+      const measure = () => {
+        const back = rail.querySelector('button') as HTMLElement
+        return {
+          paddingTop: Number.parseFloat(getComputedStyle(rail).paddingTop),
+          backTop: back.getBoundingClientRect().top,
+        }
+      }
+      const hadClass = rail.classList.contains(token)
+      rail.classList.remove(token)
+      const shellOnly = measure()
+      rail.classList.add(token)
+      let removedShellRule = false
+      for (const style of document.querySelectorAll<HTMLStyleElement>('style[data-dsh-shell-drag-neutralizer]')) {
+        const sheet = style.sheet
+        if (sheet === null)
+          continue
+        for (let index = sheet.cssRules.length - 1; index >= 0; index--) {
+          const rule = sheet.cssRules[index]
+          if (rule instanceof CSSStyleRule && rule.selectorText.includes('data-platform="darwin"') && rule.style.paddingTop !== '') {
+            sheet.deleteRule(index)
+            removedShellRule = true
+          }
+        }
+      }
+      const pluginOnly = measure()
+      return { hadClass, shellOnly, pluginOnly, removedShellRule }
+    }, '[html[data-platform=darwin]_&]:pt-[calc(var(--dsh-frame-top-clearance,48px)_+_6px)]')
+    expect(fallback.hadClass, '插件侧 darwin 顶距回退类必须保留').toBe(true)
+    expect(fallback.removedShellRule, '用例必须成功移除壳层 darwin 顶距规则以模拟旧壳').toBe(true)
+    expect(fallback.shellOnly, '旧插件配新壳时由壳层规则保持顶距与位置').toEqual({ paddingTop: 54, backTop: 54 })
+    expect(fallback.pluginOnly, '旧壳配新插件时由插件类回退保持顶距与位置').toEqual({ paddingTop: 54, backTop: 54 })
     await page.mouse.click(layout.backLeft + 28, layout.backTop + layout.height / 2)
     await expect.poll(() => dialog.isVisible(), { timeout: 10_000, message: '点击「返回应用」必须关闭设置页' }).toBe(false)
   })

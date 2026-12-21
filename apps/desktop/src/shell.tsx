@@ -142,6 +142,7 @@ function createDarwinContentEdges(): HTMLStyleElement {
   return element
 }
 
+/** 与插件侧 darwin 顶距类保持同值，兼容旧插件配新壳与旧壳配新插件，同属性覆盖不叠加。 */
 function createOverlayInset(): HTMLStyleElement {
   const element = document.createElement('style')
   element.setAttribute(NEUTRALIZER_ATTRIBUTE, '')
