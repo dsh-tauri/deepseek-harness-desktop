@@ -466,7 +466,7 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
         'dsh-tauri': `link:${join(base, 'dsh-tauri')}`,
         'dsh-tauri-extension': `link:${join(base, 'dsh-tauri-extension')}`,
       },
-      dsh: { profile: { bundles: ['custom', 'dsh-tauri-extension'] } },
+      dsh: { profile: { bundles: ['custom', 'dsh-tauri-extension', 'dsh-tauri'] } },
     })
     const options = { base, profilePkg: join(profile, 'package.json'), statePath: join(root, 'status'), allowlist: ['dsh-tauri'] }
     const first = runWireScript(options)
