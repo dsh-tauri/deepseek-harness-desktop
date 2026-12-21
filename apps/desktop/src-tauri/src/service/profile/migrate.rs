@@ -119,13 +119,13 @@ fn is_registry_range(raw: &str) -> bool {
 
 /// 在一份 packument 里挑出与该运行时核心兼容的最高版本。
 ///
-/// 只认 [`crate::service::plugin::compat::evaluate`] 明确返回 `true` 的版本：
-/// 声明里没有 DSH 家族依赖的版本返回 `None`（无从判定），不算兼容候选——否则
-/// 会把「判不出来」当成「可用」推荐给用户。
+/// 只认 [`crate::service::plugin::compat::evaluate_manifest`] 明确判定兼容的版本：
+/// 声明里没有 DSH 版本要求的版本不算兼容候选——否则会把「判不出来」当成
+/// 「可用」推荐给用户。
 pub(crate) fn pick_nearest(packument: &serde_json::Value, runtime: &str) -> Option<String> {
     let mut best: Option<Version> = None;
     for (raw, manifest) in packument.get("versions")?.as_object()? {
-        if compat::evaluate(&compat::peers_from_manifest(manifest), runtime) != Some(true) {
+        if compat::evaluate_manifest(manifest, runtime) != compat::Verdict::Compatible {
             continue;
         }
         let Ok(version) = Version::parse(raw) else {

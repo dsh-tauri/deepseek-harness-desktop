@@ -387,6 +387,7 @@
   "plugins.install": "تثبيت",
   "plugins.install_placeholder": "أدخل حزمة إضافة أو مواصفتها (افصل بفواصل لعدة إضافات)",
   "plugins.search_incompatible_badge": "غير متوافقة",
+  "plugins.search_incompatible_detail": "إصدار DSH الحالي {{version}}، تتطلب الإضافة {{requirements}}",
   "plugins.search_not_found": "غير موجودة في السجل",
   "plugins.search_network": "فشل البحث في السجل",
   "plugins.search_unsupported": "المصدر غير مدعوم بعد",

@@ -387,6 +387,7 @@
   "plugins.install": "설치",
   "plugins.install_placeholder": "플러그인 패키지 또는 명세 입력(여러 개는 쉼표로 구분)",
   "plugins.search_incompatible_badge": "호환되지 않음",
+  "plugins.search_incompatible_detail": "현재 DSH {{version}}, 플러그인 요구 사항 {{requirements}}",
   "plugins.search_not_found": "레지스트리에서 찾을 수 없습니다",
   "plugins.search_network": "레지스트리 조회에 실패했습니다",
   "plugins.search_unsupported": "아직 지원하지 않는 소스입니다.",

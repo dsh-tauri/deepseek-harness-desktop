@@ -629,21 +629,33 @@ export function ConfigPlugin() {
             <If cond={searchResults != null}>
               <div className="flex flex-col gap-1 px-1">
                 {(searchResults ?? []).map(result => (
-                  <div key={result.spec} className="flex items-center gap-2 text-[11px] text-muted">
-                    <span className="min-w-0 truncate font-mono">{result.spec}</span>
-                    <If cond={result.version != null}>
-                      <code className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px]">
-                        {result.version}
-                      </code>
-                    </If>
-                    <If cond={result.compatible === false}>
-                      <Chip size="sm" variant="soft" color="danger" className="shrink-0">
-                        {t('plugins.search_incompatible_badge')}
-                      </Chip>
-                    </If>
-                    <If cond={result.problem != null}>
-                      <span className="shrink-0 text-danger">
-                        {t(searchProblemKeys[result.problem ?? 'unknown'])}
+                  <div key={result.spec} className="flex flex-col gap-0.5 text-[11px] text-muted">
+                    <div className="flex items-center gap-2">
+                      <span className="min-w-0 truncate font-mono">{result.spec}</span>
+                      <If cond={result.version != null}>
+                        <code className="shrink-0 rounded bg-default px-1.5 py-0.5 font-mono text-[10px]">
+                          {result.version}
+                        </code>
+                      </If>
+                      <If cond={result.compatible === false}>
+                        <Chip size="sm" variant="soft" color="danger" className="shrink-0">
+                          {t('plugins.search_incompatible_badge')}
+                        </Chip>
+                      </If>
+                      <If cond={result.problem != null}>
+                        <span className="shrink-0 text-danger">
+                          {t(searchProblemKeys[result.problem ?? 'unknown'])}
+                        </span>
+                      </If>
+                    </div>
+                    <If cond={result.compatible === false && result.runtimeVersion != null && result.requirements != null}>
+                      <span className="text-danger" data-testid="dsh-plugin-incompatible-detail">
+                        {t('plugins.search_incompatible_detail', {
+                          version: result.runtimeVersion,
+                          requirements: Object.entries(result.requirements ?? {})
+                            .map(([name, range]) => `${name} ${range}`)
+                            .join(', '),
+                        })}
                       </span>
                     </If>
                   </div>
