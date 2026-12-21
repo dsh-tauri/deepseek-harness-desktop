@@ -518,6 +518,44 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
     expect(doc.dshTauriConnectorsInitialized).toBe(true)
   })
 
+  it('保留用户自行安装的同名内置插件，不覆盖版本、路径或禁用选择', () => {
+    const root = scratch()
+    const base = join(root, 'plugins')
+    for (const name of ['plugin-alpha', 'dsh-unified-model', 'dsh-unified-provider'])
+      writePackage(join(base, name), { name, dsh: {} })
+    const customDir = join(root, 'custom-provider')
+    writePackage(customDir, { name: 'dsh-unified-provider', version: '9.9.9', dsh: {} })
+    const profile = join(root, 'profile')
+    writePackage(profile, {
+      dependencies: {
+        'dsh-unified-model': '^0.7.0',
+        'dsh-unified-provider': `link:${customDir}`,
+      },
+      dsh: { profile: { bundles: ['custom', 'dsh-unified-model'] } },
+    })
+    writePackage(join(profile, 'node_modules', 'dsh-unified-model'), { name: 'dsh-unified-model', version: '0.7.0', dsh: {} })
+    mkdirSync(join(profile, 'node_modules'), { recursive: true })
+    symlinkSync(customDir, join(profile, 'node_modules', 'dsh-unified-provider'), 'dir')
+
+    const result = runWireScript({
+      base,
+      profilePkg: join(profile, 'package.json'),
+      statePath: join(root, 'status'),
+      allowlist: ['plugin-alpha', 'dsh-unified-model', 'dsh-unified-provider'],
+    })
+    expect(result.status, result.stderr).toBe(0)
+    const doc = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'))
+    expect(doc.dependencies).toEqual({
+      'dsh-unified-model': '^0.7.0',
+      'dsh-unified-provider': `link:${customDir}`,
+      'plugin-alpha': `link:${join(base, 'plugin-alpha')}`,
+    })
+    expect(doc.dsh.profile.bundles).toEqual(['custom', 'dsh-unified-model', 'plugin-alpha'])
+    expect(JSON.parse(readFileSync(join(profile, 'node_modules', 'dsh-unified-model', 'package.json'), 'utf8')).version).toBe('0.7.0')
+    expect(JSON.parse(readFileSync(join(profile, 'node_modules', 'dsh-unified-provider', 'package.json'), 'utf8')).version).toBe('9.9.9')
+    expect(existsSync(join(profile, 'node_modules', 'plugin-alpha', 'package.json'))).toBe(true)
+  })
+
   it('旧版本残留的插件从远端档案解绑', () => {
     const home = ensureDirectory(join(scratch(), 'home'))
     const base = ensureDirectory(join(home, '.dsh-desktop', 'plugins', 'node_modules'))
@@ -626,6 +664,43 @@ describe('换树兼容旧包与回收', () => {
     expect(existsSync(join(newModules, 'legacy-dep'))).toBe(false)
     expect(existsSync(compatFile)).toBe(false)
     expect(JSON.parse(readFileSync(join(otherProfile, 'package.json'), 'utf8'))).toEqual(other)
+  })
+
+  it('保留包内嵌套 node_modules 的依赖会继续解析旧树根级依赖，并在引用期间保持保留', () => {
+    const root = scratch()
+    const oldModules = join(root, 'old/node_modules')
+    const newModules = join(root, 'new/node_modules')
+    const profilesDir = join(root, 'profiles')
+    writePackage(join(oldModules, 'legacy'), { name: 'legacy', version: '1.0.0', dsh: {}, dependencies: { bridge: '1.0.0' } })
+    writePackage(join(oldModules, 'legacy/node_modules/bridge'), { name: 'bridge', version: '1.0.0', dependencies: { leaf: '1.0.0' } })
+    writePackage(join(oldModules, 'leaf'), { name: 'leaf', version: '1.0.0' })
+    writePackage(join(newModules, 'plugin-alpha'), { name: 'plugin-alpha', dsh: {} })
+    const otherProfile = join(profilesDir, 'other-profile')
+    writePackage(otherProfile, {
+      dependencies: { legacy: `link:${join(oldModules, 'legacy')}` },
+      dsh: { profile: { bundles: ['custom', 'legacy'] } },
+    })
+    const compatFile = join(root, '_compat.json')
+    const result = runNodeScript(COMPAT_STAGE_SCRIPT, [oldModules, newModules, profilesDir, compatFile])
+    expect(result.status, result.stderr).toBe(0)
+    expect(JSON.parse(readFileSync(compatFile, 'utf8'))).toEqual(['leaf', 'legacy'])
+    expect(existsSync(join(newModules, 'legacy/node_modules/bridge/package.json'))).toBe(true)
+    expect(existsSync(join(newModules, 'leaf/package.json'))).toBe(true)
+
+    const other = JSON.parse(readFileSync(join(otherProfile, 'package.json'), 'utf8'))
+    other.dependencies.legacy = `link:${join(newModules, 'legacy')}`
+    writeFileSync(join(otherProfile, 'package.json'), JSON.stringify(other))
+    expect(runNodeScript(COMPAT_CLEANUP_SCRIPT, [newModules, profilesDir, compatFile]).status).toBe(0)
+    expect(existsSync(join(newModules, 'legacy/node_modules/bridge/package.json'))).toBe(true)
+    expect(existsSync(join(newModules, 'leaf/package.json'))).toBe(true)
+
+    delete other.dependencies.legacy
+    other.dsh.profile.bundles = ['custom']
+    writeFileSync(join(otherProfile, 'package.json'), JSON.stringify(other))
+    expect(runNodeScript(COMPAT_CLEANUP_SCRIPT, [newModules, profilesDir, compatFile]).status).toBe(0)
+    expect(existsSync(join(newModules, 'legacy'))).toBe(false)
+    expect(existsSync(join(newModules, 'leaf'))).toBe(false)
+    expect(existsSync(compatFile)).toBe(false)
   })
 })
 

@@ -405,17 +405,26 @@ function exportTargetsForSubpath(manifest: PackageManifest, subpath: string): st
   if (entries.length === 0)
     return null
   const request = `./${subpath}`
+  const exact = entries.find(([key]) => key === request)
+  if (exact !== undefined)
+    return collectExportTargets(exact[1])
+  let best: { key: string, value: unknown, prefix: string, suffix: string } | undefined
   for (const [key, value] of entries) {
-    if (key === request)
-      return collectExportTargets(value)
     const starAt = key.indexOf('*')
     if (starAt < 0)
       continue
     const prefix = key.slice(0, starAt)
     const suffix = key.slice(starAt + 1)
-    if (request.startsWith(prefix) && request.endsWith(suffix) && request.length >= prefix.length + suffix.length)
-      return collectExportTargets(value, request.slice(prefix.length, request.length - suffix.length))
+    if (!request.startsWith(prefix) || !request.endsWith(suffix) || request.length < prefix.length + suffix.length)
+      continue
+    // Node PACKAGE_EXPORTS_RESOLVE 的 PATTERN_KEY_COMPARE：先比 * 前缀长度，再比整个模式长度。
+    if (best === undefined || prefix.length > best.prefix.length
+      || (prefix.length === best.prefix.length && key.length > best.key.length)) {
+      best = { key, value, prefix, suffix }
+    }
   }
+  if (best !== undefined)
+    return collectExportTargets(best.value, request.slice(best.prefix.length, request.length - best.suffix.length))
   return []
 }
 

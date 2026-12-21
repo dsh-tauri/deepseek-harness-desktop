@@ -71,12 +71,26 @@ const hadLegacyExtension = names.includes('dsh-tauri-extension')
   || isManagedLink(doc.dependencies['dsh-tauri-extension'])
 for (const name of names) {
   const existing = doc.dependencies[name]
+  const hasOwn = Object.prototype.hasOwnProperty.call(doc.dependencies, name)
   const alreadyManaged = isManagedLink(existing)
     && path.resolve(path.dirname(profilePkg), existing.slice(5)) === path.resolve(base, name)
-  doc.dependencies[name] = 'link:' + path.join(base, name)
-  // 已经有托管链接却不在 bundles 中：用户曾禁用这个内置插件，重新接线时保持禁用。
-  if (!alreadyManaged && !doc.dsh.profile.bundles.includes(name)) doc.dsh.profile.bundles.push(name)
   const link = path.join(profileModules, name)
+  let entryExists = false
+  let entryManaged = false
+  try {
+    const stat = fs.lstatSync(link)
+    entryExists = true
+    if (stat.isSymbolicLink()) {
+      const target = path.resolve(profileModules, fs.readlinkSync(link))
+      entryManaged = target.startsWith(managedPrefix)
+    }
+  }
+  catch {}
+  // 同名插件由用户从注册表或共享树外的 link 自行安装：保留版本、依赖声明与启用选择；曾禁用也不重新启用。
+  if ((hasOwn && !alreadyManaged) || (!hasOwn && entryExists && !entryManaged)) continue
+  doc.dependencies[name] = 'link:' + path.join(base, name)
+  // 已是托管依赖却不在 bundles 中：用户曾禁用这个内置插件，重新接线时保持禁用；新内置插件才启用。
+  if (!hasOwn && !doc.dsh.profile.bundles.includes(name)) doc.dsh.profile.bundles.push(name)
   fs.rmSync(link, { recursive: true, force: true })
   fs.symlinkSync(path.join(base, name), link, 'dir')
 }
@@ -112,7 +126,8 @@ console.log('wired ' + names.length + ' bundled plugins')
 
 /**
  * 换树前扫描所有远端档案的托管 `link:` 引用：新树中缺失但档案仍指向旧树的包
- * （典型是随包移除的 dsh-tauri-extension）连同其旧依赖复制进新树。
+ * （典型是随包移除的 dsh-tauri-extension）连同其旧依赖闭包复制进新树。
+ * 依赖解析沿用 Node 的 node_modules 向上查找，覆盖复制包内的嵌套 node_modules。
  * 这样换树、目标接线失败或中断时，尚未重接线的档案仍能解析原路径；下次真正给
  * 该档案接线时由 WIRE_SCRIPT 正常解绑旧托管依赖并按清单补齐新内置插件。
  */
@@ -142,20 +157,36 @@ if (fs.existsSync(profilesDir)) {
     catch {}
   }
 }
+const resolveFrom = (packageDir, dep) => {
+  let dir = path.resolve(packageDir)
+  for (;;) {
+    const candidate = path.basename(dir) === 'node_modules'
+      ? path.join(dir, ...dep.split('/'))
+      : path.join(dir, 'node_modules', ...dep.split('/'))
+    if (fs.existsSync(path.join(candidate, 'package.json'))) return candidate
+    const parent = path.dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+}
 const compat = new Set()
 const visited = new Set()
-const pending = [...referenced]
-while (pending.length > 0) {
-  const name = pending.pop()
-  if (!validName(name) || visited.has(name)) continue
-  visited.add(name)
+const pending = []
+const copyTop = name => {
   const source = path.join(oldRoot, ...name.split('/'))
   const destination = path.join(newRoot, ...name.split('/'))
-  if (!fs.existsSync(source) || !fs.existsSync(path.join(source, 'package.json'))) continue
-  if (fs.existsSync(destination)) continue
+  if (!fs.existsSync(source) || !fs.existsSync(path.join(source, 'package.json'))) return
+  if (fs.existsSync(destination) && fs.existsSync(path.join(destination, 'package.json'))) return
   fs.mkdirSync(path.dirname(destination), { recursive: true })
   fs.cpSync(source, destination, { recursive: true, dereference: false, force: false, errorOnExist: false })
   compat.add(name)
+  pending.push({ source, destination })
+}
+for (const name of [...referenced].sort()) copyTop(name)
+while (pending.length > 0) {
+  const { source, destination } = pending.pop()
+  if (visited.has(destination)) continue
+  visited.add(destination)
   let manifest = {}
   try {
     manifest = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'))
@@ -164,7 +195,28 @@ while (pending.length > 0) {
   for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
     const deps = manifest && typeof manifest[field] === 'object' && manifest[field] !== null ? Object.keys(manifest[field]) : []
     for (const dep of deps) {
-      if (validName(dep)) pending.push(dep)
+      if (!validName(dep)) continue
+      const resolved = resolveFrom(source, dep)
+      if (!resolved) continue
+      const rel = path.relative(oldRoot, resolved).split(path.sep).join('/')
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue
+      if (validName(rel)) {
+        if (compat.has(rel)) {
+          pending.push({ source: resolved, destination: path.join(newRoot, ...rel.split('/')) })
+        }
+        else {
+          copyTop(rel)
+        }
+      }
+      else {
+        // 复制包内的嵌套 node_modules 包：随顶层包整体复制到相同相对位置，继续检查它自己的依赖。
+        const nestedDestination = path.join(newRoot, ...rel.split('/'))
+        if (!fs.existsSync(path.join(nestedDestination, 'package.json'))) {
+          fs.mkdirSync(path.dirname(nestedDestination), { recursive: true })
+          fs.cpSync(resolved, nestedDestination, { recursive: true, dereference: false, force: false, errorOnExist: false })
+        }
+        pending.push({ source: resolved, destination: nestedDestination })
+      }
     }
   }
 }
@@ -172,7 +224,8 @@ fs.writeFileSync(compatFile, JSON.stringify([...compat].sort()))
 `
 
 /**
- * 只清理仍留在共享树里的兼容旧包：其他档案已不再托管引用时才真正删除；
+ * 只清理仍留在共享树里的兼容旧包：从保留的顶层旧包出发按实际包目录解析依赖
+ * （包括其嵌套 node_modules），其他档案不再直接或间接托管引用时才真正删除；
  * 不触碰任何档案的 package.json、bundle 列表或用户自行安装的副本。
  */
 export const COMPAT_CLEANUP_SCRIPT = `const fs = require('fs')
@@ -192,6 +245,10 @@ if (!Array.isArray(compat) || compat.length === 0) {
 const root = path.resolve(modulesRoot)
 const prefix = root + path.sep
 const validName = name => /^(?:@[^/\\\\]+\\/)?[^/\\\\]+$/.test(name) && name !== '.' && name !== '..'
+const topLevelOf = rel => {
+  const parts = rel.split('/')
+  return rel.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
+}
 const referenced = new Set()
 if (fs.existsSync(profilesDir)) {
   for (const entry of fs.readdirSync(profilesDir, { withFileTypes: true })) {
@@ -211,23 +268,49 @@ if (fs.existsSync(profilesDir)) {
     catch {}
   }
 }
+const resolveFrom = (packageDir, dep) => {
+  let dir = path.resolve(packageDir)
+  for (;;) {
+    const candidate = path.basename(dir) === 'node_modules'
+      ? path.join(dir, ...dep.split('/'))
+      : path.join(dir, 'node_modules', ...dep.split('/'))
+    if (fs.existsSync(path.join(candidate, 'package.json'))) return candidate
+    const parent = path.dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+}
 const compatSet = new Set(compat.filter(name => typeof name === 'string' && validName(name)))
 const keep = new Set([...referenced].filter(name => compatSet.has(name)))
-const pending = [...keep]
+const visited = new Set()
+const pending = [...keep].map(name => path.join(root, ...name.split('/')))
 while (pending.length > 0) {
-  const name = pending.pop()
-  const source = path.join(root, ...name.split('/'))
+  const packageDir = pending.pop()
+  if (visited.has(packageDir)) continue
+  visited.add(packageDir)
   let manifest = {}
   try {
-    manifest = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'))
+    manifest = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'))
   }
   catch {}
   for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
     const deps = manifest && typeof manifest[field] === 'object' && manifest[field] !== null ? Object.keys(manifest[field]) : []
     for (const dep of deps) {
-      if (compatSet.has(dep) && !keep.has(dep)) {
-        keep.add(dep)
-        pending.push(dep)
+      if (!validName(dep)) continue
+      const resolved = resolveFrom(packageDir, dep)
+      if (!resolved) continue
+      const rel = path.relative(root, resolved).split(path.sep).join('/')
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue
+      const top = topLevelOf(rel)
+      if (rel === top) {
+        if (compatSet.has(top)) {
+          keep.add(top)
+          pending.push(resolved)
+        }
+      }
+      else if (keep.has(top)) {
+        // 保留包内部的嵌套 node_modules 包：继续解析它自己的依赖，避免误删它仍需要的根级兼容 leaf。
+        pending.push(resolved)
       }
     }
   }

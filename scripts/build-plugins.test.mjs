@@ -157,6 +157,73 @@ it('rejects a consumed subpath export whose target is missing', () => {
   expect(() => pruneDeployment(root, ['plugin-alpha'])).toThrow('PLUGIN_DEPLOY_ENTRY_MISSING:')
 })
 
+it('prefers an exact subpath export over a broader wildcard listed before it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'plugin-alpha/dist'), { recursive: true })
+  writeFileSync(join(root, 'plugin-alpha/package.json'), JSON.stringify({
+    name: 'plugin-alpha',
+    main: 'dist/index.mjs',
+    dependencies: { 'model-bank': '1.0.0' },
+  }))
+  writeFileSync(join(root, 'plugin-alpha/dist/index.mjs'), 'import "model-bank/modelProviders"\n')
+  mkdirSync(join(root, 'model-bank/dist'), { recursive: true })
+  writeFileSync(join(root, 'model-bank/package.json'), JSON.stringify({
+    name: 'model-bank',
+    exports: {
+      './*': { import: './dist/missing/*.mjs' },
+      './modelProviders': { import: './dist/modelProviders.mjs' },
+    },
+  }))
+  writeFileSync(join(root, 'model-bank/dist/modelProviders.mjs'), 'export const modelProviders = {}\n')
+
+  expect(() => pruneDeployment(root, ['plugin-alpha'])).not.toThrow()
+})
+
+it('selects the most specific wildcard export and rejects a missing exact target even when a wildcard matches', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'plugin-alpha/dist'), { recursive: true })
+  writeFileSync(join(root, 'plugin-alpha/package.json'), JSON.stringify({
+    name: 'plugin-alpha',
+    main: 'dist/index.mjs',
+    dependencies: { 'model-bank': '1.0.0' },
+  }))
+  writeFileSync(join(root, 'plugin-alpha/dist/index.mjs'), 'import "model-bank/providers/all"\n')
+  mkdirSync(join(root, 'model-bank/dist/providers'), { recursive: true })
+  writeFileSync(join(root, 'model-bank/package.json'), JSON.stringify({
+    name: 'model-bank',
+    exports: {
+      './*': { import: './dist/missing/*.mjs' },
+      './providers/*': { import: './dist/providers/*.mjs' },
+    },
+  }))
+  writeFileSync(join(root, 'model-bank/dist/providers/all.mjs'), 'export const providers = {}\n')
+
+  expect(() => pruneDeployment(root, ['plugin-alpha'])).not.toThrow()
+
+  const exactRoot = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(exactRoot)
+  mkdirSync(join(exactRoot, 'plugin-alpha/dist'), { recursive: true })
+  writeFileSync(join(exactRoot, 'plugin-alpha/package.json'), JSON.stringify({
+    name: 'plugin-alpha',
+    main: 'dist/index.mjs',
+    dependencies: { 'model-bank': '1.0.0' },
+  }))
+  writeFileSync(join(exactRoot, 'plugin-alpha/dist/index.mjs'), 'import "model-bank/modelProviders"\n')
+  mkdirSync(join(exactRoot, 'model-bank/dist'), { recursive: true })
+  writeFileSync(join(exactRoot, 'model-bank/package.json'), JSON.stringify({
+    name: 'model-bank',
+    exports: {
+      './modelProviders': { import: './dist/missing-exact.mjs' },
+      './*': { import: './dist/*.mjs' },
+    },
+  }))
+  writeFileSync(join(exactRoot, 'model-bank/dist/modelProviders.mjs'), 'export const modelProviders = {}\n')
+
+  expect(() => pruneDeployment(exactRoot, ['plugin-alpha'])).toThrow('PLUGIN_DEPLOY_ENTRY_MISSING:')
+})
+
 it('keeps runtime packages imported from plugin host entries but drops unused runtime packages', () => {
   const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
   roots.push(root)
