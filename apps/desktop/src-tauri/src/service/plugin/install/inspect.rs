@@ -360,6 +360,21 @@ mod tests {
     }
 
     #[test]
+    fn local_spec_keeps_runtime_version_when_requirements_are_malformed() {
+        let (base, _) = fixture(
+            "malformed-engines",
+            Some(r#"{"name":"dsh-broken","version":"1.0.0","engines":{"dsh":true}}"#),
+        );
+
+        let result = inspect_local("./plugin", &base, Some("0.3.0-rc.4"));
+        assert_eq!(result.compatible, Some(false));
+        assert_eq!(result.runtime_version.as_deref(), Some("0.3.0-rc.4"));
+        assert!(result.requirements.is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn local_spec_reports_local_missing_for_absent_dir_or_manifest() {
         // 三种「本地路径但拿不到清单」的形态都必须落到 local-missing，而不是
         // not-found / 干脆不判定 —— 前者会让用户以为要去 registry 找包。

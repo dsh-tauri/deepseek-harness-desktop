@@ -24,10 +24,13 @@ vi.mock('@/hooks/use-plugins-manager', () => ({ useDshPluginsManager: () => mana
 vi.mock('@overlastic/react', () => ({ useOverlay: () => openDialog }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, params?: Record<string, unknown>) =>
-      key === 'plugins.search_incompatible_detail' && params
-        ? `${key} ${String(params.version)} ${String(params.requirements)}`
-        : key,
+    t: (key: string, params?: Record<string, unknown>) => {
+      if (key === 'plugins.search_incompatible_detail' && params)
+        return `${key} ${String(params.version)} ${String(params.requirements)}`
+      if (key === 'plugins.search_incompatible_runtime' && params)
+        return `${key} ${String(params.version)}`
+      return key
+    },
   }),
 }))
 // useMutation 桩会真正执行传入的 mutationFn：命令名与参数由用例断言，而不是断言「调用了 mutate」。
@@ -444,6 +447,26 @@ describe('incompatible plugin install', () => {
 
     expect((await screen.findByTestId('dsh-plugin-incompatible-detail')).textContent)
       .toBe('plugins.search_incompatible_detail 0.3.0-rc.4 engines.dsh ^0.4.0, @deepseek-ai/dsh-tools ^0.4.0')
+  })
+
+  it('still shows the current DSH version when requirements could not be parsed', async () => {
+    manager.search.mockResolvedValue([
+      {
+        spec: 'dsh-broken',
+        name: 'dsh-broken',
+        version: '1.0.0',
+        compatible: false,
+        runtimeVersion: '0.3.0-rc.4',
+      },
+    ])
+    render(<ConfigPlugin />)
+    const input = screen.getByPlaceholderText('plugins.install_placeholder')
+    await act(async () => fireEvent.change(input, { target: { value: 'dsh-broken' } }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'plugins.install' })))
+
+    expect(await screen.findByText('plugins.search_incompatible_badge')).toBeTruthy()
+    expect((await screen.findByTestId('dsh-plugin-incompatible-detail')).textContent)
+      .toBe('plugins.search_incompatible_runtime 0.3.0-rc.4')
   })
 })
 

@@ -119,13 +119,14 @@ fn is_registry_range(raw: &str) -> bool {
 
 /// 在一份 packument 里挑出与该运行时核心兼容的最高版本。
 ///
-/// 只认 [`crate::service::plugin::compat::evaluate_manifest`] 明确判定兼容的版本：
-/// 声明里没有 DSH 版本要求的版本不算兼容候选——否则会把「判不出来」当成
-/// 「可用」推荐给用户。
+/// 只认 [`crate::service::plugin::compat::compatible_for_upgrade`] 认可的兼容版本，
+/// 并跳过已弃用版本；没有 DSH 版本要求、也没有 DSH 家族普通依赖证据的版本不算候选。
 pub(crate) fn pick_nearest(packument: &serde_json::Value, runtime: &str) -> Option<String> {
     let mut best: Option<Version> = None;
     for (raw, manifest) in packument.get("versions")?.as_object()? {
-        if compat::evaluate_manifest(manifest, runtime) != compat::Verdict::Compatible {
+        if manifest.get("deprecated").is_some()
+            || !compat::compatible_for_upgrade(manifest, runtime)
+        {
             continue;
         }
         let Ok(version) = Version::parse(raw) else {
@@ -483,6 +484,23 @@ mod tests {
         });
 
         assert_eq!(pick_nearest(&packument, "0.1.7").as_deref(), Some("0.9.0"));
+    }
+
+    #[test]
+    fn pick_nearest_skips_deprecated_and_keeps_dependency_only_evidence() {
+        let packument = json!({
+            "versions": {
+                "1.0.0": { "dependencies": { "@deepseek-ai/dsh-llm": "^0.3.0-rc.1" } },
+                "1.1.0": { "dependencies": { "@deepseek-ai/dsh-llm": "^0.4.0" } },
+                "1.2.0": { "engines": { "dsh": "1.2.3+" } },
+                "1.3.0": { "deprecated": "removed", "engines": { "dsh": "^0.3.0-rc.1" } }
+            }
+        });
+
+        assert_eq!(
+            pick_nearest(&packument, "0.3.0-rc.4").as_deref(),
+            Some("1.0.0")
+        );
     }
 
     #[test]

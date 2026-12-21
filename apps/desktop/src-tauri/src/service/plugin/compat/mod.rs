@@ -116,6 +116,37 @@ fn installable(manifest: &serde_json::Value, runtime: &str) -> bool {
     )
 }
 
+fn legacy_dependency_evidence(manifest: &serde_json::Value, runtime: &str) -> bool {
+    let Some(dependencies) = manifest
+        .get("dependencies")
+        .and_then(|value| value.as_object())
+    else {
+        return false;
+    };
+    let mut declared = false;
+    for (name, raw) in dependencies {
+        if !is_dsh_package(name) {
+            continue;
+        }
+        let Some(range) = raw.as_str() else {
+            return false;
+        };
+        declared = true;
+        if range_matches(range, runtime) != Some(true) {
+            return false;
+        }
+    }
+    declared
+}
+
+pub fn compatible_for_upgrade(manifest: &serde_json::Value, runtime: &str) -> bool {
+    match evaluate_manifest(manifest, runtime) {
+        Verdict::Compatible => true,
+        Verdict::Unconstrained => legacy_dependency_evidence(manifest, runtime),
+        _ => false,
+    }
+}
+
 pub(super) fn install_version(registry: &serde_json::Value, runtime: &str) -> Option<String> {
     parse_runtime(runtime)?;
     let versions = registry.get("versions")?.as_object()?;
@@ -148,7 +179,7 @@ pub(super) fn recovery_upgrade(
             {
                 return None;
             }
-            if evaluate_manifest(manifest, runtime) != Verdict::Compatible {
+            if !compatible_for_upgrade(manifest, runtime) {
                 return None;
             }
             Some(version)
@@ -438,6 +469,78 @@ mod tests {
         assert_eq!(
             install_version(&registry, "0.3.0-rc.1").as_deref(),
             Some("1.2.0")
+        );
+    }
+
+    #[test]
+    fn install_version_rejects_malformed_ranges_and_accepts_wildcard_prerelease() {
+        for range in [
+            "1.2.3+",
+            "0.3-beta",
+            "0.3.0 - 0.4.0 <0.5.0",
+            ">",
+            "==0.3.0-rc.4",
+            "v=0.3.0-rc.4",
+        ] {
+            let registry = json!({"versions": {
+                "0.9.0": {"engines": {"dsh": "^0.3.0-rc.1"}},
+                "1.0.0": {"engines": {"dsh": range}}
+            }});
+            assert_eq!(
+                install_version(&registry, "0.3.0-rc.4").as_deref(),
+                Some("0.9.0"),
+                "{range:?} must not be selected over a valid version"
+            );
+        }
+        let registry = json!({"versions": {
+            "0.9.0": {"engines": {"dsh": "0.3.x-rc.1"}},
+            "1.0.0": {"engines": {"dsh": "0.3.0-rc.4+build.1"}}
+        }});
+        assert_eq!(
+            install_version(&registry, "0.3.0-rc.4").as_deref(),
+            Some("1.0.0")
+        );
+    }
+
+    #[test]
+    fn upgrade_paths_keep_dependency_only_evidence_without_accepting_empty_manifests() {
+        let matching = json!({
+            "dependencies": {
+                "@deepseek-ai/dsh-llm": "^0.3.0-rc.1",
+                "zod": "^4.0.0"
+            }
+        });
+        assert_eq!(
+            evaluate_manifest(&matching, "0.3.0-rc.4"),
+            Verdict::Unconstrained
+        );
+        assert!(compatible_for_upgrade(&matching, "0.3.0-rc.4"));
+        assert!(!compatible_for_upgrade(
+            &json!({"dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0"}}),
+            "0.3.0-rc.4"
+        ));
+        assert!(!compatible_for_upgrade(&json!({}), "0.3.0-rc.4"));
+        assert!(!compatible_for_upgrade(
+            &json!({"dependencies": {"zod": "^4.0.0"}}),
+            "0.3.0-rc.4"
+        ));
+        assert!(compatible_for_upgrade(
+            &json!({
+                "engines": {"dsh": "^0.3.0-rc.1"},
+                "dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0"}
+            }),
+            "0.3.0-rc.4"
+        ));
+
+        let registry = json!({"versions": {
+            "1.0.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.3.0-rc.1"}},
+            "1.1.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0"}},
+            "1.2.0": {"deprecated": "removed", "dependencies": {"@deepseek-ai/dsh-llm": "^0.3.0-rc.1"}}
+        }});
+        let current = Version::parse("0.9.0").unwrap();
+        assert_eq!(
+            recovery_upgrade(&registry, "0.3.0-rc.4", &current).map(|v| v.to_string()),
+            Some("1.0.0".to_string())
         );
     }
 

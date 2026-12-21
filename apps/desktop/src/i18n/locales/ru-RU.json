@@ -388,6 +388,7 @@
   "plugins.install_placeholder": "Введите пакет плагина или спецификацию (через запятую для нескольких)",
   "plugins.search_incompatible_badge": "Несовместимо",
   "plugins.search_incompatible_detail": "Текущая версия DSH {{version}}, плагин требует {{requirements}}",
+  "plugins.search_incompatible_runtime": "Текущая версия DSH {{version}}",
   "plugins.search_not_found": "Не найдено в реестре",
   "plugins.search_network": "Не удалось выполнить запрос к реестру",
   "plugins.search_unsupported": "Тип источника пока не поддерживается",
