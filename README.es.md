@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--alpha.1-4d6bfe" alt="DSH recomendado 0.3.0-alpha.1"  />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="DSH recomendado 0.3.0-rc.1"  />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
@@ -139,7 +139,7 @@ Windows muestra los errores de inicio en un diálogo nativo. Para `STARTUP_LOW_I
 
 | Base actual | Versión |
 | --- | --- |
-| Núcleo mínimo compatible | `0.3.0-alpha.1`; solo serie 0.3 y no garantiza compatibilidad con todos los plugins |
+| Núcleo mínimo compatible | `0.3.0-rc.1`; solo serie 0.3 y no garantiza compatibilidad con todos los plugins |
 
 Ya no se declara un «núcleo recomendado» fijo; los bundles sin conexión eligen la última versión estable compatible de [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg). Los núcleos anteriores ya no son compatibles. Los registros previos describen hechos históricos, no el soporte actual.
 

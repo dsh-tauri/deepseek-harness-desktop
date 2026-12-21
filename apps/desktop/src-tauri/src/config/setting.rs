@@ -1455,8 +1455,8 @@ mod tests {
             Some("0.3.0-rc.4")
         );
         assert_eq!(
-            super::normalize_core_version("src-0.3.0-alpha.1").as_deref(),
-            Some("0.3.0-alpha.1")
+            super::normalize_core_version("src-0.3.0-rc.1").as_deref(),
+            Some("0.3.0-rc.1")
         );
         assert_eq!(super::normalize_core_version("not-a-version"), None);
     }

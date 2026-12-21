@@ -177,7 +177,7 @@ export function bundleTargets(platform, { withGit = false } = {}) {
 
 export function bundleAssets({ platform, arch, constants, dshTag, withGit = false }) {
   if (!isSupportedDshVersion(parseVersionFromTag(dshTag)))
-    throw bundleError(`unsupported core tag ${dshTag}; expected a supported 0.3 core (>= 0.3.0-alpha.1)`)
+    throw bundleError(`unsupported core tag ${dshTag}; expected a supported 0.3 core (>= ${readManifest().engines.dsh.minimum})`)
   const dshName = dshAssetName(platform, arch)
   const npmName = npmAssetName(constants.npmVersion)
   const assets = {

@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Релиз" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--alpha.1-4d6bfe" alt="Рекомендуемый DSH 0.3.0-alpha.1" />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="Рекомендуемый DSH 0.3.0-rc.1" />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="Лицензия MIT" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Загрузки" />
@@ -132,7 +132,7 @@ brew install dsh-tauri/desktop/deepseek-harness
 
 | Текущая база | Версия |
 | --- | --- |
-| Минимальная поддерживаемая версия ядра | `0.3.0-alpha.1`; поддерживается только ветка 0.3, и это не гарантия совместимости с каждым плагином |
+| Минимальная поддерживаемая версия ядра | `0.3.0-rc.1`; поддерживается только ветка 0.3, и это не гарантия совместимости с каждым плагином |
 
 Фиксированное «рекомендуемое ядро» больше не объявляется; офлайн-пакеты берут последний совместимый стабильный релиз из [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg). Более старые ядра больше не поддерживаются. Ранее записанные сведения о совместимости описывают историю, а не текущий диапазон поддержки.
 

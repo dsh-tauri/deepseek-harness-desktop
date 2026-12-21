@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--alpha.1-4d6bfe" alt="Minimum DSH 0.3.0-alpha.1" />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="Minimum DSH 0.3.0-rc.1" />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
@@ -138,7 +138,7 @@ Windows 启动失败时会通过原生对话框显示具体错误。若出现 `S
 
 | 当前基线 | 版本 |
 | --- | --- |
-| 支持的内核最低版本 | `0.3.0-alpha.1`，仅支持 0.3 系列，不保证所有插件兼容 |
+| 支持的内核最低版本 | `0.3.0-rc.1`，仅支持 0.3 系列，不保证所有插件兼容 |
 
 不再固定声明「推荐内核」；离线包随包内核取 [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg) 的最新兼容稳定发行版。更早内核不再支持；旧兼容记录仅保留历史事实，不代表当前支持范围。
 

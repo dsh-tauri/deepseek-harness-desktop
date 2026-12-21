@@ -55,6 +55,21 @@ doc.dsh.profile.bundles = Array.isArray(doc.dsh.profile.bundles) ? doc.dsh.profi
 const profileModules = path.join(path.dirname(profilePkg), 'node_modules')
 fs.mkdirSync(profileModules, { recursive: true })
 const managedPrefix = path.resolve(base) + path.sep
+let legacyExtensionLink = false
+try {
+  fs.lstatSync(path.join(profileModules, 'dsh-tauri-extension'))
+  legacyExtensionLink = true
+}
+catch {}
+const hadLegacyExtension = names.includes('dsh-tauri-extension')
+  || legacyExtensionLink
+  || doc.dsh.profile.bundles.includes('dsh-tauri-extension')
+  || Object.prototype.hasOwnProperty.call(doc.dependencies, 'dsh-tauri-extension')
+if (hadLegacyExtension && doc.dshTauriConnectorsInitialized !== true) {
+  const connectors = '@deepseek-ai/dsh-client-ui-connectors'
+  if (!doc.dsh.profile.bundles.includes(connectors)) doc.dsh.profile.bundles.push(connectors)
+  doc.dshTauriConnectorsInitialized = true
+}
 for (const name of names) {
   doc.dependencies[name] = 'link:' + path.join(base, name)
   if (!doc.dsh.profile.bundles.includes(name)) doc.dsh.profile.bundles.push(name)
@@ -70,12 +85,10 @@ for (const name of Object.keys(doc.dependencies)) {
   if (!target.startsWith(managedPrefix)) continue
   delete doc.dependencies[name]
   doc.dsh.profile.bundles = doc.dsh.profile.bundles.filter(b => b !== name)
-  fs.rmSync(path.join(profileModules, name), { recursive: true, force: true })
-}
-if (names.includes('dsh-tauri-extension') && doc.dshTauriConnectorsInitialized !== true) {
-  const connectors = '@deepseek-ai/dsh-client-ui-connectors'
-  if (!doc.dsh.profile.bundles.includes(connectors)) doc.dsh.profile.bundles.push(connectors)
-  doc.dshTauriConnectorsInitialized = true
+  try {
+    fs.rmSync(path.join(profileModules, name), { recursive: true, force: true })
+  }
+  catch {}
 }
 fs.writeFileSync(profilePkg, JSON.stringify(doc, null, 2) + '\\n')
 // 接线状态按档案记：接线是档案级的事，不写进共享的插件目录（那里放的是目录本身的状态）。
@@ -86,6 +99,88 @@ if (profileStatePath && wiringState) {
   fs.renameSync(temp, profileStatePath)
 }
 console.log('wired ' + names.length + ' bundled plugins')
+`
+
+export const PROFILE_MIGRATION_SCRIPT = `const fs = require('fs')
+const path = require('path')
+const [profilesDir, base, profileStateDir, wiringState, allowlist, targetProfile] = process.argv.slice(2)
+const allowed = new Set(JSON.parse(allowlist))
+const managedPrefix = path.resolve(base) + path.sep
+if (!fs.existsSync(profilesDir)) process.exit(0)
+for (const entry of fs.readdirSync(profilesDir, { withFileTypes: true })) {
+  if (!entry.isDirectory() || entry.name === targetProfile) continue
+  const profileDir = path.join(profilesDir, entry.name)
+  const profilePkg = path.join(profileDir, 'package.json')
+  if (!fs.existsSync(profilePkg)) continue
+  let doc
+  try {
+    doc = JSON.parse(fs.readFileSync(profilePkg, 'utf8'))
+  }
+  catch {
+    continue
+  }
+  if (doc === null || typeof doc !== 'object') continue
+  doc.dependencies = doc.dependencies || {}
+  doc.dsh = doc.dsh || {}
+  doc.dsh.profile = doc.dsh.profile || {}
+  const bundles = Array.isArray(doc.dsh.profile.bundles) ? doc.dsh.profile.bundles : []
+  const profileModules = path.join(profileDir, 'node_modules')
+  let legacyLink = false
+  try {
+    fs.lstatSync(path.join(profileModules, 'dsh-tauri-extension'))
+    legacyLink = true
+  }
+  catch {}
+  const hadLegacyExtension = legacyLink
+    || bundles.includes('dsh-tauri-extension')
+    || Object.prototype.hasOwnProperty.call(doc.dependencies, 'dsh-tauri-extension')
+  let changed = false
+  if (hadLegacyExtension && doc.dshTauriConnectorsInitialized !== true) {
+    const connectors = '@deepseek-ai/dsh-client-ui-connectors'
+    if (!bundles.includes(connectors)) bundles.push(connectors)
+    doc.dshTauriConnectorsInitialized = true
+    changed = true
+  }
+  for (const name of Object.keys(doc.dependencies)) {
+    if (allowed.has(name)) continue
+    const spec = doc.dependencies[name]
+    if (typeof spec !== 'string' || !spec.startsWith('link:')) continue
+    const target = path.resolve(profileDir, spec.slice(5))
+    if (!target.startsWith(managedPrefix)) continue
+    delete doc.dependencies[name]
+    for (let i = bundles.length - 1; i >= 0; i--) {
+      if (bundles[i] === name) bundles.splice(i, 1)
+    }
+    try {
+      fs.rmSync(path.join(profileModules, name), { recursive: true, force: true })
+    }
+    catch {}
+    changed = true
+  }
+  if (!allowed.has('dsh-tauri-extension')) {
+    for (let i = bundles.length - 1; i >= 0; i--) {
+      if (bundles[i] === 'dsh-tauri-extension') {
+        bundles.splice(i, 1)
+        changed = true
+      }
+    }
+    try {
+      fs.rmSync(path.join(profileModules, 'dsh-tauri-extension'), { recursive: true, force: true })
+    }
+    catch {}
+  }
+  if (!changed) continue
+  doc.dsh.profile.bundles = bundles
+  fs.writeFileSync(profilePkg, JSON.stringify(doc, null, 2) + '\\n')
+  if (profileStateDir && wiringState) {
+    fs.mkdirSync(profileStateDir, { recursive: true })
+    const statePath = path.join(profileStateDir, entry.name)
+    const temp = statePath + '.tmp'
+    fs.writeFileSync(temp, wiringState + '\\n')
+    fs.renameSync(temp, statePath)
+  }
+  console.log('migrated profile ' + entry.name)
+}
 `
 
 export interface BundledPluginsTree {
@@ -452,6 +547,14 @@ export function pluginSyncApplyCommand(options: {
     // 接线：档案的 package.json 与 node_modules 指向这份插件目录。
     `[ -f "$HOME/${profile}/package.json" ] || "$HOME/${REMOTE_ROOT}/runtime/bin/node" "$HOME/${REMOTE_ROOT}/dependencies/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" --profile ${options.profileName} --from-default-profile web --help >/dev/null 2>&1`,
     `"$HOME/${REMOTE_ROOT}/runtime/bin/node" "$TMP/_wire.js" "$HOME/${profile}/package.json" "$BASE/node_modules" "$HOME/${PROFILE_STATE_DIR}/${options.profileName}" "${wiringState}" '${JSON.stringify(options.pluginNames)}'`,
+    ...(options.replaceTree
+      ? [
+          'cat > "$TMP/_migrate.js" <<\'DSH_MIGRATE_EOF\'',
+          PROFILE_MIGRATION_SCRIPT,
+          'DSH_MIGRATE_EOF',
+          `"$HOME/${REMOTE_ROOT}/runtime/bin/node" "$TMP/_migrate.js" "$HOME/.dsh/profiles" "$BASE/node_modules" "$HOME/${PROFILE_STATE_DIR}" "${wiringState}" '${JSON.stringify(options.pluginNames)}' '${options.profileName}'`,
+        ]
+      : []),
     // 这份目录的状态跟着目录走：换完树再写，写的就是现在这份。接线没成功就不写。
     ...(options.replaceTree
       ? [`printf '%s\\n' '{"hash":"${options.treeHash}","version":"${options.treeVersion}"}' > "$HOME/${SYNC_MARKER}"`]

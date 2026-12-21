@@ -28,7 +28,7 @@ describe('pickReleaseTag', () => {
   })
 
   it('已提升的基线版本与同系列 rc 同时存在时选基线', () => {
-    const promoted = `dsh-${MINIMUM_DSH_VERSION}-48890505497`
+    const promoted = `dsh-${MINIMUM_DSH_VERSION}-48976353676`
     const rc = `dsh-${MINIMUM_DSH_VERSION.replace(/-.*$/, '')}-rc.1-100`
     const resolved = pickReleaseTag([
       { tag: promoted, prerelease: false },

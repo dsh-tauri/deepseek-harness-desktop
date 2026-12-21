@@ -137,11 +137,11 @@ describe('machinesSection 列表与统一弹窗表单', () => {
     store.machines.commitList({
       machines: [{ id: 'build', name: 'Build', host: 'build.example', user: 'dev', port: 22, remotePort: 3080, hasPassword: false, hasPassphrase: false }],
       discovered: [],
-      statuses: { build: { state: 'connecting', progress: { phase: 'installing', item: '0.3.0-alpha.1', log: '::dsh download dsh.zip' } } },
+      statuses: { build: { state: 'connecting', progress: { phase: 'installing', item: '0.3.0-rc.1', log: '::dsh download dsh.zip' } } },
     })
     store.machines.appendLogs({ build: ['SSH timeout'] })
     render(createElement(MachinesSection, { t, bridge: { probe: async () => {}, openWindow: async () => {} } }))
-    expect(screen.getByTestId('status-build').textContent).toBe('Upgrading DSH to 0.3.0-alpha.1 · dsh.zip')
+    expect(screen.getByTestId('status-build').textContent).toBe('Upgrading DSH to 0.3.0-rc.1 · dsh.zip')
   })
 
   it('从 SSH 配置发现的机器升级失败后可直接重装，不开放编辑', async () => {

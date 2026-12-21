@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--alpha.1-4d6bfe" alt="Recommended DSH 0.3.0-alpha.1"  />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="Recommended DSH 0.3.0-rc.1"  />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
@@ -139,7 +139,7 @@ Windows startup failures show a native dialog with the underlying error. For `ST
 
 | Current baseline | Version |
 | --- | --- |
-| Minimum supported core | `0.3.0-alpha.1`; only the 0.3 series is supported and not every plugin is guaranteed compatible |
+| Minimum supported core | `0.3.0-rc.1`; only the 0.3 series is supported and not every plugin is guaranteed compatible |
 
 No fixed "recommended core" is declared; offline bundles pick the newest compatible stable release from [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg). Older cores are no longer supported. Earlier compatibility records describe history, not the current support range.
 
