@@ -102,10 +102,16 @@
         "repo": "https://github.com/dsh-tauri/dsh-tauri-plugins/tree/main/packages/dsh-tauri-ui"
       },
       {
-        "id": "dsh-tauri-extension",
-        "spec": "dsh-tauri-extension",
-        "name": "DSH Tauri Extension",
-        "repo": "https://github.com/dsh-tauri/dsh-tauri-plugins/tree/main/packages/dsh-tauri-extension"
+        "id": "dsh-unified-model",
+        "spec": "dsh-unified-model@latest",
+        "name": "DSH Unified Model",
+        "repo": "https://github.com/undsh/dsh-unified-model"
+      },
+      {
+        "id": "dsh-unified-provider",
+        "spec": "dsh-unified-provider@latest",
+        "name": "DSH Unified Provider",
+        "repo": "https://github.com/undsh/dsh-unified-provider"
       },
       {
         "id": "dsh-tauri-archive",
