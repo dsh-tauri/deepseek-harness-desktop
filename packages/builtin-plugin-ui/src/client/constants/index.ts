@@ -6,6 +6,7 @@ export const SETTINGS_SHELL_SEAT_ID = PLUGIN_ID
 export const SETTINGS_SHELL_OVERLAY_SLOT = 'shell.overlay'
 export const SETTINGS_SIDEBAR_SLOT = 'sidebar.settings'
 export const SETTINGS_SECTION_SLOT = 'settings.section'
+export const SETTINGS_SECTION_ICON_SLOT = 'settings.section.icon'
 export const SETTINGS_TRIGGER_SLOT = 'settings.trigger'
 export const SETTINGS_ONBOARDING_SLOT = 'settings.onboarding'
 

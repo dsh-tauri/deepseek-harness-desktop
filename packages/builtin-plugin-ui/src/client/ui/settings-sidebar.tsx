@@ -13,6 +13,7 @@ import {
   RAIL_WIDTH_DEFAULT,
   RAIL_WIDTH_MAX,
   RAIL_WIDTH_MIN,
+  SETTINGS_SECTION_ICON_SLOT,
   SETTINGS_SECTION_SLOT,
 } from '../constants'
 
@@ -163,7 +164,16 @@ export function SettingsSidebar(_props: SettingsSidebarProps): ReactElement | nu
                 aria-current={row.id === activeId ? 'true' : undefined}
                 onClick={() => store.settings.select(row.id)}
               >
-                <Icon as={Icons[row.id] ?? Gear} size={16} className="flex-none" />
+                <span className="flex-none flex items-center justify-center" aria-hidden="true">
+                  <SlotOutlet
+                    slotKey={SETTINGS_SECTION_ICON_SLOT}
+                    ownerProps={{ size: 16, active: row.id === activeId }}
+                    opts={{
+                      only: row.id,
+                      fallback: <Icon as={Icons[row.id] ?? Gear} size={16} />,
+                    }}
+                  />
+                </span>
                 <span className="flex-1 min-w-0 truncate">{row.label}</span>
               </button>
             ))}
