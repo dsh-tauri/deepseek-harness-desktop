@@ -145,9 +145,12 @@ function createDarwinContentEdges(): HTMLStyleElement {
 function createOverlayInset(): HTMLStyleElement {
   const element = document.createElement('style')
   element.setAttribute(NEUTRALIZER_ATTRIBUTE, '')
-  element.textContent
-    = 'html[data-windows-titlebar] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-tauri-ui"]'
-      + '{top:var(--dsh-windows-titlebar-height,44px);height:calc(100% - var(--dsh-windows-titlebar-height,44px))}'
+  element.textContent = [
+    'html[data-windows-titlebar] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-tauri-ui"]'
+    + '{top:var(--dsh-windows-titlebar-height,44px);height:calc(100% - var(--dsh-windows-titlebar-height,44px))}',
+    'html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-tauri-ui"]>div:first-child'
+    + '{padding-top:calc(var(--dsh-frame-top-clearance,48px) + 6px)}',
+  ].join('')
   return element
 }
 
