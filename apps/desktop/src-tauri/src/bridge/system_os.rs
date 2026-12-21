@@ -106,7 +106,7 @@ pub(crate) async fn copy_login_link_for_window<R: tauri::Runtime>(
 ) -> Result<(), String> {
     ensure_local_login_document(app_handle, window_label)?;
     let url = crate::service::workflow::auth::login_url(app_handle, window_label)?;
-    crate::bridge::write_clipboard_text(url).await
+    crate::bridge::clipboard::write_protected_clipboard_text(url).await
 }
 
 /// 复制 Harness 服务地址到剪贴板
