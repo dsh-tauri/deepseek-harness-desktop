@@ -475,15 +475,15 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
     const initializedProfile = join(root, 'initialized-profile')
     writePackage(initializedProfile, {
       dependencies: { 'dsh-tauri-extension': `link:${join(base, 'dsh-tauri-extension')}` },
-      dsh: { profile: { bundles: ['custom'] }, tauriConnectorsInitialized: false },
+      dsh: { profile: { bundles: ['custom'] } },
       dshTauriConnectorsInitialized: true,
     })
     const second = runWireScript({ base, profilePkg: join(initializedProfile, 'package.json'), statePath: join(root, 'status2'), allowlist: ['dsh-tauri'] })
     expect(second.status, second.stderr).toBe(0)
     const preserved = JSON.parse(readFileSync(join(initializedProfile, 'package.json'), 'utf8'))
     expect(preserved.dshTauriConnectorsInitialized).toBe(true)
-    expect(preserved.dsh.profile.bundles).toEqual(['custom'])
-    expect(preserved.dependencies).toEqual({})
+    expect(preserved.dsh.profile.bundles).toEqual(['custom', 'dsh-tauri'])
+    expect(preserved.dependencies).toEqual({ 'dsh-tauri': `link:${join(base, 'dsh-tauri')}` })
   })
 
   it('旧版本残留的插件从远端档案解绑', () => {
