@@ -75,19 +75,38 @@ mod x11_owner {
     }
 }
 
+const PROTECTED_LIMIT: usize = 32;
+
+#[derive(Default)]
 struct ClipboardState {
-    protected: Option<String>,
+    protected: Vec<String>,
 }
 
-static STATE: Mutex<ClipboardState> = Mutex::new(ClipboardState { protected: None });
-
-fn visible_clipboard_text(text: Option<String>, protected: Option<&str>) -> Option<String> {
-    if let (Some(text), Some(protected)) = (&text, protected)
-        && text == protected
-    {
-        return None;
+impl ClipboardState {
+    fn protect(&mut self, text: String) {
+        if self.protected.contains(&text) {
+            return;
+        }
+        if self.protected.len() >= PROTECTED_LIMIT {
+            self.protected.remove(0);
+        }
+        self.protected.push(text);
     }
-    text
+
+    fn hides(&self, text: &str) -> bool {
+        self.protected.iter().any(|credential| credential == text)
+    }
+}
+
+static STATE: Mutex<ClipboardState> = Mutex::new(ClipboardState {
+    protected: Vec::new(),
+});
+
+fn visible_clipboard_text(text: Option<String>, state: &ClipboardState) -> Option<String> {
+    match text {
+        Some(text) if state.hides(&text) => None,
+        other => other,
+    }
 }
 
 #[tauri::command]
@@ -101,7 +120,7 @@ pub async fn read_clipboard_text() -> Result<Option<String>, String> {
             Err(arboard::Error::ContentNotAvailable) => None,
             Err(error) => return Err(format!("CLIPBOARD_TEXT_READ: {error}")),
         };
-        Ok(visible_clipboard_text(text, state.protected.as_deref()))
+        Ok(visible_clipboard_text(text, &state))
     })
     .await
     .map_err(|error| format!("CLIPBOARD_TEXT_TASK: {error}"))?
@@ -133,7 +152,7 @@ pub(crate) async fn write_protected_clipboard_text(text: String) -> Result<(), S
     tokio::task::spawn_blocking(move || {
         let mut state = STATE.lock().unwrap_or_else(|error| error.into_inner());
         write_text(text.clone())?;
-        state.protected = Some(text);
+        state.protect(text);
         Ok(())
     })
     .await
@@ -142,21 +161,37 @@ pub(crate) async fn write_protected_clipboard_text(text: String) -> Result<(), S
 
 #[cfg(test)]
 mod tests {
-    use super::visible_clipboard_text;
+    use super::{ClipboardState, PROTECTED_LIMIT, visible_clipboard_text};
 
     #[test]
-    fn protected_login_link_is_hidden_from_clipboard_readers() {
-        let link = "http://127.0.0.1:3080/?token=test".to_string();
+    fn every_protected_login_link_stays_hidden_from_clipboard_readers() {
+        let first = "http://127.0.0.1:3080/?token=first".to_string();
+        let second = "http://127.0.0.1:3081/?token=second".to_string();
+        let mut state = ClipboardState::default();
+        state.protect(first.clone());
+        state.protect(second.clone());
+        assert_eq!(visible_clipboard_text(Some(first.clone()), &state), None);
         assert_eq!(
-            visible_clipboard_text(Some(link.clone()), Some(&link)),
+            visible_clipboard_text(Some(second.clone()), &state),
             None
         );
         assert_eq!(
-            visible_clipboard_text(Some("plain text".into()), Some(&link)),
+            visible_clipboard_text(Some("plain text".into()), &state),
             Some("plain text".to_string())
         );
-        assert_eq!(visible_clipboard_text(Some(link.clone()), None), Some(link));
-        assert_eq!(visible_clipboard_text(None, Some("secret")), None);
+        assert_eq!(
+            visible_clipboard_text(Some(first), &ClipboardState::default()),
+            Some("http://127.0.0.1:3080/?token=first".to_string())
+        );
+        assert_eq!(visible_clipboard_text(None, &state), None);
+        for index in 0..PROTECTED_LIMIT + 4 {
+            state.protect(format!("http://127.0.0.1:3080/?token={index}"));
+        }
+        assert_eq!(state.protected.len(), PROTECTED_LIMIT);
+        assert!(state.hides(&format!(
+            "http://127.0.0.1:3080/?token={}",
+            PROTECTED_LIMIT + 3
+        )));
     }
 }
 

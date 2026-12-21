@@ -111,9 +111,9 @@ pub(crate) async fn copy_login_link_for_window<R: tauri::Runtime>(
 
 /// 复制 Harness 服务地址到剪贴板
 ///
-/// 走 `bridge::clipboard::write_clipboard_text`（惰性短期 `arboard` 句柄），规避
-/// Linux Wayland 合成器不支持 data-control 时 `tauri-plugin-clipboard-manager`
-/// 单例剪贴板导致的崩溃/挂死（同「复制日志」）。
+/// 走 `bridge::clipboard::write_clipboard_text`（原生 X11 由持久所有者持有，
+/// 其它环境使用惰性短期句柄），规避 Wayland 合成器不支持 data-control 时
+/// 长生命周期单例剪贴板导致的崩溃/挂死（同「复制日志」）。
 #[tauri::command]
 pub async fn copy_service_url(
     window: crate::Window,
