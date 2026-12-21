@@ -1,10 +1,10 @@
 use std::ffi::OsString;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::utils::decode_process_line;
 
@@ -177,6 +177,201 @@ where
         })?;
     }
     Ok(receiver)
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+struct HarnessOutputTail {
+    log_path: PathBuf,
+    start_offset: u64,
+    pid: u32,
+    port: u16,
+    pid_path: PathBuf,
+    host: Option<IpAddr>,
+    generation: super::instances::LaunchUrl,
+    signature: mpsc::Sender<bool>,
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) fn spawn_detached_output_reader(
+    log_path: PathBuf,
+    start_offset: u64,
+    pid: u32,
+    port: u16,
+    pid_path: PathBuf,
+) -> io::Result<mpsc::Receiver<bool>> {
+    let instance = super::instances::instance();
+    let generation = instance
+        .launch_url
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    let host = instance
+        .host
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .flatten();
+    let (signature, receiver) = mpsc::channel();
+    let liveness_pid = pid;
+    thread::Builder::new()
+        .name("harness-output-tail".into())
+        .spawn(move || {
+            tail_harness_output(
+                HarnessOutputTail {
+                    log_path,
+                    start_offset,
+                    pid,
+                    port,
+                    pid_path,
+                    host,
+                    generation,
+                    signature,
+                },
+                || super::daemon::pid_alive(liveness_pid),
+            );
+        })?;
+    Ok(receiver)
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn tail_harness_output(tail: HarnessOutputTail, alive: impl Fn() -> bool) {
+    let HarnessOutputTail {
+        log_path,
+        start_offset,
+        pid,
+        port,
+        pid_path,
+        host,
+        generation,
+        signature,
+    } = tail;
+    let open_at = |offset: u64| -> io::Result<std::fs::File> {
+        let mut file = std::fs::File::open(&log_path)?;
+        file.seek(SeekFrom::Start(offset))?;
+        Ok(file)
+    };
+    let Ok(mut file) = open_at(start_offset) else {
+        let _ = signature.send(false);
+        return;
+    };
+    let mut offset = start_offset;
+    let mut pending = Vec::new();
+    let mut reported_duplicate = false;
+    let mut recorded_url = false;
+    let mut next_liveness = Instant::now() + Duration::from_millis(500);
+    let mut process_line = |line: &str| {
+        if !reported_duplicate && line.contains("duplicate loader entry") {
+            reported_duplicate = true;
+            let _ = signature.send(true);
+        }
+        if !recorded_url
+            && let Some(url) = super::auth::launch_url_in(line, host, port)
+        {
+            let mut output = generation
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if output.is_none() {
+                *output = Some((port, url.clone()));
+                drop(output);
+                super::daemon::record_launch_url(&pid_path, pid, port, &url);
+                recorded_url = true;
+            }
+        }
+        log::info!(target: "dsh", "{line}");
+    };
+    loop {
+        let mut progressed = false;
+        let mut chunk = [0u8; 8192];
+        loop {
+            match file.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    progressed = true;
+                    offset += read as u64;
+                    pending.extend_from_slice(&chunk[..read]);
+                    drain_pending_lines(&mut pending, &mut process_line);
+                }
+                Err(_) => break,
+            }
+        }
+        if progressed {
+            if log_rotation_due(&log_path) {
+                rotate_live_log(&log_path);
+                offset = 0;
+                pending.clear();
+                let _ = file.seek(SeekFrom::Start(0));
+            }
+            continue;
+        }
+        if Instant::now() >= next_liveness {
+            next_liveness = Instant::now() + Duration::from_millis(500);
+            if !alive() {
+                loop {
+                    match file.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(read) => {
+                            pending.extend_from_slice(&chunk[..read]);
+                            drain_pending_lines(&mut pending, &mut process_line);
+                        }
+                        Err(_) => break,
+                    }
+                }
+                break;
+            }
+        }
+        if let Ok(meta) = std::fs::metadata(&log_path)
+            && meta.len() < offset
+        {
+            offset = 0;
+            pending.clear();
+            if let Ok(fresh) = open_at(0) {
+                file = fresh;
+            }
+            continue;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    if !pending.is_empty() {
+        let line = crate::utils::decode_process_line(&pending);
+        process_line(&line);
+    }
+    let _ = signature.send(false);
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn drain_pending_lines(pending: &mut Vec<u8>, process: &mut impl FnMut(&str)) {
+    while let Some(position) = pending.iter().position(|byte| *byte == b'\n') {
+        let mut line: Vec<u8> = pending.drain(..=position).collect();
+        line.pop();
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        let text = crate::utils::decode_process_line(&line);
+        process(&text);
+    }
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn log_rotation_due(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.len() > DSH_MAX_LOG_BYTES)
+}
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn rotate_live_log(path: &Path) {
+    let _guard = dsh_log_lock().lock().unwrap_or_else(|error| error.into_inner());
+    let _ = std::fs::remove_file(indexed_log_path(path, DSH_MAX_BACKUPS));
+    for index in (1..DSH_MAX_BACKUPS).rev() {
+        let from = indexed_log_path(path, index);
+        let to = indexed_log_path(path, index + 1);
+        if from.exists() {
+            let _ = std::fs::rename(&from, &to);
+        }
+    }
+    if std::fs::copy(path, indexed_log_path(path, 1)).is_err() {
+        return;
+    }
+    if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.set_len(0);
+    }
 }
 
 /// 逐行读取子进程输出并写入日志。
@@ -576,5 +771,100 @@ mod tests {
             resolve_system_tool_in(&[bin.as_path(), usr_bin.as_path()], "kill"),
             OsString::from("kill")
         );
+    }
+
+    #[test]
+    fn detached_output_tail_captures_split_launch_url_and_reports_duplicate_loader() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        let root = tempfile::tempdir().unwrap();
+        let log_path = root.path().join("dsh-web.log");
+        let pid_path = root.path().join(".harness.pid");
+        fs::write(&log_path, "").unwrap();
+        let pid = 424242;
+        let port = 41234;
+        super::super::daemon::write_marker(
+            &pid_path,
+            &super::super::daemon::HarnessMarker {
+                pid,
+                port,
+                launch_url: None,
+            },
+        )
+        .unwrap();
+        let generation: super::super::instances::LaunchUrl = Arc::new(Mutex::new(None));
+        let (signature, receiver) = mpsc::channel();
+        let alive = Arc::new(AtomicBool::new(true));
+        let alive_for_thread = alive.clone();
+        let generation_for_thread = generation.clone();
+        let log_for_thread = log_path.clone();
+        let marker_for_thread = pid_path.clone();
+        let handle = thread::spawn(move || {
+            tail_harness_output(
+                HarnessOutputTail {
+                    log_path: log_for_thread,
+                    start_offset: 0,
+                    pid,
+                    port,
+                    pid_path: marker_for_thread,
+                    host: None,
+                    generation: generation_for_thread,
+                    signature,
+                },
+                || alive_for_thread.load(Ordering::SeqCst),
+            );
+        });
+
+        let mut append = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_path)
+            .unwrap();
+        append
+            .write_all(b"booting\ndsh web: http://127.0.0.1:41234/?to")
+            .unwrap();
+        append.flush().unwrap();
+        thread::sleep(Duration::from_millis(80));
+        let expected = "http://127.0.0.1:41234/?token=fresh";
+        assert!(
+            generation.lock().unwrap().is_none(),
+            "an incomplete line must not be parsed before its newline arrives"
+        );
+        append.write_all(b"ken=fresh\n").unwrap();
+        append.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if generation
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(_, url)| url == expected)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "launch URL was not captured");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if super::super::daemon::read_marker(&pid_path)
+                .and_then(|marker| marker.launch_url)
+                .as_deref()
+                == Some(expected)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "launch URL was not persisted");
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        append
+            .write_all(b"duplicate loader entry id: fixture\n")
+            .unwrap();
+        append.flush().unwrap();
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(true));
+        alive.store(false, Ordering::SeqCst);
+        handle.join().unwrap();
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(false));
     }
 }
