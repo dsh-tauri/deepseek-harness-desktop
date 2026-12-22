@@ -205,7 +205,7 @@ describe('指定版本下载脚本', () => {
     arch: 'x64',
     repo: 'dsh-tauri/deepseek-harness-pkg',
     tag: 'dsh-0.3.0-43000000000',
-    version: '0.3.0-alpha.1',
+    version: '0.3.0-rc.1',
     dshEntry: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
     dsh: {
       kind: 'pkg-zip',
@@ -517,7 +517,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
       listAssets: async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip' }],
     }
     const plan = await planRemoteInstall('Linux x86_64', {}, fetchers)
-    expect(plan.dshVersion).toBe('0.3.0-alpha.1')
+    expect(plan.dshVersion).toBe('0.3.0-rc.1')
     await expect(planRemoteInstall('Linux x86_64', { installRef: 'dsh-0.2.2-rc.5-100' }, fetchers)).rejects.toThrow('REMOTE_DSH_VERSION_UNSUPPORTED')
   })
 
@@ -525,12 +525,12 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: async (_repo, tag) => {
-        if (tag !== 'dsh-0.3.0-alpha.1-48890505497')
+        if (tag !== 'dsh-0.3.0-rc.1-48976353676')
           return []
         return [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip', digest: 'sha256:aa' }]
       },
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.3.0-alpha.1-48890505497')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.3.0-rc.1-48976353676')
     expect(plan.dsh.urls).toContain('https://example.invalid/linux.zip')
   })
 
@@ -538,7 +538,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     await expect(planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: async (_repo, tag) => {
-        if (tag === 'dsh-0.3.0-alpha.1-48890505497')
+        if (tag === 'dsh-0.3.0-rc.1-48976353676')
           throw new GithubHttpError('https://api.github.com/repos/x/y/releases/tags/t', 404)
         return [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/linux.zip', digest: 'sha256:aa' }]
       },
@@ -555,7 +555,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
       },
       probe: async () => 'unknown',
     })
-    expect(queried).toEqual(['dsh-0.3.0-alpha.1-48890505497'])
+    expect(queried).toEqual(['dsh-0.3.0-rc.1-48976353676'])
   })
 
   it('全部候选确认不存在时终止规划并报告版本不可用', async () => {
@@ -615,7 +615,7 @@ describe('planRemoteInstall 的 release 候选选择', () => {
       listAssets: failing,
       probe: async () => 'unknown',
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.3.0-alpha.1-48890505497')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.3.0-rc.1-48976353676')
     expect(plan.dsh.urls.length).toBeGreaterThan(0)
   })
 
@@ -623,9 +623,9 @@ describe('planRemoteInstall 的 release 候选选择', () => {
     const plan = await planRemoteInstall('Linux x86_64', {}, {
       listReleases: failing,
       listAssets: failing,
-      probe: async url => (url.includes('48890505497') ? 'available' : 'missing'),
+      probe: async url => (url.includes('48976353676') ? 'available' : 'missing'),
     })
-    expect(zipPlanOf(plan).tag).toBe('dsh-0.3.0-alpha.1-48890505497')
+    expect(zipPlanOf(plan).tag).toBe('dsh-0.3.0-rc.1-48976353676')
   })
 })
 
@@ -637,9 +637,9 @@ describe('install 脚本的重新安装短路', () => {
       matrix: { os: 'linux', arch: 'x64', dshKind: 'pkg-zip', nodeFilename: 'node-v22.22.0-linux-x64.tar.gz', dshZipName: 'deepseek-harness-pkg-linux.zip' },
       repo: 'dsh-tauri/deepseek-harness-pkg',
       dshEntry: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
-      dshVersion: '0.3.0-alpha.1',
+      dshVersion: '0.3.0-rc.1',
       node: { urls: ['https://example.invalid/node.tar.gz'], shasumUrls: ['https://example.invalid/SHASUMS256.txt'], shasumSha256: 'a'.repeat(64), filename: 'node-v22.22.0-linux-x64.tar.gz', version: 'v22.22.0' },
-      dsh: { kind: 'pkg-zip', urls: ['https://example.invalid/dsh.zip'], digest: 'sha256:bb', zipName: 'deepseek-harness-pkg-linux.zip', tag: 'dsh-0.3.0-alpha.1-48890505497' },
+      dsh: { kind: 'pkg-zip', urls: ['https://example.invalid/dsh.zip'], digest: 'sha256:bb', zipName: 'deepseek-harness-pkg-linux.zip', tag: 'dsh-0.3.0-rc.1-48976353676' },
       pnpm: { urls: ['https://example.invalid/pnpm.tgz'], sha256: 'c'.repeat(64), version: '11.7.0' },
       notes: [],
     }
@@ -651,7 +651,7 @@ describe('install 脚本的重新安装短路', () => {
       arch: 'arm64',
       matrix: { os: 'linux', arch: 'arm64', dshKind: 'npm-tgz', nodeFilename: 'node-v22.22.0-linux-arm64.tar.gz', dshNpmPackage: '@deepseek-ai/dsh' },
       dshEntry: 'lib/bin.js',
-      dsh: { kind: 'npm-tgz', urls: ['https://example.invalid/dsh.tgz'], integrity: 'sha256:dd', packageName: '@deepseek-ai/dsh', version: '0.3.0-alpha.1' },
+      dsh: { kind: 'npm-tgz', urls: ['https://example.invalid/dsh.tgz'], integrity: 'sha256:dd', packageName: '@deepseek-ai/dsh', version: '0.3.0-rc.1' },
     }
   }
 
@@ -665,7 +665,7 @@ describe('install 脚本的重新安装短路', () => {
     const script = buildInstallScript(zipPlan(), { force: true })
     expect(script.split('\n').slice(0, 2)).toEqual(['set -eu', 'REINSTALL=1'])
     expect(script).toContain('if [ -f "$ROOT/dependencies/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" ] && [ -z "$REINSTALL" ]; then')
-    expect(script).toContain('log download "dsh dsh-0.3.0-alpha.1-48890505497"')
+    expect(script).toContain('log download "dsh dsh-0.3.0-rc.1-48976353676"')
   })
 
   it('强制重装时 npm-tgz 布局同样绕过短路', () => {

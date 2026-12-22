@@ -14,14 +14,14 @@ vi.mock('dsh-tauri', () => ({ defineService: <T>(service: T): T => service }))
 vi.mock('../utils/plugins-sync', () => ({ syncBundledPlugins: async () => false }))
 vi.mock('../utils/version', async importOriginal => ({
   ...await importOriginal<typeof import('../utils/version')>(),
-  listGithubReleases: async () => [{ tag: 'dsh-0.3.0-alpha.1-100', prerelease: false }],
+  listGithubReleases: async () => [{ tag: 'dsh-0.3.0-rc.1-100', prerelease: false }],
   listGithubAssets: vi.fn(async () => [{ name: 'deepseek-harness-pkg-linux.zip', url: 'https://example.invalid/dsh.zip' }]),
   npmDistMetadata: async () => ({ url: 'https://example.invalid/dsh.tgz', mirrorUrl: 'https://example.invalid/mirror.tgz' }),
 }))
 
 const id = MachineId('build')
 const old = '0.2.2-rc.5'
-const supported = '0.3.0-alpha.1'
+const supported = '0.3.0-rc.1'
 const config: Config = {
   connectTimeoutMs: 1000,
   healthCheckTimeoutMs: 1000,
@@ -75,7 +75,7 @@ function remote(options: {
         expect(command).toContain('REINSTALL=1')
         expect(command).toContain('REMOTE_INSTANCE_STOP_FAILED')
         expect(command).toContain('slot-dsh.lock')
-        hooks?.onData?.('::dsh download dsh 0.3.0-alpha.1\n')
+        hooks?.onData?.('::dsh download dsh 0.3.0-rc.1\n')
         if (options.installError !== undefined)
           return { code: 10, stdout: '', stderr: options.installError }
         installed = options.afterInstall ?? supported
@@ -189,8 +189,8 @@ describe('远端 SSH 版本恢复 #1764', () => {
     await machine.connect(id)
     expect(actions).toEqual([`package:${old}`, 'install', `package:${supported}`, 'launch', `listener:${supported}`, 'tunnel'])
     expect(statuses.some(status => status.progress?.phase === 'installing' && status.progress.log?.includes('升级'))).toBe(true)
-    expect(statuses.map(status => status.progress)).toContainEqual({ phase: 'installing', item: supported, log: '::dsh download dsh 0.3.0-alpha.1\n' })
-    expect(events.since(id).events.filter(event => event.stage === 'download').map(event => event.line)).toEqual(['dsh 0.3.0-alpha.1'])
+    expect(statuses.map(status => status.progress)).toContainEqual({ phase: 'installing', item: supported, log: '::dsh download dsh 0.3.0-rc.1\n' })
+    expect(events.since(id).events.filter(event => event.stage === 'download').map(event => event.line)).toEqual(['dsh 0.3.0-rc.1'])
     expect(machine.status(id).state).toBe('connected')
   })
 

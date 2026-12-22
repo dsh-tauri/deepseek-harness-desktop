@@ -3,7 +3,7 @@
     "dsh": {
       // 离线包随包内核、下载目标与更新提示都跟随 pkg 仓库的最新稳定发行版；
       // 清单不再声明「推荐版本」，也没有固定的随包版本。
-      "minimum": "0.3.0-alpha.1"
+      "minimum": "0.3.0-rc.1"
     },
     "npm": {
       "version": ">=10.9.4",
@@ -42,7 +42,7 @@
     },
     "dsh": {
       "engine": {
-        "minimum": "0.3.0-alpha.1"
+        "minimum": "0.3.0-rc.1"
       },
       "entry": "node_modules/@deepseek-ai/dsh/lib/bin.js",
       "managedRoot": "$AppData/dependencies/dsh",
@@ -102,10 +102,16 @@
         "repo": "https://github.com/dsh-tauri/dsh-tauri-plugins/tree/main/packages/dsh-tauri-ui"
       },
       {
-        "id": "dsh-tauri-extension",
-        "spec": "dsh-tauri-extension",
-        "name": "DSH Tauri Extension",
-        "repo": "https://github.com/dsh-tauri/dsh-tauri-plugins/tree/main/packages/dsh-tauri-extension"
+        "id": "dsh-unified-model",
+        "spec": "dsh-unified-model@latest",
+        "name": "DSH Unified Model",
+        "repo": "https://github.com/undsh/dsh-unified-model"
+      },
+      {
+        "id": "dsh-unified-provider",
+        "spec": "dsh-unified-provider@latest",
+        "name": "DSH Unified Provider",
+        "repo": "https://github.com/undsh/dsh-unified-provider"
       },
       {
         "id": "dsh-tauri-archive",

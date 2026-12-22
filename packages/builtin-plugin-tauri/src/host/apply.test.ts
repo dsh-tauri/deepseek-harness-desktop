@@ -15,8 +15,8 @@ function injections(embedded: string): IndexInjectRow[] {
   const ctx = {
     effect(callback: () => void) { callback() },
     on(event: string, listener: (table: IndexInjectRow[]) => void) {
-      expect(event).toBe('webserver/index-inject')
-      listener(rows)
+      if (event === 'webserver/index-inject')
+        listener(rows)
       return () => {}
     },
   } as unknown as HostContext

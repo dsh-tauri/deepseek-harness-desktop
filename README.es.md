@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--alpha.1-4d6bfe" alt="DSH recomendado 0.3.0-alpha.1"  />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="DSH recomendado 0.3.0-rc.1"  />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
@@ -47,7 +47,7 @@
 
 - 🪶 **Escritorio nativo** — Rust con comandos y ACL de Tauri 2; las ventanas y la interfaz se renderizan con el runtime Electron / Chromium integrado (`tauri-runtime-electron`), con React 19 + HeroUI 3 en el frontend.
 - 🔄 **Gestión del runtime y del núcleo** — Reutiliza toolchains locales compatibles y prepara npm, pnpm y el núcleo de Harness administrados cuando faltan. El runtime Electron también aporta Node, sin descarga independiente de Node. Permite cambiar versión del núcleo, formato ASAR / directorio, migrar la raíz de dependencias y actualizar núcleos CLI locales.
-- 🧩 **Gestión de plugins** — 8 plugins integrados; instalación desde directorios locales, desactivación de integrados, plugins comunitarios, actualizaciones, eliminación, errores y gestión de presets.
+- 🧩 **Gestión de plugins** — 9 plugins integrados; instalación desde directorios locales, desactivación de integrados, plugins comunitarios, actualizaciones, eliminación, errores y gestión de presets.
 - 🗂️ **Configuración por perfiles** — Separá plugins y ajustes, con migración de datos del perfil, backup, clonado y restauración.
 - 💽 **Directorio de datos** — Consultá, migrá o revertí `$DSH_HOME` en **Configuración → Datos**, con backups de perfil y exportación de archivo de recuperación completo.
 - ⌨️ **Integración con la terminal** — Comandos `dsh` / `pnpm` mediante shims administrados; el runtime Electron incluido se ejecuta en modo Node cuando hace falta, no es una instalación global del núcleo por npm.
@@ -63,7 +63,8 @@ Plugins propios distribuidos con los recursos del escritorio, verificados y repa
 - [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — Capa compartida de Tailwind CSS compilada desde todos los paquetes cliente de plugins
 - [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — Puente del escritorio, funciones nativas y entrada de paneles
 - [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — Barra lateral de ajustes del escritorio, secciones y componentes UI compartidos
-- [DSH Tauri Extension](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-extension) — Gestiona skills de DSH desde la página de plugins
+- [DSH Unified Model](https://github.com/undsh/dsh-unified-model) — Selector unificado de modelos con etiquetas de variante, multiplicadores y control de intensidad de razonamiento
+- [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — Gestiona proveedores de modelos con pasarelas personalizadas, descubrimiento de modelos y reconocimiento de voz
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — Archivo y restauración de chats
 - [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — Proveedores, modelos y parámetros
 - [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — Conexiones SSH a Harness remoto, sincronización de plugins / skills y gestión de núcleos remotos
@@ -138,7 +139,7 @@ Windows muestra los errores de inicio en un diálogo nativo. Para `STARTUP_LOW_I
 
 | Base actual | Versión |
 | --- | --- |
-| Núcleo mínimo compatible | `0.3.0-alpha.1`; solo serie 0.3 y no garantiza compatibilidad con todos los plugins |
+| Núcleo mínimo compatible | `0.3.0-rc.1`; solo serie 0.3 y no garantiza compatibilidad con todos los plugins |
 
 Ya no se declara un «núcleo recomendado» fijo; los bundles sin conexión eligen la última versión estable compatible de [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg). Los núcleos anteriores ya no son compatibles. Los registros previos describen hechos históricos, no el soporte actual.
 

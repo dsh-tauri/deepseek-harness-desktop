@@ -3,11 +3,11 @@
 ## deepseek-ai/deepseek-harness
 
 - Repository: <https://github.com/deepseek-ai/deepseek-harness>
-- Reference version: `dsh-v0.3.0-alpha.1`
-- Reference revision: `741a7ae1a55f760398cf93ae3fd9dbd97cb07e90`
+- Reference version: `dsh-v0.3.0-rc.1`
+- Reference revision: `bb6cdc38265d7e445b9ae6e18ff025cc918a9b87`
 - Previous documented reference: `dsh-v0.2.1-rc.1` (`1600d8a1e140dcde43a1a0941940a0480712c011`); alpha.1 (`5badb15009ae1756c3afe0ae0cef1faafc290ccc`) remains historical attribution. This release does not recopy or revalidate every derived file.
 - Source: `source/deepseek-harness`
-- Support policy: recommended core `0.3.0-alpha.1`, minimum core `0.3.0-alpha.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<./docs/compatibility-0.3.0-alpha.1.md>). Earlier version comparisons below are historical, not a current support promise.
+- Support policy: recommended core `0.3.0-rc.1`, minimum core `0.3.0-rc.1`; earlier cores are unsupported. Verification scope: [current compatibility record](<./docs/compatibility-0.3.0-rc.1.md>). Earlier version comparisons below are historical, not a current support promise.
 - License: MIT — Copyright (c) 2026 DeepSeek
 
 Derived (upstream → this package):

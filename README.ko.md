@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--alpha.1-4d6bfe" alt="Recommended DSH 0.3.0-alpha.1"  />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="Recommended DSH 0.3.0-rc.1"  />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
@@ -47,7 +47,7 @@
 
 - 🪶 **네이티브 데스크톱** — Rust와 Tauri 2 명령·ACL 계층, 창과 UI는 설치 패키지에 포함된 Electron / Chromium 런타임(`tauri-runtime-electron`)이 렌더링하며, 프런트엔드는 React 19 + HeroUI 3입니다.
 - 🔄 **런타임 및 코어 관리** — 호환되는 로컬 도구 체인을 재사용하고, 없으면 관리 대상 npm·pnpm·Harness 코어를 준비합니다. Electron 런타임이 Node를 함께 제공하므로 Node를 따로 다운로드하지 않습니다. 코어 버전 전환, ASAR / 디렉터리 형식 전환, 관리 대상 의존성 루트 이전, 로컬 CLI 코어 업데이트를 지원합니다.
-- 🧩 **플러그인 관리** — 내장 플러그인 8개, 로컬 디렉터리 설치, 내장 플러그인 비활성화, 커뮤니티 플러그인 설치·업그레이드·제거, 오류 상세, 프리셋 관리를 지원합니다.
+- 🧩 **플러그인 관리** — 내장 플러그인 9개, 로컬 디렉터리 설치, 내장 플러그인 비활성화, 커뮤니티 플러그인 설치·업그레이드·제거, 오류 상세, 프리셋 관리를 지원합니다.
 - 🗂️ **프로필 구성** — 프로필별로 플러그인과 설정을 분리하고 프로필 데이터 이전, 백업, 복제, 복원을 지원합니다.
 - 💽 **데이터 디렉터리** — **구성 → 데이터**에서 `$DSH_HOME`을 확인, 이전, 롤백할 수 있으며 프로필 백업과 전체 복구 아카이브 내보내기를 제공합니다.
 - ⌨️ **CLI 통합** — 관리형 shim으로 `dsh` / `pnpm` 명령을 제공하며, 필요 시 설치 패키지의 Electron 런타임이 Node 모드로 실행합니다. 전역 npm 코어 설치가 아닙니다.
@@ -63,7 +63,8 @@
 - [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — 모든 플러그인 클라이언트 패키지에서 컴파일되는 공유 Tailwind CSS 계층
 - [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — 데스크톱 브리지, 네이티브 기능, 패널 진입점
 - [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — 데스크톱 설정 사이드바, 설정 섹션, 공유 UI 컴포넌트
-- [DSH Tauri Extension](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-extension) — 플러그인 페이지에서 DSH 스킬(Skills) 관리
+- [DSH Unified Model](https://github.com/undsh/dsh-unified-model) — 변형 태그, 배율, 추론 강도 슬라이더를 제공하는 모델 우선 통합 모델 선택기
+- [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — 사용자 지정 게이트웨이, 모델 검색, 음성 인식을 지원하는 모델 공급자 관리
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — 대화 보관과 복원
 - [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — 모델 공급자, 모델, 매개변수 구성
 - [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — SSH 원격 Harness 연결, 플러그인 / 스킬 동기화, 원격 코어 관리
@@ -138,7 +139,7 @@ Windows에서 시작에 실패하면 네이티브 대화 상자에 원인 오류
 
 | 현재 기준 | 버전 |
 | --- | --- |
-| 지원하는 최소 코어 | `0.3.0-alpha.1`; 0.3 계열만 지원하며 모든 플러그인의 호환성을 보장하지는 않음 |
+| 지원하는 최소 코어 | `0.3.0-rc.1`; 0.3 계열만 지원하며 모든 플러그인의 호환성을 보장하지는 않음 |
 
 고정된 "권장 코어"는 더 이상 선언하지 않으며, 오프라인 번들은 [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg)의 최신 호환 안정 릴리스를 사용합니다. 이전 코어는 더 이상 지원하지 않습니다. 과거의 호환성 기록은 이력을 나타낼 뿐, 현재 지원 범위를 의미하지 않습니다.
 

@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Релиз" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--alpha.1-4d6bfe" alt="Рекомендуемый DSH 0.3.0-alpha.1" />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="Рекомендуемый DSH 0.3.0-rc.1" />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="Лицензия MIT" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Загрузки" />
@@ -47,7 +47,7 @@
 
 - 🪶 **Нативный десктоп** — Rust с командами и ACL Tauri 2; окна и интерфейс отрисовывает встроенный Electron / Chromium runtime (`tauri-runtime-electron`), фронтенд — React 19 + HeroUI 3.
 - 🔄 **Управление средой выполнения и ядром** — переиспользует совместимые локальные тулчейны и при необходимости готовит управляемые npm, pnpm и ядро Harness. Electron runtime также предоставляет Node, отдельная загрузка Node не нужна. Поддерживает выбор версии ядра, переключение формата ASAR / каталог, перенос корня управляемых зависимостей и обновление локального CLI-ядра.
-- 🧩 **Управление плагинами** — 8 встроенных плагинов, установка из локального каталога, отключение встроенных, установка/обновление/удаление плагинов сообщества, детали ошибок и управление пресетами.
+- 🧩 **Управление плагинами** — 9 встроенных плагинов, установка из локального каталога, отключение встроенных, установка/обновление/удаление плагинов сообщества, детали ошибок и управление пресетами.
 - 🗂️ **Конфигурация профилей** — отдельные конфигурации плагинов/настроек с переносом данных профиля, резервным копированием, клонированием и восстановлением.
 - 💽 **Каталог данных** — просмотр, перенос и откат `$DSH_HOME` в **Конфигурация → Данные**, а также резервные копии профиля и экспорт полного архива восстановления.
 - ⌨️ **Интеграция с CLI** — управляемые команды `dsh` / `pnpm` через shim-обёртки; при необходимости встроенный Electron runtime запускается в режиме Node. Это не глобальная установка ядра через npm.
@@ -63,7 +63,8 @@
 - [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — общий слой Tailwind CSS, собираемый из клиентских пакетов всех плагинов
 - [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — мост десктопа, нативные функции и точки входа панелей
 - [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — боковая панель настроек десктопа, разделы и общие UI-компоненты
-- [DSH Tauri Extension](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-extension) — управление навыками DSH со страницы плагинов
+- [DSH Unified Model](https://github.com/undsh/dsh-unified-model) — единый селектор моделей с тегами вариантов, множителями и ползунком интенсивности рассуждений
+- [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — управление провайдерами моделей с пользовательскими шлюзами, обнаружением моделей и распознаванием речи
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — архивирование и восстановление чата
 - [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — провайдеры моделей, модели и параметры
 - [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — подключения к удалённому Harness по SSH, синхронизация плагинов / навыков и управление удалённым ядром
@@ -131,7 +132,7 @@ brew install dsh-tauri/desktop/deepseek-harness
 
 | Текущая база | Версия |
 | --- | --- |
-| Минимальная поддерживаемая версия ядра | `0.3.0-alpha.1`; поддерживается только ветка 0.3, и это не гарантия совместимости с каждым плагином |
+| Минимальная поддерживаемая версия ядра | `0.3.0-rc.1`; поддерживается только ветка 0.3, и это не гарантия совместимости с каждым плагином |
 
 Фиксированное «рекомендуемое ядро» больше не объявляется; офлайн-пакеты берут последний совместимый стабильный релиз из [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg). Более старые ядра больше не поддерживаются. Ранее записанные сведения о совместимости описывают историю, а не текущий диапазон поддержки.
 

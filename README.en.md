@@ -21,7 +21,7 @@
   <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
     <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
-  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--alpha.1-4d6bfe" alt="Recommended DSH 0.3.0-alpha.1"  />
+  <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="Recommended DSH 0.3.0-rc.1"  />
   <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
   <br>
   <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
@@ -47,7 +47,7 @@
 
 - 🪶 **Native desktop** — Rust with Tauri 2 commands and ACL; windows and UI are rendered by the bundled Electron / Chromium runtime (`tauri-runtime-electron`), with React 19 + HeroUI 3 on the frontend.
 - 🔄 **Runtime and core management** — Reuses compatible local toolchains and provisions managed npm, pnpm, and the Harness core when missing. The Electron runtime also provides Node, so no standalone Node download is needed. Supports core version switching, ASAR / directory format switching, managed dependency-root migration, and local CLI core updates.
-- 🧩 **Plugin management** — 8 built-in plugins, plus local-directory installs, built-in disabling, community plugin installation, upgrades, removal, error details, and preset management.
+- 🧩 **Plugin management** — 9 built-in plugins, plus local-directory installs, built-in disabling, community plugin installation, upgrades, removal, error details, and preset management.
 - 🗂️ **Profile configuration** — Separate plugin/settings configurations, with profile data migration, backup, cloning, and restore.
 - 💽 **Data directory** — Inspect, migrate, and roll back `$DSH_HOME` in **Configuration → Data**, with profile backups and full recovery archive export.
 - ⌨️ **CLI integration** — Managed `dsh` / `pnpm` commands via shims; the bundled Electron runtime runs in Node mode when needed, not a global npm core installation.
@@ -63,7 +63,8 @@ First-party plugins shipped with desktop resources and auto-checked/repaired at 
 - [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — Shared Tailwind CSS layer compiled from all plugin client packages
 - [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — Desktop bridge, native features, and panel entry
 - [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — Desktop settings sidebar, settings sections, and shared UI components
-- [DSH Tauri Extension](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-extension) — Manage DSH skills from the plugins page
+- [DSH Unified Model](https://github.com/undsh/dsh-unified-model) — Model-first unified model selector with variant tags, multipliers, and a reasoning effort slider
+- [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — Manage model providers, with custom gateways, model discovery, and speech recognition
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — Chat archiving and restoration
 - [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — Model providers, models, and parameter configuration
 - [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — SSH remote Harness connections, plugin / skill sync, and remote core management
@@ -138,7 +139,7 @@ Windows startup failures show a native dialog with the underlying error. For `ST
 
 | Current baseline | Version |
 | --- | --- |
-| Minimum supported core | `0.3.0-alpha.1`; only the 0.3 series is supported and not every plugin is guaranteed compatible |
+| Minimum supported core | `0.3.0-rc.1`; only the 0.3 series is supported and not every plugin is guaranteed compatible |
 
 No fixed "recommended core" is declared; offline bundles pick the newest compatible stable release from [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg). Older cores are no longer supported. Earlier compatibility records describe history, not the current support range.
 

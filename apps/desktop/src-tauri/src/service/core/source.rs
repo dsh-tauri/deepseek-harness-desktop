@@ -77,7 +77,7 @@ pub struct HarnessCore {
 /// 基线告警只发一次：`active_source` 在启动、核心列表与插件操作中反复调用。
 static UNSUPPORTED_LOCAL_WARNED: OnceLock<()> = OnceLock::new();
 
-/// 随包插件支持的核心系列：0.3.x，下限 0.3.0-alpha.1。
+/// 随包插件支持的核心系列：0.3.x，下限跟随随包清单的 engines.dsh.minimum。
 ///
 /// 只认系列（major.minor）与下限，不钉 patch：原先的 `patch == 2` 会在 0.2.3
 /// 发布后把最新正式版整段挡在核心列表之外（issue #1611）。
@@ -85,9 +85,11 @@ pub(crate) fn core_supports_bundled_plugins(version: &str, baseline: Option<&str
     let Ok(actual) = semver::Version::parse(version) else {
         return false;
     };
+    let series_floor = config::manifest::minimum_dsh_version_bundled()
+        .and_then(|minimum| semver::Version::parse(&minimum).ok());
     actual.major == 0
         && actual.minor == 3
-        && semver::Version::parse("0.3.0-alpha.1").is_ok_and(|minimum| actual >= minimum)
+        && series_floor.is_some_and(|minimum| actual >= minimum)
         && baseline
             .and_then(|baseline| semver::Version::parse(baseline).ok())
             .is_none_or(|baseline| actual >= baseline)
@@ -319,6 +321,7 @@ mod tests {
         for version in [
             String::new(),
             "unknown".to_string(),
+            "0.3.0-alpha.1".to_string(),
             format!("{}.{}.0", parsed.major, parsed.minor.saturating_sub(1)),
             format!("{}.{}.0", parsed.major + 1, parsed.minor),
             "1.0.0".to_string(),

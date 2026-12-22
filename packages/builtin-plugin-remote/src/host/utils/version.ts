@@ -24,11 +24,11 @@ export const MINIMUM_DSH_VERSION = __REMOTE_DSH_MINIMUM__
  * 回退 tag 列表（按新到旧）。必须是真实存在的 release：上游删掉 release 后
  * git tag 仍在，但 `/releases/download/<tag>/<asset>` 会 404，远端安装以 exit 10 收场。
  *
- * 0.3.0-alpha.1 是 pkg 仓库当前的最新正式发行版，也是新增的最低支持版本；
- * 更早的 0.2 系列不再回退。
+ * 0.3.0-rc.1 是 pkg 仓库对应基线的正式发行版，也是最低支持版本；
+ * 更早的 0.2 系列与 0.3.0-alpha.1 不再回退。
  */
 export const FALLBACK_DSH_TAGS = [
-  'dsh-0.3.0-alpha.1-48890505497',
+  'dsh-0.3.0-rc.1-48976353676',
 ] as const
 
 export const FALLBACK_DSH_TAG = FALLBACK_DSH_TAGS[0]
