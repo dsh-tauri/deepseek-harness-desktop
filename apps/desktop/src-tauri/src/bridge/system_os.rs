@@ -61,29 +61,59 @@ pub async fn get_runtime_info(
     .await
 }
 
-/// 在系统浏览器中打开 Harness 界面
+/// 在系统浏览器中打开带当前有效登录令牌的 Harness 界面
 #[tauri::command]
 pub async fn open_in_browser(
     window: crate::Window,
     app_handle: AppHandle,
 ) -> Result<(), String> {
-    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
-    crate::service::workflow::instances::scope(profile, async move {
-        let url = config::get_dsh_service_url(
-            crate::service::workflow::instances::host(&app_handle),
-            crate::service::workflow::instances::port(&app_handle),
+    ensure_local_login_document(&app_handle, window.label())?;
+    let url = crate::service::workflow::auth::login_url(&app_handle, window.label())?;
+    let client = app_handle.state::<tauri_runtime_electron::ElectronClient>();
+    tauri_runtime_electron::open_external(client.inner(), &url).await
+}
+
+/// 把当前有效的 Harness 登录链接复制到剪贴板，令牌不经过页面脚本
+#[tauri::command]
+pub async fn copy_login_link(
+    window: crate::Window,
+    app_handle: AppHandle,
+) -> Result<(), String> {
+    copy_login_link_for_window(&app_handle, window.label()).await
+}
+
+fn local_document_allowed(remote: bool) -> Result<(), String> {
+    if remote {
+        return Err(
+            "LOGIN_LINK_LOCAL_ONLY: the login link belongs to the local desktop document".into(),
         );
-        let client = app_handle.state::<tauri_runtime_electron::ElectronClient>();
-        tauri_runtime_electron::open_external(client.inner(), &url).await
-    })
-    .await
+    }
+    Ok(())
+}
+
+fn ensure_local_login_document<R: tauri::Runtime>(
+    app_handle: &crate::AppHandle<R>,
+    window_label: &str,
+) -> Result<(), String> {
+    local_document_allowed(
+        crate::desktop::window::remote_shell_state(app_handle, window_label).is_some(),
+    )
+}
+
+pub(crate) async fn copy_login_link_for_window<R: tauri::Runtime>(
+    app_handle: &crate::AppHandle<R>,
+    window_label: &str,
+) -> Result<(), String> {
+    ensure_local_login_document(app_handle, window_label)?;
+    let url = crate::service::workflow::auth::login_url(app_handle, window_label)?;
+    crate::bridge::clipboard::write_protected_clipboard_text(url).await
 }
 
 /// 复制 Harness 服务地址到剪贴板
 ///
-/// 走 `bridge::clipboard::write_clipboard_text`（惰性短期 `arboard` 句柄），规避
-/// Linux Wayland 合成器不支持 data-control 时 `tauri-plugin-clipboard-manager`
-/// 单例剪贴板导致的崩溃/挂死（同「复制日志」）。
+/// 走 `bridge::clipboard::write_clipboard_text`（原生 X11 由持久所有者持有，
+/// 其它环境使用惰性短期句柄），规避 Wayland 合成器不支持 data-control 时
+/// 长生命周期单例剪贴板导致的崩溃/挂死（同「复制日志」）。
 #[tauri::command]
 pub async fn copy_service_url(
     window: crate::Window,
@@ -373,9 +403,51 @@ pub async fn open_external_url(app_handle: AppHandle, url: String) -> Result<(),
 
 #[cfg(test)]
 mod tests {
-    use super::format_env_info;
-    use super::is_frontend_log_line;
-    use super::tail_bytes;
+    use super::{
+        copy_login_link_for_window, ensure_local_login_document, format_env_info,
+        is_frontend_log_line, local_document_allowed, tail_bytes,
+    };
+    use crate::desktop::window::{RemoteShellState, set_remote_shell};
+
+    #[test]
+    fn login_link_command_rejects_remote_documents() {
+        assert!(local_document_allowed(false).is_ok());
+        assert!(
+            local_document_allowed(true)
+                .unwrap_err()
+                .starts_with("LOGIN_LINK_LOCAL_ONLY")
+        );
+    }
+
+    #[tokio::test]
+    async fn login_link_delivery_rejects_remote_document_windows() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let handle = app.handle().clone();
+        assert!(ensure_local_login_document(&handle, "main").is_ok());
+        set_remote_shell(
+            &handle,
+            "main",
+            Some(RemoteShellState {
+                machine_id: "remote-machine".into(),
+                trusted_origin: "http://127.0.0.1:4100".into(),
+            }),
+        );
+        assert!(
+            ensure_local_login_document(&handle, "main")
+                .unwrap_err()
+                .starts_with("LOGIN_LINK_LOCAL_ONLY")
+        );
+        assert!(
+            copy_login_link_for_window(&handle, "main")
+                .await
+                .unwrap_err()
+                .starts_with("LOGIN_LINK_LOCAL_ONLY")
+        );
+        set_remote_shell(&handle, "main", None);
+        assert!(ensure_local_login_document(&handle, "main").is_ok());
+    }
 
     #[test]
     fn log_tail_filters_frontend_before_selecting_last_lines() {

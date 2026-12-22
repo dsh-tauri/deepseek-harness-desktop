@@ -27,25 +27,44 @@ pub(super) fn launch_url_in(text: &str, host: Option<IpAddr>, port: u16) -> Opti
         .map(Into::into)
 }
 
+fn ready_launch_url(
+    port: u16,
+    owned: bool,
+    launch: Option<&(u16, String)>,
+) -> Result<String, String> {
+    if !owned {
+        return Err("HARNESS_NOT_OWNED: no Harness process is owned by this app".into());
+    }
+    launch
+        .filter(|(owned_port, _)| *owned_port == port)
+        .map(|(_, url)| url.clone())
+        .ok_or_else(|| "HARNESS_NOT_READY: waiting for this Harness process launch URL".into())
+}
+
 pub fn launch_url(port: u16) -> Result<String, String> {
     let instance = super::instances::instance();
     let process = instance
         .process
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    if process.is_none() {
-        return Err("HARNESS_NOT_OWNED: no Harness process is owned by this app".into());
-    }
+    let owned = process.is_some();
     let generation = instance
         .launch_url
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let output = generation.lock().unwrap_or_else(|error| error.into_inner());
-    output
-        .as_ref()
-        .filter(|(owned_port, _)| *owned_port == port)
-        .map(|(_, url)| url.clone())
-        .ok_or_else(|| "HARNESS_NOT_READY: waiting for this Harness process launch URL".into())
+    ready_launch_url(port, owned, output.as_ref())
+}
+
+pub(crate) fn login_url<R: tauri::Runtime>(
+    app: &crate::AppHandle<R>,
+    window_label: &str,
+) -> Result<String, String> {
+    let profile = super::instances::window_profile(app, window_label);
+    super::instances::scope_sync(profile, || {
+        let port = super::instances::port(app);
+        launch_url(port)
+    })
 }
 
 pub(crate) async fn authenticated_host(
@@ -102,6 +121,30 @@ mod tests {
         assert_eq!(
             launch_url_in("[info] dsh web: http://127.0.0.1:3080/?token=old", None, 3080),
             None
+        );
+    }
+
+    #[test]
+    fn ready_launch_url_requires_ownership_and_the_owned_port() {
+        let launch = (3080, "http://127.0.0.1:3080/?token=current".to_string());
+        assert_eq!(
+            ready_launch_url(3080, true, Some(&launch)).unwrap(),
+            "http://127.0.0.1:3080/?token=current"
+        );
+        assert!(
+            ready_launch_url(3080, false, Some(&launch))
+                .unwrap_err()
+                .starts_with("HARNESS_NOT_OWNED")
+        );
+        assert!(
+            ready_launch_url(3081, true, Some(&launch))
+                .unwrap_err()
+                .starts_with("HARNESS_NOT_READY")
+        );
+        assert!(
+            ready_launch_url(3080, true, None)
+                .unwrap_err()
+                .starts_with("HARNESS_NOT_READY")
         );
     }
 

@@ -195,6 +195,46 @@ describe('配置面板服务地址', () => {
     expect(screen.queryByTestId('dsh-config-heap-input')).toBeNull()
     expect(screen.queryByText('ui.cli_link_enabled')).toBeNull()
   })
+
+  it('复制登录链接通过原生命令写入剪贴板并提示凭据风险', async () => {
+    renderDebug()
+
+    const copy = await screen.findByTestId('dsh-config-copy-login-link')
+    fireEvent.click(copy)
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('copy_login_link'))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('messages.login_link_copied', expect.objectContaining({
+      description: 'messages.login_link_warning',
+    })))
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'write_clipboard_text')).toBe(false)
+    expect(mocks.invoke.mock.calls.some(([command]) => command === 'read_clipboard_text')).toBe(false)
+  })
+
+  it('复制登录链接失败时提示错误且不报成功', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === 'copy_login_link')
+        return Promise.reject(new Error('HARNESS_NOT_READY: waiting for this Harness process launch URL'))
+      if (command === 'get_runtime_info')
+        return Promise.resolve({ app_version: '1.0.0', dsh_version: '1.0.0', node_version: '22.0.0', platform: 'linux', arch: 'x64', service_url: 'http://127.0.0.1:3080', harness_path: '', data_dir: '', node_path: '', pnpm_path: '' })
+      return Promise.resolve(null)
+    })
+    renderDebug()
+
+    fireEvent.click(await screen.findByTestId('dsh-config-copy-login-link'))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith('messages.login_link_failed', { variant: 'danger' }))
+    expect(mocks.toast).not.toHaveBeenCalledWith('messages.login_link_copied', expect.anything())
+    errorSpy.mockRestore()
+  })
+
+  it('服务未运行时禁用复制登录链接', async () => {
+    mocks.harnessState.serviceRunning = false
+    renderDebug()
+
+    const copy = await screen.findByTestId('dsh-config-copy-login-link')
+    expect((copy as HTMLButtonElement).disabled).toBe(true)
+  })
 })
 
 describe('配置面板的运行控制按钮', () => {

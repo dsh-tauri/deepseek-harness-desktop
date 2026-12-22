@@ -397,7 +397,10 @@ fn remember_harness_bootstrap(app: &AppHandle, webview: &Webview) -> Result<(), 
     Ok(())
 }
 
-pub(crate) fn forget_harness_restart(app: &AppHandle, window: &str) {
+pub(crate) fn forget_harness_restart<R: Runtime>(
+    app: &crate::AppHandle<R>,
+    window: &str,
+) {
     if let Some(state) = app.try_state::<HarnessRestartState>() {
         state.0.lock().unwrap_or_else(|error| error.into_inner()).forget(window);
     }
@@ -511,12 +514,19 @@ struct HostedOrigins(Mutex<HashMap<String, String>>);
 #[derive(Default)]
 struct RemoteShellWindows(Mutex<HashMap<String, RemoteShellState>>);
 
-pub(crate) fn remote_shell_state(app: &AppHandle, label: &str) -> Option<RemoteShellState> {
+pub(crate) fn remote_shell_state<R: Runtime>(
+    app: &crate::AppHandle<R>,
+    label: &str,
+) -> Option<RemoteShellState> {
     app.try_state::<RemoteShellWindows>()?
         .0.lock().unwrap_or_else(|error| error.into_inner()).get(label).cloned()
 }
 
-pub(crate) fn set_remote_shell(app: &AppHandle, label: &str, state: Option<RemoteShellState>) {
+pub(crate) fn set_remote_shell<R: Runtime>(
+    app: &crate::AppHandle<R>,
+    label: &str,
+    state: Option<RemoteShellState>,
+) {
     forget_harness_restart(app, label);
     app.manage(RemoteShellWindows::default());
     let binding = app.state::<RemoteShellWindows>();

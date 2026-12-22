@@ -14,11 +14,11 @@ use windows_sys::Win32::UI::{
     WindowsAndMessaging::{HICON, ICON_BIG, ICON_SMALL, SendMessageW, WM_GETICON, WM_SETICON},
 };
 
-use tauri::menu::{Menu, MenuEvent, MenuItem};
+use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 #[cfg(target_os = "macos")]
-use tauri::menu::{PredefinedMenuItem, Submenu};
+use tauri::menu::Submenu;
 
 #[cfg(target_os = "macos")]
 static MACOS_FULLSCREEN_MENU_ITEM: OnceLock<Mutex<Option<MenuItem<ElectronRuntime>>>> =
@@ -220,22 +220,45 @@ fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
     let icon = app.default_window_icon().unwrap().clone();
 
     let open_label = crate::config::i18n::t("menu.open_panel");
+    let copy_login_link_label = crate::config::i18n::t("menu.copy_login_link");
     let quit_label = crate::config::i18n::t("menu.quit");
     let menu = Menu::with_items(
         app,
         &[
             &MenuItem::with_id(app, "open", open_label, true, None::<&str>)?,
+            &MenuItem::with_id(
+                app,
+                "copy-login-link",
+                copy_login_link_label,
+                true,
+                None::<&str>,
+            )?,
+            &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?,
         ],
     )?;
 
     fn handle_menu_event<R: Runtime>(app: &crate::AppHandle<R>, event: &MenuEvent) {
-        match event.id().as_ref() {
-            "open" => show_main_window(app),
-            "quit" => {
+        match tray_action(event.id().as_ref()) {
+            TrayAction::Open => show_main_window(app),
+            TrayAction::CopyLoginLink => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let outcome = crate::bridge::system_os::copy_login_link_for_window(
+                        &app,
+                        MAIN_WINDOW_LABEL,
+                    )
+                    .await;
+                    match outcome {
+                        Ok(()) => log::info!("[tray] login link copied to clipboard"),
+                        Err(error) => log::warn!("[tray] COPY_LOGIN_LINK_FAILED: {error}"),
+                    }
+                });
+            }
+            TrayAction::Quit => {
                 app.exit(0);
             }
-            _ => {}
+            TrayAction::Ignore => {}
         }
     }
 
@@ -275,6 +298,23 @@ fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
         .build(app)?;
 
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrayAction {
+    Open,
+    CopyLoginLink,
+    Quit,
+    Ignore,
+}
+
+fn tray_action(id: &str) -> TrayAction {
+    match id {
+        "open" => TrayAction::Open,
+        "copy-login-link" => TrayAction::CopyLoginLink,
+        "quit" => TrayAction::Quit,
+        _ => TrayAction::Ignore,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -706,6 +746,20 @@ mod help_menu_tests {
     fn help_links_never_fall_back_to_an_arbitrary_extra_window() {
         assert_eq!(help_menu_window_label([("window-1", false)]), None);
         assert_eq!(help_menu_window_label([]), None);
+    }
+}
+
+#[cfg(test)]
+mod tray_tests {
+    use super::{TrayAction, tray_action};
+
+    #[test]
+    fn tray_menu_routes_each_item_to_its_action() {
+        assert_eq!(tray_action("open"), TrayAction::Open);
+        assert_eq!(tray_action("copy-login-link"), TrayAction::CopyLoginLink);
+        assert_eq!(tray_action("quit"), TrayAction::Quit);
+        assert_eq!(tray_action("copy-login-link-extra"), TrayAction::Ignore);
+        assert_eq!(tray_action("desktop-copy-run-logs"), TrayAction::Ignore);
     }
 }
 
@@ -1771,6 +1825,7 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::bridge::revoke_toolchain,
         crate::bridge::open_in_browser,
         crate::bridge::copy_service_url,
+        crate::bridge::copy_login_link,
         crate::bridge::reveal_data_dir,
         crate::bridge::get_data_dir_status,
         crate::bridge::pick_data_dir,
@@ -1870,6 +1925,8 @@ fn guest_command_scope_preserves_plugin_actions_and_blocks_shell_control() {
         "install_dependencies",
         "quit_app",
         "set_local_plugin_hmr",
+        "open_in_browser",
+        "copy_login_link",
     ] {
         assert!(!guest_command_allowed(command));
     }
