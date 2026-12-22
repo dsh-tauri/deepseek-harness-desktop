@@ -5,8 +5,8 @@
 ## 本轮同步
 
 - `pnpm-workspace.yaml`：`catalogs.dsh` 的 35 条 `@deepseek-ai/dsh-*` 钉版本推进到 `0.3.0-rc.1`；`minimumReleaseAgeExclude` 的 88 条现存 `@deepseek-ai/dsh-*` 条目同步到 `0.3.0-rc.1`，移除上游不再发布 rc.1 的 `@deepseek-ai/dsh-fs-env` 条目。npm 上 88 个对应 `@deepseek-ai/dsh-*@0.3.0-rc.1` 均已逐一核验存在。
-- `pnpm-lock.yaml`：工作区内核子集整体解析到 `0.3.0-rc.1`；外部内置插件为 `dsh-unified-model@0.8.1`、`dsh-unified-provider@0.1.4`（上游 v0.1.4 将 `@deepseek-ai/dsh-experimental-speech-to-text` 调整为可选 peer 并改为运行时按需动态导入，缺少该包时服务商页面仍可加载，仅语音输入降级；打包产物不再携带该可选包）。
-- `scripts/build-plugins.ts`：发布闭包沿插件宿主入口追踪实际运行时导入，保留 `dsh-unified-model` 静态导入的 `@deepseek-ai/dsh-llm` 及其运行时依赖，同时不把可选动态导入或浏览器侧客户端包纳入 Node 资源；第三方包仅校验实际消费的子路径导出，缺失的被消费入口仍使构建失败。
+- `pnpm-lock.yaml`：工作区内核子集整体解析到 `0.3.0-rc.1`；外部内置插件为 `dsh-unified-provider@0.1.5`（上游 v0.1.4 将 `@deepseek-ai/dsh-experimental-speech-to-text` 调整为可选 peer 并改为运行时按需动态导入，缺少该包时服务商页面仍可加载，仅语音输入降级；打包产物不再携带该可选包）。`dsh-unified-model` 不再随包内置，仍可作为普通插件安装。
+- `scripts/build-plugins.ts`：发布闭包沿插件宿主入口追踪实际运行时导入，保留随包插件静态导入的 `@deepseek-ai/dsh-llm` 及其运行时依赖，同时不把可选动态导入或浏览器侧客户端包纳入 Node 资源；第三方包仅校验实际消费的子路径导出，缺失的被消费入口仍使构建失败。
 - `apps/desktop/src-tauri/resources/manifest.jsonc`：`engines.dsh.minimum` 与 `dependencies.dsh.engine.minimum` 推进到 `0.3.0-rc.1`；六个随包内置插件 `package.json` 的 `"dsh": ">=0.3.0-rc.1"` 同步。
 - `service/core/source.rs`：0.3 系列闸门的下限改读随包清单 `engines.dsh.minimum`，不再硬编码旧基线；`alpha.1` 及更早预览版本被拒绝，`rc.1` 及以上 0.3 系列通过。
 - `service/download/github.rs`、`scripts/bundle-metadata.mjs` 与远端插件版本模块：promoted preview、离线包支持判定与错误提示统一引用清单基线，不再写死 `0.3.0-alpha.1`。

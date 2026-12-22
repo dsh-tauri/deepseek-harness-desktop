@@ -47,7 +47,7 @@
 
 - 🪶 **Native desktop** — Rust with Tauri 2 commands and ACL; windows and UI are rendered by the bundled Electron / Chromium runtime (`tauri-runtime-electron`), with React 19 + HeroUI 3 on the frontend.
 - 🔄 **Runtime and core management** — Reuses compatible local toolchains and provisions managed npm, pnpm, and the Harness core when missing. The Electron runtime also provides Node, so no standalone Node download is needed. Supports core version switching, ASAR / directory format switching, managed dependency-root migration, and local CLI core updates.
-- 🧩 **Plugin management** — 9 built-in plugins, plus local-directory installs, built-in disabling, community plugin installation, upgrades, removal, error details, and preset management.
+- 🧩 **Plugin management** — 8 built-in plugins, plus local-directory installs, built-in disabling, community plugin installation, upgrades, removal, error details, and preset management.
 - 🗂️ **Profile configuration** — Separate plugin/settings configurations, with profile data migration, backup, cloning, and restore.
 - 💽 **Data directory** — Inspect, migrate, and roll back `$DSH_HOME` in **Configuration → Data**, with profile backups and full recovery archive export.
 - ⌨️ **CLI integration** — Managed `dsh` / `pnpm` commands via shims; the bundled Electron runtime runs in Node mode when needed, not a global npm core installation.
@@ -63,7 +63,6 @@ First-party plugins shipped with desktop resources and auto-checked/repaired at 
 - [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — Shared Tailwind CSS layer compiled from all plugin client packages
 - [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — Desktop bridge, native features, and panel entry
 - [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — Desktop settings sidebar, settings sections, and shared UI components
-- [DSH Unified Model](https://github.com/undsh/dsh-unified-model) — Model-first unified model selector with variant tags, multipliers, and a reasoning effort slider
 - [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — Manage model providers, with custom gateways, model discovery, and speech recognition
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — Chat archiving and restoration
 - [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — Model providers, models, and parameter configuration
