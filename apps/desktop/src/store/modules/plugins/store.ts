@@ -90,7 +90,8 @@ interface PluginInspectPayload {
   name?: string
   version?: string
   compatible?: boolean | null
-  peers?: Record<string, string>
+  runtimeVersion?: string
+  requirements?: Record<string, string>
   problem?: PluginSearchProblem
 }
 
@@ -714,7 +715,8 @@ export const plugins = defineStore({
           name: item.name,
           version: item.version,
           compatible: item.compatible ?? null,
-          peers: item.peers,
+          runtimeVersion: item.runtimeVersion,
+          requirements: item.requirements,
           problem: item.problem,
         }))
       }

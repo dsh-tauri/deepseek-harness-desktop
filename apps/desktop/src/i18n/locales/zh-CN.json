@@ -387,6 +387,8 @@
   "plugins.install": "安装",
   "plugins.install_placeholder": "输入插件包名或 spec（可逗号分隔多个）",
   "plugins.search_incompatible_badge": "不兼容",
+  "plugins.search_incompatible_detail": "当前 DSH {{version}}，插件要求 {{requirements}}",
+  "plugins.search_incompatible_runtime": "当前 DSH {{version}}",
   "plugins.search_not_found": "未在仓库中找到",
   "plugins.search_network": "联网查询失败",
   "plugins.search_unsupported": "暂不支持该来源",

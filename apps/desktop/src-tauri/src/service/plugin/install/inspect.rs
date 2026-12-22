@@ -5,13 +5,14 @@
 //! 本地目录 spec 走完全离线的另一条路：直接读目标目录的 `package.json`，联网
 //! 检查对它既无意义（包不在 registry 上）也无从进行（没有可查询的包名）。
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
 use semver::Version;
 use crate::AppHandle;
 
-use crate::service::plugin::compat::{self, PluginInspect};
+use crate::service::plugin::compat::{self, PluginInspect, Verdict};
 use crate::service::plugin::update::encode_registry_name;
 
 use super::spec;
@@ -54,6 +55,13 @@ pub(crate) async fn packument(app_handle: &AppHandle, name: &str) -> Option<serd
         .timeout(INSPECT_TIMEOUT)
         .build()
         .ok()?;
+    request_packument(&client, name).await
+}
+
+async fn request_packument(
+    client: &reqwest::Client,
+    name: &str,
+) -> Option<serde_json::Value> {
     let url = format!("https://registry.npmjs.org/{}", encode_registry_name(name));
     let response = client
         .get(&url)
@@ -66,6 +74,23 @@ pub(crate) async fn packument(app_handle: &AppHandle, name: &str) -> Option<serd
         return None;
     }
     response.json::<serde_json::Value>().await.ok()
+}
+
+fn inspection_target(
+    raw: &str,
+    requested: Option<&str>,
+    exact: Option<&str>,
+    packument: Option<&serde_json::Value>,
+    runtime: Option<&str>,
+) -> String {
+    if requested.is_none()
+        && spec::is_bare_package_spec(raw)
+        && let (Some(runtime), Some(packument)) = (runtime, packument)
+        && let Some(version) = compat::install_version(packument, runtime)
+    {
+        return version;
+    }
+    exact.unwrap_or("latest").to_string()
 }
 
 /// 单条 spec：本地目录离线读清单；静态解析不出 registry 包名的来源（`github:`
@@ -91,7 +116,21 @@ async fn inspect_one(
     let exact = requested
         .as_deref()
         .filter(|value| Version::parse(value).is_ok());
-    let target = exact.unwrap_or("latest");
+    let packument = if requested.is_none()
+        && runtime.is_some()
+        && spec::is_bare_package_spec(raw)
+    {
+        request_packument(client, &name).await
+    } else {
+        None
+    };
+    let target = inspection_target(
+        raw,
+        requested.as_deref(),
+        exact,
+        packument.as_ref(),
+        runtime,
+    );
     let url = format!(
         "https://registry.npmjs.org/{}/{}",
         encode_registry_name(&name),
@@ -124,20 +163,21 @@ async fn inspect_one(
         .get("version")
         .and_then(serde_json::Value::as_str)
         .map(String::from);
-    let peers = compat::peers_from_manifest(&manifest);
     // 区间（`^1.2.0` / `>=1 <2`）暂不做版本解析：此时读的是 latest 清单，
     // 拿它的依赖去判定会误伤「用旧版本规避新版不兼容」的标准做法，故放行。
-    let compatible = if requested.is_some() && exact.is_none() {
+    let verdict = if requested.is_some() && exact.is_none() {
         None
     } else {
-        runtime.and_then(|runtime| compat::evaluate(&peers, runtime))
+        runtime.map(|runtime| compat::evaluate_manifest(&manifest, runtime))
     };
+    let (compatible, runtime_version, requirements) = verdict_fields(runtime, verdict);
     PluginInspect {
         spec: raw.to_string(),
         name: Some(name),
         version,
         compatible,
-        peers: (!peers.is_empty()).then_some(peers),
+        runtime_version,
+        requirements,
         problem: None,
     }
 }
@@ -168,15 +208,31 @@ fn inspect_local(raw: &str, base: &Path, runtime: Option<&str>) -> PluginInspect
         .get("version")
         .and_then(serde_json::Value::as_str)
         .map(String::from);
-    let peers = compat::peers_from_manifest(&manifest);
-    let compatible = runtime.and_then(|runtime| compat::evaluate(&peers, runtime));
+    let verdict = runtime.map(|runtime| compat::evaluate_manifest(&manifest, runtime));
+    let (compatible, runtime_version, requirements) = verdict_fields(runtime, verdict);
     PluginInspect {
         spec: raw.to_string(),
         name,
         version,
         compatible,
-        peers: (!peers.is_empty()).then_some(peers),
+        runtime_version,
+        requirements,
         problem: None,
+    }
+}
+
+fn verdict_fields(
+    runtime: Option<&str>,
+    verdict: Option<Verdict>,
+) -> (Option<bool>, Option<String>, Option<BTreeMap<String, String>>) {
+    let runtime_version = runtime.map(str::to_string);
+    match verdict {
+        Some(Verdict::Compatible) | Some(Verdict::Unconstrained) => (Some(true), runtime_version, None),
+        Some(Verdict::Incompatible(requirements)) => {
+            (Some(false), runtime_version, Some(requirements))
+        }
+        Some(Verdict::Invalid(_)) => (Some(false), runtime_version, None),
+        Some(Verdict::UnknownRuntime) | None => (None, runtime_version, None),
     }
 }
 
@@ -205,7 +261,8 @@ fn uninspected(spec: &str, name: Option<String>) -> PluginInspect {
         name,
         version: None,
         compatible: None,
-        peers: None,
+        runtime_version: None,
+        requirements: None,
         problem: None,
     }
 }
@@ -247,8 +304,9 @@ mod tests {
         assert_eq!(result.name.as_deref(), Some("dsh-reverse-skill"));
         assert_eq!(result.version.as_deref(), Some("1.0.2"));
         assert_eq!(result.problem, None);
-        assert_eq!(result.compatible, None, "非 DSH 家族 peer：无从判定");
-        assert!(result.peers.is_none());
+        assert_eq!(result.compatible, Some(true), "没有 DSH 版本要求：官方按兼容放行");
+        assert_eq!(result.runtime_version.as_deref(), Some("0.2.0-rc.2"));
+        assert!(result.requirements.is_none());
         assert_eq!(
             spec::local_dir_of("./plugin", &base).as_deref(),
             Some(dir.as_path())
@@ -266,22 +324,90 @@ mod tests {
 
         let compatible = inspect_local("./plugin", &base, Some("0.2.1"));
         assert_eq!(compatible.compatible, Some(true));
+        assert!(compatible.requirements.is_none());
+
+        let incompatible = inspect_local("./plugin", &base, Some("0.1.7"));
+        assert_eq!(incompatible.compatible, Some(false));
+        assert_eq!(incompatible.runtime_version.as_deref(), Some("0.1.7"));
         assert_eq!(
-            compatible
-                .peers
+            incompatible
+                .requirements
                 .as_ref()
                 .and_then(|p| p.get("@deepseek-ai/dsh"))
                 .map(String::as_str),
             Some("^0.2.0")
         );
 
-        let incompatible = inspect_local("./plugin", &base, Some("0.1.7"));
-        assert_eq!(incompatible.compatible, Some(false));
-
-        // 运行时版本未知（核心未装）：保留 peers 但不判定，前端按 Fail-Open 放行
+        // 运行时版本未知（核心未装）：不判定，前端按 Fail-Open 放行
         let unknown = inspect_local("./plugin", &base, None);
         assert_eq!(unknown.compatible, None);
-        assert!(unknown.peers.is_some());
+        assert!(unknown.requirements.is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn issue_1813_plugin_with_pinned_dsh_dependency_is_compatible() {
+        let (base, _) = fixture(
+            "issue-1813",
+            Some(
+                r#"{
+                    "name": "dsh-unified-provider",
+                    "version": "0.1.1",
+                    "engines": { "dsh": "^0.3.0-rc.3", "node": "^24.22.3 || >=26.13.1" },
+                    "peerDependencies": { "@deepseek-ai/dsh": "^0.3.0-rc.3" },
+                    "dependencies": { "@deepseek-ai/dsh-experimental-speech-to-text": "0.3.0-rc.3" }
+                }"#,
+            ),
+        );
+
+        let result = inspect_local("./plugin", &base, Some("0.3.0-rc.4"));
+        assert_eq!(result.compatible, Some(true), "{result:?}");
+        assert!(result.requirements.is_none());
+        assert_eq!(result.runtime_version.as_deref(), Some("0.3.0-rc.4"));
+        assert_eq!(result.name.as_deref(), Some("dsh-unified-provider"));
+        assert_eq!(result.version.as_deref(), Some("0.1.1"));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn local_spec_reports_engines_range_and_runtime_when_incompatible() {
+        let (base, _) = fixture(
+            "engines-range",
+            Some(
+                r#"{
+                    "name": "dsh-future-plugin",
+                    "version": "2.0.0",
+                    "engines": { "dsh": "^0.4.0" },
+                    "peerDependencies": { "@deepseek-ai/dsh": "^0.3.0" }
+                }"#,
+            ),
+        );
+
+        let result = inspect_local("./plugin", &base, Some("0.3.0-rc.4"));
+        assert_eq!(result.compatible, Some(false));
+        assert_eq!(result.runtime_version.as_deref(), Some("0.3.0-rc.4"));
+        assert_eq!(
+            result.requirements.as_ref().and_then(|map| map.get("engines.dsh")).map(String::as_str),
+            Some("^0.4.0")
+        );
+        assert_eq!(result.requirements.as_ref().map(BTreeMap::len), Some(1));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn local_spec_keeps_runtime_version_when_requirements_are_malformed() {
+        let (base, _) = fixture(
+            "malformed-engines",
+            Some(r#"{"name":"dsh-broken","version":"1.0.0","engines":{"dsh":true}}"#),
+        );
+
+        let result = inspect_local("./plugin", &base, Some("0.3.0-rc.4"));
+        assert_eq!(result.compatible, Some(false));
+        assert_eq!(result.runtime_version.as_deref(), Some("0.3.0-rc.4"));
+        assert!(result.requirements.is_none());
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -339,5 +465,40 @@ mod tests {
             assert_eq!(result.compatible, None, "{spec}");
             assert_eq!(result.name, None, "{spec}");
         }
+    }
+
+    #[test]
+    fn inspection_target_for_bare_spec_uses_install_version_selection() {
+        let packument = serde_json::json!({"versions": {
+            "1.0.0": {"engines": {"dsh": "^0.3.0-rc.1"}},
+            "2.0.0": {"engines": {"dsh": "^0.4.0"}}
+        }});
+        assert_eq!(
+            inspection_target("dsh-demo", None, None, Some(&packument), Some("0.3.0-rc.4")),
+            "1.0.0"
+        );
+        assert_eq!(
+            inspection_target("dsh-demo@latest", Some("latest"), None, Some(&packument), Some("0.3.0-rc.4")),
+            "latest"
+        );
+        assert_eq!(
+            inspection_target("dsh-demo@2.0.0", Some("2.0.0"), Some("2.0.0"), Some(&packument), Some("0.3.0-rc.4")),
+            "2.0.0"
+        );
+        assert_eq!(
+            inspection_target("dsh-demo", None, None, None, Some("0.3.0-rc.4")),
+            "latest"
+        );
+        assert_eq!(
+            inspection_target("dsh-demo", None, None, Some(&packument), None),
+            "latest"
+        );
+        let only_incompatible = serde_json::json!({"versions": {
+            "2.0.0": {"engines": {"dsh": "^0.4.0"}}
+        }});
+        assert_eq!(
+            inspection_target("dsh-demo", None, None, Some(&only_incompatible), Some("0.3.0-rc.4")),
+            "latest"
+        );
     }
 }

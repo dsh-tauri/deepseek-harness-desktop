@@ -22,7 +22,17 @@ const { manager, openDialog, mocks, hmrStatus, settingState, settingUpdate } = v
 
 vi.mock('@/hooks/use-plugins-manager', () => ({ useDshPluginsManager: () => manager }))
 vi.mock('@overlastic/react', () => ({ useOverlay: () => openDialog }))
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, params?: Record<string, unknown>) => {
+      if (key === 'plugins.search_incompatible_detail' && params)
+        return `${key} ${String(params.version)} ${String(params.requirements)}`
+      if (key === 'plugins.search_incompatible_runtime' && params)
+        return `${key} ${String(params.version)}`
+      return key
+    },
+  }),
+}))
 // useMutation 桩会真正执行传入的 mutationFn：命令名与参数由用例断言，而不是断言「调用了 mutate」。
 vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: mocks.invalidate, setQueryData: mocks.setQueryData }),
@@ -374,7 +384,14 @@ describe('incompatible plugin install', () => {
 
   it('shows the resolved version of an incompatible spec without blocking the install', async () => {
     manager.search.mockResolvedValue([
-      { spec: 'dsh-a', name: 'dsh-a', version: '1.0.0', compatible: false },
+      {
+        spec: 'dsh-a',
+        name: 'dsh-a',
+        version: '1.0.0',
+        compatible: false,
+        runtimeVersion: '0.3.0-rc.4',
+        requirements: { 'engines.dsh': '^0.4.0' },
+      },
     ])
     render(<ConfigPlugin />)
     const input = screen.getByPlaceholderText('plugins.install_placeholder')
@@ -382,7 +399,74 @@ describe('incompatible plugin install', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'plugins.install' })))
 
     expect(await screen.findByText('plugins.search_incompatible_badge')).toBeTruthy()
+    expect(screen.getByTestId('dsh-plugin-incompatible-detail').textContent)
+      .toBe('plugins.search_incompatible_detail 0.3.0-rc.4 engines.dsh ^0.4.0')
     expect(manager.install).toHaveBeenCalledWith(['dsh-a'])
+  })
+
+  it('does not mark a compatible spec as incompatible and still installs it', async () => {
+    manager.search.mockResolvedValue([
+      {
+        spec: 'dsh-unified-provider@0.1.1',
+        name: 'dsh-unified-provider',
+        version: '0.1.1',
+        compatible: true,
+        runtimeVersion: '0.3.0-rc.4',
+      },
+    ])
+    render(<ConfigPlugin />)
+    const input = screen.getByPlaceholderText('plugins.install_placeholder')
+    await act(async () => fireEvent.change(input, { target: { value: 'dsh-unified-provider@0.1.1' } }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'plugins.install' })))
+
+    expect(await screen.findByText('dsh-unified-provider@0.1.1')).toBeTruthy()
+    expect(screen.getByText('0.1.1')).toBeTruthy()
+    expect(screen.queryByText('plugins.search_incompatible_badge')).toBeNull()
+    expect(screen.queryByTestId('dsh-plugin-incompatible-detail')).toBeNull()
+    expect(manager.install).toHaveBeenCalledWith(['dsh-unified-provider@0.1.1'])
+  })
+
+  it('lists every unmet requirement range next to the current DSH version', async () => {
+    manager.search.mockResolvedValue([
+      {
+        spec: 'dsh-b',
+        name: 'dsh-b',
+        version: '2.0.0',
+        compatible: false,
+        runtimeVersion: '0.3.0-rc.4',
+        requirements: {
+          'engines.dsh': '^0.4.0',
+          '@deepseek-ai/dsh-tools': '^0.4.0',
+        },
+      },
+    ])
+    render(<ConfigPlugin />)
+    const input = screen.getByPlaceholderText('plugins.install_placeholder')
+    await act(async () => fireEvent.change(input, { target: { value: 'dsh-b' } }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'plugins.install' })))
+
+    expect((await screen.findByTestId('dsh-plugin-incompatible-detail')).textContent)
+      .toBe('plugins.search_incompatible_detail 0.3.0-rc.4 engines.dsh ^0.4.0, @deepseek-ai/dsh-tools ^0.4.0')
+  })
+
+  it('still shows the current DSH version when requirements could not be parsed', async () => {
+    manager.search.mockResolvedValue([
+      {
+        spec: 'dsh-broken',
+        name: 'dsh-broken',
+        version: '1.0.0',
+        compatible: false,
+        runtimeVersion: '0.3.0-rc.4',
+      },
+    ])
+    render(<ConfigPlugin />)
+    const input = screen.getByPlaceholderText('plugins.install_placeholder')
+    await act(async () => fireEvent.change(input, { target: { value: 'dsh-broken' } }))
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'plugins.install' })))
+
+    expect(await screen.findByText('plugins.search_incompatible_badge')).toBeTruthy()
+    expect((await screen.findByTestId('dsh-plugin-incompatible-detail')).textContent)
+      .toBe('plugins.search_incompatible_runtime 0.3.0-rc.4')
   })
 })
 

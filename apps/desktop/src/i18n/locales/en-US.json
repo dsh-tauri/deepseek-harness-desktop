@@ -414,6 +414,8 @@
   "plugins.install": "Install",
   "plugins.install_placeholder": "Enter a plugin package or spec (comma-separated for multiple)",
   "plugins.search_incompatible_badge": "Incompatible",
+  "plugins.search_incompatible_detail": "Current DSH {{version}}, plugin requires {{requirements}}",
+  "plugins.search_incompatible_runtime": "Current DSH {{version}}",
   "plugins.search_not_found": "Not found in registry",
   "plugins.search_network": "Registry lookup failed",
   "plugins.search_unsupported": "Source not supported yet",
