@@ -46,7 +46,7 @@
 
 - 🪶 **原生桌面** — Rust 与 Tauri 2 的命令、ACL 层，窗口和界面由安装包内置的 Electron / Chromium 运行时（`tauri-runtime-electron`）渲染，前端为 React 19 + HeroUI 3。
 - 🔄 **运行时与内核管理** — 复用兼容的本地工具链，缺失时准备受管的 npm、pnpm 与 Harness 内核；Electron 运行时同时提供 Node，不再单独下载 Node。支持内核版本切换、ASAR / 目录格式切换、托管依赖根迁移与本地 CLI 内核更新。
-- 🧩 **插件管理** — 9 个内置插件；支持本地路径安装、内置插件停用、社区插件安装、升级、卸载、错误查看与预设管理。
+- 🧩 **插件管理** — 8 个内置插件；支持本地路径安装、内置插件停用、社区插件安装、升级、卸载、错误查看与预设管理。
 - 🗂️ **档案配置** — 分别管理插件与设置，支持档案数据迁移、备份、克隆与还原。
 - 💽 **数据目录** — 在**配置 → 数据**查看、迁移与回滚 `$DSH_HOME`，并提供档案备份与全量恢复归档导出。
 - ⌨️ **命令行集成** — 通过托管 shim 提供 `dsh` / `pnpm`，需要时由随包 Electron 以 Node 模式执行，不是全局 npm 内核安装。
@@ -62,7 +62,6 @@
 - [DSH Tailwind](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-taiwind) — 共享 Tailwind CSS 样式层，由各插件客户端包统一编译
 - [DSH Tauri](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri) — 桌面桥、原生功能与面板入口
 - [DSH Tauri UI](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-ui) — 桌面设置侧栏、设置分区与共享 UI 组件
-- [DSH Unified Model](https://github.com/undsh/dsh-unified-model) — 模型优先的统一模型选择器，支持变体标签、倍率与推理强度滑块
 - [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — 管理多家模型服务商，支持自定义网关、模型发现与语音识别
 - [DSH Tauri Archive](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-archive) — 会话归档与恢复
 - [DSH Tauri Model](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-model) — 模型提供商、模型与参数配置

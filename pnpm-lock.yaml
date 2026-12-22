@@ -71,12 +71,9 @@ catalogs:
     dsh-taiwind:
       specifier: ^0.4.1
       version: 0.4.1
-    dsh-unified-model:
-      specifier: ^0.8.1
-      version: 0.8.1
     dsh-unified-provider:
-      specifier: ^0.1.4
-      version: 0.1.4
+      specifier: ^0.1.5
+      version: 0.1.5
     fake-indexeddb:
       specifier: ^6.2.6
       version: 6.2.7
@@ -804,12 +801,9 @@ importers:
       dsh-tauri-ui:
         specifier: workspace:*
         version: link:../builtin-plugin-ui
-      dsh-unified-model:
-        specifier: 'catalog:'
-        version: 0.8.1(@earendil-works/pi-ai@1.4.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@8.12.4)(ws@8.22.1)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       dsh-unified-provider:
         specifier: 'catalog:'
-        version: 0.1.4(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-experimental-speech-to-text@0.3.0-rc.3(f25e7cddbba1dcf09b0f7f00d73a4f6e))(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.1.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-experimental-speech-to-text@0.3.0-rc.3(f25e7cddbba1dcf09b0f7f00d73a4f6e))(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
 
   packages/builtin-plugin-config:
     devDependencies:
@@ -4198,26 +4192,8 @@ packages:
     resolution: {integrity: sha512-CgKnUY2SWPQltOYxdunOaIPERx8362NOqMdRVhQoGEpFS9dHYVGseuZxDCVXpbdHNxQk0ddflYDfBcal12gzjA==}
     engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
 
-  dsh-unified-model@0.8.1:
-    resolution: {integrity: sha512-tzJkNkUysyaMSB43aNkAoQIL7Ae1OuBQm33clRmyBXx17BoxTt/94+M/Q45DFUciwcT4PVFC203p+I8n18FFnA==}
-    engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
-    peerDependencies:
-      '@deepseek-ai/dsh': '>=0.3.0-alpha.1'
-      '@earendil-works/pi-ai': ^1.1.0
-      react: '>=18.0.0'
-      react-dom: '>=18.0.0'
-    peerDependenciesMeta:
-      '@deepseek-ai/dsh':
-        optional: true
-      '@earendil-works/pi-ai':
-        optional: true
-      react:
-        optional: true
-      react-dom:
-        optional: true
-
-  dsh-unified-provider@0.1.4:
-    resolution: {integrity: sha512-JzXWqS2DhDxvXMzZ87AM/96dPwodU6ERIGa5nmDCia2gLFfANgOYJif34WRCdJWtq86XjXrdiJFWN+plfshk7Q==}
+  dsh-unified-provider@0.1.5:
+    resolution: {integrity: sha512-KOiNfznbkpwFBQoRvFewHPO3kKwcNJLu6az8DrBQrXbIpurGz1FHm0OCbqq8dkBtcy6TYw746ag1gmi0QSvh+g==}
     engines: {dsh: ^0.3.0-rc.1, node: ^24.22.3 || >=26.13.1}
     peerDependencies:
       '@deepseek-ai/dsh': ^0.3.0-rc.1
@@ -9935,15 +9911,7 @@ snapshots:
       postcss: 8.5.20
       tailwindcss: 4.3.3
 
-  dsh-unified-model@0.8.1(@earendil-works/pi-ai@1.4.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@8.12.4)(ws@8.22.1)(zod@4.6.7))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
-    dependencies:
-      dsh-taiwind: 0.4.1
-    optionalDependencies:
-      '@earendil-works/pi-ai': 1.4.0(@aws-sdk/credential-provider-node@3.972.92)(@smithy/signature-v4@5.7.5)(undici@8.12.4)(ws@8.22.1)(zod@4.6.7)
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-
-  dsh-unified-provider@0.1.4(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-experimental-speech-to-text@0.3.0-rc.3(f25e7cddbba1dcf09b0f7f00d73a4f6e))(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3):
+  dsh-unified-provider@0.1.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-experimental-speech-to-text@0.3.0-rc.3(f25e7cddbba1dcf09b0f7f00d73a4f6e))(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3):
     dependencies:
       dsh-h3: 0.3.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
       dsh-taiwind: 0.4.1
