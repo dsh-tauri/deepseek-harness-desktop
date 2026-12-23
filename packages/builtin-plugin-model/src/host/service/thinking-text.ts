@@ -1,4 +1,4 @@
-import type { GenerateOptions, StreamChunk } from 'dsh-tauri'
+import type { GenerateOptions, StreamChunk } from 'dsh-ti'
 
 const OPEN = '<thinking>'
 const CLOSE = '</thinking>'

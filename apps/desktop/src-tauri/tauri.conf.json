@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DSH Tauri",
+  "productName": "DSH Ti",
   "version": "0.39.2",
-  "identifier": "dsh-tauri",
+  "identifier": "dsh-ti",
   "build": {
     "beforeBuildCommand": "pnpm -w build:plugins && pnpm build",
     "beforeBundleCommand": "node scripts/macos-sign.mjs",
@@ -78,10 +78,12 @@
           "libudev1"
         ],
         "conflicts": [
-          "deepseek-harness-desktop"
+          "deepseek-harness-desktop",
+          "dsh-tauri"
         ],
         "replaces": [
-          "deepseek-harness-desktop"
+          "deepseek-harness-desktop",
+          "dsh-tauri"
         ],
         "postInstallScript": "templates/linux/postinst.sh",
         "postRemoveScript": "templates/linux/postrm.sh",

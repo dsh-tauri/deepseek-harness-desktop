@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   }),
 }))
 
-vi.mock('dsh-tauri/client', async () => ({
+vi.mock('dsh-ti/client', async () => ({
   isNativeNotificationAvailable: (await import('../../../../builtin-plugin-tauri/src/client/service/tauri')).isNativeNotificationAvailable,
   getCurrentWindow: () => ({ label: 'window-2' }),
   invoke: mocks.invoke,

@@ -1,5 +1,5 @@
 import type { SettingsUiState } from './settings.types'
-import { defineStore } from 'dsh-tauri/client'
+import { defineStore } from 'dsh-ti/client'
 
 export const settings = defineStore({
   state: (): SettingsUiState => ({

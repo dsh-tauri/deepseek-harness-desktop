@@ -11,7 +11,7 @@ Version:        @VERSION@
 Release:        @RELEASE@%{?dist}
 Summary:        @SUMMARY@
 License:        MIT
-URL:            https://github.com/dsh-tauri/deepseek-harness-desktop
+URL:            https://github.com/dsh-ti/deepseek-harness-desktop
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64 aarch64
 
@@ -35,6 +35,7 @@ Requires:       nss
 Requires:       mesa-libgbm
 Requires:       libdrm
 Conflicts:      @CONFLICTS@
+Obsoletes:      @OBSOLETES@
 
 %description
 @DESCRIPTION@

@@ -19,7 +19,7 @@ const REMOTE_RUNTIME_EFFECT = `${REMOTE_PLUGIN_NAME}: host runtime`
 
 export const name = REMOTE_PLUGIN_NAME
 
-/** `connection` 供 dsh-tauri 的请求 guard 读取宿主上下文；未注入时管理路由会全部被拒。 */
+/** `connection` 供 dsh-ti 的请求 guard 读取宿主上下文；未注入时管理路由会全部被拒。 */
 export const inject = ['webServer', 'connection']
 
 export const Config: z<RemoteConfig> = ConfigSchema

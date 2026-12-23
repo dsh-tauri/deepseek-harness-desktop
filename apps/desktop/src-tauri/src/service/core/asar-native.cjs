@@ -13,7 +13,7 @@ const CACHE_VERSION = '2'
 const registrations = new Map()
 
 // 目录联接和符号链接让同一个归档、缓存、模块同时存在两种写法。按真实路径归一再比较，
-// 否则本机 C:\Users\<user>\AppData\Roaming\dsh-tauri 指向 E:\DSH-Tauri-data 时，
+// 否则本机 C:\Users\<user>\AppData\Roaming\dsh-ti 指向 E:\DSH-Tauri-data 时，
 // 归档里解析出来的模块路径会被判成“归档之外”，缓存永远不生效，Electron 只能每个进程
 // 重新解包一次原生模块，在 %TEMP% 里留下一份 .tmp.node。
 // 注意用 fs.realpathSync 而不是 fs.realpathSync.native：归档内部的路径只有前者能解析。

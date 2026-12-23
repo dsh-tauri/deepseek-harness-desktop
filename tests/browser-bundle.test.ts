@@ -33,7 +33,7 @@ it.each([undefined, true, false])('desktop bundle activates Browser under a web 
     },
   }
   ctx.loader.builtins.carrier = { apply() {} }
-  await ctx.loader.root.update(entries.map(entry => entry.name === 'dsh-tauri' ? { ...entry, name: 'cordis:carrier' } : entry))
+  await ctx.loader.root.update(entries.map(entry => entry.name === 'dsh-ti' ? { ...entry, name: 'cordis:carrier' } : entry))
   await ctx.loader.await()
   expect(ctx.loader.resolve('ui-sidebar-browser').disabled).toBe(override === true)
   expect(active).toBe(override === true ? 0 : 1)

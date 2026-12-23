@@ -20,7 +20,7 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
       setter.call(theme, preference)
   }
   const style = document.createElement('style')
-  style.id = 'dsh-tauri:appearance'
+  style.id = 'dsh-ti:appearance'
   style.dataset.plugin = PLUGIN_ID
   document.head.append(style)
   let current: Appearance | undefined
@@ -108,7 +108,7 @@ export const registerAppearance = defineRegister<ClientContext>((controller, ctx
       tokens['--dsw-alias-bg-base'] = { dark: 'transparent', light: 'transparent' }
       tokens['--dsw-specific-sidebar-fill'] = { dark: 'transparent', light: 'transparent' }
     }
-    removeTokens = Object.keys(tokens).length ? theme.overrideTokens('dsh-tauri:appearance', tokens) : undefined
+    removeTokens = Object.keys(tokens).length ? theme.overrideTokens('dsh-ti:appearance', tokens) : undefined
     updateStyles()
     void emit('dsh://appearance:applied')
     if (terminalChanged) {

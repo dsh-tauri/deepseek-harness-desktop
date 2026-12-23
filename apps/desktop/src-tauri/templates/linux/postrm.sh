@@ -16,7 +16,7 @@ profile_exe() {
 
 parser=$(parser_bin) || parser=
 
-for profile_file in /etc/apparmor.d/dsh-tauri-*; do
+for profile_file in /etc/apparmor.d/dsh-ti-*; do
     [ -f "$profile_file" ] || continue
     exe=$(profile_exe "$profile_file")
     [ -n "$exe" ] || continue

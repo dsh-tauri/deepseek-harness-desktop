@@ -1,4 +1,4 @@
-import type { HostContext } from 'dsh-tauri'
+import type { HostContext } from 'dsh-ti'
 import { PLUGIN_ID } from '../shared/constants'
 import { handleSessionEvent } from './events/session-event'
 import { server } from './server'

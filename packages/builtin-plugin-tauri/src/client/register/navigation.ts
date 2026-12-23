@@ -87,7 +87,7 @@ function consumeInjectedSession(controller: RegisterController, adapter: ClientA
 
   cancelPoll = controller.interval(open, NAVIGATION_POLL_MS)
   cancelTimeout = controller.timeout(
-    () => settle(`dsh-tauri: session ${sessionId} was not opened (missing from the list or no openSession capability)`),
+    () => settle(`dsh-ti: session ${sessionId} was not opened (missing from the list or no openSession capability)`),
     NAVIGATION_TIMEOUT_MS,
   )
   open()
@@ -102,7 +102,7 @@ export const navigationFeature = defineRegister<ClientContext>((controller, ctx,
   })
 
   const { sessionId, presentation, sidebarLayout, consumed } = takeInjectedNavigation()
-  console.warn('[dsh-tauri] navigation: injected', { sessionId, presentation, consumed })
+  console.warn('[dsh-ti] navigation: injected', { sessionId, presentation, consumed })
   controller.add(() => {
     const pendingSession = sessionId !== undefined && !injectedSessionConsumed(sessionId)
     const pendingPresentation = presentation === PRESENTATION_FULL_SIDEBAR

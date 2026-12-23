@@ -4,7 +4,7 @@ import { emit, invoke } from '../service/tauri'
 import { reportPluginError } from '../utils/error'
 import { defineRegister } from './index'
 
-const OPEN_WINDOW_ATTRIBUTE = 'data-dsh-tauri-open-window'
+const OPEN_WINDOW_ATTRIBUTE = 'data-dsh-ti-open-window'
 
 const FULLSCREEN_SELECTOR = '[data-sidebar-right-mode]'
 
@@ -17,13 +17,13 @@ const SESSION_SELECTOR = '[data-sidebar-right-session]'
 const TAB_SELECTOR = '[data-dockkit-tab]'
 const TAB_CLOSE_SELECTOR = '[data-dockkit-tab-close]'
 
-export const FULL_SIDEBAR_ATTRIBUTE = 'data-dsh-tauri-full-sidebar'
+export const FULL_SIDEBAR_ATTRIBUTE = 'data-dsh-ti-full-sidebar'
 
 export const PRESENTATION_FULL_SIDEBAR = 'full-sidebar'
 
 const LAYOUT_STORAGE_PREFIX = 'dsh.sidebar-right.v1.'
 
-const LAYOUT_ISOLATED_ATTRIBUTE = 'data-dsh-tauri-layout-isolated'
+const LAYOUT_ISOLATED_ATTRIBUTE = 'data-dsh-ti-layout-isolated'
 
 export function isolateSidebarLayout(sessionId: string, sidebarLayout?: string): void {
   if (document.documentElement.hasAttribute(LAYOUT_ISOLATED_ATTRIBUTE))
@@ -217,15 +217,15 @@ function place(tooltip: Tooltip): void {
 
 export function closeWhenArchived(controller: RegisterController, sessionId: string): void {
   if (typeof EventSource === 'undefined') {
-    console.warn('[dsh-tauri] archive-watch: no EventSource')
+    console.warn('[dsh-ti] archive-watch: no EventSource')
     return
   }
   const source = new EventSource(ARCHIVE_STREAM_PATH)
-  console.warn('[dsh-tauri] archive-watch: subscribe', { sessionId, url: ARCHIVE_STREAM_PATH })
+  console.warn('[dsh-ti] archive-watch: subscribe', { sessionId, url: ARCHIVE_STREAM_PATH })
   let closing = false
   controller.add(() => source.close())
-  source.addEventListener('open', () => console.warn('[dsh-tauri] archive-watch: open'))
-  source.addEventListener('error', () => console.warn('[dsh-tauri] archive-watch: error', { readyState: source.readyState }))
+  source.addEventListener('open', () => console.warn('[dsh-ti] archive-watch: open'))
+  source.addEventListener('error', () => console.warn('[dsh-ti] archive-watch: error', { readyState: source.readyState }))
   source.addEventListener('message', (event) => {
     if (closing)
       return
@@ -234,7 +234,7 @@ export function closeWhenArchived(controller: RegisterController, sessionId: str
       return
     closing = true
     source.close()
-    console.warn('[dsh-tauri] archive-watch: closing archived window', { sessionId })
+    console.warn('[dsh-ti] archive-watch: closing archived window', { sessionId })
     void emit('dsh://window:close')
   })
 }
@@ -293,7 +293,7 @@ export function presentFullSidebar(controller: RegisterController, sessionId?: s
     unhook()
     document.documentElement.setAttribute(FULL_SIDEBAR_ATTRIBUTE, FULL_SIDEBAR_READY)
     document.body?.style.removeProperty('visibility')
-    console.warn('[dsh-tauri] present: ready', { ticks })
+    console.warn('[dsh-ti] present: ready', { ticks })
     void emit(FULL_SIDEBAR_READY_MESSAGE)
   }
 }

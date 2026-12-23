@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { emit } from 'dsh-tauri/client'
+import { emit } from 'dsh-ti/client'
 import { useState } from 'react'
 import { Button } from '../components/button'
 import { locale } from '../locales'

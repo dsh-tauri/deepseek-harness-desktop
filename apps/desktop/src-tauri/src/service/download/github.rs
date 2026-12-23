@@ -13,9 +13,9 @@
 use crate::config;
 
 /// GitHub API 地址（未认证限流 60 次/小时/IP，仅供每次启动检查一次）
-const DSH_PKG_GITHUB_API: &str = "https://api.github.com/repos/dsh-tauri/deepseek-harness-pkg";
+const DSH_PKG_GITHUB_API: &str = "https://api.github.com/repos/dsh-ti/deepseek-harness-pkg";
 /// pkg 仓库 HTML 来源；`releases.atom` 走 github.com 而非 api.github.com，不受未认证限流约束。
-const DSH_PKG_REPO: &str = "https://github.com/dsh-tauri/deepseek-harness-pkg";
+const DSH_PKG_REPO: &str = "https://github.com/dsh-ti/deepseek-harness-pkg";
 const GITHUB_RELEASES_PAGE_SIZE: usize = 100;
 
 /// 最新 Harness 发行版信息（版本 tag + 对应 commit hash）
@@ -829,7 +829,7 @@ mod tests {
     const WINDOWS_ARM_ASSET_ROW: &str = r#"<li data-view-component="true" class="Box-row d-flex flex-column flex-md-row">
       <div data-view-component="true" class="d-flex flex-justify-start flex-items-center col-12 col-lg-6">
         <span class="d-flex flex-items-start">
-          <a href="/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.2.2-rc.1-41838008646/deepseek-harness-pkg-windows-arm64.asar.zip" rel="nofollow" data-turbo="false" class="wb-break-all">
+          <a href="/dsh-ti/deepseek-harness-pkg/releases/download/dsh-0.2.2-rc.1-41838008646/deepseek-harness-pkg-windows-arm64.asar.zip" rel="nofollow" data-turbo="false" class="wb-break-all">
             <span class="text-bold">deepseek-harness-pkg-windows-arm64.asar.zip</span>
           </a>
         </span>
@@ -844,7 +844,7 @@ mod tests {
     fn digest_does_not_leak_from_next_asset_row() {
         let html = format!(
             r#"<li data-view-component="true" class="Box-row d-flex flex-column flex-md-row">
-              <a href="/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.2.2-rc.1-41838008646/deepseek-harness-pkg-windows.asar.zip" rel="nofollow" data-turbo="false" class="wb-break-all">
+              <a href="/dsh-ti/deepseek-harness-pkg/releases/download/dsh-0.2.2-rc.1-41838008646/deepseek-harness-pkg-windows.asar.zip" rel="nofollow" data-turbo="false" class="wb-break-all">
                 <span class="text-bold">deepseek-harness-pkg-windows.asar.zip</span>
               </a>
             </li>{WINDOWS_ARM_ASSET_ROW}"#
@@ -1038,10 +1038,10 @@ mod tests {
     fn release_metadata_selects_windows_arm_asar_url_and_digest() {
         let release = serde_json::json!({"assets": [
             {"name": "deepseek-harness-pkg-windows.asar.zip", "browser_download_url": "https://example.invalid/x64", "digest": "sha256:wrong-platform"},
-            {"name": "deepseek-harness-pkg-windows-arm64.asar.zip", "browser_download_url": "https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.2.2-rc.1-41838008646/deepseek-harness-pkg-windows-arm64.asar.zip", "digest": "sha256:25cc1ab0a88818f30034e9d806d95bd743445eb9ce0e8ac62806ab6b51e6c9da"}
+            {"name": "deepseek-harness-pkg-windows-arm64.asar.zip", "browser_download_url": "https://github.com/dsh-ti/deepseek-harness-pkg/releases/download/dsh-0.2.2-rc.1-41838008646/deepseek-harness-pkg-windows-arm64.asar.zip", "digest": "sha256:25cc1ab0a88818f30034e9d806d95bd743445eb9ce0e8ac62806ab6b51e6c9da"}
         ]});
         assert_eq!(release_asset_metadata(Some(&release), "dsh-0.2.2-rc.1-41838008646", "deepseek-harness-pkg-windows-arm64.asar.zip", true).unwrap(), (
-            "https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.2.2-rc.1-41838008646/deepseek-harness-pkg-windows-arm64.asar.zip".to_string(),
+            "https://github.com/dsh-ti/deepseek-harness-pkg/releases/download/dsh-0.2.2-rc.1-41838008646/deepseek-harness-pkg-windows-arm64.asar.zip".to_string(),
             Some("sha256:25cc1ab0a88818f30034e9d806d95bd743445eb9ce0e8ac62806ab6b51e6c9da".to_string())
         ));
     }

@@ -23,8 +23,8 @@ const STARTUP_APPROVED_REGISTRY_KEY: &str =
 /// 稳定版保留旧启动项名称，避免改名后丢失已启用状态；夜间版和开发态独立注册。
 pub fn app_name(identifier: &str) -> &'static str {
     match (identifier, cfg!(debug_assertions)) {
-        ("dsh-tauri-nightly", true) => "DSH Tauri Nightly Dev",
-        ("dsh-tauri-nightly", false) => "DSH Tauri Nightly",
+        ("dsh-ti-nightly", true) => "DSH Ti Nightly Dev",
+        ("dsh-ti-nightly", false) => "DSH Ti Nightly",
         (_, true) => "Deepseek Harness Desktop Dev",
         (_, false) => "Deepseek Harness Desktop",
     }
@@ -270,20 +270,20 @@ mod tests {
     #[test]
     fn stable_autostart_name_preserves_existing_registration() {
         #[cfg(debug_assertions)]
-        assert_eq!(super::app_name("dsh-tauri"), "Deepseek Harness Desktop Dev");
+        assert_eq!(super::app_name("dsh-ti"), "Deepseek Harness Desktop Dev");
         #[cfg(not(debug_assertions))]
-        assert_eq!(super::app_name("dsh-tauri"), "Deepseek Harness Desktop");
+        assert_eq!(super::app_name("dsh-ti"), "Deepseek Harness Desktop");
     }
 
     #[test]
     fn nightly_autostart_name_has_separate_registration() {
         #[cfg(debug_assertions)]
         assert_eq!(
-            super::app_name("dsh-tauri-nightly"),
-            "DSH Tauri Nightly Dev"
+            super::app_name("dsh-ti-nightly"),
+            "DSH Ti Nightly Dev"
         );
         #[cfg(not(debug_assertions))]
-        assert_eq!(super::app_name("dsh-tauri-nightly"), "DSH Tauri Nightly");
+        assert_eq!(super::app_name("dsh-ti-nightly"), "DSH Ti Nightly");
     }
 
     #[cfg(windows)]
@@ -401,8 +401,8 @@ mod tests {
                 assert!(content.contains(&format!("<string>{}</string>", old_executable.display())));
             }
             let mut context = mock_context(noop_assets());
-            context.config_mut().identifier = "dsh-tauri".into();
-            context.config_mut().product_name = Some("DSH Tauri".into());
+            context.config_mut().identifier = "dsh-ti".into();
+            context.config_mut().product_name = Some("DSH Ti".into());
             let app = mock_builder().build(context).unwrap();
             super::init(app.handle()).unwrap();
             assert_eq!(super::is_enabled(app.handle()).unwrap(), enabled);

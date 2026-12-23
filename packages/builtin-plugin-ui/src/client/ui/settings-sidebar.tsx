@@ -1,10 +1,10 @@
-import type { SessionListState } from 'dsh-tauri/client'
+import type { SessionListState } from 'dsh-ti/client'
 import type { CSSProperties, ReactElement, PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import type { IconComponent } from '../components/icon'
 import type { SelectorHook } from '../types/selector'
 import { useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SlotOutlet } from '@deepseek-ai/dsh-client-ui-renderer'
-import { clamp, cn, isEmpty, useEventListener, useStore } from 'dsh-tauri/client'
+import { clamp, cn, isEmpty, useEventListener, useStore } from 'dsh-ti/client'
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from '../components/icon'
 import { ArrowLeft, Cubes3Overlap, Database, Gear, LayoutSplitSideContentRight, PersonPencil, Puzzle, Server, Smartphone, Tray } from '../components/icons'
@@ -32,9 +32,9 @@ const Icons: Record<string, IconComponent | undefined> = {
   'models': Database,
   'dsh-bridge': Smartphone,
   'agent-presets': Cubes3Overlap,
-  'dsh-tauri-archive': Tray,
+  'dsh-ti-archive': Tray,
   'plugins': Puzzle,
-  'dsh-tauri-remote': Server,
+  'dsh-ti-remote': Server,
   'better-sidebar': LayoutSplitSideContentRight,
 }
 
@@ -127,7 +127,7 @@ export function SettingsSidebar(_props: SettingsSidebarProps): ReactElement | nu
         ref={dialogRef}
         style={ui.open ? undefined : { visibility: 'hidden', contentVisibility: 'hidden', pointerEvents: 'none' }}
         className="fixed inset-0 z-[1000] flex bg-[var(--dsw-specific-sidebar-fill)] text-primary"
-        data-slot-sidebar="dsh-tauri-ui"
+        data-slot-sidebar="dsh-ti-ui"
         data-shortcut-modal="settings"
         role="dialog"
         aria-modal="true"

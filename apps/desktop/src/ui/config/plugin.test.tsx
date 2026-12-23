@@ -93,14 +93,14 @@ vi.mock('@heroui/react', () => ({
 
 function plugin(overrides: Partial<Plugin> = {}): Plugin {
   return {
-    id: 'dsh-tauri-archive',
-    name: 'DSH Tauri Archive',
+    id: 'dsh-ti-archive',
+    name: 'DSH Ti Archive',
     internal: true,
     disabled: false,
     version: '1.0.0',
     description: '',
     repoUrl: '',
-    path: 'D:/dsh/profiles/desktop/node_modules/dsh-tauri-archive',
+    path: 'D:/dsh/profiles/desktop/node_modules/dsh-ti-archive',
     bundled: true,
     recommended: false,
     fix: false,
@@ -163,7 +163,7 @@ describe('built-in plugin toggles', () => {
     }))
     expect(manager.disable).not.toHaveBeenCalled()
     await act(async () => confirm())
-    expect(manager.disable).toHaveBeenCalledExactlyOnceWith('dsh-tauri-archive')
+    expect(manager.disable).toHaveBeenCalledExactlyOnceWith('dsh-ti-archive')
   })
 
   it('does not disable when the risk dialog is cancelled', async () => {
@@ -179,7 +179,7 @@ describe('built-in plugin toggles', () => {
     showBuiltIn()
     expect(screen.queryByRole('button', { name: 'plugins.disable' })).toBeNull()
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'plugins.enable' })))
-    expect(manager.enable).toHaveBeenCalledExactlyOnceWith('dsh-tauri-archive')
+    expect(manager.enable).toHaveBeenCalledExactlyOnceWith('dsh-ti-archive')
     expect(openDialog).not.toHaveBeenCalled()
   })
 
@@ -187,7 +187,7 @@ describe('built-in plugin toggles', () => {
     manager.installed = [plugin({ internal: false })]
     render(<ConfigPlugin />)
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'plugins.disable' })))
-    expect(manager.disable).toHaveBeenCalledExactlyOnceWith('dsh-tauri-archive')
+    expect(manager.disable).toHaveBeenCalledExactlyOnceWith('dsh-ti-archive')
     expect(openDialog).not.toHaveBeenCalled()
   })
 })
@@ -563,7 +563,7 @@ describe('plugin title link fallback', () => {
   function renderManaged(overrides: Partial<Plugin> = {}) {
     manager.installed = [plugin({ internal: false, ...overrides })]
     render(<ConfigPlugin />)
-    return screen.getByRole('button', { name: overrides.name ?? 'DSH Tauri Archive' })
+    return screen.getByRole('button', { name: overrides.name ?? 'DSH Ti Archive' })
   }
 
   it('opens the repository URL when repoUrl is a valid http(s) link', async () => {
@@ -588,7 +588,7 @@ describe('plugin title link fallback', () => {
     const title = renderManaged({ repoUrl: 'ftp://example.com/plugin' })
     await act(async () => fireEvent.click(title))
     expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('open_external_url', {
-      url: 'https://www.npmjs.com/package/dsh-tauri-archive',
+      url: 'https://www.npmjs.com/package/dsh-ti-archive',
     })
     expect(mocks.toast).not.toHaveBeenCalled()
   })
@@ -626,12 +626,12 @@ describe('plugin title link fallback', () => {
     })
     const title = renderManaged({
       repoUrl: 'https://github.com/acme/dsh-demo',
-      path: 'D:/dsh/profiles/desktop/node_modules/dsh-tauri-archive',
+      path: 'D:/dsh/profiles/desktop/node_modules/dsh-ti-archive',
     })
     await act(async () => fireEvent.click(title))
     expect(mocks.invoke.mock.calls).toEqual([
       ['open_external_url', { url: 'https://github.com/acme/dsh-demo' }],
-      ['open_dir', { path: 'D:/dsh/profiles/desktop/node_modules/dsh-tauri-archive' }],
+      ['open_dir', { path: 'D:/dsh/profiles/desktop/node_modules/dsh-ti-archive' }],
     ])
     expect(mocks.toast).not.toHaveBeenCalled()
   })
@@ -648,12 +648,12 @@ describe('plugin title link fallback', () => {
     mocks.invoke.mockRejectedValue(new Error('OPEN_FAILED'))
     const title = renderManaged({
       repoUrl: 'https://github.com/acme/dsh-demo',
-      path: 'D:/dsh/profiles/desktop/node_modules/dsh-tauri-archive',
+      path: 'D:/dsh/profiles/desktop/node_modules/dsh-ti-archive',
     })
     await act(async () => fireEvent.click(title))
     expect(mocks.invoke.mock.calls).toEqual([
       ['open_external_url', { url: 'https://github.com/acme/dsh-demo' }],
-      ['open_dir', { path: 'D:/dsh/profiles/desktop/node_modules/dsh-tauri-archive' }],
+      ['open_dir', { path: 'D:/dsh/profiles/desktop/node_modules/dsh-ti-archive' }],
     ])
     expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('messages.open_link_failed', { variant: 'danger' })
   })

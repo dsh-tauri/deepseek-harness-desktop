@@ -9,11 +9,11 @@ RC tags are accepted unless GitHub marks the release as a prerelease.
 Preview or release-candidate versions that pkg ships as a stable release (currently `0.3.0-rc.1`) are treated as stable.
 
 At runtime, the application downloads everything it needs into the OS user-data
-directory (the Tauri app-data dir for identifier `dsh-tauri`, e.g.
-`%APPDATA%/dsh-tauri/` on Windows):
+directory (the Tauri app-data dir for identifier `dsh-ti`, e.g.
+`%APPDATA%/dsh-ti/` on Windows):
 
 - `dependencies/dsh/` — the packaged DeepSeek Harness distribution (downloaded from the
-  `dsh-tauri/deepseek-harness-pkg` release feed)
+  `dsh-ti/deepseek-harness-pkg` release feed)
 - `dependencies/npm/` — the private npm CLI package (executed by the bundled
   Electron runtime in Node mode)
 - `data/dsh/` — **legacy** `$DSH_HOME` location (pre-migration builds only; see below)
@@ -26,12 +26,15 @@ the npm CLI JS entry; user-installed compatible Node/npm takes precedence.
 Historical standalone `runtime/` and `dependencies/node/` copies are removed on
 startup.
 
-On the first launch after the identifier was shortened from
-`io.github.hairyf.deepseek-harness-desktop` to `dsh-tauri`, the app **moves** the
-whole legacy app-data directory (settings store, logs, downloaded runtime and
-`dependencies/`) into the new one, so upgrades keep their configuration. The move
-runs before the first-install check and is non-fatal on failure (legacy data stays
-in place and the next launch retries).
+On the first launch after the brand renamed from `dsh-tauri` to `dsh-ti` (nightly:
+`dsh-tauri-nightly` to `dsh-ti-nightly`), the app **moves** the whole legacy
+app-data directory (settings store, logs, dependencies, and on Linux the Electron
+profile under `~/.config/dsh-tauri`) into the new one, so upgrades keep their
+configuration. The move runs before the first-install check and is non-fatal on
+failure (legacy data stays in place and the next launch retries). On Windows the
+new NSIS installer silently uninstalls a legacy `DSH Tauri` / `DSH Tauri Nightly`
+install before installing into the new `DSH Ti` directory; the Linux packages
+declare `Conflicts` / `Obsoletes` against the legacy package names.
 
 ## `$DSH_HOME` — shared with the official Node.js install
 
@@ -97,7 +100,7 @@ Which root is actually used is recorded per machine in
 `<app-data>/dependencies.json` (debug: `<app-data>/dev/dependencies.json`):
 
 ```json
-{ "pnpm": null, "dsh": "C:/Users/you/AppData/Roaming/dsh-tauri/dependencies/dsh" }
+{ "pnpm": null, "dsh": "C:/Users/you/AppData/Roaming/dsh-ti/dependencies/dsh" }
 ```
 
 * a path → that root is used (an absolute location anywhere on disk, or a
@@ -247,7 +250,7 @@ Plugins that must ship *with* the installer and are treated as part of the app
 (auto-installed and auto-healed at startup) live in `plugins.built-in`. Add a
 `package` field when the real npm name differs from `id`. The entries are
 bundled at build time by `scripts/build-plugins.ts` (via `pnpm deploy` of the
-workspace packages listed in `packages/dsh-tauri-bundle`) into
+workspace packages listed in `packages/dsh-ti-bundle`) into
 `resources/node_modules/<name>` (via `bundle.resources`) and never appear in the
 first-run checklist. On startup the app removes the legacy
 `resources/preset-plugins/` directory left by upgrades. In debug builds the
@@ -263,7 +266,7 @@ publishes instead of being maintained twice. Every built-in plugin package must
 declare a `description`.
 
 The deployed tree also carries native optional dependencies for the platforms
-`dsh-tauri-remote` can provision, not only the build host: `pnpm deploy` runs with
+`dsh-ti-remote` can provision, not only the build host: `pnpm deploy` runs with
 `--os current,linux,darwin --cpu x64,arm64 --libc glibc`, and
 `build-plugins.ts` fails the build when a binding the remote matrix needs is
 absent. That tree is shipped verbatim to the remote over SSH, so a Windows build

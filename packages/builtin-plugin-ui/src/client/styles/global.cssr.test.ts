@@ -6,7 +6,7 @@ it.each([['模型', 'div'], ['Agent 预设', 'section'], ['第三方插件', 'ma
   const fixture = document.createElement('div')
   fixture.innerHTML = `
     <style>.page { width: 720px; max-width: 720px } .field { max-width: 240px } ${globalStyle.render()}</style>
-    <div data-slot-sidebar="dsh-tauri-ui">
+    <div data-slot-sidebar="dsh-ti-ui">
       <div data-slot="settings.section" style="display:contents">
         <div data-slot-item style="display:contents">
           <${tag} class="page">

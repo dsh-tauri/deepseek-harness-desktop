@@ -1,5 +1,5 @@
 import type { ArchiveSort, ArchiveState } from './archive.types'
-import { defineStore } from 'dsh-tauri/client'
+import { defineStore } from 'dsh-ti/client'
 
 export const archive = defineStore({
   state: (): ArchiveState => ({

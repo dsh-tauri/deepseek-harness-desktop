@@ -12,19 +12,19 @@
 - 目标：`dsh-v0.2.1-alpha.1`，`5badb15009ae1756c3afe0ae0cef1faafc290ccc`。
 - 版本区间：rc.2 → alpha.1 共 266 commits；以目标 tag 的净差异核对本地消费者。
 - 配套 Cordis：`4.0.5-alpha.1`，Group `1.0.5-alpha.1`，Include `1.0.10-alpha.1`，Loader `1.0.6-alpha.1`。显式钉住后三者，避免 pnpm 自动选择旧 peer，造成两个不一致的 `Context` 类型增广面。
-- 兼容目标产物：`dsh-tauri-desk/deepseek-harness-pkg` 的 `dsh-0.2.1-alpha.1-37117505103`，已核实 Windows、Linux、macOS arm64/x64 四份 zip；不从核心 tag 推测打包 build ID。桌面与 SSH 的默认推荐仍是 rc.2，SSH 回退 tag 保持 `dsh-0.2.0-rc.2-36556493178`；显式 alpha pin 的解析由回归验证。
+- 兼容目标产物：`dsh-ti-desk/deepseek-harness-pkg` 的 `dsh-0.2.1-alpha.1-37117505103`，已核实 Windows、Linux、macOS arm64/x64 四份 zip；不从核心 tag 推测打包 build ID。桌面与 SSH 的默认推荐仍是 rc.2，SSH 回退 tag 保持 `dsh-0.2.0-rc.2-36556493178`；显式 alpha pin 的解析由回归验证。
 
 ## 声明索引逐项核对
 
 | 包 | 目标上游契约 | 本地处理 |
 | --- | --- | --- |
-| `dsh-tauri` | connection 闸门、webserver 注入行、账号 watch、preload carrier 与 host protocol | 10 份载体契约文件与 rc.2 blob 相同；保留现有鉴权、`protocolVersion: 1` 与 host protocol 4 |
-| `dsh-tauri-model` | `packages/client/ui-settings-models/src/` | 派生源码树未变；保留模型编辑器、账号/凭据隔离与 LiteLLM 目录 |
-| `dsh-tauri-extension` | `packages/skill/skill-filesystem/src/`、`packages/mcp/mcp-client/src/` | 源码未变；provider 配置、policy 与 MCP 子集不变 |
-| `dsh-tauri-rightclick` | sessions / workspaces 与 primitives Menu | `startSession` 的新参数可选，不影响现有 open/archive/fork/pin 路径 |
-| `dsh-tauri-archive` | sidebar 菜单/行与 sessions / workspaces | sidebar 源码未变；保留适配层 open 路径与自有 archive 功能 |
-| `dsh-tauri-ui` | primitives、ui-layout、hero/settings slots | StateDot 修复由官方实现承接；新增 InlineEditor 与 `shell.bottom` 不要求本地新增 UI |
-| `dsh-tauri-worktree` | semantic draft 与 session input | 迁移及回滚完整 `{ text, references }`，保留引用身份、顺序、标点与换行；语义输入存在但暂取不到 snapshot 时，在建目标/清源前失败；旧内核保留文本动作 |
+| `dsh-ti` | connection 闸门、webserver 注入行、账号 watch、preload carrier 与 host protocol | 10 份载体契约文件与 rc.2 blob 相同；保留现有鉴权、`protocolVersion: 1` 与 host protocol 4 |
+| `dsh-ti-model` | `packages/client/ui-settings-models/src/` | 派生源码树未变；保留模型编辑器、账号/凭据隔离与 LiteLLM 目录 |
+| `dsh-ti-extension` | `packages/skill/skill-filesystem/src/`、`packages/mcp/mcp-client/src/` | 源码未变；provider 配置、policy 与 MCP 子集不变 |
+| `dsh-ti-rightclick` | sessions / workspaces 与 primitives Menu | `startSession` 的新参数可选，不影响现有 open/archive/fork/pin 路径 |
+| `dsh-ti-archive` | sidebar 菜单/行与 sessions / workspaces | sidebar 源码未变；保留适配层 open 路径与自有 archive 功能 |
+| `dsh-ti-ui` | primitives、ui-layout、hero/settings slots | StateDot 修复由官方实现承接；新增 InlineEditor 与 `shell.bottom` 不要求本地新增 UI |
+| `dsh-ti-worktree` | semantic draft 与 session input | 迁移及回滚完整 `{ text, references }`，保留引用身份、顺序、标点与换行；语义输入存在但暂取不到 snapshot 时，在建目标/清源前失败；旧内核保留文本动作 |
 
 根 `THIRD_PARTY_NOTICES.md` 仅更新表格中的 Harness 版本与 hash。各包保留旧同步历史、许可证和其他上游 pin，并追加本轮兼容结论。`docs/specs/upstram.sync.md` 标为固定文档，本轮不改；当前基线以子模块、依赖、声明索引及本包日志为准。
 

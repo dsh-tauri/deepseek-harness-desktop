@@ -13,7 +13,7 @@
 ## 内核兼容与回退
 
 - 载体契约零改动：`packages/host/frontend-static`、`packages/host/open-in-app`、`packages/client/connection`、`packages/host/webserver`、`packages/api/remotes` 的 `src/` 在区间内无 diff（只有 `package.json` 版本串与上游自带测试变动）。`dshDesktop` 标记、index 注入行、两道鉴权闸门与 `__DSH_BOOT__` 均未变 → `src/host/service/gate.ts`、`src/host/types/harness.ts` 无需改动。
-- 桌面端消费的 Remote 命名空间（`remote.models`、`remote.desktopFiles`）未变，`dsh-tauri-model` 沿用 alpha.4 的适配。
+- 桌面端消费的 Remote 命名空间（`remote.models`、`remote.desktopFiles`）未变，`dsh-ti-model` 沿用 alpha.4 的适配。
 - 类型面：`pnpm typecheck` 在 `0.3.0-alpha.1` 下零错误，未改一行 TS。上游新增能力（CUA、session panel activity、DropZone、HoverCard 扩展等）均为加法，不采用；`ui-primitives` / `ui-slots` / `ui-settings` / `session` 的消费面保持兼容。
 - `@deepseek-ai/dsh-skill-filesystem` 新增 `discover.ts` 与 exec host 包（`dsh-fs-exec-host`），`FileSystemSkillProvider` 构造签名未变，`builtin-plugin-extension` 的 skills 接线无需调整。
 - 最低支持基线移动到 `0.3.0-alpha.1`：`manifest.jsonc` 的 `engines.dsh.minimum` 与 `dependencies.dsh.engine.minimum`、7 个内置插件 `package.json` 的 `"dsh": ">=0.3.0-alpha.1"`、由 manifest 派生的 `__REMOTE_DSH_MINIMUM__` 一起更新；Rust `core_supports_bundled_plugins` 改为只认 0.3 系列且下限 `0.3.0-alpha.1`，`PROMOTED_PREVIEW_VERSIONS` 与 `bundle-metadata.mjs` 的 `isSupportedDshVersion` 同步。0.2 系列内核整体退出支持范围。

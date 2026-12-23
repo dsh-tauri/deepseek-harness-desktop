@@ -1,6 +1,6 @@
 import { createGlobalState } from '@reause/core'
 
-/** 核心回报的一行快捷键目录（`dsh-tauri` 的 `dsh://shortcuts` 投影）。 */
+/** 核心回报的一行快捷键目录（`dsh-ti` 的 `dsh://shortcuts` 投影）。 */
 export interface DshShortcutRow {
   id: string
   label: string

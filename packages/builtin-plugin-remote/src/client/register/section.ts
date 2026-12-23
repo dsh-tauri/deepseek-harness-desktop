@@ -1,5 +1,5 @@
-import type { ClientContext } from 'dsh-tauri/client'
-import { defineRegister } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
+import { defineRegister } from 'dsh-ti/client'
 import { RemoteSection } from '../components/remote-section'
 import { SETTINGS_SECTION_ID, SETTINGS_SECTION_ORDER, SETTINGS_SECTION_SLOT } from '../constants/index'
 import { locale } from '../locales/index'

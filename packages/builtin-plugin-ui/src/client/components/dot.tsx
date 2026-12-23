@@ -1,6 +1,6 @@
-import type { VariantProps } from 'dsh-tauri/client'
+import type { VariantProps } from 'dsh-ti/client'
 import type { ReactElement } from 'react'
-import { tv } from 'dsh-tauri/client'
+import { tv } from 'dsh-ti/client'
 
 const dot = tv({
   base: 'relative inline-block shrink-0 after:absolute after:inset-[20%] after:rounded-full after:bg-current after:content-[""] after:[corner-shape:round]',

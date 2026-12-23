@@ -1,5 +1,5 @@
-import type { ClientContext } from 'dsh-tauri/client'
-import { isTauri } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
+import { isTauri } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../shared/constants'
 import { LOCALE_EFFECT, NOTIFY_EFFECT, SETTINGS_EFFECT } from './constants'
 import { locale } from './locales'

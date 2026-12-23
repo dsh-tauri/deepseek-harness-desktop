@@ -167,7 +167,7 @@ it('sends sidebar and settings actions through the registered Tauri event contra
     navbar().onOpenMachineManager?.()
   })
   expect(mocks.emit).toHaveBeenCalledWith('dsh://sidebar:toggle', undefined)
-  expect(mocks.emit).toHaveBeenCalledWith('dsh://settings:open', { section: 'dsh-tauri-remote', tab: 'machines' })
+  expect(mocks.emit).toHaveBeenCalledWith('dsh://settings:open', { section: 'dsh-ti-remote', tab: 'machines' })
 })
 
 it.each(['increase', 'decrease', 'reset'] as const)('applies the %s zoom action once when the document forwards a shortcut', (action) => {
@@ -223,7 +223,7 @@ it('returns to local content before opening remote settings after plugin readine
   act(() => navbar().onOpenMachineManager?.())
   expect(mocks.emit).not.toHaveBeenCalledWith('dsh://settings:open', expect.anything())
   act(() => mocks.listeners.get('dsh://appearance:ready')!({ payload: undefined }))
-  expect(mocks.emit).toHaveBeenCalledWith('dsh://settings:open', { section: 'dsh-tauri-remote', tab: 'machines' })
+  expect(mocks.emit).toHaveBeenCalledWith('dsh://settings:open', { section: 'dsh-ti-remote', tab: 'machines' })
 })
 
 it.each([

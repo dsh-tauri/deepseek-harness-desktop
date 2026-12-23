@@ -357,18 +357,18 @@ mod tests {
     #[test]
     fn recovery_info_serializes_camel_case_fields() {
         let info = PluginRecoveryInfo {
-            plugins: vec!["dsh-tauri".to_string()],
+            plugins: vec!["dsh-ti".to_string()],
             reason: "load_failed".to_string(),
             detail: String::new(),
-            raw_error: "failed to apply loader entry 644301cc (dsh-tauri)".to_string(),
+            raw_error: "failed to apply loader entry 644301cc (dsh-ti)".to_string(),
         };
         let json = serde_json::to_value(&info).expect("serialize recovery info");
 
         assert_eq!(
             json["rawError"],
-            "failed to apply loader entry 644301cc (dsh-tauri)"
+            "failed to apply loader entry 644301cc (dsh-ti)"
         );
-        assert_eq!(json["plugins"][0], "dsh-tauri");
+        assert_eq!(json["plugins"][0], "dsh-ti");
         assert_eq!(json["reason"], "load_failed");
         // 前端只认 camelCase：snake_case 字段一旦出现，修复界面的原始错误将被静默丢弃
         assert!(json.get("raw_error").is_none());

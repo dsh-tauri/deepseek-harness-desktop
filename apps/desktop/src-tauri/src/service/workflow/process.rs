@@ -3074,7 +3074,7 @@ setTimeout(() => process.exit(0), 60000);
     #[cfg(windows)]
     #[test]
     fn path_within_matches_core_dir_on_component_boundary() {
-        let core = r"C:\Users\u\AppData\Roaming\dsh-tauri\dependencies\dsh";
+        let core = r"C:\Users\u\AppData\Roaming\dsh-ti\dependencies\dsh";
         assert!(path_within(core, core));
         assert!(path_within(&format!(r"{core}\"), core));
         assert!(path_within(
@@ -3144,7 +3144,7 @@ setTimeout(() => process.exit(0), 60000);
     #[cfg(windows)]
     #[test]
     fn orphan_selection_sweeps_through_relay_ancestors() {
-        let bin = r"C:\Users\Example User\AppData\Roaming\dsh-tauri\dependencies\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js";
+        let bin = r"C:\Users\Example User\AppData\Roaming\dsh-ti\dependencies\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js";
         let service = format!(r#"node.exe "{bin}" --profile web --port 3080 --no-open"#);
         let relay = format!(r#""cmd.exe" /C node "{bin}" --profile web --port 3080 --no-open"#);
         let shim = format!(r#""C:\nvmd\bin\node.exe" "{bin}" --profile web --port 3080 --no-open"#);
@@ -3377,7 +3377,7 @@ setTimeout(() => process.exit(0), 60000);
             &command.replace("--profile desktop", "plugin --profile desktop"),
             bin
         ));
-        let bin = r"C:\Users\Example User\AppData\Roaming\dsh-tauri\dev\dependencies\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js";
+        let bin = r"C:\Users\Example User\AppData\Roaming\dsh-ti\dev\dependencies\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js";
         let command = format!(r#""C:\node.exe" "{bin}" --profile web --port 3081 --no-open"#);
         assert!(is_windows_harness_command_line(&command, bin));
         assert!(!is_windows_harness_command_line(
@@ -3445,7 +3445,7 @@ setTimeout(() => process.exit(0), 60000);
 
     #[test]
     fn harness_cmdline_matches_macos_app_data_path_with_spaces() {
-        let bin = "/Users/simon/Library/Application Support/dsh-tauri/dependencies/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js";
+        let bin = "/Users/simon/Library/Application Support/dsh-ti/dependencies/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js";
         let cmdline = format!("/opt/homebrew/bin/node {bin} --profile web --port 3084");
         assert!(is_harness_command_line(&cmdline, bin));
     }

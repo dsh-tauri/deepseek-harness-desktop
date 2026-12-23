@@ -1,5 +1,5 @@
 import type { RemoteBridge } from '../types/index'
-import { invoke } from 'dsh-tauri/client'
+import { invoke } from 'dsh-ti/client'
 import { REMOTE_BRIDGE_PING_COMMAND, REMOTE_OPEN_WINDOW_COMMAND } from '../constants/index'
 
 export const desktopBridge: RemoteBridge = {

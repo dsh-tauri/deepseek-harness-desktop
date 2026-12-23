@@ -15,7 +15,7 @@ afterEach(() => {
   document.body.replaceChildren()
   document.body.style.removeProperty('visibility')
   document.documentElement.removeAttribute(FULL_SIDEBAR_ATTRIBUTE)
-  document.documentElement.removeAttribute('data-dsh-tauri-layout-isolated')
+  document.documentElement.removeAttribute('data-dsh-ti-layout-isolated')
   Object.assign(Storage.prototype, { getItem, setItem, removeItem })
   window.localStorage.clear()
   window.sessionStorage.clear()
@@ -32,7 +32,7 @@ it('hands off the clicked session layout and only collapses the source on succes
   const collapse = vi.fn()
   document.querySelector('[data-sidebar-right-toggle]')!.addEventListener('click', collapse)
   dispose = sidebarFullwindowFeature.call({})
-  const open = document.querySelector<HTMLButtonElement>('[data-dsh-tauri-open-window]')!
+  const open = document.querySelector<HTMLButtonElement>('[data-dsh-ti-open-window]')!
   open.click()
   expect(collapse).not.toHaveBeenCalled()
   expect(invoke).toHaveBeenCalledExactlyOnceWith('create_app_window', { sessionId: 'target', presentation: 'full-sidebar', sidebarLayout })

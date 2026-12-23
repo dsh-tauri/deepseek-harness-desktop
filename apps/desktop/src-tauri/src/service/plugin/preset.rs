@@ -911,12 +911,12 @@ mod tests {
         let nested = dir
             .join("resources")
             .join(BUNDLED_PLUGINS_DIR)
-            .join("dsh-tauri");
+            .join("dsh-ti");
         std::fs::create_dir_all(&nested).expect("create temp nested bundled dir");
         std::fs::write(nested.join("package.json"), "{}").expect("write bundle manifest");
 
         let found =
-            find_bundled_in_root(&dir, "dsh-tauri").expect("nested bundled dir should be found");
+            find_bundled_in_root(&dir, "dsh-ti").expect("nested bundled dir should be found");
         assert_eq!(found, nested);
 
         std::fs::remove_dir_all(&dir).ok();
@@ -925,12 +925,12 @@ mod tests {
     #[test]
     fn bundled_dir_discovers_flat_layout() {
         let dir = std::env::temp_dir().join(format!("dsh-bundled-flat-{}", std::process::id()));
-        let flat = dir.join(BUNDLED_PLUGINS_DIR).join("dsh-tauri");
+        let flat = dir.join(BUNDLED_PLUGINS_DIR).join("dsh-ti");
         std::fs::create_dir_all(&flat).expect("create temp flat bundled dir");
         std::fs::write(flat.join("package.json"), "{}").expect("write bundle manifest");
 
         let found =
-            find_bundled_in_root(&dir, "dsh-tauri").expect("flat bundled dir should be found");
+            find_bundled_in_root(&dir, "dsh-ti").expect("flat bundled dir should be found");
         assert_eq!(found, flat);
 
         std::fs::remove_dir_all(&dir).ok();
@@ -940,9 +940,9 @@ mod tests {
     fn bundled_dir_requires_package_json() {
         // 无 package.json 的目录不是有效产物（build:plugins 未执行）
         let dir = std::env::temp_dir().join(format!("dsh-bundled-empty-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join(BUNDLED_PLUGINS_DIR).join("dsh-tauri"))
+        std::fs::create_dir_all(dir.join(BUNDLED_PLUGINS_DIR).join("dsh-ti"))
             .expect("create empty dir");
-        assert!(find_bundled_in_root(&dir, "dsh-tauri").is_none());
+        assert!(find_bundled_in_root(&dir, "dsh-ti").is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -950,9 +950,9 @@ mod tests {
     fn bundled_dep_spec_normalizes_windows_separators() {
         assert_eq!(
             bundled_dep_spec(std::path::Path::new(
-                "C:\\Apps\\dsh\\resources\\internal-plugins\\dsh-tauri"
+                "C:\\Apps\\dsh\\resources\\internal-plugins\\dsh-ti"
             )),
-            "link:C:/Apps/dsh/resources/internal-plugins/dsh-tauri"
+            "link:C:/Apps/dsh/resources/internal-plugins/dsh-ti"
         );
         // 尾部斜杠去除（Windows 盘符 C:\ 不会出现，路径恒为子目录）
         assert_eq!(
@@ -969,11 +969,11 @@ mod tests {
         // `//?/G:/...` 当相对路径解析、生成 `..\?\G:\...` 的坏联接而安装失败。
         // （dunce::simplified 在 Windows 上把 `\\?\` 归一回常规绝对路径）
         let dir = std::path::Path::new(
-            r"\\?\G:\Deepseek Harness Desktop\resources\internal-plugins\dsh-tauri",
+            r"\\?\G:\Deepseek Harness Desktop\resources\internal-plugins\dsh-ti",
         );
         assert_eq!(
             bundled_dep_spec(dir),
-            "link:G:/Deepseek Harness Desktop/resources/internal-plugins/dsh-tauri"
+            "link:G:/Deepseek Harness Desktop/resources/internal-plugins/dsh-ti"
         );
     }
 
@@ -1156,11 +1156,11 @@ mod tests {
     fn dev_discovery_dedups_by_package_name() {
         let root = temp_dev_root("dedup");
         // 两个目录声明同名包：后者被跳过（DEV_INTERNAL_PLUGIN_DUPLICATE）
-        write_dev_manifest(&root.join("a"), "dsh-tauri");
-        write_dev_manifest(&root.join("b"), "dsh-tauri");
+        write_dev_manifest(&root.join("a"), "dsh-ti");
+        write_dev_manifest(&root.join("b"), "dsh-ti");
         let found = discover_dev_internal_plugins_at(&root);
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].info.id, "dsh-tauri");
+        assert_eq!(found[0].info.id, "dsh-ti");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -1197,17 +1197,17 @@ mod tests {
     #[test]
     fn dev_discovery_merge_overrides_static_entry_and_appends_new() {
         let root = temp_dev_root("merge");
-        // 静态清单：dsh-tauri（待被 dev 覆盖） + 缺失 dev 的 keep-static
-        // dev 候选：dsh-tauri（覆盖） + brand-new（追加）
-        write_dev_manifest(&root.join("dsh-tauri"), "dsh-tauri");
+        // 静态清单：dsh-ti（待被 dev 覆盖） + 缺失 dev 的 keep-static
+        // dev 候选：dsh-ti（覆盖） + brand-new（追加）
+        write_dev_manifest(&root.join("dsh-ti"), "dsh-ti");
         write_dev_manifest(&root.join("brand-new"), "brand-new");
         let static_internal = vec![
             PreinstallPluginInfo {
-                id: "dsh-tauri".into(),
-                spec: "dsh-tauri".into(),
+                id: "dsh-ti".into(),
+                spec: "dsh-ti".into(),
                 internal: true,
-                package: Some("dsh-tauri".into()),
-                name: "dsh-tauri".into(),
+                package: Some("dsh-ti".into()),
+                name: "dsh-ti".into(),
                 description: "static desc".into(),
                 repo_url: "static".into(),
                 recommended: false,
@@ -1239,7 +1239,7 @@ mod tests {
         let merged = merge_dev_internal_plugins_at(&root, static_internal);
         let ids: std::collections::HashSet<&str> = merged.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids.len(), 3);
-        let dsh = merged.iter().find(|p| p.id == "dsh-tauri").unwrap();
+        let dsh = merged.iter().find(|p| p.id == "dsh-ti").unwrap();
         assert_eq!(dsh.description, "desc".into()); // dev 覆盖静态
         assert!(merged.iter().any(|p| p.id == "brand-new")); // 追加上去
         assert!(merged.iter().any(|p| p.id == "keep-static")); // 静态未覆盖项保留
@@ -1251,16 +1251,16 @@ mod tests {
     fn dev_merge_carries_static_version_declaration() {
         let root = temp_dev_root("merge-cap");
         write_dev_manifest(
-            &root.join("dsh-tauri-experimental"),
-            "dsh-tauri-experimental",
+            &root.join("dsh-ti-experimental"),
+            "dsh-ti-experimental",
         );
         let declared = matrix(&[("^1.2.3", "^0.1.7-alpha.0")]);
         let static_internal = vec![PreinstallPluginInfo {
-            id: "dsh-tauri-experimental".into(),
-            spec: "dsh-tauri-experimental".into(),
+            id: "dsh-ti-experimental".into(),
+            spec: "dsh-ti-experimental".into(),
             internal: true,
-            package: Some("dsh-tauri-experimental".into()),
-            name: "DSH Tauri Experimental".into(),
+            package: Some("dsh-ti-experimental".into()),
+            name: "DSH Ti Experimental".into(),
             description: String::new().into(),
             repo_url: String::new(),
             recommended: false,
@@ -1275,10 +1275,10 @@ mod tests {
         let merged = merge_dev_internal_plugins_at(&root, static_internal);
         let renamed = merged
             .iter()
-            .find(|p| p.id == "dsh-tauri-experimental")
+            .find(|p| p.id == "dsh-ti-experimental")
             .expect("merged entry must exist");
         assert_eq!(renamed.version.as_ref(), Some(&declared));
-        assert_eq!(renamed.spec, "dsh-tauri-experimental");
+        assert_eq!(renamed.spec, "dsh-ti-experimental");
         assert_eq!(renamed.description, "desc".into());
         assert!(!renamed.unsupported_on(Some("0.1.7-alpha.0")));
         assert!(renamed.unsupported_on(Some("0.2.0")));

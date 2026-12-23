@@ -1,6 +1,6 @@
 import type { MachineProfile, MachineTransport } from '../types/index'
 import type { RemoteTransport } from './transport.types'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import { DEFAULT_MACHINE_TRANSPORT } from '../config/constants'
 import { sshTransport } from './transport.ssh'
 

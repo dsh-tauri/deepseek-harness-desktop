@@ -4,7 +4,7 @@
 
 - 涉及仓库：`deepseek-harness-desktop`（本文件所在仓库）
 - 关键组件：`apps/desktop/src-tauri`（桌面壳 Rust）、`apps/desktop/src`（壳 UI）、
-  `packages/builtin-plugin-remote`（`dsh-tauri-remote` 插件，SSH 侧实现）
+  `packages/builtin-plugin-remote`（`dsh-ti-remote` 插件，SSH 侧实现）
 - 状态：**P0（#1555、#1557）、P1（#1563、#1564）、P2-1（#1565）已合入；P2-2 远端核心切换 #1568 为草稿、人工评审未开始；P3-0 实例档案管理（issue #1600）本分支已实现、待提 PR；档案与核心管理的分工见第 4.8 节，实例档案管理见第 4.7 节**
 - 阶段划分见第 6 节；每个阶段单独成 PR，后一阶段以前一阶段的设计或实现为 base
 
@@ -57,7 +57,7 @@ Tauri 桌面壳 (Rust)          apps/desktop/src-tauri/src/bridge/remote.rs
    │  仅做「转发 + 守卫」，不含 SSH 逻辑
    ▼ 本机 Harness 内核 (Node)      /api/tauri/remote/*  ← 20 个手写白名单端点
    ▼
-内置插件 dsh-tauri-remote     packages/builtin-plugin-remote/src/host/**
+内置插件 dsh-ti-remote     packages/builtin-plugin-remote/src/host/**
    │  SSH 传输 (ssh2)：exec + 反向 stream
    ▼
 远端 ~/.dsh-desktop/{runtime,dependencies} + 独立 dsh 实例
@@ -365,7 +365,7 @@ SSH 自身还有超时 —— **三层口径不一致**，同步等 install 必�
 
 ### 5.5 插件会被同步到远端机器（易漏的副作用）
 
-`host/utils/plugins-sync.ts` 会把桌面捆绑插件（含 `dsh-tauri-remote` 自己）link 进远端档案，
+`host/utils/plugins-sync.ts` 会把桌面捆绑插件（含 `dsh-ti-remote` 自己）link 进远端档案，
 所以新增的远端核心端点在**远端实例上也会存在**。
 UI 侧必须按 `host/service/session.ts` 的 `role.remote`（`DSH_REMOTE_SESSION_ORIGIN`）禁用相关入口。
 先例：`client/register/section.ts` 已有 `role.remote !== false` 的判断。

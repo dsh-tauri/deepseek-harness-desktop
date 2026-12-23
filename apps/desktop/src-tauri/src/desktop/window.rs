@@ -71,7 +71,7 @@ pub fn on_download<R: Runtime>(webview: Webview<R>, event: DownloadEvent<'_>) ->
     }
 }
 
-/// 跳转信息全局名（与 `packages/dsh-tauri/src/client/register/navigation.ts` 逐字一致）。
+/// 跳转信息全局名（与 `packages/dsh-ti/src/client/register/navigation.ts` 逐字一致）。
 const NAVIGATION_GLOBAL: &str = "__DSH_NAVIGATION__";
 
 /// 「文档即 DSH」允许的目标地址：本机窗口只认当前服务地址，远端窗口的隧道仍只认回环。

@@ -60,11 +60,11 @@ function setup(initial: BootNode | null, invoke: (command: string, args?: unknow
 
 describe('harness boot failure watcher', () => {
   it('reports the official failure card once, keeping the plugin rows on their own lines', async () => {
-    const boot = setup(bootCard(['Failed to load plugins', 'dsh-tauri-kernel', 'web boot: 1 entry did not activate']))
+    const boot = setup(bootCard(['Failed to load plugins', 'dsh-ti-kernel', 'web boot: 1 entry did not activate']))
     expect(boot.invoke).toHaveBeenCalledExactlyOnceWith('plugin:event|emit_to', {
       target: { kind: 'Window', label: 'main' },
       event: 'dsh://plugin-boot:failed',
-      payload: { label: 'harness-1', detail: 'Failed to load plugins\ndsh-tauri-kernel\nweb boot: 1 entry did not activate' },
+      payload: { label: 'harness-1', detail: 'Failed to load plugins\ndsh-ti-kernel\nweb boot: 1 entry did not activate' },
     })
     await Promise.resolve()
     expect(boot.timers.size).toBe(0)
@@ -87,7 +87,7 @@ describe('harness boot failure watcher', () => {
   it('keeps watching after a failed report so the failure page is not lost', async () => {
     let failures = 1
     const boot = setup(
-      bootCard(['Failed to load plugins', 'dsh-tauri-kernel']),
+      bootCard(['Failed to load plugins', 'dsh-ti-kernel']),
       async () => {
         if (failures > 0) {
           failures -= 1
@@ -107,7 +107,7 @@ describe('harness boot failure watcher', () => {
   })
 
   it('never sends a second report while the first one is in flight', () => {
-    const boot = setup(bootCard(['Failed to load plugins', 'dsh-tauri-kernel']), () => new Promise(() => {}))
+    const boot = setup(bootCard(['Failed to load plugins', 'dsh-ti-kernel']), () => new Promise(() => {}))
     boot.evaluate()
     boot.evaluate()
     expect(boot.invoke).toHaveBeenCalledOnce()

@@ -1,16 +1,16 @@
 {
-  "name": "dsh-tauri-archive",
+  "name": "dsh-ti-archive",
   "type": "module",
   "version": "1.0.0",
   "description": "桌面端会话归档插件：把工作区浏览器的「删除工作区」改写为「归档工作区」，并新增带搜索、排序、分组、项目筛选与取消归档的「已归档会话」设置页。",
   "author": "Hairyf <wwu710632@gmail.com>",
   "license": "MIT",
-  "homepage": "https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/builtin-plugin-archive",
+  "homepage": "https://github.com/dsh-ti/deepseek-harness-desktop/tree/main/packages/builtin-plugin-archive",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dsh-tauri/deepseek-harness-desktop.git"
+    "url": "git+https://github.com/dsh-ti/deepseek-harness-desktop.git"
   },
-  "bugs": "https://github.com/dsh-tauri/deepseek-harness-desktop/issues",
+  "bugs": "https://github.com/dsh-ti/deepseek-harness-desktop/issues",
   "keywords": [
     "dsh",
     "plugin",
@@ -40,12 +40,12 @@
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-ui-layout",
-        "dsh-tauri",
-        "dsh-tauri-ui"
+        "dsh-ti",
+        "dsh-ti-ui"
       ],
       "external": [
-        "dsh-tauri/client",
-        "dsh-tauri-ui/client"
+        "dsh-ti/client",
+        "dsh-ti-ui/client"
       ],
       "platform": "web"
     },
@@ -63,15 +63,15 @@
   },
   "dependencies": {
     "dsh-h3": "catalog:",
-    "dsh-tauri": "workspace:*",
+    "dsh-ti": "workspace:*",
     "h3": "catalog:",
     "hookable": "catalog:utils",
     "pathe": "catalog:utils"
   },
   "devDependencies": {
     "@reause/core": "catalog:runtime",
-    "dsh-tauri-config": "workspace:*",
-    "dsh-tauri-ui": "workspace:*",
+    "dsh-ti-config": "workspace:*",
+    "dsh-ti-ui": "workspace:*",
     "tailwind-variants": "catalog:runtime",
     "tsdown": "catalog:cli",
     "valtio-define": "catalog:runtime"

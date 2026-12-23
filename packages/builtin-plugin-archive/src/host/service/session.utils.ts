@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs'
-import { DSH_HOME } from 'dsh-tauri'
+import { DSH_HOME } from 'dsh-ti'
 import { join, resolve, sep } from 'pathe'
 
 const SESSIONS_DIRECTORY = 'sessions'

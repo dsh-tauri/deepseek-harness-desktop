@@ -1,6 +1,6 @@
-import type { VariantProps } from 'dsh-tauri/client'
+import type { VariantProps } from 'dsh-ti/client'
 import type { ReactElement, TextareaHTMLAttributes } from 'react'
-import { tv } from 'dsh-tauri/client'
+import { tv } from 'dsh-ti/client'
 
 const textarea = tv({
   base: 'w-full box-border border border-border-l2 rounded-[8px] px-[10px] py-[7px] outline-none bg-layer-1 text-primary [font-family:var(--ds-font-family-code)] text-[13px] leading-[1.5] resize-y focus-visible:border-business focus-visible:shadow-[0_0_0_2px_color-mix(in_srgb,var(--dsw-alias-state-business-primary)_18%,transparent)]',

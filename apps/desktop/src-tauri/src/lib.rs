@@ -53,6 +53,7 @@ pub fn run() -> Result<(), String> {
         eprintln!("STARTUP_PATH_RESTORE_FAILED: {error}");
     }
     desktop::startup::verify()?;
+    config::migrate_legacy_app_data();
     #[cfg(target_os = "linux")]
     desktop::startup::prepare_force_xwayland();
     #[cfg(target_os = "linux")]

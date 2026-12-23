@@ -4,7 +4,7 @@ import type { RemoteGatewayEntryKind, RemoteGatewayEntryStatus, RemoteGatewayEve
 import { Buffer } from 'node:buffer'
 import { createServer, request as httpRequest } from 'node:http'
 import { pipeline } from 'node:stream'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import { messageOf } from '../../shared/error'
 import { ensureSourceSession } from '../config/runtime'
 import { classifySource } from '../utils/source'

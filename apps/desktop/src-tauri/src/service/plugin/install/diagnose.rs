@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn pick_error_message_preserves_filesystem_cause_before_cli_summary() {
         for cause in [
-            "[EISDIR] EISDIR: illegal operation on a directory, readlink 'F:/apps/.dsh/profiles/tauri/node_modules/dsh-tauri'",
+            "[EISDIR] EISDIR: illegal operation on a directory, readlink 'F:/apps/.dsh/profiles/tauri/node_modules/dsh-ti'",
             "EPERM: operation not permitted, unlink 'C:/apps/plugin/package.json'",
             "[ENOTEMPTY] ENOTEMPTY: directory not empty, rmdir 'C:/apps/plugin'",
             "EACCES: permission denied, open '/tmp/profile/package.json'",

@@ -69,7 +69,7 @@ reviews:
       instructions: |
         插件客户端的正确性红线（源自 docs/specs/plugin.client.md）：
         - 单向依赖：`apis/` 不得 import `store/**`；`utils/` 不得 import `store/`/`service/`/`register/`。
-        - 第三方库（unstorage / ofetch / valtio-define / @reause/core / lodash-es）只能从 `dsh-tauri/client` 转出，禁止直接 import。
+        - 第三方库（unstorage / ofetch / valtio-define / @reause/core / lodash-es）只能从 `dsh-ti/client` 转出，禁止直接 import。
         - 禁止在 store 之外持有模块级可变状态；`store/modules` 的 actions 只能做同步状态迁移，禁止发请求或 `try/catch`。
         - 禁止裸写 `setTimeout`/`setInterval`/`addEventListener`/`new MutationObserver`，须由 `defineRegister` 的 controller 托管。
     - path: 'packages/*/src/host/**/*.ts'

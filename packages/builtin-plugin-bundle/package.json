@@ -1,15 +1,15 @@
 {
-  "name": "dsh-tauri-bundle",
+  "name": "dsh-ti-bundle",
   "version": "1.0.0",
   "private": true,
   "dependencies": {
     "dsh-taiwind": "catalog:",
-    "dsh-tauri": "workspace:*",
-    "dsh-tauri-archive": "workspace:*",
-    "dsh-tauri-model": "workspace:*",
-    "dsh-tauri-notification": "workspace:*",
-    "dsh-tauri-remote": "workspace:*",
-    "dsh-tauri-ui": "workspace:*",
+    "dsh-ti": "workspace:*",
+    "dsh-ti-archive": "workspace:*",
+    "dsh-ti-model": "workspace:*",
+    "dsh-ti-notification": "workspace:*",
+    "dsh-ti-remote": "workspace:*",
+    "dsh-ti-ui": "workspace:*",
     "dsh-unified-provider": "catalog:"
   }
 }

@@ -13,7 +13,7 @@ import { packSkills } from '../utils/local'
 import { machine } from './machine'
 import { sync } from './sync'
 
-vi.mock('dsh-tauri', () => ({ defineService: <T>(service: T): T => service }))
+vi.mock('dsh-ti', () => ({ defineService: <T>(service: T): T => service }))
 vi.mock('./machine', () => ({
   machine: {
     syncProfiles: vi.fn(async () => {}),

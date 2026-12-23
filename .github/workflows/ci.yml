@@ -181,7 +181,7 @@ jobs:
         run: pnpm run typecheck
 
       - name: Build core packages
-        run: pnpm --filter dsh-tauri build && pnpm --filter dsh-tauri-ui build
+        run: pnpm --filter dsh-ti build && pnpm --filter dsh-ti-ui build
 
       - name: Lint
         run: pnpm run lint

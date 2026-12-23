@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { en } from './locales.ts'
-import { Plus } from 'dsh-tauri-ui/client'
+import { Plus } from 'dsh-ti-ui/client'
 import { useState } from 'react'
 import { useModelRowDrag } from '../hooks/use-model-row-drag'
 import { useModelRowKeys } from '../hooks/use-model-row-keys'

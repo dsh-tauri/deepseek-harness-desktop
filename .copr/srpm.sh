@@ -11,9 +11,9 @@ fail() {
 }
 
 case $name in
-  dsh-tauri) conflicts=dsh-tauri-beta ;;
-  dsh-tauri-beta) conflicts=dsh-tauri ;;
-  *) fail "SRPM_PACKAGE_INVALID: '$name' (expected dsh-tauri or dsh-tauri-beta)" ;;
+  dsh-ti) conflicts=dsh-ti-beta; obsoletes="dsh-tauri dsh-tauri-beta" ;;
+  dsh-ti-beta) conflicts=dsh-ti; obsoletes=dsh-tauri-beta ;;
+  *) fail "SRPM_PACKAGE_INVALID: '$name' (expected dsh-ti or dsh-ti-beta)" ;;
 esac
 
 command -v git >/dev/null 2>&1 || dnf -y install git-core
@@ -44,7 +44,7 @@ done
 [ -n "$release" ] || fail "SRPM_NOT_RELEASE: HEAD has no v$raw or copr/$raw-<N> tag"
 
 case $raw in
-  *-*) [ "$name" = dsh-tauri-beta ] || fail "SRPM_PRERELEASE_SKIPPED: $raw is a prerelease, only dsh-tauri-beta builds it" ;;
+  *-*) [ "$name" = dsh-ti-beta ] || fail "SRPM_PRERELEASE_SKIPPED: $raw is a prerelease, only dsh-ti-beta builds it" ;;
 esac
 
 version=$(printf '%s' "$raw" | tr '-' '~')
@@ -73,6 +73,7 @@ tar -C "$top" --null --no-recursion -T "$work/files" \
 
 sed -e "s|@NAME@|$name|" \
     -e "s|@CONFLICTS@|$conflicts|" \
+    -e "s|@OBSOLETES@|$obsoletes|" \
     -e "s|@VERSION@|$version|" \
     -e "s|@RELEASE@|$release|" \
     -e "s|@APPNAME@|$appname|" \
@@ -84,7 +85,7 @@ sed -e "s|@NAME@|$name|" \
     -e "s|@RUST_VERSION@|$rust_version|" \
     -e "s|@PACKAGER@|$packager|" \
     -e "s|@DATE@|$(LC_ALL=C date '+%a %b %d %Y')|" \
-    "$top/.copr/dsh-tauri.spec.in" > "$work/$name.spec"
+    "$top/.copr/dsh-ti.spec.in" > "$work/$name.spec"
 ! grep -n '@[A-Z_]*@' "$work/$name.spec" || fail "SRPM_TEMPLATE_UNFILLED: placeholders left in spec"
 
 mkdir -p "$outdir"

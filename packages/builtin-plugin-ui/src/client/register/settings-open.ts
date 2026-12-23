@@ -1,5 +1,5 @@
-import type { ClientContext } from 'dsh-tauri/client'
-import { defineRegister } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
+import { defineRegister } from 'dsh-ti/client'
 import { settings } from '../store/modules/settings'
 
 export const SETTINGS_OPEN_MESSAGE = 'dsh://settings:open'

@@ -1,5 +1,5 @@
 import process from 'node:process'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 
 export const session = defineService({
   role(): { remote: boolean, origin?: string } {

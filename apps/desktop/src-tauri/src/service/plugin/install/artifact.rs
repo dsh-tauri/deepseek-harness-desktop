@@ -366,12 +366,12 @@ mod tests {
     fn bundled_source_missing_reports_actionable_detail() {
         let missing = vec![
             (
-                "dsh-tauri".to_string(),
-                PathBuf::from("C:\\Users\\t\\.dsh\\profiles\\safe\\node_modules\\dsh-tauri\\package.json"),
+                "dsh-ti".to_string(),
+                PathBuf::from("C:\\Users\\t\\.dsh\\profiles\\safe\\node_modules\\dsh-ti\\package.json"),
             ),
             (
-                "dsh-tauri-ui".to_string(),
-                PathBuf::from("C:\\Users\\t\\.dsh\\profiles\\safe\\node_modules\\dsh-tauri-ui\\package.json"),
+                "dsh-ti-ui".to_string(),
+                PathBuf::from("C:\\Users\\t\\.dsh\\profiles\\safe\\node_modules\\dsh-ti-ui\\package.json"),
             ),
         ];
         // 两个内置插件都解析到源目录，但源目录下 package.json 均不可读（缺失源）
@@ -384,8 +384,8 @@ mod tests {
         let detail = bundled_source_missing_detail_with(&missing, &resolve).expect("diagnosed");
 
         assert!(detail.starts_with("BUNDLED_PLUGIN_SOURCE_MISSING:"));
-        assert!(detail.contains("dsh-tauri"));
-        assert!(detail.contains("dsh-tauri-ui"));
+        assert!(detail.contains("dsh-ti"));
+        assert!(detail.contains("dsh-ti-ui"));
         // 源目录按平台原生分隔符展示（Windows 反斜杠 / Unix 正斜杠）
         assert!(detail.contains("Deepseek Harness Desktop"));
         assert!(detail.contains("resources"));
@@ -401,13 +401,13 @@ mod tests {
             "dsh-source-present-test-{}",
             std::process::id()
         ));
-        let dir = root.join("dsh-tauri");
+        let dir = root.join("dsh-ti");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("package.json"), r#"{"name":"dsh-tauri"}"#).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"name":"dsh-ti"}"#).unwrap();
 
         let missing = vec![(
-            "dsh-tauri".to_string(),
-            root.join("node_modules/dsh-tauri/package.json"),
+            "dsh-ti".to_string(),
+            root.join("node_modules/dsh-ti/package.json"),
         )];
         let resolve = |_: &str| Some(dir.clone());
 

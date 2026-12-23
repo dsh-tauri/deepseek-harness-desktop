@@ -1,5 +1,5 @@
 import { defineWebServer } from 'dsh-h3'
-import { guard } from 'dsh-tauri'
+import { guard } from 'dsh-ti'
 import clearSessionArchive from './routes/session.archive.clear.post'
 import deleteSessionArchive from './routes/session.archive.delete'
 import getSessionArchive from './routes/session.archive.get'

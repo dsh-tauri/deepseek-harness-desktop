@@ -1,4 +1,4 @@
-import type { GenerateOptions, StreamChunk } from 'dsh-tauri'
+import type { GenerateOptions, StreamChunk } from 'dsh-ti'
 import { describe, expect, it } from 'vitest'
 import { splitThinkingText } from './thinking-text'
 

@@ -1,5 +1,5 @@
 import type { NativeNotificationInput } from '../types'
-import { getCurrentWindow, invoke, isNativeNotificationAvailable, listen } from 'dsh-tauri/client'
+import { getCurrentWindow, invoke, isNativeNotificationAvailable, listen } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../../shared/constants'
 
 interface ClickedPayload {

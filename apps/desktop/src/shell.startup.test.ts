@@ -73,17 +73,17 @@ it('reserves the macOS window control strip above the settings rail through the 
   document.documentElement.dataset.platform = 'darwin'
   startShell()
   const style = [...document.querySelectorAll('style[data-dsh-shell-drag-neutralizer]')].map(element => element.textContent).join('')
-  expect(style).toContain('html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-tauri-ui"]>div:first-child{padding-top:calc(var(--dsh-frame-top-clearance,48px) + 6px)}')
+  expect(style).toContain('html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-ti-ui"]>div:first-child{padding-top:calc(var(--dsh-frame-top-clearance,48px) + 6px)}')
   const dialog = document.createElement('div')
   dialog.dataset.shortcutModal = 'settings'
-  dialog.dataset.slotSidebar = 'dsh-tauri-ui'
+  dialog.dataset.slotSidebar = 'dsh-ti-ui'
   const rail = document.createElement('div')
   dialog.append(rail)
   document.body.append(dialog)
   try {
-    expect(rail.matches('html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-tauri-ui"]>div:first-child')).toBe(true)
+    expect(rail.matches('html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-ti-ui"]>div:first-child')).toBe(true)
     delete document.documentElement.dataset.platform
-    expect(rail.matches('html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-tauri-ui"]>div:first-child')).toBe(false)
+    expect(rail.matches('html[data-platform="darwin"] [data-shortcut-modal="settings"][data-slot-sidebar="dsh-ti-ui"]>div:first-child')).toBe(false)
   }
   finally {
     dialog.remove()

@@ -76,7 +76,7 @@ fn apply_dev_segment(base: PathBuf) -> PathBuf {
 
 /// 本进程写日志用的应用数据目录。
 ///
-/// dev 与 release 共用同一个 `identifier`（`dsh-tauri`），不隔离就会让两个本可同时
+/// dev 与 release 共用同一个 `identifier`（`dsh-ti`），不隔离就会让两个本可同时
 /// 运行的进程打开同一个 `desktop.log`：日志互相交错，5 MiB 轮转的归档 rename 还会
 /// 彼此抢（一方 rename 完，另一方仍按旧长度 append）。核心安装目录、运行时与 Store
 /// 都已按 `dev/` 隔离，日志必须同口径。
@@ -489,7 +489,7 @@ mod tests {
     fn debug_logs_are_separated_from_release() {
         // dev 与 release 共用 identifier；不隔离会让两个进程写同一个 desktop.log。
         assert!(cfg!(debug_assertions), "cargo test 构建为 debug");
-        let base = PathBuf::from("/tmp/dsh-tauri");
+        let base = PathBuf::from("/tmp/dsh-ti");
         assert_eq!(
             apply_dev_segment(base.clone()),
             base.join(APP_DATA_DEV_DIR_NAME)

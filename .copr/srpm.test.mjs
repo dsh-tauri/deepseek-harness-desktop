@@ -56,8 +56,8 @@ function build(name, tags) {
 }
 check('SRPM rejects non-release refs, invalid channels and prereleases on stable', () => {
   for (const [name, tags, error] of [
-    ['dsh-tauri-beta', '', 'SRPM_NOT_RELEASE'],
-    ['dsh-tauri', 'v0.3.0-pre.alpha.2', 'SRPM_PRERELEASE_SKIPPED'],
+    ['dsh-ti-beta', '', 'SRPM_NOT_RELEASE'],
+    ['dsh-ti', 'v0.3.0-pre.alpha.2', 'SRPM_PRERELEASE_SKIPPED'],
     ['other', '', 'SRPM_PACKAGE_INVALID'],
   ]) {
     const result = build(name, tags)
@@ -67,7 +67,7 @@ check('SRPM rejects non-release refs, invalid channels and prereleases on stable
   }
 })
 check('SRPM fills Next metadata, picks highest release and includes required submodule sources', () => {
-  const result = build('dsh-tauri-beta', 'v0.3.0-pre.alpha.2\ncopr/0.3.0-pre.alpha.2-3\ncopr/0.3.0-pre.alpha.2-2')
+  const result = build('dsh-ti-beta', 'v0.3.0-pre.alpha.2\ncopr/0.3.0-pre.alpha.2-3\ncopr/0.3.0-pre.alpha.2-2')
   assert.ifError(result.error)
   assert.equal(result.status, 0, result.stdout + result.stderr)
   const spec = readFileSync(join(work, 'output/result.spec'), 'utf8')
@@ -84,7 +84,7 @@ check('SRPM fills Next metadata, picks highest release and includes required sub
   assert.doesNotMatch(spec, /BuildRequires:\s+(?:cargo|rust)\b/)
   const files = run('bash', ['-c', 'tar -tzf source.tar.gz', '_'], { cwd: join(work, 'output') }).trim().split('\n')
   for (const name of ['tauri-runtime-electron', 'electron-rs', 'tauri-plugin-notifications']) {
-    assert.ok(files.includes(`dsh-tauri-beta-0.3.0~pre.alpha.2/crates/${name}/Cargo.toml`))
+    assert.ok(files.includes(`dsh-ti-beta-0.3.0~pre.alpha.2/crates/${name}/Cargo.toml`))
   }
   assert.ok(files.every(file => !/untracked-secret|\/source\/|\.temp-sentinel|\/\.git\//.test(file)))
   const source = join(repo, 'apps/desktop/src-tauri')
@@ -104,7 +104,7 @@ check('SRPM fills Next metadata, picks highest release and includes required sub
   assert.match(readFileSync(join(buildroot, 'usr/share/applications/DeepSeek Harness.desktop'), 'utf8'), /Exec=deepseek-harness-desktop[\s\S]*MimeType=x-scheme-handler\/dsh/)
 })
 check('SRPM keeps cross-arch Tailwind bindings out of automatic requires', () => {
-  const result = build('dsh-tauri-beta', 'v0.3.0-pre.alpha.2')
+  const result = build('dsh-ti-beta', 'v0.3.0-pre.alpha.2')
   assert.ifError(result.error)
   assert.equal(result.status, 0, result.stdout + result.stderr)
   const lines = readFileSync(join(work, 'output/result.spec'), 'utf8').split('\n')

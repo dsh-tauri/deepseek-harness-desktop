@@ -2,7 +2,7 @@ import type { ComponentType, CSSProperties, ReactNode } from 'react'
 import type { RemoteKey } from '../locales/index'
 import type { MachineBusyOp } from '../store/modules/machines.types'
 import type { InstallResult, MachineLifecycleState, MachineRow, MachineStatus } from '../types/index'
-import { Action, ArrowRotateRight, Button, CirclePlay, EllipsisVertical, Icon, Menu, PersonPencil, PlugConnection, Server, StateDot, Text, TrashBin } from 'dsh-tauri-ui/client'
+import { Action, ArrowRotateRight, Button, CirclePlay, EllipsisVertical, Icon, Menu, PersonPencil, PlugConnection, Server, StateDot, Text, TrashBin } from 'dsh-ti-ui/client'
 import { useState } from 'react'
 import { DEFAULT_SSH_PORT } from '../../shared/constants'
 

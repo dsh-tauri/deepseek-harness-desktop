@@ -1,6 +1,6 @@
 import type { ServiceLookup } from '../models/remote.ts'
 import type { DesktopFilesRemote, WorkspacePathApplication } from '../types/remotes.ts'
-import { ofetch } from 'dsh-tauri/client'
+import { ofetch } from 'dsh-ti/client'
 import { postConfigOpen } from '../apis'
 import { resolveRemote } from '../models/remote.ts'
 

@@ -378,15 +378,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn remove_plugin_dir_unlinks_junction_pointing_outside_profile() {
-        // 内置插件以 link: 指向应用资源目录（在 profile 之外，如 dsh-tauri-panel）：
+        // 内置插件以 link: 指向应用资源目录（在 profile 之外，如 dsh-ti-panel）：
         // junction 的 canonicalize 落在 profile 外，仍必须只解链入口、绝不动目标。
         let root = std::env::temp_dir().join(format!(
             "dsh-plugin-recovery-junction-{}",
             std::process::id()
         ));
         let profile = root.join("profile");
-        let target = root.join("app-resources/dsh-tauri-panel");
-        let entry = profile.join("node_modules/dsh-tauri-panel");
+        let target = root.join("app-resources/dsh-ti-panel");
+        let entry = profile.join("node_modules/dsh-ti-panel");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&target).unwrap();
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
@@ -404,7 +404,7 @@ mod tests {
             .expect("mklink should run");
         assert!(created.success(), "junction creation should succeed");
 
-        remove_plugin_dir(&profile, "dsh-tauri-panel");
+        remove_plugin_dir(&profile, "dsh-ti-panel");
 
         assert!(
             std::fs::symlink_metadata(&entry).is_err(),

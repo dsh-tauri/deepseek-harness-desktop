@@ -16,7 +16,7 @@ const NEARTOKEN_AFFILIATE_SCRIPT = 'if (new URLSearchParams(location.search).has
 export function apply(ctx: HostContext): void {
   ctx.effect(() => server(ctx), ROUTES_EFFECT)
   ctx.effect(() => registerOpenCodeSessionHeader(ctx), OPENCODE_HEADERS_EFFECT)
-  if (process.env.DSH_TAURI_DESKTOP === '1') {
+  if (process.env.DSH_TI_DESKTOP === '1') {
     ctx.effect(() => ctx.on('webserver/index-inject', (table) => {
       table.push({ kind: 'script', placement: 'head', text: ACCOUNT_MARKER_SCRIPT })
     }), ACCOUNT_EFFECT)

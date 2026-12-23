@@ -1,7 +1,7 @@
 import type { MachineBusyOp } from '../store/modules/machines.types'
 import type { RemoteMachineEvent, SecretValues, ServiceResult } from '../types/index'
 import type { SaveMachineInput } from './machines.types'
-import { uniq } from 'dsh-tauri/client'
+import { uniq } from 'dsh-ti/client'
 import * as api from '../apis/index'
 import {
   enabledOf,

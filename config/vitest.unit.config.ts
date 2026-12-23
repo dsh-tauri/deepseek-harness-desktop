@@ -7,10 +7,10 @@ const dshMinimum = JSON.stringify(readManifest(source('..')).engines.dsh.minimum
 
 const alias = {
   '@': source('../apps/desktop/src'),
-  'dsh-tauri/client': source('../packages/builtin-plugin-tauri/src/client/index.ts'),
-  'dsh-tauri-ui/client': source('../packages/builtin-plugin-ui/src/client/index.ts'),
-  'dsh-tauri': source('../packages/builtin-plugin-tauri/src/index.ts'),
-  'dsh-tauri-ui': source('../packages/builtin-plugin-ui/src/index.ts'),
+  'dsh-ti/client': source('../packages/builtin-plugin-tauri/src/client/index.ts'),
+  'dsh-ti-ui/client': source('../packages/builtin-plugin-ui/src/client/index.ts'),
+  'dsh-ti': source('../packages/builtin-plugin-tauri/src/index.ts'),
+  'dsh-ti-ui': source('../packages/builtin-plugin-ui/src/index.ts'),
 }
 
 export default defineProject({

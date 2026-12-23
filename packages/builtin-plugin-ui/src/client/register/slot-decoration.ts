@@ -1,5 +1,5 @@
 import type { PropsRuntime, SlotMap, SlotScope } from '@deepseek-ai/dsh-client-ui-slots'
-import type { SlotRegistry, StoredEntry } from 'dsh-tauri/client'
+import type { SlotRegistry, StoredEntry } from 'dsh-ti/client'
 import type { ComponentType } from 'react'
 import { createElement, Fragment } from 'react'
 

@@ -16,17 +16,17 @@ metadata:
 
 开发版本（`pnpm tauri dev`）
 
-- Window：%APPDATA%/dsh-tauri/dev/dependencies
-- macOS：~/Library/Application Support/dsh-tauri/dev/dependencies
-- Linux：~/.local/share/dsh-tauri/dev/dependencies
+- Window：%APPDATA%/dsh-ti/dev/dependencies
+- macOS：~/Library/Application Support/dsh-ti/dev/dependencies
+- Linux：~/.local/share/dsh-ti/dev/dependencies
 
 安装版本（release）
 
-- Window：%APPDATA%/dsh-tauri/dependencies
-- macOS：~/Library/Application Support/dsh-tauri/dependencies
-- Linux：~/.local/share/dsh-tauri/dependencies
+- Window：%APPDATA%/dsh-ti/dependencies
+- macOS：~/Library/Application Support/dsh-ti/dependencies
+- Linux：~/.local/share/dsh-ti/dependencies
 
-> `io.github.hairyf.deepseek-harness-desktop` 是 identifier 缩短为 `dsh-tauri` 之前的历史目录名，
+> `io.github.hairyf.deepseek-harness-desktop` 是 identifier 缩短为 `dsh-ti` 之前的历史目录名，
 > 现在只用于迁移来源识别；机器上可能仍有旧安装在继续使用它。
 
 ## 日志信息
@@ -35,18 +35,18 @@ metadata:
 唯一的名字差异是核心服务日志：debug 构建写 `dsh-web.dev.log`。各日志按 5 MiB 轮转，保留 `.1 ~ .3`。
 
 > 修正前 logger 未按 `dev/` 隔离，dev 与 release 会抢同一个 `desktop.log`；
-> 因此 `%APPDATA%/dsh-tauri/logs/` 下可能还留有迁移前写入的历史日志。
+> 因此 `%APPDATA%/dsh-ti/logs/` 下可能还留有迁移前写入的历史日志。
 
 开发版本（`pnpm tauri dev`）
 
-- 主进程：%APPDATA%/dsh-tauri/dev/logs/desktop.log
-- 渲染进程：%APPDATA%/dsh-tauri/dev/logs/desktop.frontdesk.log
-- 核心进程：%APPDATA%/dsh-tauri/dev/logs/dsh-web.dev.log
+- 主进程：%APPDATA%/dsh-ti/dev/logs/desktop.log
+- 渲染进程：%APPDATA%/dsh-ti/dev/logs/desktop.frontdesk.log
+- 核心进程：%APPDATA%/dsh-ti/dev/logs/dsh-web.dev.log
 
 安装版本（release）
 
-- 主进程：%APPDATA%/dsh-tauri/logs/desktop.log
-- 渲染进程：%APPDATA%/dsh-tauri/logs/desktop.frontdesk.log
-- 核心进程：%APPDATA%/dsh-tauri/logs/dsh-web.log
+- 主进程：%APPDATA%/dsh-ti/logs/desktop.log
+- 渲染进程：%APPDATA%/dsh-ti/logs/desktop.frontdesk.log
+- 核心进程：%APPDATA%/dsh-ti/logs/dsh-web.log
 
 macOS 把 `%APPDATA%` 换成 `~/Library/Application Support`，Linux 换成 `~/.local/share`。

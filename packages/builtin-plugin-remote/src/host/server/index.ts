@@ -1,5 +1,5 @@
 import { defineWebServer } from 'dsh-h3'
-import { guard } from 'dsh-tauri'
+import { guard } from 'dsh-ti'
 import { remoteSourceGuard } from './panel.utils'
 import coreCurrentGet from './routes/core.current.get'
 import coreInstallPost from './routes/core.install.post'

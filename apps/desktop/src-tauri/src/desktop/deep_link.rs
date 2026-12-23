@@ -4,7 +4,7 @@ use crate::AppHandle;
 use tauri_plugin_deep_link::DeepLinkExt;
 
 pub fn is_open_request(url: &str) -> bool {
-    let scheme = if crate::config::APP_IDENTIFIER == "dsh-tauri-nightly" {
+    let scheme = if crate::config::APP_IDENTIFIER == "dsh-ti-nightly" {
         "dsh-nightly"
     } else {
         "dsh"
@@ -35,7 +35,7 @@ mod tests {
 
     #[test]
     fn recognizes_only_the_current_build_open_requests() {
-        let nightly = crate::config::APP_IDENTIFIER == "dsh-tauri-nightly";
+        let nightly = crate::config::APP_IDENTIFIER == "dsh-ti-nightly";
         assert_eq!(is_open_request("dsh://open"), !nightly);
         assert_eq!(is_open_request("dsh://open/"), !nightly);
         assert_eq!(is_open_request("dsh-nightly://open"), nightly);

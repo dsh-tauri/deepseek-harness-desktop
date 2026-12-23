@@ -1,5 +1,5 @@
 import { defineWebServer } from 'dsh-h3'
-import { guard } from 'dsh-tauri'
+import { guard } from 'dsh-ti'
 import openConfig from './routes/config.open.post'
 import endpointModels from './routes/endpoint.models.get'
 import presets from './routes/presets.get'

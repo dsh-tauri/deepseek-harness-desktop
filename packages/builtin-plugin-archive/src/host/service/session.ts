@@ -2,7 +2,7 @@ import type { AgentLike, SessionHost, SessionLike, SessionStoreEntryLike } from 
 import type { LiveSessionDisposition, OpenSessionDirectoryResult } from './session.types'
 import { rmSync } from 'node:fs'
 import { getServerContext } from 'dsh-h3/utils'
-import { defineService, openDirectory } from 'dsh-tauri'
+import { defineService, openDirectory } from 'dsh-ti'
 import { dirname, resolve } from 'pathe'
 import { PLUGIN_ID } from '../../shared/constants'
 import { server } from '../server'

@@ -1,6 +1,6 @@
 import type { MachineId, MachineProfile } from '../types/index'
 import type { RemoteState } from './state.types'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import { machineTable } from '../config/runtime'
 import { storage } from '../storage/index'
 import { parseStateDocument } from './state.utils'

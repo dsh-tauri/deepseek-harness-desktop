@@ -25,7 +25,7 @@ export async function readSoundFile(file: File): Promise<SoundFileResult> {
     return { ok: true, dataUrl }
   }
   catch (error) {
-    console.warn('[dsh-tauri-notification] failed to read sound file', error)
+    console.warn('[dsh-ti-notification] failed to read sound file', error)
     return { ok: false, error: 'unreadable' }
   }
 }

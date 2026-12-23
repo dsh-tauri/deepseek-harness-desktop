@@ -1,8 +1,8 @@
 import type { ButtonVariant as PrimitiveVariant } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { VariantProps } from 'dsh-tauri/client'
+import type { VariantProps } from 'dsh-ti/client'
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
 import { Button as PrimitiveButton } from '@deepseek-ai/dsh-client-ui-primitives'
-import { tv } from 'dsh-tauri/client'
+import { tv } from 'dsh-ti/client'
 
 const localVariants = {
   elevated: 'flex w-full shrink-0 gap-[6px] h-[38px] px-[16px] py-[8px] [font-family:inherit] text-[14px] font-medium leading-[22px] text-primary bg-[var(--dsw-alias-button-elevated-fill)] border-[0.5px] border-border-l3 rounded-md overflow-hidden hover:not-disabled:bg-[var(--dsw-alias-button-floating-hover)] disabled:opacity-50',

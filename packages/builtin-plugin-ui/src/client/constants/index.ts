@@ -12,7 +12,7 @@ export const SETTINGS_ONBOARDING_SLOT = 'settings.onboarding'
 
 export const SETTINGS_LAUNCHER_SLOT = 'settings.launcher'
 
-export const SETTINGS_SIDEBAR_ID = 'dsh-tauri-ui-settings'
+export const SETTINGS_SIDEBAR_ID = 'dsh-ti-ui-settings'
 
 export const STYLES_EFFECT = `${PLUGIN_ID}: styles`
 export const LOCALE_EFFECT = `${PLUGIN_ID}: locale`

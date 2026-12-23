@@ -1,10 +1,10 @@
 <p align="center">
-  <a href="https://github.com/dsh-tauri/deepseek-harness-desktop">
-    <img src="public/logo.svg" width="96" alt="DeepSeek Harness Tauri Desktop" />
+  <a href="https://github.com/dsh-ti/deepseek-harness-desktop">
+    <img src="public/logo.svg" width="96" alt="DSH Ti Desktop" />
   </a>
 </p>
 
-<h1 align="center">DeepSeek Harness Tauri Desktop</h1>
+<h1 align="center">DSH Ti Desktop</h1>
 
 <p align="center">
   Запустите <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> на своём десктопе —<br />
@@ -18,16 +18,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
-    <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Релиз" />
+  <a href="https://github.com/dsh-ti/deepseek-harness-desktop/releases">
+    <img src="https://img.shields.io/github/v/release/dsh-ti/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Релиз" />
   </a>
   <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="Рекомендуемый DSH 0.3.0-rc.1" />
-  <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="Лицензия MIT" />
+  <img src="https://img.shields.io/github/license/dsh-ti/deepseek-harness-desktop" alt="Лицензия MIT" />
   <br>
-  <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Загрузки" />
-  <img src="https://img.shields.io/github/stars/dsh-tauri/deepseek-harness-desktop?&label=stars&color=4D6BFE" alt="Звёзды" />
-  <img src="https://img.shields.io/github/contributors/dsh-tauri/deepseek-harness-desktop?&label=contributors&color=4D6BFE" alt="Участники" />
-  <img src="https://img.shields.io/github/commit-activity/m/dsh-tauri/deepseek-harness-desktop?&label=commits&color=4D6BFE" alt="Активность коммитов" />
+  <img src="https://img.shields.io/github/downloads/dsh-ti/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Загрузки" />
+  <img src="https://img.shields.io/github/stars/dsh-ti/deepseek-harness-desktop?&label=stars&color=4D6BFE" alt="Звёзды" />
+  <img src="https://img.shields.io/github/contributors/dsh-ti/deepseek-harness-desktop?&label=contributors&color=4D6BFE" alt="Участники" />
+  <img src="https://img.shields.io/github/commit-activity/m/dsh-ti/deepseek-harness-desktop?&label=commits&color=4D6BFE" alt="Активность коммитов" />
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@
 
 <p align="center">
   <a href="https://trendshift.io/developers/13307?utm_source=developer-badge&amp;utm_medium=badge&amp;utm_campaign=badge-developer-13307" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/developers/13307" alt="hairyf | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/daily?language=Rust" alt="dsh-tauri%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/daily?language=Rust" alt="dsh-ti%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
 </p>
 
 <p align="center">
@@ -61,13 +61,13 @@
 Собственные плагины, поставляемые с ресурсами десктопа и автоматически проверяемые/восстанавливаемые при запуске; актуальный список задаёт `plugins.built-in` в [manifest.jsonc](<./apps/desktop/src-tauri/resources/manifest.jsonc>):
 
 - [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — общий слой Tailwind CSS, собираемый из клиентских пакетов всех плагинов
-- [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — мост десктопа, нативные функции и точки входа панелей
-- [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — боковая панель настроек десктопа, разделы и общие UI-компоненты
+- [DSH Ti](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti) — мост десктопа, нативные функции и точки входа панелей
+- [DSH Ti UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-ui) — боковая панель настроек десктопа, разделы и общие UI-компоненты
 - [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — управление провайдерами моделей с пользовательскими шлюзами, обнаружением моделей и распознаванием речи
-- [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — архивирование и восстановление чата
-- [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — провайдеры моделей, модели и параметры
-- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — подключения к удалённому Harness по SSH, синхронизация плагинов / навыков и управление удалённым ядром
-- [DSH Tauri Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-notification) — нативные уведомления и действия
+- [DSH Ti Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-archive) — архивирование и восстановление чата
+- [DSH Ti Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-model) — провайдеры моделей, модели и параметры
+- [DSH Ti Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-remote) — подключения к удалённому Harness по SSH, синхронизация плагинов / навыков и управление удалённым ядром
+- [DSH Ti Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-notification) — нативные уведомления и действия
 
 ## Необязательные пресеты
 
@@ -90,11 +90,11 @@
 | [DSH Context](https://github.com/bowenliang123/dsh-context) | Визуализация и управление контекстом | Необязательно |
 | [Billion Context](https://github.com/ranxianglei/billion-context) | Сжатие контекста и восстановление истории | Необязательно |
 
-Пресеты не входят в число встроенных плагинов; доступные версии определяются диапазонами совместимости с ядром из манифеста. Профиль по умолчанию включает официальный магазин плагинов с индексом по умолчанию. Запросите новые или обновлённые пресеты через [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues).
+Пресеты не входят в число встроенных плагинов; доступные версии определяются диапазонами совместимости с ядром из манифеста. Профиль по умолчанию включает официальный магазин плагинов с индексом по умолчанию. Запросите новые или обновлённые пресеты через [Issues](https://github.com/dsh-ti/deepseek-harness-desktop/issues).
 
 ## Быстрый старт
 
-Скачайте установщик для вашей платформы и архитектуры на странице [Releases](https://github.com/dsh-tauri/deepseek-harness-desktop/releases):
+Скачайте установщик для вашей платформы и архитектуры на странице [Releases](https://github.com/dsh-ti/deepseek-harness-desktop/releases):
 
 | Платформа | Требования | Установщик |
 | --- | --- | --- |
@@ -105,7 +105,7 @@
 macOS также поддерживает установку через Homebrew:
 
 ```bash
-brew install dsh-tauri/desktop/deepseek-harness
+brew install dsh-ti/desktop/deepseek-harness
 ```
 
 - Стандартным установщикам при первом запуске нужен доступ в сеть для загрузки отсутствующих npm, pnpm и ядра. Node предоставляет встроенный Electron runtime, отдельная загрузка больше не нужна. Для Git-функций требуется доступный Git.
@@ -133,7 +133,7 @@ brew install dsh-tauri/desktop/deepseek-harness
 | --- | --- |
 | Минимальная поддерживаемая версия ядра | `0.3.0-rc.1`; поддерживается только ветка 0.3, и это не гарантия совместимости с каждым плагином |
 
-Фиксированное «рекомендуемое ядро» больше не объявляется; офлайн-пакеты берут последний совместимый стабильный релиз из [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg). Более старые ядра больше не поддерживаются. Ранее записанные сведения о совместимости описывают историю, а не текущий диапазон поддержки.
+Фиксированное «рекомендуемое ядро» больше не объявляется; офлайн-пакеты берут последний совместимый стабильный релиз из [deepseek-harness-pkg](https://github.com/dsh-ti/deepseek-harness-pkg). Более старые ядра больше не поддерживаются. Ранее записанные сведения о совместимости описывают историю, а не текущий диапазон поддержки.
 
 - Выбор ядра и пресетов следует [манифесту ресурсов](<./apps/desktop/src-tauri/resources/manifest.jsonc>) и объявленным диапазонам версий плагинов, а не обещанию совместимости с произвольными последними релизами upstream. Ядра поддерживают архивы ASAR (по умолчанию) и локальные каталоги npm; переключается в **Конфигурация → Ядро**.
 - Интеграция с CLI включена по умолчанию в релизе: Windows / macOS / Linux автоматически обновляют PATH. Переоткройте терминал; другим shell-оболочкам всё ещё может потребоваться ручная настройка.
@@ -170,14 +170,14 @@ brew install dsh-tauri/desktop/deepseek-harness
 ## Связанное
 
 - [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) — upstream-платформа агента `dsh`
-- [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg) — предварительно собранные дистрибутивы Harness и источник загрузок
+- [deepseek-harness-pkg](https://github.com/dsh-ti/deepseek-harness-pkg) — предварительно собранные дистрибутивы Harness и источник загрузок
 - [electron-rs](https://github.com/hairyf/electron-rs) · [tauri-runtime-electron](https://github.com/hairyf/tauri-runtime-electron) — Electron Rust и Electron-рантайм для Tauri 2
-- [dsh-pet-lite](https://github.com/hairyf/dsh-pet-lite) · [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) · [dsh-pet-component](https://github.com/dsh-tauri/dsh-pet-component) — плагин, ассеты и рендерер питомцев
+- [dsh-pet-lite](https://github.com/hairyf/dsh-pet-lite) · [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) · [dsh-pet-component](https://github.com/dsh-ti/dsh-pet-component) — плагин, ассеты и рендерер питомцев
 - [dsh-plugin-codex-pets](https://github.com/Skylarking/dsh-plugin-codex-pets) · [BongoCat](https://github.com/ayangweb/BongoCat) · [dsh-dafeiyu](https://github.com/QCYTSN/dsh-dafeiyu) · [codex-to-dsh-pet](https://github.com/Signalight/codex-to-dsh-pet) — референсные проекты питомцев
 
 ## Вкладчики
 
-![Участники](https://contrib.rocks/image?repo=dsh-tauri/deepseek-harness-desktop)
+![Участники](https://contrib.rocks/image?repo=dsh-ti/deepseek-harness-desktop)
 
 ## Лицензия
 

@@ -211,7 +211,7 @@ class DebArtifactTest(unittest.TestCase):
         control = tree / 'DEBIAN'
         control.mkdir()
         fields = [
-            'Package: dsh-tauri-fixture',
+            'Package: dsh-ti-fixture',
             'Version: 0.0.0',
             f'Architecture: {DEB_ARCH[platform.machine()]}',
             'Maintainer: fixture <fixture@example.invalid>',

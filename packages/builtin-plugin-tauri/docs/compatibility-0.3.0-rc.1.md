@@ -18,5 +18,5 @@
 
 - 未臆造任何预览版或 build id：源码 tag SHA、pkg 发行 tag 与 npm 版本均取自上游公开元数据。
 - 上游包 peer 仍声明 `@deepseek-ai/cordis ~4.2.0`；本轮沿用工作区现有 Cordis 4.1.0 与既有 peer 现状，未在基线升级中扩大 Cordis 迁移范围。
-- `dsh-tauri-model` 的宿主上下文类型改用 `dsh-tauri` 导出的 `WebServerService`：rc.1 下多个 Cordis 4.1.0 peer 实例使 `Context['webServer']` 的模块增强不再可靠合并，改走显式导出类型后类型检查通过。
+- `dsh-ti-model` 的宿主上下文类型改用 `dsh-ti` 导出的 `WebServerService`：rc.1 下多个 Cordis 4.1.0 peer 实例使 `Context['webServer']` 的模块增强不再可靠合并，改走显式导出类型后类型检查通过。
 - 真实 Electron 应用中的内置插件与设置侧栏验证见 PR #1816 的截图与说明；本记录不将历史逐字节契约结论外推到 rc.1 区间。

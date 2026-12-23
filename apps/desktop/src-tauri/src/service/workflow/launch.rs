@@ -1052,10 +1052,10 @@ pub(super) async fn launch_prepared(
     // 最佳努力：空值返回空 map，不覆盖用户已有的同名环境变量。
     envs.extend(config::proxy::proxy_child_env(&setting.proxy_url, service_host));
 
-    envs.insert("DSH_TAURI_EMBEDDED".to_string(), "0".to_string());
-    envs.insert("DSH_TAURI_DESKTOP".to_string(), "1".to_string());
+    envs.insert("DSH_TI_EMBEDDED".to_string(), "0".to_string());
+    envs.insert("DSH_TI_DESKTOP".to_string(), "1".to_string());
     if let Some(version) = core_version.as_deref() {
-        envs.insert("DSH_TAURI_CORE_VERSION".to_string(), version.to_string());
+        envs.insert("DSH_TI_CORE_VERSION".to_string(), version.to_string());
     }
 
     // issue #1064 / #1531：AppImage 注入的旧库与 Python 运行时不能泄漏给核心进程及其
@@ -1174,7 +1174,7 @@ pub(super) async fn launch_prepared(
     // tree）。上一轮被杀/崩溃的 dsh 若在「新进程 prepareProfile 重置之后、
     // Include 读取之前」完成回写，新 boot 会读到已含 bundle 组合行的文件，
     // 再叠加同一批 patch → duplicate loader entry（本会话实测特征
-    // `duplicate loader entry id: dsh-tauri-worktree`）。spawn 前最后一刻重置
+    // `duplicate loader entry id: dsh-ti-worktree`）。spawn 前最后一刻重置
     // profile 根关闭常见窗口；回写恰好落在探测窗口内的残余竞态由下方
     // Windows 分支的「早期退出重试」兜底。
     reset_active_profile_root(&profile_root);

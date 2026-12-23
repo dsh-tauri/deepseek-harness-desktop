@@ -1,5 +1,5 @@
 import type { HTMLAttributes, ReactElement, ReactNode } from 'react'
-import { cn } from 'dsh-tauri/client'
+import { cn } from 'dsh-ti/client'
 
 export interface FieldProps extends Omit<HTMLAttributes<HTMLElement>, 'children'> {
   label: ReactNode

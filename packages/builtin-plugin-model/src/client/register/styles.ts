@@ -1,5 +1,5 @@
-import { mountStyle } from 'dsh-tauri-ui/client'
-import { defineRegister } from 'dsh-tauri/client'
+import { mountStyle } from 'dsh-ti-ui/client'
+import { defineRegister } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../../shared/constants'
 import { OVERRIDES_STYLE_ID, STYLES_ID } from '../constants'
 import { modelsStylesNode } from '../models/styles'

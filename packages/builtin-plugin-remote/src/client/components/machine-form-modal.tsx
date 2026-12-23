@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react'
 import type { RemoteKey } from '../locales/index'
 import type { MachineRow, SecretValues } from '../types/index'
-import { Button, ChevronDown, ChevronRight, Field, Icon, Input, Modal, Switch, Text } from 'dsh-tauri-ui/client'
-import { cn } from 'dsh-tauri/client'
+import { Button, ChevronDown, ChevronRight, Field, Icon, Input, Modal, Switch, Text } from 'dsh-ti-ui/client'
+import { cn } from 'dsh-ti/client'
 import { useState } from 'react'
 import { DEFAULT_REMOTE_PORT, DEFAULT_SSH_PORT } from '../../shared/constants'
 

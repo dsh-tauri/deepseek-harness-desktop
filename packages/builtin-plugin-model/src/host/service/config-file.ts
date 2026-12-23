@@ -1,7 +1,7 @@
 import type { ConfigOpenResult } from './config-file.types'
 import { stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { defineService, openDirectory, openUrl } from 'dsh-tauri'
+import { defineService, openDirectory, openUrl } from 'dsh-ti'
 import { resolveSettingsFilePath } from '../utils/paths'
 
 export const configFile = defineService({

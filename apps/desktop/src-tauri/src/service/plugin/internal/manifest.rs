@@ -180,7 +180,7 @@ pub(super) fn remove_internal_plugin_bundles(
 
 pub(super) fn seed_connectors(manifest: &mut serde_json::Value) -> bool {
     const CONNECTORS: &str = "@deepseek-ai/dsh-client-ui-connectors";
-    if manifest["dshTauriConnectorsInitialized"] == true {
+    if manifest["dshTiConnectorsInitialized"] == true {
         return false;
     }
     let Some(bundles) = manifest
@@ -189,13 +189,13 @@ pub(super) fn seed_connectors(manifest: &mut serde_json::Value) -> bool {
     else {
         return false;
     };
-    if !bundles.iter().any(|name| name == "dsh-tauri-extension") {
+    if !bundles.iter().any(|name| name == "dsh-ti-extension") {
         return false;
     }
     if !bundles.iter().any(|name| name == CONNECTORS) {
         bundles.push(CONNECTORS.into());
     }
-    manifest["dshTauriConnectorsInitialized"] = true.into();
+    manifest["dshTiConnectorsInitialized"] = true.into();
     true
 }
 
@@ -443,14 +443,14 @@ mod tests {
 
         assert!(!internal_plugin_entry_is_ready(&root));
 
-        std::fs::write(&manifest, br#"{"name":"dsh-tauri"}"#).unwrap();
+        std::fs::write(&manifest, br#"{"name":"dsh-ti"}"#).unwrap();
         assert!(internal_plugin_entry_is_ready(&root));
         std::fs::write(&manifest, br#"{"exports":"./index.js"}"#).unwrap();
         assert!(internal_plugin_entry_is_ready(&root));
 
         std::fs::write(
             &manifest,
-            br#"{"name":"dsh-tauri","main":"./dist/index.js"}"#,
+            br#"{"name":"dsh-ti","main":"./dist/index.js"}"#,
         )
         .unwrap();
         assert!(!internal_plugin_entry_is_ready(&root));
@@ -461,7 +461,7 @@ mod tests {
         std::fs::create_dir(root.join("dist/index.js")).unwrap();
         assert!(!internal_plugin_entry_is_ready(&root));
 
-        std::fs::write(&manifest, br#"{"name":"dsh-tauri""#).unwrap();
+        std::fs::write(&manifest, br#"{"name":"dsh-ti""#).unwrap();
         assert!(!internal_plugin_entry_is_ready(&root));
 
         std::fs::write(&manifest, b"[]").unwrap();
@@ -476,7 +476,7 @@ mod tests {
     #[test]
     fn entry_problem_identifies_which_step_of_the_readiness_check_failed() {
         let root = tempfile::tempdir().unwrap();
-        let entry = root.path().join("node_modules/dsh-tauri");
+        let entry = root.path().join("node_modules/dsh-ti");
         let manifest = entry.join("package.json");
 
         let unreadable = internal_plugin_entry_problem(&entry).unwrap();
@@ -490,7 +490,7 @@ mod tests {
         );
 
         std::fs::create_dir_all(&entry).unwrap();
-        std::fs::write(&manifest, br#"{"name":"dsh-tauri""#).unwrap();
+        std::fs::write(&manifest, br#"{"name":"dsh-ti""#).unwrap();
         let invalid = internal_plugin_entry_problem(&entry).unwrap();
         assert!(
             invalid.starts_with("INTERNAL_PLUGIN_ENTRY_MANIFEST_INVALID: "),
@@ -531,20 +531,20 @@ mod tests {
         assert_eq!(internal_plugin_entry_problem(&entry), None);
         assert!(internal_plugin_entry_is_ready(&entry));
 
-        std::fs::write(&manifest, br#"{"name":"dsh-tauri"}"#).unwrap();
+        std::fs::write(&manifest, br#"{"name":"dsh-ti"}"#).unwrap();
         assert_eq!(internal_plugin_entry_problem(&entry), None);
     }
 
     #[test]
     fn duplicate_profile_bundles_are_removed_without_reordering() {
         let mut manifest = serde_json::json!({
-            "dsh": { "profile": { "bundles": ["dsh-tauri", "dshmarket", "dsh-tauri", "dshmarket"] } }
+            "dsh": { "profile": { "bundles": ["dsh-ti", "dshmarket", "dsh-ti", "dshmarket"] } }
         });
 
         assert!(dedupe_profile_bundles(&mut manifest));
         assert_eq!(
             manifest["dsh"]["profile"]["bundles"],
-            serde_json::json!(["dsh-tauri", "dshmarket"])
+            serde_json::json!(["dsh-ti", "dshmarket"])
         );
         assert!(!dedupe_profile_bundles(&mut manifest));
     }
@@ -552,15 +552,15 @@ mod tests {
     #[test]
     fn connectors_default_is_applied_once_and_preserves_later_opt_out() {
         let initial = serde_json::json!({
-            "dependencies": {"dsh-tauri-extension": "link:extension"},
-            "dsh": {"profile": {"bundles": ["custom", "dsh-tauri-extension"]}}
+            "dependencies": {"dsh-ti-extension": "link:extension"},
+            "dsh": {"profile": {"bundles": ["custom", "dsh-ti-extension"]}}
         });
         let mut saved = initial.clone();
         assert!(seed_connectors(&mut saved));
         assert_eq!(saved["dependencies"], initial["dependencies"]);
         let enabled = serde_json::json!([
             "custom",
-            "dsh-tauri-extension",
+            "dsh-ti-extension",
             "@deepseek-ai/dsh-client-ui-connectors"
         ]);
         assert_eq!(saved["dsh"]["profile"]["bundles"], enabled);
@@ -576,7 +576,7 @@ mod tests {
         let bundles = serde_json::json!([
             "@deepseek-ai/dsh-client-ui-connectors",
             "custom",
-            "dsh-tauri-extension"
+            "dsh-ti-extension"
         ]);
         manifest["dsh"]["profile"]["bundles"] = bundles.clone();
         assert!(seed_connectors(&mut manifest));
@@ -589,17 +589,17 @@ mod tests {
         let mut manifest = serde_json::json!({
             "private": true,
             "dependencies": {
-                "dsh-tauri": "file:/Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/preset-plugins/dsh-tauri",
-                "dsh-tauri-ui": "link:/Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/preset-plugins/dsh-tauri-ui",
+                "dsh-ti": "file:/Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/preset-plugins/dsh-ti",
+                "dsh-ti-ui": "link:/Applications/Deepseek Harness Desktop.app/Contents/Resources/resources/preset-plugins/dsh-ti-ui",
                 "dshmarket": "github:dsh-market/dshmarket"
             },
             "dsh": {
                 "profile": {
-                    "bundles": ["dsh-tauri", "dsh-tauri-ui", "dshmarket"]
+                    "bundles": ["dsh-ti", "dsh-ti-ui", "dshmarket"]
                 }
             }
         });
-        let names = HashSet::from(["dsh-tauri", "dsh-tauri-ui"]);
+        let names = HashSet::from(["dsh-ti", "dsh-ti-ui"]);
 
         assert!(remove_internal_plugins_from_manifest(&mut manifest, &names));
         assert_eq!(
@@ -648,7 +648,7 @@ mod tests {
             "dsh-internal-stale-directory-{}",
             std::process::id()
         ));
-        let entry = root.join("node_modules/dsh-tauri-ui");
+        let entry = root.join("node_modules/dsh-ti-ui");
         std::fs::create_dir_all(&entry).unwrap();
         std::fs::write(entry.join("partial"), "broken").unwrap();
 
@@ -663,8 +663,8 @@ mod tests {
     fn stale_symlink_is_removed_without_touching_target() {
         let root =
             std::env::temp_dir().join(format!("dsh-internal-stale-symlink-{}", std::process::id()));
-        let target = root.join("old-app/dsh-tauri-ui");
-        let entry = root.join("profile/node_modules/dsh-tauri-ui");
+        let target = root.join("old-app/dsh-ti-ui");
+        let entry = root.join("profile/node_modules/dsh-ti-ui");
         std::fs::create_dir_all(&target).unwrap();
         std::fs::write(target.join("package.json"), "{}").unwrap();
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
@@ -684,9 +684,9 @@ mod tests {
             "dsh-internal-dangling-symlink-{}",
             std::process::id()
         ));
-        let entry = root.join("profile/node_modules/dsh-tauri-ui");
+        let entry = root.join("profile/node_modules/dsh-ti-ui");
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(root.join("missing-app/dsh-tauri-ui"), &entry).unwrap();
+        std::os::unix::fs::symlink(root.join("missing-app/dsh-ti-ui"), &entry).unwrap();
 
         remove_stale_plugin_entry(&entry).unwrap();
         remove_stale_plugin_entry(&entry).unwrap();
@@ -698,12 +698,12 @@ mod tests {
     #[test]
     fn local_link_dep_detects_only_directory_specs() {
         assert!(is_local_link_dep(
-            "link:C:/Apps/dsh/resources/internal-plugins/dsh-tauri"
+            "link:C:/Apps/dsh/resources/internal-plugins/dsh-ti"
         ));
-        assert!(is_local_link_dep("file:/Applications/.../dsh-tauri-ui"));
+        assert!(is_local_link_dep("file:/Applications/.../dsh-ti-ui"));
         assert!(!is_local_link_dep("file:/home/user/Downloads/dsh-ops-0.5.11.tgz"));
         assert!(!is_local_link_dep("file:/home/user/Downloads/penro-loop-1.1.0.tar.gz"));
-        assert!(!is_local_link_dep("dsh-tauri@0.2.0"));
+        assert!(!is_local_link_dep("dsh-ti@0.2.0"));
         assert!(!is_local_link_dep("github:dsh-market/dshmarket"));
         assert!(!is_local_link_dep("workspace:*"));
         assert!(!is_local_link_dep(""));
@@ -713,7 +713,7 @@ mod tests {
     fn dangling_local_link_deps_only_collect_broken_managed_internal_plugins() {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("profile");
-        let alive = root.path().join("resources/node_modules/dsh-tauri-ui");
+        let alive = root.path().join("resources/node_modules/dsh-ti-ui");
         let downloads = root.path().join("downloads");
         let dev_packages = root.path().join("workspace/packages");
         std::fs::create_dir_all(&profile).unwrap();
@@ -721,25 +721,25 @@ mod tests {
         std::fs::create_dir_all(&downloads).unwrap();
         let tarball = downloads.join("dsh-ops-0.5.11.tgz");
         std::fs::write(&tarball, b"fake tarball").unwrap();
-        let ready_copy = profile.join("node_modules/dsh-tauri-ready-copy");
+        let ready_copy = profile.join("node_modules/dsh-ti-ready-copy");
         std::fs::create_dir_all(&ready_copy).unwrap();
-        std::fs::write(ready_copy.join("package.json"), br#"{"name":"dsh-tauri-ready-copy"}"#)
+        std::fs::write(ready_copy.join("package.json"), br#"{"name":"dsh-ti-ready-copy"}"#)
             .unwrap();
 
         let alive_spec = format!("link:{}", alive.to_string_lossy());
         let existing_tgz = format!("file:{}", tarball.to_string_lossy());
         let missing_tgz = format!("file:{}", downloads.join("penro-loop-1.1.0.tgz").to_string_lossy());
-        let dev_removed = format!("link:{}", dev_packages.join("dsh-tauri-panel").to_string_lossy());
+        let dev_removed = format!("link:{}", dev_packages.join("dsh-ti-panel").to_string_lossy());
 
         let manifest = serde_json::json!({
             "dependencies": {
-                "dsh-tauri-extension": "link:/usr/lib/DSH Tauri/resources/node_modules/dsh-tauri-extension",
-                "dsh-tauri-legacy": "file:/Applications/DSH Tauri.app/Contents/Resources/resources/preset-plugins/dsh-tauri-legacy",
-                "dsh-tauri-appimage": "link:/home/user/.local/share/dsh-tauri/internal-plugins/0.38.0/node_modules/dsh-tauri-appimage",
-                "dsh-tauri-panel": dev_removed,
-                "dsh-tauri-ready-copy": "link:/usr/lib/DSH Tauri/resources/node_modules/dsh-tauri-ready-copy",
-                "dsh-tauri-ui": alive_spec,
-                "dsh-tauri": "link:/usr/lib/DSH Tauri/resources/node_modules/dsh-tauri",
+                "dsh-ti-extension": "link:/usr/lib/DSH Ti/resources/node_modules/dsh-ti-extension",
+                "dsh-ti-legacy": "file:/Applications/DSH Ti.app/Contents/Resources/resources/preset-plugins/dsh-ti-legacy",
+                "dsh-ti-appimage": "link:/home/user/.local/share/dsh-ti/internal-plugins/0.38.0/node_modules/dsh-ti-appimage",
+                "dsh-ti-panel": dev_removed,
+                "dsh-ti-ready-copy": "link:/usr/lib/DSH Ti/resources/node_modules/dsh-ti-ready-copy",
+                "dsh-ti-ui": alive_spec,
+                "dsh-ti": "link:/usr/lib/DSH Ti/resources/node_modules/dsh-ti",
                 "dsh-ops": existing_tgz,
                 "penro-loop": missing_tgz,
                 "user-local-dir": "link:/home/user/projects/user-local-dir",
@@ -748,7 +748,7 @@ mod tests {
                 "dsh-better-sidebar": "1.0.0"
             }
         });
-        let keep = HashSet::from(["dsh-tauri"]);
+        let keep = HashSet::from(["dsh-ti"]);
 
         let dangling = collect_dangling_local_link_deps(
             &manifest,
@@ -760,10 +760,10 @@ mod tests {
         assert_eq!(
             dangling,
             vec![
-                "dsh-tauri-appimage".to_string(),
-                "dsh-tauri-extension".to_string(),
-                "dsh-tauri-legacy".to_string(),
-                "dsh-tauri-panel".to_string(),
+                "dsh-ti-appimage".to_string(),
+                "dsh-ti-extension".to_string(),
+                "dsh-ti-legacy".to_string(),
+                "dsh-ti-panel".to_string(),
             ]
         );
     }
@@ -780,27 +780,27 @@ mod tests {
 
     #[test]
     fn dep_spec_matches_itself() {
-        let expected = "link:C:/Apps/dsh/resources/internal-plugins/dsh-tauri";
+        let expected = "link:C:/Apps/dsh/resources/internal-plugins/dsh-ti";
         // 与自身一致
         assert!(dep_matches_spec(expected, expected));
         // 无 link:/file: 前缀（pnpm 某些场景直接落路径）
         assert!(dep_matches_spec(
-            "C:/Apps/dsh/resources/internal-plugins/dsh-tauri",
+            "C:/Apps/dsh/resources/internal-plugins/dsh-ti",
             expected
         ));
         // 尾部斜杠差异
         assert!(dep_matches_spec(
-            "link:C:/Apps/dsh/resources/internal-plugins/dsh-tauri/",
+            "link:C:/Apps/dsh/resources/internal-plugins/dsh-ti/",
             expected
         ));
         // 反斜杠（Windows 原生形式）
         assert!(dep_matches_spec(
-            "link:C:\\Apps\\dsh\\resources\\internal-plugins\\dsh-tauri",
+            "link:C:\\Apps\\dsh\\resources\\internal-plugins\\dsh-ti",
             expected
         ));
         // 历史遗留 file: 形式（协议切换前已安装的值）
         assert!(dep_matches_spec(
-            "file:C:/Apps/dsh/resources/internal-plugins/dsh-tauri",
+            "file:C:/Apps/dsh/resources/internal-plugins/dsh-ti",
             expected
         ));
     }
@@ -816,11 +816,11 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(root.join("src-tauri")).unwrap();
-        std::fs::create_dir_all(root.join("packages/dsh-tauri")).unwrap();
+        std::fs::create_dir_all(root.join("packages/dsh-ti")).unwrap();
         let actual =
-            crate::service::plugin::preset::bundled_dep_spec(&root.join("packages/dsh-tauri"));
+            crate::service::plugin::preset::bundled_dep_spec(&root.join("packages/dsh-ti"));
         let expected = crate::service::plugin::preset::bundled_dep_spec(
-            &root.join("src-tauri/../packages/dsh-tauri"),
+            &root.join("src-tauri/../packages/dsh-ti"),
         );
         let matches = dep_matches_spec(&actual, &expected);
         std::fs::remove_dir_all(&root).unwrap();
@@ -832,18 +832,18 @@ mod tests {
 
     #[test]
     fn dep_spec_rejects_wrong_path_or_source() {
-        let expected = "link:C:/Apps/dsh/resources/internal-plugins/dsh-tauri";
+        let expected = "link:C:/Apps/dsh/resources/internal-plugins/dsh-ti";
         // 仍指向 npm 版本（用户手动从 npm 安装，非捆绑 link: 源）
-        assert!(!dep_matches_spec("dsh-tauri@0.2.0", expected));
+        assert!(!dep_matches_spec("dsh-ti@0.2.0", expected));
         assert!(!dep_matches_spec("^0.2.0", expected));
         let cwd_spec =
             crate::service::plugin::preset::bundled_dep_spec(&std::env::current_dir().unwrap());
         assert!(!dep_matches_spec(".", &cwd_spec));
         // 指向其它位置（旧版本安装目录等）
-        assert!(!dep_matches_spec("link:D:/elsewhere/dsh-tauri", expected));
+        assert!(!dep_matches_spec("link:D:/elsewhere/dsh-ti", expected));
         // 同名不同宿主盘符
         assert!(!dep_matches_spec(
-            "link:D:/Apps/dsh/resources/internal-plugins/dsh-tauri",
+            "link:D:/Apps/dsh/resources/internal-plugins/dsh-ti",
             expected
         ));
     }
@@ -852,15 +852,15 @@ mod tests {
     #[test]
     fn dep_spec_case_insensitive_on_windows() {
         // Windows 文件系统大小写不敏感，路径比较须忽略大小写
-        let expected = "link:C:/Apps/dsh/resources/internal-plugins/dsh-tauri";
+        let expected = "link:C:/Apps/dsh/resources/internal-plugins/dsh-ti";
         assert!(dep_matches_spec(
-            "link:c:/apps/DSH/resources/internal-plugins/Dsh-Tauri",
+            "link:c:/apps/DSH/resources/internal-plugins/Dsh-Ti",
             expected
         ));
         // 实值仍带 Windows 扩展长度前缀（`\\?\`，dunce::simplified 归一化）时，
         // 与归一化掉前缀的期望值仍视为同一路径（幂等，避免不必要的重装）
         assert!(dep_matches_spec(
-            "link://?/C:/Apps/dsh/resources/internal-plugins/dsh-tauri",
+            "link://?/C:/Apps/dsh/resources/internal-plugins/dsh-ti",
             expected
         ));
     }

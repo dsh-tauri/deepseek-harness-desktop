@@ -20,7 +20,7 @@ pub(super) fn supports_stable_updates(identifier: &str) -> bool {
 }
 
 fn stable_updates_allowed(identifier: &str, distro_managed: bool) -> bool {
-    !distro_managed && identifier != "dsh-tauri-nightly"
+    !distro_managed && identifier != "dsh-ti-nightly"
 }
 
 /// 解析版本号为 semver（容忍 `v` 前缀）；非合法 semver 返回 `None`。
@@ -399,12 +399,12 @@ mod tests {
 
     #[test]
     fn nightly_does_not_receive_stable_installers() {
-        assert!(!stable_updates_allowed("dsh-tauri-nightly", false));
+        assert!(!stable_updates_allowed("dsh-ti-nightly", false));
     }
 
     #[test]
     fn stable_and_legacy_identifiers_keep_stable_updates() {
-        for identifier in ["dsh-tauri", "io.github.hairyf.deepseek-harness-desktop"] {
+        for identifier in ["dsh-ti", "io.github.hairyf.deepseek-harness-desktop"] {
             assert!(stable_updates_allowed(identifier, false));
         }
     }
@@ -412,8 +412,8 @@ mod tests {
     #[test]
     fn distro_managed_builds_never_receive_installers() {
         for identifier in [
-            "dsh-tauri",
-            "dsh-tauri-nightly",
+            "dsh-ti",
+            "dsh-ti-nightly",
             "io.github.hairyf.deepseek-harness-desktop",
         ] {
             assert!(!stable_updates_allowed(identifier, true));
@@ -664,7 +664,7 @@ mod tests {
             linux_install_media_for(
                 None,
                 None,
-                std::path::Path::new("/usr/lib/DSH Tauri/runtime/linux-x64/DSH Tauri")
+                std::path::Path::new("/usr/lib/DSH Ti/runtime/linux-x64/DSH Ti")
             ),
             "package"
         );
@@ -703,7 +703,7 @@ mod tests {
             running_appimage_from(
                 None,
                 None,
-                std::path::Path::new("/usr/lib/DSH Tauri/runtime/linux-x64/DSH Tauri")
+                std::path::Path::new("/usr/lib/DSH Ti/runtime/linux-x64/DSH Ti")
             ),
             None
         );

@@ -25,7 +25,7 @@ vi.mock('@/store', () => ({ store: { desktopUpdater: { updateInfo: null }, setti
 vi.mock('valtio-define', () => ({ useStore: (value: unknown) => value }))
 vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: [] }),
-  useQueryClient: () => ({ ensureQueryData: () => Promise.resolve('dsh-tauri') }),
+  useQueryClient: () => ({ ensureQueryData: () => Promise.resolve('dsh-ti') }),
 }))
 vi.mock('@overlastic/react', () => ({ useOverlay: () => vi.fn() }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -40,7 +40,7 @@ vi.mock('@/layout/remote/switcher', () => ({ RemoteSwitcher: () => null }))
 
 const HELP_DESTINATIONS = [
   ['documentation', 'https://dshtauri.mintlify.site'],
-  ['desktop-feedback', 'https://github.com/dsh-tauri/deepseek-harness-desktop/issues'],
+  ['desktop-feedback', 'https://github.com/dsh-ti/deepseek-harness-desktop/issues'],
   ['harness-feedback', 'https://trtgsjkv6r.feishu.cn/share/base/form/shrcnlCoGElW7MQznGy9r3YYXcg?hide_uid=1&hide_device_info=1&hide_harness_version=1'],
 ] as const
 

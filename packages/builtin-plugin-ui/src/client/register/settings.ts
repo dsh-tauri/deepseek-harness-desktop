@@ -1,7 +1,7 @@
 import type { PropsStore, StoreHandle } from '@deepseek-ai/dsh-client-store'
-import type { ClientContext, SlotRegistry } from 'dsh-tauri/client'
+import type { ClientContext, SlotRegistry } from 'dsh-ti/client'
 import { SlotOutlet } from '@deepseek-ai/dsh-client-ui-renderer'
-import { defineRegister, detectMobileDevice, useWatchImmediate } from 'dsh-tauri/client'
+import { defineRegister, detectMobileDevice, useWatchImmediate } from 'dsh-ti/client'
 import {
   SETTINGS_LAUNCHER_SLOT,
   SETTINGS_REGISTRANT,
@@ -14,8 +14,8 @@ import { store } from '../store'
 import { SettingsSidebar } from '../ui/settings-sidebar'
 import { SettingsTrigger } from '../ui/settings-trigger'
 
-const SETTINGS_SHORTCUT_EFFECT = 'dsh-tauri-ui: settings launcher shortcut'
-const SETTINGS_OPEN_RELAY_ID = 'dsh-tauri-ui-settings-open-relay'
+const SETTINGS_SHORTCUT_EFFECT = 'dsh-ti-ui: settings launcher shortcut'
+const SETTINGS_OPEN_RELAY_ID = 'dsh-ti-ui-settings-open-relay'
 
 type SettingsShell = StoreHandle<{ open: boolean, activeId?: string }, {
   open: (draft: { open: boolean }) => void
@@ -25,7 +25,7 @@ type SettingsShell = StoreHandle<{ open: boolean, activeId?: string }, {
 export const registerSettings = defineRegister<ClientContext>((controller, ctx, adapter) => {
   if (typeof SlotOutlet !== 'function') {
     console.warn(
-      '[dsh-tauri-ui] <SlotOutlet> unavailable (renderer patch missing) — settings sidebar disabled, official dialog stays.',
+      '[dsh-ti-ui] <SlotOutlet> unavailable (renderer patch missing) — settings sidebar disabled, official dialog stays.',
     )
     return
   }

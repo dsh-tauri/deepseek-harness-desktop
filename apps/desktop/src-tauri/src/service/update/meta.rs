@@ -789,7 +789,7 @@ mod tests {
     #[ignore = "联网测试：需手动 --ignored 运行，会访问真实 GitHub 页面"]
     async fn live_github_release_pages_are_parseable() {
         let client = reqwest::Client::builder()
-            .user_agent("dsh-tauri-update-check-test")
+            .user_agent("dsh-ti-update-check-test")
             .timeout(std::time::Duration::from_secs(20))
             .build()
             .expect("构建测试用 HTTP 客户端失败");

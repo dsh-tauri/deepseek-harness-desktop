@@ -928,7 +928,7 @@ mod tests {
         let profile = build_profile("patch-strip", "d");
         write_patch(
             &profile,
-            "- id: dsh-better-sidebar\n  disabled: true\n- id: dshmarket\n  disabled: true\n- id: dsh-tauri-archive\n  foo: bar\n",
+            "- id: dsh-better-sidebar\n  disabled: true\n- id: dshmarket\n  disabled: true\n- id: dsh-ti-archive\n  foo: bar\n",
         );
         enable_plugin_at(&profile, "dsh-better-sidebar").unwrap();
 
@@ -1029,12 +1029,12 @@ mod tests {
         let profile = build_profile("patch-collect", "i");
         write_patch(
             &profile,
-            "- id: dshmarket\n  disabled: true\n- id: dsh-better-sidebar\n  disabled: false\n- id: dsh-tauri-archive\n  config: 1\n- plain-string\n",
+            "- id: dshmarket\n  disabled: true\n- id: dsh-better-sidebar\n  disabled: false\n- id: dsh-ti-archive\n  config: 1\n- plain-string\n",
         );
         let targets = load_patch_disabled(&profile);
         assert!(targets.contains("dshmarket"));
         assert!(!targets.contains("dsh-better-sidebar"));
-        assert!(!targets.contains("dsh-tauri-archive"));
+        assert!(!targets.contains("dsh-ti-archive"));
 
         assert!(load_patch_disabled(&std::env::temp_dir()).is_empty());
         let broken = build_profile("patch-broken", "j");
@@ -1274,9 +1274,9 @@ mod tests {
                     "- insert:\n    - id: dsh-ops-shell\n      name: dsh-ops/shell\n    - id: dsh-ops-file\n      name: dsh-ops/file\n",
                 ),
                 (
-                    "dsh-tauri-archive",
-                    "dsh-tauri-archive",
-                    "- insert:\n    - id: dsh-tauri-archive-skills\n      name: '@deepseek-ai/dsh-skill-filesystem'\n    - id: dsh-tauri-archive\n      name: dsh-tauri-archive\n",
+                    "dsh-ti-archive",
+                    "dsh-ti-archive",
+                    "- insert:\n    - id: dsh-ti-archive-skills\n      name: '@deepseek-ai/dsh-skill-filesystem'\n    - id: dsh-ti-archive\n      name: dsh-ti-archive\n",
                 ),
             ],
         );
@@ -1286,7 +1286,7 @@ mod tests {
         assert!(ids.contains(&"dsh-ops-shell".to_string()));
         assert!(ids.contains(&"dsh-ops-file".to_string()));
         assert!(has_patch_disable(&profile, "dsh-ops"));
-        assert!(!has_patch_disable(&profile, "dsh-tauri-archive"));
+        assert!(!has_patch_disable(&profile, "dsh-ti-archive"));
 
         enable_plugin_at(&profile, "dsh-ops").unwrap();
         assert!(!read_patch(&profile).contains("dsh-ops-shell"));

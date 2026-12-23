@@ -15,16 +15,16 @@
       "@/*": [
         "apps/desktop/src/*"
       ],
-      "dsh-tauri": [
+      "dsh-ti": [
         "packages/builtin-plugin-tauri/src/index.ts"
       ],
-      "dsh-tauri/client": [
+      "dsh-ti/client": [
         "packages/builtin-plugin-tauri/src/client/index.ts"
       ],
-      "dsh-tauri-ui": [
+      "dsh-ti-ui": [
         "packages/builtin-plugin-ui/src/index.ts"
       ],
-      "dsh-tauri-ui/client": [
+      "dsh-ti-ui/client": [
         "packages/builtin-plugin-ui/src/client/index.ts"
       ]
     },

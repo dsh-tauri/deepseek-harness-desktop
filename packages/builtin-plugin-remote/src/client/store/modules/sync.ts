@@ -1,6 +1,6 @@
 import type { SyncItemResult, SyncPreview } from '../../types/index'
 import type { SyncState } from './sync.types'
-import { defineStore } from 'dsh-tauri/client'
+import { defineStore } from 'dsh-ti/client'
 import { mergeSyncResults } from './sync.utils'
 
 function initialState(): SyncState {

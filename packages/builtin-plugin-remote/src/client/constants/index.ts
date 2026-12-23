@@ -9,7 +9,7 @@ export const SETTINGS_SECTION_ORDER = 50
 
 export const REMOTE_TAB_MACHINES = 'machines'
 export const REMOTE_TAB_SYNC = 'sync'
-export const REMOTE_TABS_ID = 'dsh-tauri-remote-tabs'
+export const REMOTE_TABS_ID = 'dsh-ti-remote-tabs'
 export const SETTINGS_OPEN_EVENT = 'dsh://settings:open'
 
 export const REMOTE_BRIDGE_PING_COMMAND = 'remote_bridge_ping'

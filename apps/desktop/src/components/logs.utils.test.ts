@@ -3,9 +3,9 @@ import { containsPortInUseError, formatLogLine, pickErrorLines } from './logs.ut
 
 describe('formatLogLine', () => {
   it('从真实 release tag 提取核心版本并去掉构建号', () => {
-    expect(formatLogLine('Download https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.3.0-rc.2-49422904863/deepseek-harness-pkg-windows.asar.zip')).toBe('Download 0.3.0-rc.2 Core')
-    expect(formatLogLine('Download https://gh-proxy.com/https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.4.1-beta.3-998877/deepseek-harness-pkg-macos-arm64.asar.zip')).toBe('Download 0.4.1-beta.3 Core')
-    expect(formatLogLine('Download https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.3.0-123456/deepseek-harness-pkg-linux.zip')).toBe('Download 0.3.0 Core')
+    expect(formatLogLine('Download https://github.com/dsh-ti/deepseek-harness-pkg/releases/download/dsh-0.3.0-rc.2-49422904863/deepseek-harness-pkg-windows.asar.zip')).toBe('Download 0.3.0-rc.2 Core')
+    expect(formatLogLine('Download https://gh-proxy.com/https://github.com/dsh-ti/deepseek-harness-pkg/releases/download/dsh-0.4.1-beta.3-998877/deepseek-harness-pkg-macos-arm64.asar.zip')).toBe('Download 0.4.1-beta.3 Core')
+    expect(formatLogLine('Download https://github.com/dsh-ti/deepseek-harness-pkg/releases/download/dsh-0.3.0-123456/deepseek-harness-pkg-linux.zip')).toBe('Download 0.3.0 Core')
   })
 
   it('为 npm、pnpm 和 Git 下载提供简洁名称', () => {
@@ -25,7 +25,7 @@ describe('formatLogLine', () => {
   })
 
   it('切换源行保留原有说明并继续剥离发行版 URL 前缀', () => {
-    expect(formatLogLine('Switch to fallback download source: https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/dsh-0.3.0-rc.2-49422904863/deepseek-harness-pkg-windows.asar.zip'))
+    expect(formatLogLine('Switch to fallback download source: https://github.com/dsh-ti/deepseek-harness-pkg/releases/download/dsh-0.3.0-rc.2-49422904863/deepseek-harness-pkg-windows.asar.zip'))
       .toBe('Switch to fallback download source: dsh-0.3.0-rc.2-49422904863/deepseek-harness-pkg-windows.asar.zip')
   })
 })
@@ -67,10 +67,10 @@ describe('pickErrorLines', () => {
       'ERROR dsh: retry attempt 4 failed',
       'ERROR dsh: retry attempt 5 failed',
       'ERROR dsh: retry attempt 6 failed',
-      'dsh-tauri-rightclick: pending (waiting for service: remote.session)',
+      'dsh-ti-rightclick: pending (waiting for service: remote.session)',
     ]
 
-    expect(pickErrorLines(lines)).toContain('dsh-tauri-rightclick: pending (waiting for service: remote.session)')
+    expect(pickErrorLines(lines)).toContain('dsh-ti-rightclick: pending (waiting for service: remote.session)')
   })
 
   it('保留多服务等待与 mcp-client(<server>) 卡点行', () => {
@@ -90,7 +90,7 @@ describe('pickErrorLines', () => {
   it('不把普通 pending / 裸 mcp-client 文本误当卡点行', () => {
     const lines = [
       'some package: pending without parentheses',
-      'dsh-tauri-rightclick: pending (waiting for nothing)',
+      'dsh-ti-rightclick: pending (waiting for nothing)',
       'mcp-client: not a server label',
       'ERROR dsh: startup failed',
     ]

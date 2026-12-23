@@ -1,5 +1,5 @@
 import type { MachineId, RemoteMachineEvent, RemoteMachineEventsPage, RemoteMachineStage, RemoteMachineTerminal } from '../types/index'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import { eventBuffers, eventRingCapacity } from '../config/runtime'
 
 export const events = defineService({

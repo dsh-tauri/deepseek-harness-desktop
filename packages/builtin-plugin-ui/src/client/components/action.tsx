@@ -1,6 +1,6 @@
-import type { VariantProps } from 'dsh-tauri/client'
+import type { VariantProps } from 'dsh-ti/client'
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
-import { tv } from 'dsh-tauri/client'
+import { tv } from 'dsh-ti/client'
 
 export interface ActionProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
   variant: ActionVariant

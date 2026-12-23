@@ -1,4 +1,4 @@
-import type { HostContext } from 'dsh-tauri'
+import type { HostContext } from 'dsh-ti'
 import { getServerContext } from 'dsh-h3/utils'
 import { server } from '../server'
 

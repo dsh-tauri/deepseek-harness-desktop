@@ -83,6 +83,6 @@ describe('settingsTrigger 账号行', () => {
     const row = area.querySelector('[class*="settingsArea"] [class*="triggerRow"]')
 
     expect(row).not.toBeNull()
-    expect(row?.querySelector('[data-testid="menu"] [data-settings-trigger="dsh-tauri-ui"]')).not.toBeNull()
+    expect(row?.querySelector('[data-testid="menu"] [data-settings-trigger="dsh-ti-ui"]')).not.toBeNull()
   })
 })

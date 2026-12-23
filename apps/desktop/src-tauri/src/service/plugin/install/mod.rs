@@ -1411,7 +1411,7 @@ mod tests {
     fn transient_fs_failure_detects_unknown_error_open_message() {
         // 与 issue #264 报告中一致的特征串：Node fs.open 通过刚重建的 junction
         // 读回 package.json 时随机 `UV_UNKNOWN`。
-        let output = "[UNKNOWN] unknown error, open 'C:\\Users\\x\\.dsh\\profiles\\web\\node_modules\\dsh-tauri\\package.json'";
+        let output = "[UNKNOWN] unknown error, open 'C:\\Users\\x\\.dsh\\profiles\\web\\node_modules\\dsh-ti\\package.json'";
         assert!(is_transient_fs_install_failure(1, output));
         // `[unknown]` / `unknown error` 大小写不敏感
         assert!(is_transient_fs_install_failure(
@@ -1473,7 +1473,7 @@ mod tests {
     #[test]
     fn transient_fs_retry_is_disabled_under_enforced_redirection_guard() {
         let output =
-            "[UNKNOWN] unknown error, open 'C:\\dsh\\node_modules\\dsh-tauri\\package.json'";
+            "[UNKNOWN] unknown error, open 'C:\\dsh\\node_modules\\dsh-ti\\package.json'";
         assert!(should_retry_transient_fs_failure(0, -4094, output, false));
         assert!(!should_retry_transient_fs_failure(0, -4094, output, true));
         assert!(!should_retry_transient_fs_failure(

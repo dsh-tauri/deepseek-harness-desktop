@@ -1,5 +1,5 @@
 import type { ArchivePanelProps } from '../components/archive-panel.types'
-import { uniq, useStore, useWatchImmediate } from 'dsh-tauri/client'
+import { uniq, useStore, useWatchImmediate } from 'dsh-ti/client'
 import { useSyncExternalStore } from 'react'
 import { buildRows, groupArchive } from '../components/archive-panel.utils'
 import { locale } from '../locales'

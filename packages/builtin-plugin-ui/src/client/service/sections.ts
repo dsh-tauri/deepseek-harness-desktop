@@ -1,6 +1,6 @@
-import type { SlotRegistry } from 'dsh-tauri/client'
+import type { SlotRegistry } from 'dsh-ti/client'
 import type { SettingsRow } from '../types/sections'
-import { isEqual, orderBy } from 'dsh-tauri/client'
+import { isEqual, orderBy } from 'dsh-ti/client'
 import { SETTINGS_ONBOARDING_SLOT, SETTINGS_SECTION_SLOT } from '../constants'
 import { sections } from '../store/modules/sections'
 

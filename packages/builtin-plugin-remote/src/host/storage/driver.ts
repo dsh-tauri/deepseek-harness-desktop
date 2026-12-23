@@ -8,7 +8,7 @@ const DOCUMENT_KEY = 'state'
 
 export function remoteDocumentDriver(): Driver {
   return {
-    name: 'dsh-tauri-remote-document',
+    name: 'dsh-ti-remote-document',
     hasItem(key: string): boolean {
       return key === DOCUMENT_KEY && readDocument() !== undefined
     },

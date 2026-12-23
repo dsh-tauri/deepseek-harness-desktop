@@ -5,7 +5,7 @@
 ```powershell
 $ErrorActionPreference='Stop'
 $base = (New-Item -ItemType Directory -Path .temp/verify-deps).FullName
-Copy-Item skills/verify-dsh-tauri/scripts/preview-deps.json "$base/package.json"
+Copy-Item skills/verify-dsh-ti/scripts/preview-deps.json "$base/package.json"
 npm install --prefix $base --cache "$base/cache" --ignore-scripts --legacy-peer-deps --no-audit --no-fund
 if ($LASTEXITCODE) { throw 'preview dependencies unavailable' }
 ```
@@ -14,7 +14,7 @@ if ($LASTEXITCODE) { throw 'preview dependencies unavailable' }
 
 ```powershell
 $env:VERIFY_CHANNEL='chrome'
-node skills/verify-dsh-tauri/scripts/preview.mjs
+node skills/verify-dsh-ti/scripts/preview.mjs
 ```
 
 入口在 `.temp/verify-deps/preview-*/work` 复制实际源码、中文资源、Tailwind 配置与样式，用 Vite 构建。只在浏览器独占上下文中拦截本地静态资源，不开服务器；退出时删除 `work`。失败非零，不能只凭 PNG 存在判通过。核对 `result.json` 和 `collapsed.png`、`expanded.png`、`filtered.png`：表格 PID 分别为 `10`、`10/40/20/30`、`10/30`。仅允许 `get_task_manager_processes`，store、toast 与 IPC 为夹具，无真实操作。保留证据前勿删除其父目录。

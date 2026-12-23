@@ -2,7 +2,7 @@ import type { ReactElement } from 'react'
 import type { ModelDiscoveryChannel } from '../../service/model-config'
 import type { ModelDraft, ModelProbeTarget } from './model-config-toolbar'
 import type { Translate } from './types'
-import { Action, Text } from 'dsh-tauri-ui/client'
+import { Action, Text } from 'dsh-ti-ui/client'
 import { useModelConfigFetch } from './use-model-config-fetch'
 
 export interface AutoConfigAllButtonProps {

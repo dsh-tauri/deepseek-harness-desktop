@@ -1,5 +1,5 @@
 import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
-import type { ClientContext } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
 import type { ReactElement } from 'react'
 import { PLUGIN_ID } from '../../shared/constants'
 import { Icon } from '../components/icon'

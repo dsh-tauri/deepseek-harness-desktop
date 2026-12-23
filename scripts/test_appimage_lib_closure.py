@@ -369,7 +369,7 @@ class DebHostAllowlistTest(unittest.TestCase):
 
     def desktop_tree(self, needed):
         self.write('usr/bin/deepseek-harness-desktop', build_elf(needed=needed))
-        self.write('usr/lib/dsh/runtime/DSH Tauri', build_elf(needed=needed))
+        self.write('usr/lib/dsh/runtime/DSH Ti', build_elf(needed=needed))
         return self.root
 
     def test_deb_tree_accepts_gtk_stack_declared_by_depends(self):

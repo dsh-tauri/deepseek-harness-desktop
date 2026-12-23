@@ -1,4 +1,4 @@
-import type { ClientContext } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
 import { ARCHIVE_SECTION_EFFECT, LOCALE_EFFECT, PLUGIN_ID } from './constants'
 import { locale } from './locales'
 import { archiveSectionFeature } from './register/archive-section'

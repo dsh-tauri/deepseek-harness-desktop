@@ -10,7 +10,7 @@ import { listGithubAssets } from '../utils/version'
 import { events } from './events'
 import { machine } from './machine'
 
-vi.mock('dsh-tauri', () => ({ defineService: <T>(service: T): T => service }))
+vi.mock('dsh-ti', () => ({ defineService: <T>(service: T): T => service }))
 vi.mock('../utils/plugins-sync', () => ({ syncBundledPlugins: async () => false }))
 vi.mock('../utils/version', async importOriginal => ({
   ...await importOriginal<typeof import('../utils/version')>(),

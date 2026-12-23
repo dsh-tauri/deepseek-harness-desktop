@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import type { RemoteKey } from '../locales/index'
 import type { SyncItemResult, SyncPluginItem, SyncSkillItem } from '../types/index'
-import { Action, ArrowRotateRight, Button, Checkbox, Icon, SegmentedControl, Select, StateDot, Text, Toast, TriangleExclamation } from 'dsh-tauri-ui/client'
-import { cn, useMount, useStore, useWatchImmediate } from 'dsh-tauri/client'
+import { Action, ArrowRotateRight, Button, Checkbox, Icon, SegmentedControl, Select, StateDot, Text, Toast, TriangleExclamation } from 'dsh-ti-ui/client'
+import { cn, useMount, useStore, useWatchImmediate } from 'dsh-ti/client'
 import { useState } from 'react'
 import * as machinesService from '../service/machines'
 import * as syncService from '../service/sync'
@@ -345,7 +345,7 @@ export function SyncPanel({ t, onGoConnect }: SyncPanelProps): ReactNode {
                       <div className="overflow-hidden rounded-[12px] border border-border-l2 bg-layer-3">
                         <div className="flex items-center justify-between gap-[12px] border-b border-border-l2 px-[16px] pt-[12px]" data-testid="sync-tabs">
                           <SegmentedControl
-                            id="dsh-tauri-remote-sync-tabs"
+                            id="dsh-ti-remote-sync-tabs"
                             variant="underline"
                             label={t('tabs.sync')}
                             value={tab}

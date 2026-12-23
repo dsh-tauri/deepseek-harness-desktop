@@ -1,16 +1,16 @@
 {
-  "name": "dsh-tauri-model",
+  "name": "dsh-ti-model",
   "type": "module",
   "version": "1.0.0",
   "description": "DeepSeek Harness 桌面壳的模型选择与参数配置。",
   "author": "Hairyf <wwu710632@gmail.com>",
   "license": "MIT",
-  "homepage": "https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/builtin-plugin-model",
+  "homepage": "https://github.com/dsh-ti/deepseek-harness-desktop/tree/main/packages/builtin-plugin-model",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dsh-tauri/deepseek-harness-desktop.git"
+    "url": "git+https://github.com/dsh-ti/deepseek-harness-desktop.git"
   },
-  "bugs": "https://github.com/dsh-tauri/deepseek-harness-desktop/issues",
+  "bugs": "https://github.com/dsh-ti/deepseek-harness-desktop/issues",
   "keywords": [
     "dsh",
     "plugin",
@@ -52,12 +52,12 @@
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-slots",
-        "dsh-tauri",
-        "dsh-tauri-ui"
+        "dsh-ti",
+        "dsh-ti-ui"
       ],
       "external": [
-        "dsh-tauri/client",
-        "dsh-tauri-ui/client"
+        "dsh-ti/client",
+        "dsh-ti-ui/client"
       ],
       "platform": "web"
     },
@@ -83,15 +83,15 @@
   },
   "dependencies": {
     "dsh-h3": "catalog:",
-    "dsh-tauri": "workspace:*",
-    "dsh-tauri-ui": "workspace:*",
+    "dsh-ti": "workspace:*",
+    "dsh-ti-ui": "workspace:*",
     "h3": "catalog:"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-util-text-search": "catalog:dsh",
     "@reause/core": "catalog:runtime",
     "@types/node": "catalog:types",
-    "dsh-tauri-config": "workspace:*",
+    "dsh-ti-config": "workspace:*",
     "tailwind-variants": "catalog:runtime",
     "tsdown": "catalog:cli",
     "valtio-define": "catalog:runtime"

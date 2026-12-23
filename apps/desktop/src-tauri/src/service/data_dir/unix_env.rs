@@ -36,12 +36,25 @@ const PROFILE_MARK_END: &str = "# <<< deepseek-harness dsh home <<<";
 
 /// Linux 的 systemd 用户会话变量文件（相对 `$HOME`）。
 #[cfg(target_os = "linux")]
-const ENVIRONMENT_D_FILE: &str = ".config/environment.d/dsh-tauri.conf";
+const ENVIRONMENT_D_FILE: &str = ".config/environment.d/dsh-ti.conf";
+#[cfg(target_os = "linux")]
+const LEGACY_ENVIRONMENT_D_FILES: [&str; 2] = [
+    ".config/environment.d/dsh-tauri.conf",
+    ".config/environment.d/dsh-tauri-nightly.conf",
+];
 
 /// macOS LaunchAgent 文件名（相对 `$HOME`）。
 #[cfg(target_os = "macos")]
 fn launch_agent_path(home: &std::path::Path) -> PathBuf {
     home.join(format!("Library/LaunchAgents/{APP_IDENTIFIER}.env.plist"))
+}
+
+#[cfg(target_os = "macos")]
+fn legacy_launch_agent_paths(home: &std::path::Path) -> [PathBuf; 2] {
+    [
+        home.join("Library/LaunchAgents/dsh-tauri.env.plist"),
+        home.join("Library/LaunchAgents/dsh-tauri-nightly.env.plist"),
+    ]
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +399,8 @@ fn write_platform_extra(value: &str) -> Result<(), String> {
 /// macOS：清掉 `setenv` 与 LaunchAgent。
 #[cfg(target_os = "macos")]
 fn clear_platform_extra() -> Result<(), String> {
-    let plist = launch_agent_path(&home_dir()?);
+    let home = home_dir()?;
+    let plist = launch_agent_path(&home);
     if plist.exists() {
         let _ = launchctl(&[
             "bootout",
@@ -396,14 +410,27 @@ fn clear_platform_extra() -> Result<(), String> {
         std::fs::remove_file(&plist)
             .map_err(|error| format!("DATA_DIR_ENV_REMOVE: {}: {error}", plist.display()))?;
     }
+    for legacy in legacy_launch_agent_paths(&home) {
+        let _ = std::fs::remove_file(legacy);
+    }
     let _ = launchctl(&["unsetenv", DATA_DIR_ENV]);
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
 fn read_platform_extra() -> Option<String> {
-    let plist = launch_agent_path(&home_dir().ok()?);
-    parse_launch_agent(&std::fs::read_to_string(plist).ok()?)
+    let home = home_dir().ok()?;
+    let plist = launch_agent_path(&home);
+    std::fs::read_to_string(&plist)
+        .ok()
+        .and_then(|content| parse_launch_agent(&content))
+        .or_else(|| {
+            legacy_launch_agent_paths(&home).into_iter().find_map(|path| {
+                std::fs::read_to_string(path)
+                    .ok()
+                    .and_then(|content| parse_launch_agent(&content))
+            })
+        })
 }
 
 #[cfg(target_os = "macos")]
@@ -446,18 +473,33 @@ fn write_platform_extra(value: &str) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn clear_platform_extra() -> Result<(), String> {
-    let path = home_dir()?.join(ENVIRONMENT_D_FILE);
-    match std::fs::remove_file(&path) {
+    let home = home_dir()?;
+    let path = home.join(ENVIRONMENT_D_FILE);
+    let result = match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("DATA_DIR_ENV_REMOVE: {}: {error}", path.display())),
+    };
+    for legacy in LEGACY_ENVIRONMENT_D_FILES {
+        let _ = std::fs::remove_file(home.join(legacy));
     }
+    result
 }
 
 #[cfg(target_os = "linux")]
 fn read_platform_extra() -> Option<String> {
-    let path = home_dir().ok()?.join(ENVIRONMENT_D_FILE);
-    parse_environment_d(&std::fs::read_to_string(path).ok()?)
+    let home = home_dir().ok()?;
+    let path = home.join(ENVIRONMENT_D_FILE);
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|content| parse_environment_d(&content))
+        .or_else(|| {
+            LEGACY_ENVIRONMENT_D_FILES.into_iter().find_map(|legacy| {
+                std::fs::read_to_string(home.join(legacy))
+                    .ok()
+                    .and_then(|content| parse_environment_d(&content))
+            })
+        })
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

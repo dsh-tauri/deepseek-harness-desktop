@@ -1,5 +1,5 @@
 import { defineWebServer } from 'dsh-h3'
-import { guard } from 'dsh-tauri'
+import { guard } from 'dsh-ti'
 import turnEnd from './routes/turn-end.get'
 
 export const server = defineWebServer((app) => {

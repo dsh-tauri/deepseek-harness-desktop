@@ -1,5 +1,5 @@
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { ClientContext } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../shared/constants'
 import { CONTEXT_MENU_EFFECT, LOCALE_EFFECT, OBSTRUCTIONS_EFFECT, SECTIONS_EFFECT, SETTINGS_EFFECT, SETTINGS_OPEN_EFFECT, STYLES_EFFECT } from './constants'
 import { locale } from './locales'

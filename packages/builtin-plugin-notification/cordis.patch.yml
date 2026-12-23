@@ -1,5 +1,5 @@
 - insert:
-    - id: dsh-tauri-notification
-      name: dsh-tauri-notification
+    - id: dsh-ti-notification
+      name: dsh-ti-notification
     - id: dsh-taiwind
       name: dsh-taiwind

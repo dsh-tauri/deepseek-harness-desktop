@@ -2,7 +2,7 @@ import type { GetApiTauriArchiveSessionArchiveResponse as ArchivedListPayload } 
 import type { ArchiveSort } from '../store/modules/archive.types'
 import type { SessionListSnapshot, WorkspaceListSnapshot } from '../types/runtime'
 import type { ArchiveGroupRow, ArchiveRow } from './archive-panel.types'
-import { format, groupBy, keyBy, orderBy } from 'dsh-tauri/client'
+import { format, groupBy, keyBy, orderBy } from 'dsh-ti/client'
 import { locale } from '../locales'
 
 export function buildRows(

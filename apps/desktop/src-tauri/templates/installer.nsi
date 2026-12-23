@@ -68,7 +68,7 @@ ${StrLoc}
 !define ADDITIONALPLUGINSPATH "{{additional_plugins_path}}"
 !define ALLOWDOWNGRADES "{{allow_downgrades}}"
 !define DISPLAYLANGUAGESELECTOR "{{display_language_selector}}"
-!if "${BUNDLEID}" == "dsh-tauri"
+!if "${BUNDLEID}" == "dsh-ti"
   !define REGISTRYPRODUCTNAME "Deepseek Harness Desktop"
 !else
   !define REGISTRYPRODUCTNAME "${PRODUCTNAME}"
@@ -123,6 +123,10 @@ Var UpdateMode
 Var NoShortcutMode
 Var WixMode
 Var OldMainBinaryName
+Var LegacyAutoStart
+Var LegacyInstallDetected
+Var LegacyUninstallKey
+Var LegacyRunName
 
 Name "${PRODUCTNAME}"
 BrandingText "${COPYRIGHT}"
@@ -234,6 +238,11 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 Var ReinstallPageCheck
 Page custom PageReinstall PageLeaveReinstall
 Function PageReinstall
+  ; 旧品牌安装走静默迁移，不展示“已安装旧版本”的维护页。
+  ${If} $LegacyInstallDetected = 1
+    Abort
+  ${EndIf}
+
   ; Uninstall previous WiX installation if exists.
   ;
   ; A WiX installer stores the installation info in registry
@@ -254,7 +263,7 @@ Function PageReinstall
     ReadRegStr $R1 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\$1" "Publisher"
     StrCmp "$R0$R1" "${PRODUCTNAME}${MANUFACTURER}" wix_found
     StrCmp "$R0$R1" "${REGISTRYPRODUCTNAME}${MANUFACTURER}" wix_found
-    !if "${BUNDLEID}" == "dsh-tauri"
+    !if "${BUNDLEID}" == "dsh-ti"
       StrCmp "$R0$R1" "${REGISTRYPRODUCTNAME}github" wix_found
     !endif
     Goto wix_loop
@@ -656,6 +665,9 @@ Function .onInit
 
   !insertmacro SetContext
 
+  ; 旧品牌（dsh-tauri）安装不继承旧安装目录，落到新版自己的默认目录。
+  Call DetectLegacyInstall
+
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
     ; Set default install location
     !if "${INSTALLMODE}" == "perMachine"
@@ -722,6 +734,8 @@ SectionEnd
 
 
 Section Install
+  ; 用户确认安装后再静默卸载旧版，取消安装不会破坏现有旧版。
+  Call UninstallLegacyInstall
   SetOutPath $INSTDIR
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
@@ -851,6 +865,15 @@ Section Install
     DetailPrint "icacls on $INSTDIR\runtime returned $0; the install continues regardless"
   ${EndIf}
 
+  ; 旧版开启过登录启动时，把同一项迁移到新版可执行文件。
+  ${If} $LegacyAutoStart = 1
+    !if "${BUNDLEID}" == "dsh-ti-nightly"
+      WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "DSH Ti Nightly" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
+    !else
+      WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${REGISTRYPRODUCTNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
+    !endif
+  ${EndIf}
+
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
@@ -860,6 +883,50 @@ Section Install
     SetAutoClose true
   ${EndIf}
 SectionEnd
+
+Function DetectLegacyInstall
+  StrCpy $LegacyInstallDetected 0
+  ReadRegStr $R9 SHCTX "${UNINSTKEY}" "DisplayName"
+  StrCmp $R9 "" legacy_detect_stable_done
+  StrCmp $R9 "${PRODUCTNAME}" legacy_detect_stable_done
+    StrCpy $LegacyUninstallKey "${UNINSTKEY}"
+    StrCpy $LegacyRunName "Deepseek Harness Desktop"
+    StrCpy $LegacyInstallDetected 1
+    Return
+  legacy_detect_stable_done:
+  !if "${BUNDLEID}" == "dsh-ti-nightly"
+    ReadRegStr $R9 SHCTX "Software\Microsoft\Windows\CurrentVersion\Uninstall\DSH Tauri Nightly" "DisplayName"
+    StrCmp $R9 "DSH Tauri Nightly" 0 legacy_detect_done
+      StrCpy $LegacyUninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\DSH Tauri Nightly"
+      StrCpy $LegacyRunName "DSH Tauri Nightly"
+      StrCpy $LegacyInstallDetected 1
+    legacy_detect_done:
+  !endif
+FunctionEnd
+
+Function UninstallLegacyInstall
+  StrCpy $LegacyAutoStart 0
+  ${If} $LegacyInstallDetected <> 1
+    Return
+  ${EndIf}
+  ReadRegStr $R8 SHCTX "$LegacyUninstallKey" "InstallLocation"
+  ReadRegStr $R7 SHCTX "$LegacyUninstallKey" "UninstallString"
+  ReadRegStr $R6 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "$LegacyRunName"
+  StrCmp $R6 "" legacy_run_checked
+    StrCpy $LegacyAutoStart 1
+  legacy_run_checked:
+  StrCmp $R7 "" legacy_cleanup
+  StrCmp $R8 "" legacy_cleanup
+    ClearErrors
+    ExecWait '$R7 /S _?=$R8' $0
+    ClearErrors
+  legacy_cleanup:
+  DeleteRegKey SHCTX "$LegacyUninstallKey"
+  DeleteRegKey SHCTX "${MANUKEY}\Deepseek Harness Desktop"
+  DeleteRegKey SHCTX "${MANUKEY}\DSH Tauri Nightly"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "$LegacyRunName"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "$LegacyRunName"
+FunctionEnd
 
 Function .onInstSuccess
   ; Check for `/R` flag only in silent and passive installers because
@@ -1015,7 +1082,7 @@ SectionEnd
 
 Function ReadPreviousInstallLocation
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
-  !if "${BUNDLEID}" == "dsh-tauri"
+  !if "${BUNDLEID}" == "dsh-ti"
     ${If} $4 == ""
       ReadRegStr $4 SHCTX "Software\github\${REGISTRYPRODUCTNAME}" ""
     ${EndIf}
@@ -1025,6 +1092,9 @@ Function ReadPreviousInstallLocation
 FunctionEnd
 
 Function RestorePreviousInstallLocation
+  ${If} $LegacyInstallDetected = 1
+    Return
+  ${EndIf}
   Call ReadPreviousInstallLocation
   StrCmp $4 "" +2 0
     StrCpy $INSTDIR $4

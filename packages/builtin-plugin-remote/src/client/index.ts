@@ -1,4 +1,4 @@
-import type { ClientContext } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
 import { LOCALE_EFFECT, PLUGIN_ID, POLL_EFFECT, SECTION_EFFECT } from './constants/index'
 import { locale } from './locales/index'
 import { pollFeature } from './register/poll'

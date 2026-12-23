@@ -1,5 +1,5 @@
-import type { ClientContext } from 'dsh-tauri/client'
-import { defineRegister } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
+import { defineRegister } from 'dsh-ti/client'
 import { ArchivePanel } from '../components/archive-panel'
 import {
   SESSION_REGISTRANT,

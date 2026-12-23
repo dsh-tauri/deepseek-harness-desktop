@@ -1057,7 +1057,7 @@ mod tests {
 
     #[test]
     fn cmd_shim_escapes_percent() {
-        let dir = PathBuf::from(r"C:\Users\100%test\AppData\Roaming\dsh-tauri");
+        let dir = PathBuf::from(r"C:\Users\100%test\AppData\Roaming\dsh-ti");
         let content = build_cmd_shim(&shim_paths_for(&dir), &sample_dsh_home());
         assert!(content.contains("100%%test"));
         assert!(!content.contains(r#"set "APP_DIR=C:\Users\100%test""#));
@@ -1068,10 +1068,10 @@ mod tests {
     fn node_cmd_shim_strips_verbatim_prefix() {
         let mut paths = sample_shim_paths();
         paths.node_bin =
-            PathBuf::from(r"\\?\G:\Deepseek Harness Desktop\runtime\win32-x64\DSH Tauri.exe");
+            PathBuf::from(r"\\?\G:\Deepseek Harness Desktop\runtime\win32-x64\DSH Ti.exe");
         let content = build_node_cmd_shim(&paths);
         assert!(content.contains(
-            r#"set "NODE_BIN=G:\Deepseek Harness Desktop\runtime\win32-x64\DSH Tauri.exe""#
+            r#"set "NODE_BIN=G:\Deepseek Harness Desktop\runtime\win32-x64\DSH Ti.exe""#
         ));
         assert!(!content.contains(r#"set "NODE_BIN=\\?\"#));
     }
@@ -1692,7 +1692,7 @@ exit $LASTEXITCODE
     #[cfg(windows)]
     #[test]
     fn ps1_shim_escapes_quotes() {
-        let dir = PathBuf::from(r"C:\Users\o'brien\AppData\Roaming\dsh-tauri");
+        let dir = PathBuf::from(r"C:\Users\o'brien\AppData\Roaming\dsh-ti");
         let content = build_ps1_shim(&shim_paths_for(&dir), &sample_dsh_home());
         assert!(content.contains(r"o''brien"));
         // dsh_home 同样走 ps1 转义

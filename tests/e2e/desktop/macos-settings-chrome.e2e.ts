@@ -35,7 +35,7 @@ describe.runIf(isDarwin)('macOS settings page window chrome', () => {
     await expect.poll(() => new URL(page.url()).origin, { timeout: WINDOW_TIMEOUT_MS, message: '必须导航到真实 Harness 文档' }).toBe(new URL(info.service_url).origin)
     await page.locator('div[class$="_frame"]').waitFor({ state: 'visible', timeout: WINDOW_TIMEOUT_MS })
     await openSettings(page)
-    const dialog = page.locator('[data-slot-sidebar="dsh-tauri-ui"]').first()
+    const dialog = page.locator('[data-slot-sidebar="dsh-ti-ui"]').first()
     await dialog.waitFor({ state: 'visible', timeout: 30_000 })
     await expect.poll(() => dialog.evaluate((element) => {
       const back = element.querySelector('button')
@@ -43,7 +43,7 @@ describe.runIf(isDarwin)('macOS settings page window chrome', () => {
     }), { timeout: WINDOW_TIMEOUT_MS, message: '设置侧栏必须完成挂载' }).toBe(true)
     const layout = await page.evaluate(() => {
       const root = document.documentElement
-      const dialog = document.querySelector('[data-slot-sidebar="dsh-tauri-ui"]') as HTMLElement
+      const dialog = document.querySelector('[data-slot-sidebar="dsh-ti-ui"]') as HTMLElement
       const rail = dialog.firstElementChild as HTMLElement
       const back = rail.querySelector('button') as HTMLElement
       const rect = back.getBoundingClientRect()
@@ -78,7 +78,7 @@ describe.runIf(isDarwin)('macOS settings page window chrome', () => {
     expect(layout.label).toMatch(/返回应用|Back to app/)
     expect(layout.hitPoints, '「返回应用」的可点击区域必须全部命中按钮自身').toEqual(Array.from({ length: 9 }).fill(true))
     const fallback = await page.evaluate((token) => {
-      const dialog = document.querySelector('[data-slot-sidebar="dsh-tauri-ui"]') as HTMLElement
+      const dialog = document.querySelector('[data-slot-sidebar="dsh-ti-ui"]') as HTMLElement
       const rail = dialog.firstElementChild as HTMLElement
       const measure = () => {
         const back = rail.querySelector('button') as HTMLElement

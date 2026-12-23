@@ -3,7 +3,7 @@
 //! `scripts/build-plugins.ts` 的 `pnpm deploy` 打包）在服务启动前核对
 //! 「是否已安装 + 安装路径是否仍指向当前捆绑目录」：未安装 / 路径不正确 / 用户
 //! 卸载后残留缺失 → 一律走常规安装流程强制重装，保证桌面外壳依赖的桥接层
-//! （如 dsh-tauri）随包可用。
+//! （如 dsh-ti）随包可用。
 //!
 //! debug 构建会自动发现仓库根 `packages/*` 中非私有且含 `dsh` 对象的包，把安装
 //! 目标指到本地插件源码（热更新迭代，见 [`super::preset::bundled_plugin_dir`]）。
@@ -1900,24 +1900,24 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("profiles/test");
         std::fs::create_dir_all(&profile).unwrap();
-        for id in ["dsh-tauri", "dsh-tauri-ui"] {
+        for id in ["dsh-ti", "dsh-ti-ui"] {
             let source = root.path().join(id);
             std::fs::create_dir_all(&source).unwrap();
             std::fs::write(source.join("package.json"), br#"{"name":"x"}"#).unwrap();
         }
-        let ready = profile.join("node_modules/dsh-tauri");
+        let ready = profile.join("node_modules/dsh-ti");
         std::fs::create_dir_all(&ready).unwrap();
-        std::fs::write(ready.join("package.json"), br#"{"name":"dsh-tauri"}"#).unwrap();
+        std::fs::write(ready.join("package.json"), br#"{"name":"dsh-ti"}"#).unwrap();
         std::fs::write(
             profile.join("package.json"),
             serde_json::json!({
-                "dependencies": { "dsh-tauri": bundled_dep_spec(&root.path().join("dsh-tauri")) },
-                "dsh": { "profile": { "bundles": ["dsh-tauri"] } }
+                "dependencies": { "dsh-ti": bundled_dep_spec(&root.path().join("dsh-ti")) },
+                "dsh": { "profile": { "bundles": ["dsh-ti"] } }
             })
             .to_string(),
         )
         .unwrap();
-        let presets = [builtin("dsh-tauri"), builtin("dsh-tauri-ui")];
+        let presets = [builtin("dsh-ti"), builtin("dsh-ti-ui")];
         let seen = std::cell::RefCell::new(Vec::new());
 
         prepare_internal_plugins(
@@ -1931,7 +1931,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(*seen.borrow(), vec!["dsh-tauri", "dsh-tauri-ui"]);
+        assert_eq!(*seen.borrow(), vec!["dsh-ti", "dsh-ti-ui"]);
     }
 
     #[test]
@@ -2004,11 +2004,11 @@ mod tests {
                 "dsh-ops": format!("file:{}", tgz.to_string_lossy()),
                 "penro-loop": format!("file:{}", downloads.join("penro-loop-1.1.0.tgz").to_string_lossy()),
                 "user-local": "link:/home/user/workspace/my-plugin",
-                "dsh-tauri-extension": "link:/usr/lib/DSH Tauri/resources/node_modules/dsh-tauri-extension"
+                "dsh-ti-extension": "link:/usr/lib/DSH Ti/resources/node_modules/dsh-ti-extension"
             },
             "dsh": {
                 "profile": {
-                    "bundles": ["dsh-ops", "penro-loop", "user-local", "dsh-tauri-extension"]
+                    "bundles": ["dsh-ops", "penro-loop", "user-local", "dsh-ti-extension"]
                 }
             }
         });
@@ -2025,7 +2025,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(check.orphans, vec!["dsh-tauri-extension".to_string()]);
+        assert_eq!(check.orphans, vec!["dsh-ti-extension".to_string()]);
     }
 
     #[tokio::test]
@@ -2158,8 +2158,8 @@ mod tests {
     #[test]
     fn post_install_manifest_check_rejects_missing_or_unreadable_manifest() {
         let root = tempfile::tempdir().unwrap();
-        let need = need_entries(&["dsh-tauri", "dsh-tauri-ui"]);
-        let expected = Some(vec!["dsh-tauri".to_string(), "dsh-tauri-ui".to_string()]);
+        let need = need_entries(&["dsh-ti", "dsh-ti-ui"]);
+        let expected = Some(vec!["dsh-ti".to_string(), "dsh-ti-ui".to_string()]);
         assert_eq!(presets_missing_from_manifest(root.path(), &need), expected);
         std::fs::create_dir(root.path().join("package.json")).unwrap();
         assert_eq!(presets_missing_from_manifest(root.path(), &need), expected);
@@ -2170,12 +2170,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(
             root.path().join("package.json"),
-            br#"{"dependencies":{"dsh-tauri":"#,
+            br#"{"dependencies":{"dsh-ti":"#,
         )
         .unwrap();
         assert_eq!(
-            presets_missing_from_manifest(root.path(), &need_entries(&["dsh-tauri"])),
-            Some(vec!["dsh-tauri".to_string()])
+            presets_missing_from_manifest(root.path(), &need_entries(&["dsh-ti"])),
+            Some(vec!["dsh-ti".to_string()])
         );
     }
 
@@ -2183,21 +2183,21 @@ mod tests {
     fn post_install_manifest_check_requires_dependency_and_bundle_registration() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("package.json"), serde_json::json!({
-            "dependencies": {"dsh-tauri": "link:/resources/dsh-tauri", "dsh-tauri-ui": "link:/resources/dsh-tauri-ui"},
-            "dsh": {"profile": {"bundles": ["dsh-tauri", "dsh-tauri-archive", "community-plugin"]}}
+            "dependencies": {"dsh-ti": "link:/resources/dsh-ti", "dsh-ti-ui": "link:/resources/dsh-ti-ui"},
+            "dsh": {"profile": {"bundles": ["dsh-ti", "dsh-ti-archive", "community-plugin"]}}
         }).to_string()).unwrap();
         assert_eq!(
             presets_missing_from_manifest(
                 root.path(),
-                &need_entries(&["dsh-tauri", "dsh-tauri-ui", "dsh-tauri-archive"])
+                &need_entries(&["dsh-ti", "dsh-ti-ui", "dsh-ti-archive"])
             ),
             Some(vec![
-                "dsh-tauri-ui".to_string(),
-                "dsh-tauri-archive".to_string()
+                "dsh-ti-ui".to_string(),
+                "dsh-ti-archive".to_string()
             ])
         );
         assert_eq!(
-            presets_missing_from_manifest(root.path(), &need_entries(&["dsh-tauri"])),
+            presets_missing_from_manifest(root.path(), &need_entries(&["dsh-ti"])),
             None
         );
         assert_eq!(presets_missing_from_manifest(root.path(), &[]), None);
@@ -2225,8 +2225,8 @@ mod tests {
     fn link_materialization_failure_detects_uv_unknown_readback() {
         let error = "PREINSTALL_FAILED: dsh plugin exited with code -4094: UNKNOWN  UNKNOWN: \
                      unknown error, open 'C:\\Users\\w00012491\\.dsh\\profiles\\tauri\\node_modules\\\
-                     dsh-tauri-ui\\package.json'";
-        let need = need_entries(&["dsh-tauri-ui"]);
+                     dsh-ti-ui\\package.json'";
+        let need = need_entries(&["dsh-ti-ui"]);
         assert!(is_link_materialization_failure(error, &need));
         // pnpm / Node 的措辞随版本变化，判定大小写不敏感
         assert!(is_link_materialization_failure(
@@ -2239,8 +2239,8 @@ mod tests {
     fn link_materialization_failure_detects_silent_install() {
         assert!(is_link_materialization_failure(
             "PREINSTALL_SILENT_FAIL: dsh plugin exited with code 0, but no install artifact was \
-             created for [dsh-tauri]. Expected package manifests: [...]",
-            &need_entries(&["dsh-tauri"])
+             created for [dsh-ti]. Expected package manifests: [...]",
+            &need_entries(&["dsh-ti"])
         ));
     }
 
@@ -2250,40 +2250,40 @@ mod tests {
     fn link_materialization_failure_detects_unresolved_internal_bundle() {
         let error = "PREINSTALL_FAILED: dsh plugin exited with code 1: throw new Error(`${binName}: \
                      cannot resolve profile bundle ${JSON.stringify(packageName)} ...`);\n\
-                     Error: dsh: cannot resolve profile bundle \"dsh-tauri\" from the dsh \
+                     Error: dsh: cannot resolve profile bundle \"dsh-ti\" from the dsh \
                      installation or C:\\Users\\A1\\.dsh\\profiles\\web; run 'dsh plugin --profile \
                      web install' if its dependency is not installed";
         assert!(is_link_materialization_failure(
             error,
-            &need_entries(&["dsh-tauri", "dsh-tauri-ui"])
+            &need_entries(&["dsh-ti", "dsh-ti-ui"])
         ));
         // scoped 包：诊断里出现的是安装名
         assert!(is_link_materialization_failure(
-            "cannot resolve profile bundle '@scope/dsh-tauri' from the dsh installation",
-            &need_entries(&["@scope/dsh-tauri"])
+            "cannot resolve profile bundle '@scope/dsh-ti' from the dsh installation",
+            &need_entries(&["@scope/dsh-ti"])
         ));
         // 预设 id 与安装名不同时只认安装名：同名 id 出现在错误里不能归因
         let scoped = vec![(
-            "dsh-tauri".to_string(),
-            "@scope/dsh-tauri".to_string(),
-            PathBuf::from("node_modules/@scope/dsh-tauri"),
+            "dsh-ti".to_string(),
+            "@scope/dsh-ti".to_string(),
+            PathBuf::from("node_modules/@scope/dsh-ti"),
         )];
         assert!(!is_link_materialization_failure(
-            "cannot resolve profile bundle \"dsh-tauri\" from the dsh installation",
+            "cannot resolve profile bundle \"dsh-ti\" from the dsh installation",
             &scoped
         ));
         assert!(is_link_materialization_failure(
-            "cannot resolve profile bundle \"@scope/dsh-tauri\" from the dsh installation",
+            "cannot resolve profile bundle \"@scope/dsh-ti\" from the dsh installation",
             &scoped
         ));
         // 点名的不是本轮待装入口（用户自己的依赖 / 其它包）：绝不兜底
         assert!(!is_link_materialization_failure(
             error,
-            &need_entries(&["dsh-tauri-ui"])
+            &need_entries(&["dsh-ti-ui"])
         ));
         assert!(!is_link_materialization_failure(
             "cannot resolve profile bundle \"someone-else\" from the dsh installation",
-            &need_entries(&["dsh-tauri"])
+            &need_entries(&["dsh-ti"])
         ));
     }
 
@@ -2292,7 +2292,7 @@ mod tests {
     fn post_install_repair_detects_unlinked_internal_entries() {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path();
-        let need: Vec<(String, String, PathBuf)> = ["dsh-tauri"]
+        let need: Vec<(String, String, PathBuf)> = ["dsh-ti"]
             .into_iter()
             .map(|name| {
                 (
@@ -2305,15 +2305,15 @@ mod tests {
 
         assert_eq!(
             unlinked_internal_entries(&need),
-            vec!["dsh-tauri".to_string()]
+            vec!["dsh-ti".to_string()]
         );
-        std::fs::create_dir_all(profile.join("node_modules").join("dsh-tauri")).unwrap();
+        std::fs::create_dir_all(profile.join("node_modules").join("dsh-ti")).unwrap();
         std::fs::write(
             profile
                 .join("node_modules")
-                .join("dsh-tauri")
+                .join("dsh-ti")
                 .join("package.json"),
-            r#"{"name":"dsh-tauri"}"#,
+            r#"{"name":"dsh-ti"}"#,
         )
         .unwrap();
         assert!(unlinked_internal_entries(&need).is_empty());
@@ -2361,7 +2361,7 @@ mod tests {
             "PREINSTALL_SPAWN: The system cannot find the file specified",
             "NETWORK_ERROR: plugin registry request failed; check network or proxy settings and retry.",
             "PLUGIN_VERSION_INCOMPATIBLE: []",
-            "PLUGIN_POLICY_BLOCKED: [{\"name\":\"dsh-tauri\",\"version\":\"1.0.0\"}]",
+            "PLUGIN_POLICY_BLOCKED: [{\"name\":\"dsh-ti\",\"version\":\"1.0.0\"}]",
             "PLUGIN_OPERATION_CANCELLED: plugin operation was cancelled",
             "INTERNAL_PLUGIN_INSTALL_CANCELLED: plugin install was cancelled",
             "PREINSTALL_FAILED: dsh plugin exited with code 1: ERR_PNPM_UNEXPECTED_STORE",
@@ -2375,7 +2375,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("profile");
         std::fs::create_dir_all(&profile).unwrap();
-        let bundled = root.path().join("bundled").join("dsh-tauri");
+        let bundled = root.path().join("bundled").join("dsh-ti");
         std::fs::create_dir_all(&bundled).unwrap();
         let restored_spec = format!("link:{}", bundled.display());
         let manifest_path = profile.join("package.json");
@@ -2396,36 +2396,36 @@ mod tests {
         restore_removed_internal_entries(
             &profile,
             &manifest_path,
-            &[("dsh-tauri".to_string(), restored_spec.clone())],
-            &[(1, "dsh-tauri".to_string())],
+            &[("dsh-ti".to_string(), restored_spec.clone())],
+            &[(1, "dsh-ti".to_string())],
         );
 
         let after: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
-        assert_eq!(after["dependencies"]["dsh-tauri"], restored_spec);
+        assert_eq!(after["dependencies"]["dsh-ti"], restored_spec);
         assert_eq!(after["dependencies"]["cli-plugin"], "2.0.0");
         assert_eq!(after["dependencies"]["user-plugin"], "1.0.0");
         assert_eq!(
             after["dsh"]["profile"]["bundles"],
-            serde_json::json!(["user-plugin", "dsh-tauri", "cli-plugin"])
+            serde_json::json!(["user-plugin", "dsh-ti", "cli-plugin"])
         );
         assert_eq!(after["custom"], serde_json::json!({ "keep": true }));
 
         restore_removed_internal_entries(
             &profile,
             &manifest_path,
-            &[("dsh-tauri".to_string(), "link:old".to_string())],
-            &[(0, "dsh-tauri".to_string())],
+            &[("dsh-ti".to_string(), "link:old".to_string())],
+            &[(0, "dsh-ti".to_string())],
         );
         let after_superseded: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
         assert_eq!(
-            after_superseded["dependencies"]["dsh-tauri"],
+            after_superseded["dependencies"]["dsh-ti"],
             restored_spec
         );
         assert_eq!(
             after_superseded["dsh"]["profile"]["bundles"],
-            serde_json::json!(["user-plugin", "dsh-tauri", "cli-plugin"])
+            serde_json::json!(["user-plugin", "dsh-ti", "cli-plugin"])
         );
     }
 
@@ -2482,12 +2482,12 @@ mod tests {
                 "dsh": {
                     "profile": {
                         "bundles": [
-                            "dsh-tauri-extension",
+                            "dsh-ti-extension",
                             "@deepseek-ai/dsh-client-ui-connectors"
                         ]
                     }
                 },
-                "dshTauriConnectorsInitialized": true
+                "dshTiConnectorsInitialized": true
             })
             .to_string(),
         )
@@ -2509,7 +2509,7 @@ mod tests {
         std::fs::write(
             &manifest_path,
             serde_json::json!({
-                "dsh": { "profile": { "bundles": ["dsh-tauri-extension"] } }
+                "dsh": { "profile": { "bundles": ["dsh-ti-extension"] } }
             })
             .to_string(),
         )
@@ -2522,11 +2522,11 @@ mod tests {
         assert_eq!(
             after["dsh"]["profile"]["bundles"],
             serde_json::json!([
-                "dsh-tauri-extension",
+                "dsh-ti-extension",
                 "@deepseek-ai/dsh-client-ui-connectors"
             ])
         );
-        assert_eq!(after["dshTauriConnectorsInitialized"], true);
+        assert_eq!(after["dshTiConnectorsInitialized"], true);
     }
 
     /// 其它失败一律不能命中：兜底会把用户自己的真实失败吞成「安装成功」。
@@ -2535,7 +2535,7 @@ mod tests {
         for error in [
             "PREINSTALL_FAILED: dsh plugin exited with code 1: ERR_PNPM_SPEC_NOT_SUPPORTED",
             "NETWORK_ERROR: plugin registry request failed; check network or proxy settings and retry.",
-            "PREINSTALL_FAILED: dsh plugin exited with code -4094: UNKNOWN: unknown error, open 'C:\\x\\node_modules\\dsh-tauri\\package.json'",
+            "PREINSTALL_FAILED: dsh plugin exited with code -4094: UNKNOWN: unknown error, open 'C:\\x\\node_modules\\dsh-ti\\package.json'",
             "PLUGIN_VERSION_INCOMPATIBLE: []",
             "PREINSTALL_FAILED: dsh plugin exited with code 1: ✗ Lockfile failed supply-chain policy check (201 entries) Error: ERR_PNPM_TRUST_DOWNGRADE lodash@4.17.21 is a downgrade",
         ] {
@@ -2552,7 +2552,7 @@ mod tests {
                      someone-else-plugin\\package.json'";
         assert!(!is_link_materialization_failure(
             error,
-            &need_entries(&["dsh-tauri-ui"])
+            &need_entries(&["dsh-ti-ui"])
         ));
     }
 
@@ -2562,7 +2562,7 @@ mod tests {
     fn link_materialization_failure_rejects_unattributed_diagnostic() {
         let error = "PREINSTALL_FAILED: dsh plugin exited with code -4094: UNKNOWN: cannot \
                      materialize node_modules entry";
-        let need = need_entries(&["dsh-tauri-ui"]);
+        let need = need_entries(&["dsh-ti-ui"]);
 
         assert!(!is_link_materialization_failure(error, &need));
         assert!(is_untraceable_link_readback_failure(error));
@@ -2575,7 +2575,7 @@ mod tests {
 
     #[test]
     fn link_materialization_failure_rejects_unrelated_failures() {
-        let need = need_entries(&["dsh-tauri"]);
+        let need = need_entries(&["dsh-ti"]);
         assert!(!is_link_materialization_failure(
             "PREINSTALL_FAILED: dsh plugin exited with code 1: ERR_PNPM_SPEC_NOT_SUPPORTED",
             &need
@@ -2585,7 +2585,7 @@ mod tests {
             &need
         ));
         assert!(!is_link_materialization_failure(
-            "PREINSTALL_ENTRY_FAILED:\ndsh-tauri: PLUGIN_ENTRY_MISSING",
+            "PREINSTALL_ENTRY_FAILED:\ndsh-ti: PLUGIN_ENTRY_MISSING",
             &need
         ));
         // 含 -4094 但诊断里没有 profile 链接路径：不是本兜底能解的那一类

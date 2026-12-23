@@ -1,6 +1,6 @@
 ---
-name: verify-dsh-tauri
-description: 在 dsh-tauri 项目验证桌面端改动、复现启动异常、做隔离 Electron 实机回归或 Playwright/CDP 交互截图、生成同条件 Before/After、核验 PR 截图附件时使用。实机不可用时可另做明确标注的 Chromium 组件预览与 IPC 回放。不是个人档案维护、发版或自动提交工具。
+name: verify-dsh-ti
+description: 在 dsh-ti 项目验证桌面端改动、复现启动异常、做隔离 Electron 实机回归或 Playwright/CDP 交互截图、生成同条件 Before/After、核验 PR 截图附件时使用。实机不可用时可另做明确标注的 Chromium 组件预览与 IPC 回放。不是个人档案维护、发版或自动提交工具。
 ---
 
 # 桌面验证与截图
@@ -26,13 +26,13 @@ pnpm --filter dsh-desktop build
 if ($LASTEXITCODE) { throw 'renderer build failed' }
 cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features tauri/custom-protocol
 if ($LASTEXITCODE) { throw 'desktop build failed' }
-node node_modules/vitest/vitest.mjs run --config skills/verify-dsh-tauri/scripts/electron.config.mjs
+node node_modules/vitest/vitest.mjs run --config skills/verify-dsh-ti/scripts/electron.config.mjs
 ```
 
 3. 入口 [electron.e2e.ts](scripts/electron.e2e.ts) 适用于默认 Debug 路径，验证主窗口打开应用设置、当前选项、关闭后页面与异常；结果存入 `.temp/electron-*/`。它不继承外部 `DSH_*` 覆盖。另跑现有车道时用 `node node_modules/vitest/vitest.mjs run --project desktop tests/e2e/desktop/boot.e2e.ts`，先排除继承的真实路径或外部二进制覆盖；注意仓库车道默认按工作树使用各自的 `node_modules/.cache/dsh-e2e`，不是跨工作树缓存。重型车道为 `desktop-heavy`。不要把独立截图脚本当成全车道通过。
    - 默认复用跨工作树共享的持久下载缓存：主检出与所有工作树共用 `<主仓>/.temp/verify-download-cache/<platform>/<arch>`（由 `git rev-parse --git-common-dir` 定位）。缓存缺少可用核心或版本不满足时才下载并校验；之后每次使用全新隔离档案也直接复用。清理只删本轮 scratch，绝不删除共享缓存。可用 `$env:VERIFY_DOWNLOAD_CACHE='<绝对路径>'` 指向其他稳定目录。`result.json` 的 `downloadCache.coreReused` 和前后文件状态可核对是否改写缓存。
    - 共享缓存带跨进程锁，同一缓存的验证会串行等待，避免多个工作树冷启动同时重复下载；`$env:VERIFY_CACHE_LOCK='0'` 仅用于明确知道风险的并发调试。
-   - 其他仓库车道运行前，在每个已同步本技能的工作树执行一次 `node skills/verify-dsh-tauri/scripts/share-download-cache.mjs`，把 `node_modules/.cache/dsh-e2e` 接到共享缓存根；脚本不覆盖已有真实目录，遇冲突会停下并说明。工作树里若仍是旧版技能，先同步新版脚本再执行。
+   - 其他仓库车道运行前，在每个已同步本技能的工作树执行一次 `node skills/verify-dsh-ti/scripts/share-download-cache.mjs`，把 `node_modules/.cache/dsh-e2e` 接到共享缓存根；脚本不覆盖已有真实目录，遇冲突会停下并说明。工作树里若仍是旧版技能，先同步新版脚本再执行。
    - 只有要验证冷下载/首次安装流程时，才把 `VERIFY_DOWNLOAD_CACHE` 指向 `.temp` 下的空目录并明确标注为冷装配测试。也可把本轮可信发行包的独立副本放在隔离检出 `.temp/fixture-core/core.asar`，记录版本和哈希，启动前设 `$env:VERIFY_LOCAL_CORE='1'`；此模式不读写共享缓存，不代表验证了下载流程。不可指向个人或在用的核心。
    - Windows 将档案直接建在 `.temp` 下的独占目录，不要套进截图目录，否则 `.asar-native` 解包可能触发 `ENAMETOOLONG`。脚本预置动态回环端口、禁用自动更新和 CLI 集成，避免与开发实例冲突；这不是无配置的首次安装测试。
 4. 改场景时在隔离副本复用 `startShellApp`；仅在其 `prepareHome(home)` 中向本轮绝对路径写合成夹具。Debug 档案根为 `home/home/.dsh.dev`，不是仅靠 `DSH_HOME` 切换。驱动创建 `app-data`、AppData 及 HOME，重定向 `DSH_E2E_HOME`、USERPROFILE、XDG；下载缓存指向共享持久目录而不是本轮档案。`TAURI_WEBDRIVER_PORT` 只是 `.store.test.dat` 哨兵，owner 取独占目录名。不得复制真实数据。启动后核实 `get_runtime_info.data_dir` 落在该根下，服务 URL 与健康检查一致。
@@ -50,7 +50,7 @@ node node_modules/vitest/vitest.mjs run --config skills/verify-dsh-tauri/scripts
 实机受阻且允许补充预览时，按 [组件预览](references/preview.md) 准备一次隔离依赖，然后在独立 PowerShell 进程执行：
 
 ```powershell
-$env:VERIFY_CHANNEL='chrome'; node skills/verify-dsh-tauri/scripts/preview.mjs
+$env:VERIFY_CHANNEL='chrome'; node skills/verify-dsh-ti/scripts/preview.mjs
 ```
 
 仅证明任务管理器生产组件在固定数据下折叠、展开、按 PID 过滤的交互。图注必须写 **Chromium 组件预览 + IPC 回放，非完整桌面集成截图**。未验证真实进程、原生窗口、后端写入、启动或重启。不得在实机用例注入回放。需要其他场景时替换组件、夹具、断言，不能用示例图交差。

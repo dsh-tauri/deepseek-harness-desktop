@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ChevronDown, ChevronRight } from 'dsh-tauri-ui/client'
+import { ChevronDown, ChevronRight } from 'dsh-ti-ui/client'
 import { useId } from 'react'
 import { modelStyles as styles } from './styles.ts'
 

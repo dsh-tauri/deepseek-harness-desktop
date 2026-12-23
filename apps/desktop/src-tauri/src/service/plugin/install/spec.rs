@@ -417,26 +417,26 @@ mod tests {
     fn install_spec_uses_bundled_dir_for_internal_preset() {
         // 内置插件：安装依赖为 link:<捆绑目录>（正斜杠规范形；pnpm 对
         // `file:D:/...` 的盘符绝对路径会按相对解析，必须用 `link:`）
-        let p = preset("dsh-tauri", "dsh-tauri@0.2.0", true);
-        let dir = PathBuf::from("C:\\Apps\\dsh\\resources\\internal-plugins\\dsh-tauri");
+        let p = preset("dsh-ti", "dsh-ti@0.2.0", true);
+        let dir = PathBuf::from("C:\\Apps\\dsh\\resources\\internal-plugins\\dsh-ti");
         assert_eq!(
             preset_spec_for_install(&p, Some(dir), None).unwrap(),
-            "link:C:/Apps/dsh/resources/internal-plugins/dsh-tauri"
+            "link:C:/Apps/dsh/resources/internal-plugins/dsh-ti"
         );
     }
 
     #[test]
     fn install_spec_keeps_space_paths_bare_for_supported_cores() {
-        let preset = preset("dsh-tauri", "dsh-tauri", true);
+        let preset = preset("dsh-ti", "dsh-ti", true);
         for core in [Some("0.2.1-rc.1"), Some("0.2.2-rc.1"), None] {
             for (path, expected) in [
                 (
-                    "C:/Program Files/DeepSeek Harness Desktop/resources/node_modules/dsh-tauri",
-                    "link:C:/Program Files/DeepSeek Harness Desktop/resources/node_modules/dsh-tauri",
+                    "C:/Program Files/DeepSeek Harness Desktop/resources/node_modules/dsh-ti",
+                    "link:C:/Program Files/DeepSeek Harness Desktop/resources/node_modules/dsh-ti",
                 ),
                 (
-                    "/Applications/DeepSeek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri",
-                    "link:/Applications/DeepSeek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-tauri",
+                    "/Applications/DeepSeek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-ti",
+                    "link:/Applications/DeepSeek Harness Desktop.app/Contents/Resources/resources/node_modules/dsh-ti",
                 ),
             ] {
                 assert_eq!(
@@ -450,10 +450,10 @@ mod tests {
     #[test]
     fn install_spec_errors_when_internal_bundle_missing() {
         // 内置插件捆绑目录缺失：发布缺陷，显式报错而非静默走 npm/git spec
-        let p = preset("dsh-tauri", "dsh-tauri@0.2.0", true);
+        let p = preset("dsh-ti", "dsh-ti@0.2.0", true);
         let err = preset_spec_for_install(&p, None, None).unwrap_err();
         assert!(err.starts_with("BUNDLED_PLUGIN_MISSING"));
-        assert!(err.contains("dsh-tauri"));
+        assert!(err.contains("dsh-ti"));
     }
 
     // ---- git GitHub 简写规范化（issue #51 根因绕行）----

@@ -1,6 +1,6 @@
-import type { VariantProps } from 'dsh-tauri/client'
+import type { VariantProps } from 'dsh-ti/client'
 import type { ReactElement } from 'react'
-import { tv } from 'dsh-tauri/client'
+import { tv } from 'dsh-ti/client'
 import { useRef } from 'react'
 
 export interface SegmentedControlOption {

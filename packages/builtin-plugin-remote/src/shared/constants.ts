@@ -1,4 +1,4 @@
-export const REMOTE_PLUGIN_NAME = 'dsh-tauri-remote'
+export const REMOTE_PLUGIN_NAME = 'dsh-ti-remote'
 
 export const DEFAULT_SSH_PORT = 22
 

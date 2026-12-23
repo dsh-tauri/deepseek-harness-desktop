@@ -1826,8 +1826,8 @@ mod tests {
         let manifest = serde_json::json!({
             "name": "dsh-profile-tauri",
             "private": true,
-            "dependencies": { "dsh-tauri-archive": "link:C:/app/resources/node_modules/dsh-tauri-archive" },
-            "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "dsh-tauri-archive", "dsh-better-sidebar"] } }
+            "dependencies": { "dsh-ti-archive": "link:C:/app/resources/node_modules/dsh-ti-archive" },
+            "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "dsh-ti-archive", "dsh-better-sidebar"] } }
         });
         std::fs::write(
             dir.join("package.json"),
@@ -1848,15 +1848,15 @@ mod tests {
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-tool-worktree",
                 "@deepseek-ai/dsh-experimental-plugin-market-bundle",
-                "dsh-tauri-archive",
+                "dsh-ti-archive",
                 "dsh-better-sidebar"
             ])
         );
         // 依赖声明、名称等其它字段原样保留
         assert_eq!(repaired["name"], "dsh-profile-tauri");
         assert_eq!(
-            repaired["dependencies"]["dsh-tauri-archive"],
-            "link:C:/app/resources/node_modules/dsh-tauri-archive"
+            repaired["dependencies"]["dsh-ti-archive"],
+            "link:C:/app/resources/node_modules/dsh-ti-archive"
         );
 
         // 幂等：已含核心层的档案不再写盘（内容逐字节不变）
@@ -1877,7 +1877,7 @@ mod tests {
                 "@deepseek-ai/dsh-base",
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-tool-worktree",
-                "dsh-tauri-archive",
+                "dsh-ti-archive",
                 "user-plugin",
                 "@deepseek-ai/dsh-experimental-schedule-bundle"
             ]),
@@ -1885,7 +1885,7 @@ mod tests {
                 "@deepseek-ai/dsh-base",
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-schedule-bundle",
-                "dsh-tauri-archive",
+                "dsh-ti-archive",
                 "user-plugin",
                 "@deepseek-ai/dsh-experimental-schedule-bundle"
             ]),
@@ -1907,7 +1907,7 @@ mod tests {
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-tool-worktree",
                 "@deepseek-ai/dsh-experimental-plugin-market-bundle",
-                "dsh-tauri-archive",
+                "dsh-ti-archive",
                 "user-plugin"
             ]);
 
@@ -2061,7 +2061,7 @@ mod tests {
         // `dsh plugin add` 的初始化产物：只有 dsh-base + 插件，没有任何 web 层
         std::fs::write(
             dir.join("package.json"),
-            r#"{"name":"dsh-profile-tauri","private":true,"dependencies":{"dsh-tauri":"link:C:/app/resources/node_modules/dsh-tauri"},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","dsh-tauri"]}}}"#,
+            r#"{"name":"dsh-profile-tauri","private":true,"dependencies":{"dsh-ti":"link:C:/app/resources/node_modules/dsh-ti"},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","dsh-ti"]}}}"#,
         )
         .unwrap();
 
@@ -2077,7 +2077,7 @@ mod tests {
                 "@deepseek-ai/dsh-web-app",
                 "@deepseek-ai/dsh-experimental-tool-worktree",
                 "@deepseek-ai/dsh-experimental-plugin-market-bundle",
-                "dsh-tauri"
+                "dsh-ti"
             ])
         );
         // 档案的其余文件同样补齐（半初始化目录 → 完整档案）

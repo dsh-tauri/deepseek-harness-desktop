@@ -6,7 +6,7 @@ import type {
   WorkspaceId,
   WorkspaceSnapshot,
   WorkspaceView,
-} from 'dsh-tauri/client'
+} from 'dsh-ti/client'
 
 export type SessionSummaryLike = SessionSummary
 export type WorkspaceViewLike = WorkspaceView

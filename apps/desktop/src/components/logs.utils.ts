@@ -1,5 +1,5 @@
 /** DSH 发行版 GitHub Release 下载 URL 前缀：日志展示时剥离，避免整段长 URL 占满一行 */
-const DSH_RELEASE_URL_PREFIX = 'https://github.com/dsh-tauri/deepseek-harness-pkg/releases/download/'
+const DSH_RELEASE_URL_PREFIX = 'https://github.com/dsh-ti/deepseek-harness-pkg/releases/download/'
 /** GitHub 代理镜像的透传包装前缀（与官方 URL 拼接），同样剥离 */
 const DSH_MIRROR_URL_PREFIXES = [
   'https://gh-proxy.com/',
@@ -33,7 +33,7 @@ function unwrapMirrorUrl(url: string): string {
 function coreDownloadLabel(url: string): string | undefined {
   const parsed = new URL(url)
   const matched = GITHUB_RELEASE_PATH.exec(parsed.pathname)
-  if (parsed.hostname !== 'github.com' || matched === null || matched[1] !== 'dsh-tauri' || matched[2] !== 'deepseek-harness-pkg')
+  if (parsed.hostname !== 'github.com' || matched === null || matched[1] !== 'dsh-ti' || matched[2] !== 'deepseek-harness-pkg')
     return undefined
   const tag = decodeURIComponent(matched[3])
   if (!tag.startsWith('dsh-'))

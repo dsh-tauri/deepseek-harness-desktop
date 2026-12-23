@@ -20,7 +20,7 @@ use super::utils::is_port_in_use;
 pub(super) fn harness_pid_path<R: tauri::Runtime>(
     app_handle: &crate::AppHandle<R>,
 ) -> std::path::PathBuf {
-    let channel = usize::from(app_handle.config().identifier == "dsh-tauri-nightly");
+    let channel = usize::from(app_handle.config().identifier == "dsh-ti-nightly");
     let root = config::get_dsh_data_path(app_handle);
     let name = config::HARNESS_PID_MARKER_NAMES[channel];
     match super::instances::current_profile() {
@@ -337,8 +337,8 @@ mod tests {
     #[test]
     fn harness_pid_marker_is_isolated_by_channel() {
         for (identifier, marker) in [
-            ("dsh-tauri", ".harness.pid"),
-            ("dsh-tauri-nightly", ".harness-nightly.pid"),
+            ("dsh-ti", ".harness.pid"),
+            ("dsh-ti-nightly", ".harness-nightly.pid"),
         ] {
             let mut context = mock_context(noop_assets());
             context.config_mut().identifier = identifier.into();

@@ -43,8 +43,8 @@ export const dshExternal: Array<string | RegExp> = [
   'react/jsx-runtime',
   'react-dom',
   'react-dom/client',
-  'dsh-tauri/client',
-  'dsh-tauri-ui/client',
+  'dsh-ti/client',
+  'dsh-ti-ui/client',
   /^@deepseek-ai\//,
 ]
 
@@ -53,7 +53,7 @@ export const dshExternal: Array<string | RegExp> = [
  *
  * client bundle 在 DSH Web ModuleLoader（dsh-client-modules）的 factory 里运行，
  * 其模块表只认识平台种子词（react / @deepseek-ai/*）与已加载的链接模块
- * （dsh-tauri/client）。tsdown 默认把 package.json 的 `dependencies` 当 external，
+ * （dsh-ti/client）。tsdown 默认把 package.json 的 `dependencies` 当 external，
  * 若这些包在 client 代码里被直接 import，产物会发出 loader 的
  * `require('hookable')` 之类调用——模块表查不到就报
  * "missed the module table"（build-time externals drift）。
@@ -65,7 +65,7 @@ export const dshExternal: Array<string | RegExp> = [
  * css-render / @css-render/plugin-bem 与 @gravity-ui/icons 同类：纯 client UI 库，
  * 只被插件 client 样式代码消耗，声明为 dependencies 时会被 tsdown 默认 external，
  * 使 loader 模块表查不到；凡在 client 里直接 import 必须内联。统一经
- * dsh-tauri-ui/client 提供 cssr 实例的插件不应再单独内联（它们是共享实例的
+ * dsh-ti-ui/client 提供 cssr 实例的插件不应再单独内联（它们是共享实例的
  * 消费者），只有真正直接 import 这两个包的 client bundle 才需要内联。
  */
 const dshClientInline: Array<string | RegExp> = [

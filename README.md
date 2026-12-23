@@ -1,10 +1,10 @@
 <p align="center">
-  <a href="https://github.com/dsh-tauri/deepseek-harness-desktop">
-    <img src="public/logo.svg" width="96" alt="DeepSeek Harness Tauri Desktop" />
+  <a href="https://github.com/dsh-ti/deepseek-harness-desktop">
+    <img src="public/logo.svg" width="96" alt="DSH Ti Desktop" />
   </a>
 </p>
 
-<h1 align="center">DSH Tauri 桌面版</h1>
+<h1 align="center">DSH Ti 桌面版</h1>
 
 <p align="center">
   在桌面上运行 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> ——<br />
@@ -18,16 +18,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
-    <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
+  <a href="https://github.com/dsh-ti/deepseek-harness-desktop/releases">
+    <img src="https://img.shields.io/github/v/release/dsh-ti/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
   <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="Minimum DSH 0.3.0-rc.1" />
-  <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
+  <img src="https://img.shields.io/github/license/dsh-ti/deepseek-harness-desktop" alt="MIT License" />
   <br>
-  <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
-  <img src="https://img.shields.io/github/stars/dsh-tauri/deepseek-harness-desktop?&label=stars&color=4D6BFE" alt="Stars" />
-  <img src="https://img.shields.io/github/contributors/dsh-tauri/deepseek-harness-desktop?&label=contributors&color=4D6BFE" alt="Contributors" />
-  <img src="https://img.shields.io/github/commit-activity/m/dsh-tauri/deepseek-harness-desktop?&label=commits&color=4D6BFE" alt="Commit activity" />
+  <img src="https://img.shields.io/github/downloads/dsh-ti/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
+  <img src="https://img.shields.io/github/stars/dsh-ti/deepseek-harness-desktop?&label=stars&color=4D6BFE" alt="Stars" />
+  <img src="https://img.shields.io/github/contributors/dsh-ti/deepseek-harness-desktop?&label=contributors&color=4D6BFE" alt="Contributors" />
+  <img src="https://img.shields.io/github/commit-activity/m/dsh-ti/deepseek-harness-desktop?&label=commits&color=4D6BFE" alt="Commit activity" />
 </p>
 
 <p align="center">
@@ -36,8 +36,8 @@
 
 <p align="center">
   <a href="https://trendshift.io/developers/13307?utm_source=developer-badge&amp;utm_medium=badge&amp;utm_campaign=badge-developer-13307" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/developers/13307" alt="hairyf | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/weekly?language=Rust" alt="dsh-tauri%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/daily?language=Rust" alt="dsh-tauri%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/weekly?language=Rust" alt="dsh-ti%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/daily?language=Rust" alt="dsh-ti%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
 </p>
 
 <img width="2280" height="1398" alt="image" src="https://github.com/user-attachments/assets/8e5d703b-8741-48ca-951b-a3ccaedcc531" />
@@ -60,13 +60,13 @@
 随桌面资源分发、启动时自动核对并修复缺失副本的一方插件，当前清单以 [manifest.jsonc](<./apps/desktop/src-tauri/resources/manifest.jsonc>) 的 `plugins.built-in` 为准：
 
 - [DSH Tailwind](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-taiwind) — 共享 Tailwind CSS 样式层，由各插件客户端包统一编译
-- [DSH Tauri](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri) — 桌面桥、原生功能与面板入口
-- [DSH Tauri UI](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-ui) — 桌面设置侧栏、设置分区与共享 UI 组件
+- [DSH Ti](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-ti) — 桌面桥、原生功能与面板入口
+- [DSH Ti UI](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-ti-ui) — 桌面设置侧栏、设置分区与共享 UI 组件
 - [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — 管理多家模型服务商，支持自定义网关、模型发现与语音识别
-- [DSH Tauri Archive](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-archive) — 会话归档与恢复
-- [DSH Tauri Model](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-model) — 模型提供商、模型与参数配置
-- [DSH Tauri Remote](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-remote) — SSH 远端 Harness 连接、插件 / 技能同步与远端内核管理
-- [DSH Tauri Notification](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-tauri-notification) — 原生通知与交互操作
+- [DSH Ti Archive](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-ti-archive) — 会话归档与恢复
+- [DSH Ti Model](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-ti-model) — 模型提供商、模型与参数配置
+- [DSH Ti Remote](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-ti-remote) — SSH 远端 Harness 连接、插件 / 技能同步与远端内核管理
+- [DSH Ti Notification](https://dshtauri.mintlify.site/zh-CN/built-in-plugins/dsh-ti-notification) — 原生通知与交互操作
 
 ## 可选预设
 
@@ -91,7 +91,7 @@
 
 ## 快速开始
 
-从 [Releases](https://github.com/dsh-tauri/deepseek-harness-desktop/releases) 下载对应平台与架构的安装包：
+从 [Releases](https://github.com/dsh-ti/deepseek-harness-desktop/releases) 下载对应平台与架构的安装包：
 
 | 平台 | 要求 | 安装包 |
 | --- | --- | --- |
@@ -102,14 +102,14 @@
 macOS 也可通过 Homebrew 安装：
 
 ```bash
-brew install dsh-tauri/desktop/deepseek-harness
+brew install dsh-ti/desktop/deepseek-harness
 ```
 
 Fedora 43+（x64 / ARM64）可通过 Copr 仓库安装，升级随 `dnf upgrade` 进行，应用内更新已关闭：
 
 ```bash
-sudo dnf copr enable fairyband/dsh-tauri
-sudo dnf install dsh-tauri        # 正式版
+sudo dnf copr enable fairyband/dsh-ti
+sudo dnf install dsh-ti        # 正式版
 ```
 
 - 普通安装包首次启动需联网下载缺失的 npm、pnpm 与内核；Node 由随包运行时提供，Git 功能需要可用的 Git。
@@ -165,14 +165,14 @@ Windows 启动失败时会通过原生对话框显示具体错误。若出现 `S
 ## 相关项目
 
 - [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) — 上游 `dsh` agent 平台
-- [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg) — 预打包 Harness 发行版与下载源
+- [deepseek-harness-pkg](https://github.com/dsh-ti/deepseek-harness-pkg) — 预打包 Harness 发行版与下载源
 - [electron-rs](https://github.com/hairyf/electron-rs) · [tauri-runtime-electron](https://github.com/hairyf/tauri-runtime-electron) — Electron Rust 与 Tauri 2 的 Electron 运行时
-- [dsh-pet-lite](https://github.com/hairyf/dsh-pet-lite) · [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) · [dsh-pet-component](https://github.com/dsh-tauri/dsh-pet-component) — 桌宠插件、素材与渲染组件
+- [dsh-pet-lite](https://github.com/hairyf/dsh-pet-lite) · [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) · [dsh-pet-component](https://github.com/dsh-ti/dsh-pet-component) — 桌宠插件、素材与渲染组件
 - [dsh-plugin-codex-pets](https://github.com/Skylarking/dsh-plugin-codex-pets) · [BongoCat](https://github.com/ayangweb/BongoCat) · [dsh-dafeiyu](https://github.com/QCYTSN/dsh-dafeiyu) · [codex-to-dsh-pet](https://github.com/Signalight/codex-to-dsh-pet) · [dsh-pet-sticker](https://github.com/PC2005-cloud/dsh-pet-sticker) — 桌宠参考项目
 
 ## Contributors
 
-![Contributors](https://contrib.rocks/image?repo=dsh-tauri/deepseek-harness-desktop)
+![Contributors](https://contrib.rocks/image?repo=dsh-ti/deepseek-harness-desktop)
 
 ## License
 

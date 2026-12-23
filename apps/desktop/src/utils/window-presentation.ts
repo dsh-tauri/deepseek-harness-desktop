@@ -17,7 +17,7 @@ export function isHostedServiceDocument(): boolean {
 }
 
 export function isFullSidebarWindow(): boolean {
-  if (document.documentElement.hasAttribute('data-dsh-tauri-full-sidebar'))
+  if (document.documentElement.hasAttribute('data-dsh-ti-full-sidebar'))
     return true
   const payload = (globalThis as Record<string, unknown>)[NAVIGATION_GLOBAL]
   if (typeof payload !== 'object' || payload === null)

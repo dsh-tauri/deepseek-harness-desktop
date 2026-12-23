@@ -33,7 +33,7 @@ import { HelpMenu } from './help-menu'
 import { ShortcutLabel } from './shortcut-label'
 import { WindowControls } from './window-controls'
 
-const TAURI_PLUGIN_ID = 'dsh-tauri'
+const TAURI_PLUGIN_ID = 'dsh-ti'
 
 const APP_IDENTIFIER_QUERY = {
   queryKey: queryKeys.appIdentifier,
@@ -97,7 +97,7 @@ export function Navbar({ onRemoteChange, sidebarCollapsed = false, onToggleSideb
       void openUpdateDialog().catch(() => {})
     },
   })
-  const isNightly = appIdentifier === 'dsh-tauri-nightly'
+  const isNightly = appIdentifier === 'dsh-ti-nightly'
   const showUpdateAvailable = appIdentifier != null && !isNightly && updateInfo != null
 
   function handleOpenConfig(tab?: ConfigTab) {

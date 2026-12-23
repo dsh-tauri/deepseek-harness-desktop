@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   play: vi.fn(),
 }))
 
-vi.mock('dsh-tauri/client', () => ({
+vi.mock('dsh-ti/client', () => ({
   defineRegister: (setup: unknown) => setup,
   emit: mocks.emit,
   listen: async (event: string, handler: (event: { payload: { sessionId?: string, action?: string, sourceOrigin?: string } }) => void) => {

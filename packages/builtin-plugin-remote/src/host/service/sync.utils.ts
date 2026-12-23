@@ -8,7 +8,7 @@ const FAILURE_CAUSE_LINES = 2
 const FAILURE_CAUSE = /ERR_PNPM_|gyp ERR!|error:|Error:|Error \d|not ok|not found|No such file|Permission denied|exit code|Command failed|ELIFECYCLE/u
 const FAILURE_LOG_LINES = 60
 const FAILURE_LOG_BYTES = 8000
-const BUNDLED_PLUGIN_NAME = /^dsh-tauri(?:-|$)/u
+const BUNDLED_PLUGIN_NAME = /^dsh-ti(?:-|$)/u
 
 export function classifySpec(spec: string): { syncable: boolean, reason?: string } {
   const value = spec.trim()

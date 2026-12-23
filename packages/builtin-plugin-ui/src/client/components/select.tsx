@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from 'react'
 import type { ChipVariant } from './chip'
 import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
-import { useWatchImmediate } from 'dsh-tauri/client'
+import { useWatchImmediate } from 'dsh-ti/client'
 import { useState } from 'react'
 import { Chip } from './chip'
 import { Icon } from './icon'

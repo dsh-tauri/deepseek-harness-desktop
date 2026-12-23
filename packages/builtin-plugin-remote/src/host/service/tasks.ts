@@ -1,5 +1,5 @@
 import type { CoreOperation, CoreTaskAccepted, CoreTaskEvent, CoreTaskEventPage, CoreTaskState } from '../../shared/core'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import { EVENT_RING_CAPACITY } from '../config/constants'
 
 interface TaskState {

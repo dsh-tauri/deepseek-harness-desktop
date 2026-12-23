@@ -1,7 +1,7 @@
 import type { CoreProfileItem, CoreSlotState, CoreTarget, CoreTaskAccepted, CoreVersionItem, RemoteInstanceStatus } from '../../shared/core'
 import type { MachineId, RemoteSession } from '../types/index'
 import type { RemoteCoreCopy } from './core.utils'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import semver from 'semver'
 import { REMOTE_CORE_CAPABILITIES, REMOTE_CORE_PLATFORMS, remoteCoreTargetId } from '../../shared/core'
 import { messageOf } from '../../shared/error'

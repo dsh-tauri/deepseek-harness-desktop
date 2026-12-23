@@ -14,7 +14,7 @@ import { toast } from '@/utils/toast'
 /** 帮助菜单里的外部链接。 */
 export const HELP_LINKS = {
   'documentation': 'https://dshtauri.mintlify.site',
-  'desktop-feedback': 'https://github.com/dsh-tauri/deepseek-harness-desktop/issues',
+  'desktop-feedback': 'https://github.com/dsh-ti/deepseek-harness-desktop/issues',
   'harness-feedback': 'https://trtgsjkv6r.feishu.cn/share/base/form/shrcnlCoGElW7MQznGy9r3YYXcg?hide_uid=1&hide_device_info=1&hide_harness_version=1',
 }
 
@@ -68,8 +68,8 @@ export function useHelpActions(t: TFunction, actions: HelpMenuActions) {
         queryFn: getIdentifier,
         staleTime: Infinity,
       })
-      if (identifier === 'dsh-tauri-nightly') {
-        await invoke('open_external_url', { url: 'https://github.com/dsh-tauri/deepseek-harness-desktop/releases/tag/nightly' })
+      if (identifier === 'dsh-ti-nightly') {
+        await invoke('open_external_url', { url: 'https://github.com/dsh-ti/deepseek-harness-desktop/releases/tag/nightly' })
         return
       }
       if (await queryClient.ensureQueryData(DISTRO_MANAGED_QUERY)) {

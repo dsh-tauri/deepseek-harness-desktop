@@ -26,7 +26,7 @@ emit_profile() {
     printf 'include <tunables/global>\n\n'
     printf 'profile "%s" "%s" flags=(unconfined) {\n' "$1" "$1"
     printf '  userns,\n\n'
-    printf '  include if exists <local/dsh-tauri>\n'
+    printf '  include if exists <local/dsh-ti>\n'
     printf '}\n'
 }
 
@@ -68,7 +68,7 @@ printf '%s\n' "$sandboxes" | while IFS= read -r sandbox; do
     runtime_dir=$(dirname "$sandbox")
     app_dir=$(basename "$(dirname "$(dirname "$runtime_dir")")")
     arch_dir=$(basename "$runtime_dir")
-    prefix="/etc/apparmor.d/dsh-tauri-$(slug "$app_dir")-$(slug "$arch_dir")"
+    prefix="/etc/apparmor.d/dsh-ti-$(slug "$app_dir")-$(slug "$arch_dir")"
     for exe in "$runtime_dir"/*; do
         [ -f "$exe" ] || continue
         [ -x "$exe" ] || continue

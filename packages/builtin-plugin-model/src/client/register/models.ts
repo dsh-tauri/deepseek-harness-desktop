@@ -7,7 +7,7 @@ import type { DeepSeekOnboardingInjected } from '../models/DeepSeekOnboardingDia
 import type { ModelsSectionInjected } from '../models/ModelsSection.tsx'
 import type {} from '../models/slot-contract.ts'
 import type { WelcomeNoticeInjected } from '../models/WelcomeNotice.tsx'
-import { defineRegister } from 'dsh-tauri/client'
+import { defineRegister } from 'dsh-ti/client'
 import { ONBOARDING_CONFIG_GLOBAL } from '../../shared/onboarding-config.ts'
 import { locale } from '../locales'
 import { DeepSeekOnboardingDialog } from '../models/DeepSeekOnboardingDialog.tsx'

@@ -466,7 +466,7 @@ mod tests {
         );
         write_core_archive(&core);
         prepare_active_runtime_at(&archived_paths).unwrap();
-        assert!(!core.join("node_modules/dsh-tauri").exists());
+        assert!(!core.join("node_modules/dsh-ti").exists());
     }
 
     #[test]
@@ -536,8 +536,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let source = root.join("source-pkg");
         std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("package.json"), r#"{"name":"dsh-tauri"}"#).unwrap();
-        let destination = root.join("node_modules").join("dsh-tauri");
+        std::fs::write(source.join("package.json"), r#"{"name":"dsh-ti"}"#).unwrap();
+        let destination = root.join("node_modules").join("dsh-ti");
         std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
 
         let canonical_source = source.canonicalize().unwrap();
@@ -579,8 +579,8 @@ mod tests {
         std::fs::create_dir_all(root.join("src-tauri")).unwrap();
         let source = root.join("src-tauri/../@scope/package");
         std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("package.json"), r#"{"name":"dsh-tauri"}"#).unwrap();
-        let destination = root.join("node_modules").join("dsh-tauri");
+        std::fs::write(source.join("package.json"), r#"{"name":"dsh-ti"}"#).unwrap();
+        let destination = root.join("node_modules").join("dsh-ti");
         std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
 
         let canonical_source = source.canonicalize().unwrap();
@@ -588,7 +588,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("junction must be creatable without privileges: {e}"));
         let manifest = std::fs::read_to_string(destination.join("package.json"));
         remove_link_only(&destination).unwrap();
-        assert_eq!(manifest.unwrap(), r#"{"name":"dsh-tauri"}"#);
+        assert_eq!(manifest.unwrap(), r#"{"name":"dsh-ti"}"#);
         create_directory_junction(&source, &destination).unwrap();
 
         let metadata = std::fs::symlink_metadata(&destination).unwrap();

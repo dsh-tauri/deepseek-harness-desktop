@@ -2,7 +2,7 @@ import type { ModelCapabilityPreset, PresetRow, PresetSource, PresetTable } from
 import type { PresetResolveResult, PresetTablePayload } from './model-presets.types'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import { buildPresetTable, PRESET_CACHE_TTL_MS, PRESET_CATALOG_VERSION, PRESET_REASONING_EFFORTS, PRESET_SOURCE_URL } from '../../shared/model-presets'
 import { resolvePresetCachePath } from '../utils/paths'
 

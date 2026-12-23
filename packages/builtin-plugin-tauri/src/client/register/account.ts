@@ -52,7 +52,7 @@ export const accountSignInFeature = defineRegister((controller, ctx) => {
     const account = remote?.account
     const watch = account?.watch
     if (typeof watch !== 'function' || typeof remote?.$stream !== 'function') {
-      console.warn('[dsh-tauri] account stream unavailable — the authorize url cannot be opened automatically')
+      console.warn('[dsh-ti] account stream unavailable — the authorize url cannot be opened automatically')
       return
     }
 
@@ -74,7 +74,7 @@ export const accountSignInFeature = defineRegister((controller, ctx) => {
           await invoke('open_external_url', { url }).then(() => {
             opened = url
           }).catch((error: unknown) => {
-            console.warn('[dsh-tauri] opening the account authorize url failed:', error)
+            console.warn('[dsh-ti] opening the account authorize url failed:', error)
           })
         }
         const signedIn = frame.value?.status === 'credential-stored' && attempt?.phase === 'succeeded'
@@ -92,7 +92,7 @@ async function initializeDefaultModel(remote: AccountRemoteLike | undefined): Pr
     call = remote?.models?.initializeDefaultModel
   }
   catch (error) {
-    console.warn('[dsh-tauri] reading the models remote failed:', error)
+    console.warn('[dsh-ti] reading the models remote failed:', error)
     return
   }
   if (typeof call !== 'function')
@@ -101,7 +101,7 @@ async function initializeDefaultModel(remote: AccountRemoteLike | undefined): Pr
     await call.call(remote?.models)
   }
   catch (error) {
-    console.warn('[dsh-tauri] initializing the account default model failed:', error)
+    console.warn('[dsh-ti] initializing the account default model failed:', error)
   }
 }
 

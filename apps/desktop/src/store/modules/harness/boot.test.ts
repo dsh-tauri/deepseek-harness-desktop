@@ -21,7 +21,7 @@ vi.mock('../setting', () => ({ setting: { $state: { installed: true }, refresh: 
 
 it.each([3221225477, -1073741819, 1])('handles runtime exit %s without blaming stale plugin failures for native crashes', async (exitCode) => {
   Object.assign(harness, { serviceHealthy: true, serviceRunning: true, busyAction: null })
-  const log = 'Error: failed to load plugin dsh-tauri'
+  const log = 'Error: failed to load plugin dsh-ti'
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === 'proxy_health_check')
       throw new Error('HARNESS_NOT_OWNED')
@@ -91,7 +91,7 @@ afterEach(async () => {
 })
 
 it.each([
-  'INTERNAL_PLUGIN_SOURCE_MISSING: dsh-tauri host entry missing',
+  'INTERNAL_PLUGIN_SOURCE_MISSING: dsh-ti host entry missing',
   'INTERNAL_PLUGIN_INSTALL_FAILED: pnpm add failed',
   'INTERNAL_PLUGIN_INSTALL_FAILED: pnpm output mentions PLUGIN_VERSION_INCOMPATIBLE: []',
   'PNPM_INSTALL_FAILED: exit code 1',
@@ -149,14 +149,14 @@ it('blocks Harness when cancellation cannot confirm process cleanup', async () =
   expect(harness.errorMsg).toContain('PLUGIN_PROCESS_CLEANUP_FAILED: owner active')
 })
 
-const refusal = 'PLUGIN_VERSION_INCOMPATIBLE: [{"name":"dsh-tauri","version":"1.2.3","runtime_version":"0.2.0"}]'
+const refusal = 'PLUGIN_VERSION_INCOMPATIBLE: [{"name":"dsh-ti","version":"1.2.3","runtime_version":"0.2.0"}]'
 
 it.each(['', 'INTERNAL_PLUGIN_INSTALL_FAILED: ', 'INTERNAL_PLUGIN_INSTALL_FAILED: INTERNAL_PLUGIN_INSTALL_FAILED: '])('stops startup on a plugin version mismatch with wrapper "%s"', async (wrapper) => {
   ensure = () => Promise.reject(new Error(wrapper + refusal))
   await harness.boot()
   expect(invoke).not.toHaveBeenCalledWith('launch_harness')
   expect(harness.status).toBe('error')
-  expect(harness.errorMsg).toContain('dsh-tauri@1.2.3 is incompatible with the current core')
+  expect(harness.errorMsg).toContain('dsh-ti@1.2.3 is incompatible with the current core')
   expect(harness.errorMsg).toContain('0.2.0')
   expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith([wrapper + refusal], expect.any(Function))
   expect(invoke).not.toHaveBeenCalledWith('read_service_logs', expect.anything())
@@ -174,7 +174,7 @@ it.each(['boot', 'skip'])('stops on a launch refusal during %s instead of leavin
   }
   expect(invoke).toHaveBeenCalledWith('launch_harness')
   expect(harness.status).toBe('error')
-  expect(harness.errorMsg).toContain('dsh-tauri@1.2.3 is incompatible with the current core')
+  expect(harness.errorMsg).toContain('dsh-ti@1.2.3 is incompatible with the current core')
   expect(harness.errorMsg).toContain('0.2.0')
   expect(recovery.reviewStartupRecovery).toHaveBeenCalledWith([`INTERNAL_PLUGIN_INSTALL_FAILED: ${refusal}`], expect.any(Function))
   expect(harnessUpdater.checkForUpdate).not.toHaveBeenCalled()
@@ -221,7 +221,7 @@ it('keeps the original diagnosis when the version refusal payload is missing fie
 })
 
 it('keeps the version approval prompt while launching without the blocked plugin', async () => {
-  ensure = () => Promise.reject(new Error('INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_POLICY_BLOCKED:[{"name":"dsh-tauri","version":"1.2.3"}]'))
+  ensure = () => Promise.reject(new Error('INTERNAL_PLUGIN_INSTALL_FAILED: PLUGIN_POLICY_BLOCKED:[{"name":"dsh-ti","version":"1.2.3"}]'))
   await harness.boot()
   expect(invoke).toHaveBeenCalledWith('launch_harness')
   expect(harness.serviceHealthy).toBe(true)
@@ -232,7 +232,7 @@ it('keeps the version approval prompt while launching without the blocked plugin
 })
 
 it('retains failure for a malformed version policy refusal', async () => {
-  ensure = () => Promise.reject(new Error('PLUGIN_POLICY_BLOCKED:[{"name":"dsh-tauri","version":"invalid"}]'))
+  ensure = () => Promise.reject(new Error('PLUGIN_POLICY_BLOCKED:[{"name":"dsh-ti","version":"invalid"}]'))
   await harness.boot()
   expect(invoke).not.toHaveBeenCalledWith('launch_harness')
   expect(harness.status).toBe('error')

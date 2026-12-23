@@ -1,6 +1,6 @@
 import type { InstallResult, MachineListSnapshot, ProgressPhase } from '../../types/index'
 import type { MachineBusyOp, MachinesState } from './machines.types'
-import { defineStore } from 'dsh-tauri/client'
+import { defineStore } from 'dsh-ti/client'
 
 const LOG_TAIL_LINES = 300
 

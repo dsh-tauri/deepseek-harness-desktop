@@ -189,9 +189,9 @@ mod test_util {
 
     pub(super) fn sample_app_dir() -> PathBuf {
         if cfg!(windows) {
-            PathBuf::from(r"C:\Users\test\AppData\Roaming\dsh-tauri")
+            PathBuf::from(r"C:\Users\test\AppData\Roaming\dsh-ti")
         } else {
-            PathBuf::from("/home/test/.local/share/dsh-tauri")
+            PathBuf::from("/home/test/.local/share/dsh-ti")
         }
     }
 
@@ -267,12 +267,12 @@ mod tests {
         let root = Path::new(r"C:\Users\小蔡\AppData\Roaming");
         assert_eq!(
             under_root(
-                Path::new(r"C:\Users\小蔡\AppData\Roaming\dsh-tauri\dependencies\pnpm\bin\pnpm.cjs"),
+                Path::new(r"C:\Users\小蔡\AppData\Roaming\dsh-ti\dependencies\pnpm\bin\pnpm.cjs"),
                 root,
                 "%APPDATA%",
             )
             .as_deref(),
-            Some(r"%APPDATA%\dsh-tauri\dependencies\pnpm\bin\pnpm.cjs")
+            Some(r"%APPDATA%\dsh-ti\dependencies\pnpm\bin\pnpm.cjs")
         );
         assert_eq!(
             under_root(Path::new(r"C:\Users\小蔡\.dsh"), Path::new(r"C:\Users\小蔡"), "%USERPROFILE%")
@@ -297,8 +297,8 @@ mod tests {
     #[test]
     fn portable_path_cmd_keeps_ascii_paths_verbatim() {
         assert_eq!(
-            portable_path_cmd(Path::new(r"C:\Users\test\AppData\Roaming\dsh-tauri\pnpm.cjs")),
-            r"C:\Users\test\AppData\Roaming\dsh-tauri\pnpm.cjs"
+            portable_path_cmd(Path::new(r"C:\Users\test\AppData\Roaming\dsh-ti\pnpm.cjs")),
+            r"C:\Users\test\AppData\Roaming\dsh-ti\pnpm.cjs"
         );
         assert_eq!(
             portable_path_cmd(Path::new(r"C:\tools\100%\pnpm.cjs")),
@@ -311,9 +311,9 @@ mod tests {
     fn portable_path_cmd_strips_verbatim_prefix() {
         assert_eq!(
             portable_path_cmd(Path::new(
-                r"\\?\G:\Deepseek Harness Desktop\runtime\win32-x64\DSH Tauri.exe"
+                r"\\?\G:\Deepseek Harness Desktop\runtime\win32-x64\DSH Ti.exe"
             )),
-            r"G:\Deepseek Harness Desktop\runtime\win32-x64\DSH Tauri.exe"
+            r"G:\Deepseek Harness Desktop\runtime\win32-x64\DSH Ti.exe"
         );
         assert_eq!(
             portable_path_cmd(Path::new(r"\\?\C:\tools\100%\node.exe")),

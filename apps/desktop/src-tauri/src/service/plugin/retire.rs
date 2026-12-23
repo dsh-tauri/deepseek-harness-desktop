@@ -22,7 +22,7 @@ use super::uninstall_recovery;
 ///
 /// `present` 是档案里真实存在的包名（清单声明的键 + `node_modules` 入口）。
 /// 命中范围不受 `plugins.preset` 约束：登记在弃用名单、但早已从预设清单删除的 id
-/// （如 `dsh-tauri-kernel`）同样要清，否则老用户档案里的残留永远无人处理。
+/// （如 `dsh-ti-kernel`）同样要清，否则老用户档案里的残留永远无人处理。
 fn deprecated_installed_names(
     presets: &[PreinstallPluginInfo],
     deprecated: &HashSet<String>,
@@ -172,14 +172,14 @@ mod tests {
     #[test]
     fn deprecation_covers_renamed_packages_and_ids_dropped_from_presets() {
         let presets = vec![preset("dsh-old-name", Some("@scope/dsh-old-name"), false)];
-        let deprecated = ids(&["dsh-old-name", "dsh-tauri-kernel"]);
-        let present = ids(&["@scope/dsh-old-name", "dsh-old-name", "dsh-tauri-kernel"]);
+        let deprecated = ids(&["dsh-old-name", "dsh-ti-kernel"]);
+        let present = ids(&["@scope/dsh-old-name", "dsh-old-name", "dsh-ti-kernel"]);
         let names = deprecated_installed_names(&presets, &deprecated, &present);
         // 预设 id 与实际包名都可能成为档案里的键，两种都要清；
-        // `dsh-tauri-kernel` 这类已从 preset 删除、只留在弃用名单的 id 同样要清。
+        // `dsh-ti-kernel` 这类已从 preset 删除、只留在弃用名单的 id 同样要清。
         assert_eq!(
             names,
-            vec!["@scope/dsh-old-name", "dsh-old-name", "dsh-tauri-kernel"]
+            vec!["@scope/dsh-old-name", "dsh-old-name", "dsh-ti-kernel"]
         );
     }
 
@@ -245,7 +245,7 @@ mod tests {
     fn installed_names_read_declared_dependencies_and_orphan_entries() {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("profile");
-        std::fs::create_dir_all(profile.join("node_modules/dsh-tauri-kernel")).unwrap();
+        std::fs::create_dir_all(profile.join("node_modules/dsh-ti-kernel")).unwrap();
         std::fs::create_dir_all(profile.join("node_modules/@baihejiangnan/dsh-orphan")).unwrap();
         std::fs::write(
             profile.join("package.json"),
@@ -264,7 +264,7 @@ mod tests {
         let deprecated = ids(&[
             "dsh-legacy-session",
             "dsh-legacy-panel",
-            "dsh-tauri-kernel",
+            "dsh-ti-kernel",
             "dsh-never-installed",
         ]);
         // 清单声明的、以及只有 node_modules 入口的孤儿，都算「档案里真实存在」。
@@ -273,7 +273,7 @@ mod tests {
             vec![
                 "dsh-legacy-panel".to_string(),
                 "dsh-legacy-session".to_string(),
-                "dsh-tauri-kernel".to_string()
+                "dsh-ti-kernel".to_string()
             ]
         );
     }

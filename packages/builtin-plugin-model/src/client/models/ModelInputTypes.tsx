@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
 import type { ModelsKey } from './locales.ts'
-import { Checkbox } from 'dsh-tauri-ui/client'
+import { Checkbox } from 'dsh-ti-ui/client'
 import { modelStyles as styles } from './styles.ts'
 
 interface ModelInputTypesProps {

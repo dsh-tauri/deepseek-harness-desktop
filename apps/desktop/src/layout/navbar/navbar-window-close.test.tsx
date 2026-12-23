@@ -19,7 +19,7 @@ vi.mock('@/store', () => ({ store: { desktopUpdater: { updateInfo: null }, setti
 vi.mock('valtio-define', () => ({ useStore: (value: unknown) => value }))
 vi.mock('@tanstack/react-query', () => ({
   useQuery: () => ({ data: [] }),
-  useQueryClient: () => ({ ensureQueryData: () => Promise.resolve('dsh-tauri') }),
+  useQueryClient: () => ({ ensureQueryData: () => Promise.resolve('dsh-ti') }),
 }))
 vi.mock('@overlastic/react', () => ({ useOverlay: () => vi.fn() }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))

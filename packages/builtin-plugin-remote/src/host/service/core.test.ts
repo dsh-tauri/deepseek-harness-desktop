@@ -39,7 +39,7 @@ const resetCoreInstallRuntime = vi.hoisted(() => vi.fn(() => {
   installAborts.clear()
 }))
 
-vi.mock('dsh-tauri', () => ({ defineService: <T>(service: T): T => service }))
+vi.mock('dsh-ti', () => ({ defineService: <T>(service: T): T => service }))
 vi.mock('../config/runtime', () => ({
   clearCoreInstallTask,
   coreInstallTask,

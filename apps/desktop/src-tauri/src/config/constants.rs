@@ -19,7 +19,7 @@ pub const NPM_SHA256: &str =
 
 /// 打包的 DeepSeek Harness 发行版下载地址（GitHub Release，默认首选源）
 pub const DSH_CORE_URL: &str =
-    "https://github.com/dsh-tauri/deepseek-harness-pkg/releases/latest/download/";
+    "https://github.com/dsh-ti/deepseek-harness-pkg/releases/latest/download/";
 
 /// npm 渠道安装的 Harness 核心包名
 pub const DSH_NPM_NAME: &str = "@deepseek-ai/dsh";

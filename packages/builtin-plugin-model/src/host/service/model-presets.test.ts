@@ -11,7 +11,7 @@ const fixture = vi.hoisted(() => ({
   models: {} as Record<string, Record<string, unknown>[]>,
 }))
 
-vi.mock('dsh-tauri', () => ({ defineService: <T>(value: T): T => value }))
+vi.mock('dsh-ti', () => ({ defineService: <T>(value: T): T => value }))
 
 vi.mock('@earendil-works/pi-ai/providers/all', () => ({
   getBuiltinProviders: (): string[] => {

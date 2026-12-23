@@ -17,8 +17,8 @@ const { userAgent, native } = vi.hoisted(() => {
 vi.mock('@/store', () => ({ store: { desktopUpdater: { updateInfo: null }, setting: { zoom: vi.fn() } } }))
 vi.mock('valtio-define', () => ({ useStore: (value: unknown) => value }))
 vi.mock('@tanstack/react-query', () => ({
-  useQuery: () => ({ data: [{ id: 'dsh-tauri' }] }),
-  useQueryClient: () => ({ ensureQueryData: () => Promise.resolve('dsh-tauri') }),
+  useQuery: () => ({ data: [{ id: 'dsh-ti' }] }),
+  useQueryClient: () => ({ ensureQueryData: () => Promise.resolve('dsh-ti') }),
 }))
 vi.mock('@overlastic/react', () => ({ useOverlay: () => vi.fn() }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))

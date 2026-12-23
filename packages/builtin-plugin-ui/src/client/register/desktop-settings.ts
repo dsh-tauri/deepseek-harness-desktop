@@ -1,6 +1,6 @@
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { ClientContext } from 'dsh-tauri/client'
-import { defineRegister, detectMobileDevice } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
+import { defineRegister, detectMobileDevice } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../../shared/constants'
 import { DesktopSettings } from '../ui/desktop-settings'
 

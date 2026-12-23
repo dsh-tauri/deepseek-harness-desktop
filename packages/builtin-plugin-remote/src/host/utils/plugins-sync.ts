@@ -16,9 +16,9 @@ const REMOTE_PLUGINS_DIR = `${REMOTE_ROOT}/plugins`
 const SYNC_MARKER = `${REMOTE_PLUGINS_DIR}/.sync.json`
 /** 接线状态按档案各放各的：接线是档案级的事，不放在共享的插件目录里。 */
 const PROFILE_STATE_DIR = `${REMOTE_ROOT}/profiles-sync`
-const REMOTE_PLUGIN_PACKAGE = 'dsh-tauri-remote'
+const REMOTE_PLUGIN_PACKAGE = 'dsh-ti-remote'
 /** 只在发起端成立的插件：远端没有对应宿主，接过去只会多出用不了的入口。issue #1625 */
-const LAUNCHER_ONLY_PLUGINS = ['dsh-tauri-pet', 'dsh-tauri-remote']
+const LAUNCHER_ONLY_PLUGINS = ['dsh-ti-pet', 'dsh-ti-remote']
 /** 换树脚本发现远端标记已变时的退出码：这轮判定作废，桌面端重新读标记再判。 */
 const MARKER_CHANGED_EXIT = 22
 const DECISION_ATTEMPTS = 3
@@ -59,16 +59,16 @@ const isManagedLink = value => typeof value === 'string' && value.startsWith('li
   && path.resolve(path.dirname(profilePkg), value.slice(5)).startsWith(managedPrefix)
 let legacyExtensionLink = false
 try {
-  const extensionLink = path.join(profileModules, 'dsh-tauri-extension')
+  const extensionLink = path.join(profileModules, 'dsh-ti-extension')
   if (fs.lstatSync(extensionLink).isSymbolicLink()) {
     const target = path.resolve(profileModules, fs.readlinkSync(extensionLink))
     legacyExtensionLink = target.startsWith(managedPrefix)
   }
 }
 catch {}
-const hadLegacyExtension = names.includes('dsh-tauri-extension')
+const hadLegacyExtension = names.includes('dsh-ti-extension')
   || legacyExtensionLink
-  || isManagedLink(doc.dependencies['dsh-tauri-extension'])
+  || isManagedLink(doc.dependencies['dsh-ti-extension'])
 for (const name of names) {
   const existing = doc.dependencies[name]
   const hasOwn = Object.prototype.hasOwnProperty.call(doc.dependencies, name)
@@ -95,10 +95,10 @@ for (const name of names) {
   fs.symlinkSync(path.join(base, name), link, 'dir')
 }
 // 旧扩展可能已从新清单纯掉，但只要档案还引用过它，就先按旧版接线语义补齐连接器，再解绑旧包。
-if (hadLegacyExtension && doc.dshTauriConnectorsInitialized !== true) {
+if (hadLegacyExtension && doc.dshTiConnectorsInitialized !== true) {
   const connectors = '@deepseek-ai/dsh-client-ui-connectors'
   if (!doc.dsh.profile.bundles.includes(connectors)) doc.dsh.profile.bundles.push(connectors)
-  doc.dshTauriConnectorsInitialized = true
+  doc.dshTiConnectorsInitialized = true
 }
 for (const name of Object.keys(doc.dependencies)) {
   if (names.includes(name)) continue
@@ -126,7 +126,7 @@ console.log('wired ' + names.length + ' bundled plugins')
 
 /**
  * 换树前扫描所有远端档案的托管 `link:` 引用：新树中缺失但档案仍指向旧树的包
- * （典型是随包移除的 dsh-tauri-extension）连同其旧依赖闭包复制进新树。
+ * （典型是随包移除的 dsh-ti-extension）连同其旧依赖闭包复制进新树。
  * 依赖解析沿用 Node 的 node_modules 向上查找，覆盖复制包内的嵌套 node_modules。
  * 这样换树、目标接线失败或中断时，尚未重接线的档案仍能解析原路径；下次真正给
  * 该档案接线时由 WIRE_SCRIPT 正常解绑旧托管依赖并按清单补齐新内置插件。
@@ -355,7 +355,7 @@ export function findBundledPluginsTree(ownPkgDir = dirname(realpathSync(fileURLT
   for (let depth = 0; depth < 6; depth += 1) {
     try {
       const manifest = JSON.parse(readFileSync(join(ownPkgDir, 'package.json'), 'utf8')) as { name?: string }
-      if (manifest.name === 'dsh-tauri-remote')
+      if (manifest.name === 'dsh-ti-remote')
         break
     }
     catch { /* 继续上溯 */ }

@@ -1,7 +1,7 @@
 import type { Buffer } from 'node:buffer'
 import type { MachineId, RemoteSession, SyncApplyResult, SyncItemResult, SyncPluginRef, SyncPreview, SyncSkillRef, SyncSkillRoot } from '../types/index'
 import type { SyncDeps } from './sync.types'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import { syncRuntimeDeps } from '../config/runtime'
 import { carryWorkspaceAllowlist, parseBuildAllowKeys } from '../utils/allowlist'
 import { assertRemoteDshVersion, dshEntryProbeCommand, firstLineOf } from './bootstrap.utils'

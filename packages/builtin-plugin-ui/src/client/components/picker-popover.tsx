@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import { useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
-import { tv, useEventListener } from 'dsh-tauri/client'
+import { tv, useEventListener } from 'dsh-ti/client'
 import { useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnchoredPosition } from '../hooks/use-anchored-position'

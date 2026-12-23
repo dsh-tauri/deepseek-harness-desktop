@@ -1,10 +1,10 @@
 <p align="center">
-  <a href="https://github.com/dsh-tauri/deepseek-harness-desktop">
-    <img src="public/logo.svg" width="96" alt="DeepSeek Harness Tauri Desktop" />
+  <a href="https://github.com/dsh-ti/deepseek-harness-desktop">
+    <img src="public/logo.svg" width="96" alt="DSH Ti Desktop" />
   </a>
 </p>
 
-<h1 align="center">DeepSeek Harness Tauri Desktop</h1>
+<h1 align="center">DSH Ti Desktop</h1>
 
 <p align="center">
   데스크톱에서 <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a>를 실행하세요 —<br />
@@ -18,16 +18,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dsh-tauri/deepseek-harness-desktop/releases">
-    <img src="https://img.shields.io/github/v/release/dsh-tauri/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
+  <a href="https://github.com/dsh-ti/deepseek-harness-desktop/releases">
+    <img src="https://img.shields.io/github/v/release/dsh-ti/deepseek-harness-desktop?&label=Release&color=4D6BFE" alt="Release" />
   </a>
   <img src="https://img.shields.io/badge/DSH-%3E%3D0.3.0--rc.1-4d6bfe" alt="Recommended DSH 0.3.0-rc.1"  />
-  <img src="https://img.shields.io/github/license/dsh-tauri/deepseek-harness-desktop" alt="MIT License" />
+  <img src="https://img.shields.io/github/license/dsh-ti/deepseek-harness-desktop" alt="MIT License" />
   <br>
-  <img src="https://img.shields.io/github/downloads/dsh-tauri/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
-  <img src="https://img.shields.io/github/stars/dsh-tauri/deepseek-harness-desktop?&label=stars&color=4D6BFE" alt="Stars" />
-  <img src="https://img.shields.io/github/contributors/dsh-tauri/deepseek-harness-desktop?&label=contributors&color=4D6BFE" alt="Contributors" />
-  <img src="https://img.shields.io/github/commit-activity/m/dsh-tauri/deepseek-harness-desktop?&label=commits&color=4D6BFE" alt="Commit activity" />
+  <img src="https://img.shields.io/github/downloads/dsh-ti/deepseek-harness-desktop/total?&label=downloads&color=4D6BFE" alt="Downloads" />
+  <img src="https://img.shields.io/github/stars/dsh-ti/deepseek-harness-desktop?&label=stars&color=4D6BFE" alt="Stars" />
+  <img src="https://img.shields.io/github/contributors/dsh-ti/deepseek-harness-desktop?&label=contributors&color=4D6BFE" alt="Contributors" />
+  <img src="https://img.shields.io/github/commit-activity/m/dsh-ti/deepseek-harness-desktop?&label=commits&color=4D6BFE" alt="Commit activity" />
 </p>
 
 <p align="center">
@@ -36,7 +36,7 @@
 
 <p align="center">
   <a href="https://trendshift.io/developers/13307?utm_source=developer-badge&amp;utm_medium=badge&amp;utm_campaign=badge-developer-13307" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/developers/13307" alt="hairyf | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/daily?language=Rust" alt="dsh-tauri%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/daily?language=Rust" alt="dsh-ti%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
 </p>
 
 <p align="center">
@@ -61,13 +61,13 @@
 데스크톱 리소스와 함께 배포되며 시작 시 자동으로 확인·복구되는 자체 개발 플러그인입니다. 현재 목록은 [manifest.jsonc](<./apps/desktop/src-tauri/resources/manifest.jsonc>)의 `plugins.built-in`을 따릅니다:
 
 - [DSH Tailwind](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-taiwind) — 모든 플러그인 클라이언트 패키지에서 컴파일되는 공유 Tailwind CSS 계층
-- [DSH Tauri](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri) — 데스크톱 브리지, 네이티브 기능, 패널 진입점
-- [DSH Tauri UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-ui) — 데스크톱 설정 사이드바, 설정 섹션, 공유 UI 컴포넌트
+- [DSH Ti](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti) — 데스크톱 브리지, 네이티브 기능, 패널 진입점
+- [DSH Ti UI](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-ui) — 데스크톱 설정 사이드바, 설정 섹션, 공유 UI 컴포넌트
 - [DSH Unified Provider](https://github.com/undsh/dsh-unified-provider) — 사용자 지정 게이트웨이, 모델 검색, 음성 인식을 지원하는 모델 공급자 관리
-- [DSH Tauri Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-archive) — 대화 보관과 복원
-- [DSH Tauri Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-model) — 모델 공급자, 모델, 매개변수 구성
-- [DSH Tauri Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-remote) — SSH 원격 Harness 연결, 플러그인 / 스킬 동기화, 원격 코어 관리
-- [DSH Tauri Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-tauri-notification) — 네이티브 알림과 관련 동작
+- [DSH Ti Archive](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-archive) — 대화 보관과 복원
+- [DSH Ti Model](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-model) — 모델 공급자, 모델, 매개변수 구성
+- [DSH Ti Remote](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-remote) — SSH 원격 Harness 연결, 플러그인 / 스킬 동기화, 원격 코어 관리
+- [DSH Ti Notification](https://dshtauri.mintlify.site/en/built-in-plugins/dsh-ti-notification) — 네이티브 알림과 관련 동작
 
 ## 선택적 프리셋
 
@@ -90,11 +90,11 @@
 | [DSH Context](https://github.com/bowenliang123/dsh-context) | 컨텍스트 시각화 및 관리 | 선택 |
 | [Billion Context](https://github.com/ranxianglei/billion-context) | 컨텍스트 압축과 기록 복원 | 선택 |
 
-프리셋은 내장 플러그인 수에 포함되지 않으며, 사용 가능한 버전은 매니페스트에 선언된 코어 호환 범위를 따릅니다. 기본 프로필은 공식 플러그인 마켓과 기본 인덱스를 활성화합니다. 프리셋 추가나 업데이트는 [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues)를 통해 요청하세요.
+프리셋은 내장 플러그인 수에 포함되지 않으며, 사용 가능한 버전은 매니페스트에 선언된 코어 호환 범위를 따릅니다. 기본 프로필은 공식 플러그인 마켓과 기본 인덱스를 활성화합니다. 프리셋 추가나 업데이트는 [Issues](https://github.com/dsh-ti/deepseek-harness-desktop/issues)를 통해 요청하세요.
 
 ## 빠른 시작
 
-[Releases](https://github.com/dsh-tauri/deepseek-harness-desktop/releases)에서 사용 중인 플랫폼과 아키텍처에 맞는 설치 프로그램을 다운로드하세요:
+[Releases](https://github.com/dsh-ti/deepseek-harness-desktop/releases)에서 사용 중인 플랫폼과 아키텍처에 맞는 설치 프로그램을 다운로드하세요:
 
 | 플랫폼 | 요구 사항 | 설치 프로그램 |
 | --- | --- | --- |
@@ -105,14 +105,14 @@
 macOS에서는 Homebrew로도 설치할 수 있습니다:
 
 ```bash
-brew install dsh-tauri/desktop/deepseek-harness
+brew install dsh-ti/desktop/deepseek-harness
 ```
 
-Fedora 43+(x64 / ARM64)에서는 Copr 저장소로 설치할 수 있습니다. 업데이트는 `dnf upgrade`로 받으며 앱 내 업데이트는 비활성화됩니다. 프리릴리스를 쓰려면 `dsh-tauri-beta`를 설치하세요(`dsh-tauri`와 동시에 설치할 수 없으며 `sudo dnf swap dsh-tauri dsh-tauri-beta`로 전환합니다):
+Fedora 43+(x64 / ARM64)에서는 Copr 저장소로 설치할 수 있습니다. 업데이트는 `dnf upgrade`로 받으며 앱 내 업데이트는 비활성화됩니다. 프리릴리스를 쓰려면 `dsh-ti-beta`를 설치하세요(`dsh-ti`와 동시에 설치할 수 없으며 `sudo dnf swap dsh-ti dsh-ti-beta`로 전환합니다):
 
 ```bash
-sudo dnf copr enable fairyband/dsh-tauri
-sudo dnf install dsh-tauri        # 정식 버전
+sudo dnf copr enable fairyband/dsh-ti
+sudo dnf install dsh-ti        # 정식 버전
 ```
 
 - 일반 설치 프로그램은 첫 실행 시 누락된 npm, pnpm, 코어 구성 요소를 다운로드하기 위해 네트워크가 필요합니다. Node는 설치 패키지의 Electron 런타임이 제공하며 더 이상 따로 다운로드하지 않습니다. Git 기능을 사용하려면 Git을 실행할 수 있어야 합니다.
@@ -140,7 +140,7 @@ Windows에서 시작에 실패하면 네이티브 대화 상자에 원인 오류
 | --- | --- |
 | 지원하는 최소 코어 | `0.3.0-rc.1`; 0.3 계열만 지원하며 모든 플러그인의 호환성을 보장하지는 않음 |
 
-고정된 "권장 코어"는 더 이상 선언하지 않으며, 오프라인 번들은 [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg)의 최신 호환 안정 릴리스를 사용합니다. 이전 코어는 더 이상 지원하지 않습니다. 과거의 호환성 기록은 이력을 나타낼 뿐, 현재 지원 범위를 의미하지 않습니다.
+고정된 "권장 코어"는 더 이상 선언하지 않으며, 오프라인 번들은 [deepseek-harness-pkg](https://github.com/dsh-ti/deepseek-harness-pkg)의 최신 호환 안정 릴리스를 사용합니다. 이전 코어는 더 이상 지원하지 않습니다. 과거의 호환성 기록은 이력을 나타낼 뿐, 현재 지원 범위를 의미하지 않습니다.
 
 - 코어와 프리셋 선택은 [리소스 매니페스트](<./apps/desktop/src-tauri/resources/manifest.jsonc>)와 플러그인에 선언된 버전 범위를 따릅니다. 임의의 최신 업스트림 릴리스와의 호환성을 보장하는 것은 아닙니다. 코어는 ASAR 아카이브(기본)와 로컬 npm 디렉터리 형식을 지원하며 **구성 → 코어**에서 전환합니다.
 - 정식 릴리스에서는 CLI 통합이 기본으로 활성화됩니다. Windows / macOS / Linux에서 PATH가 자동으로 업데이트됩니다. 터미널을 다시 여세요. 다른 셸은 여전히 수동 설정이 필요할 수 있습니다.
@@ -177,14 +177,14 @@ Windows에서 시작에 실패하면 네이티브 대화 상자에 원인 오류
 ## 관련 프로젝트
 
 - [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) — 업스트림 `dsh` 에이전트 플랫폼
-- [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg) — 사전 빌드된 Harness 배포판과 다운로드 소스
+- [deepseek-harness-pkg](https://github.com/dsh-ti/deepseek-harness-pkg) — 사전 빌드된 Harness 배포판과 다운로드 소스
 - [electron-rs](https://github.com/hairyf/electron-rs) · [tauri-runtime-electron](https://github.com/hairyf/tauri-runtime-electron) — Electron Rust 및 Tauri 2용 Electron 런타임
-- [dsh-pet-lite](https://github.com/hairyf/dsh-pet-lite) · [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) · [dsh-pet-component](https://github.com/dsh-tauri/dsh-pet-component) — 펫 플러그인, 리소스와 렌더러
+- [dsh-pet-lite](https://github.com/hairyf/dsh-pet-lite) · [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) · [dsh-pet-component](https://github.com/dsh-ti/dsh-pet-component) — 펫 플러그인, 리소스와 렌더러
 - [dsh-plugin-codex-pets](https://github.com/Skylarking/dsh-plugin-codex-pets) · [BongoCat](https://github.com/ayangweb/BongoCat) · [dsh-dafeiyu](https://github.com/QCYTSN/dsh-dafeiyu) · [codex-to-dsh-pet](https://github.com/Signalight/codex-to-dsh-pet) — 펫 참고 프로젝트
 
 ## 기여자
 
-![Contributors](https://contrib.rocks/image?repo=dsh-tauri/deepseek-harness-desktop)
+![Contributors](https://contrib.rocks/image?repo=dsh-ti/deepseek-harness-desktop)
 
 ## 라이선스
 

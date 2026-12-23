@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DSH Tauri Nightly",
-  "identifier": "dsh-tauri-nightly",
+  "productName": "DSH Ti Nightly",
+  "identifier": "dsh-ti-nightly",
   "mainBinaryName": "deepseek-harness-desktop-nightly",
   "plugins": {
     "deep-link": {
@@ -36,8 +36,12 @@
           "zenity",
           "libudev1"
         ],
-        "conflicts": [],
-        "replaces": [],
+        "conflicts": [
+          "dsh-tauri-nightly"
+        ],
+        "replaces": [
+          "dsh-tauri-nightly"
+        ],
         "postInstallScript": "templates/linux/postinst.sh",
         "postRemoveScript": "templates/linux/postrm.sh",
         "desktopTemplate": "templates/linux/main.desktop"

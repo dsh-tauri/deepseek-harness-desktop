@@ -35,20 +35,20 @@ class LinuxCompatDebTest(unittest.TestCase):
                   needed=(), name='input.deb', version='1.2.3'):
         tree = self.root / f'tree-{name}'
         (tree / 'DEBIAN').mkdir(parents=True)
-        (tree / 'usr/share/doc/dsh-tauri').mkdir(parents=True)
-        (tree / 'usr/share/doc/dsh-tauri/README').write_text('fixture\n', encoding='utf-8')
+        (tree / 'usr/share/doc/dsh-ti').mkdir(parents=True)
+        (tree / 'usr/share/doc/dsh-ti/README').write_text('fixture\n', encoding='utf-8')
         postinst = tree / 'DEBIAN/postinst'
         postinst.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
         postinst.chmod(0o755)
         if needed:
-            binary = tree / 'usr/bin/dsh-tauri-fixture'
+            binary = tree / 'usr/bin/dsh-ti-fixture'
             binary.parent.mkdir(parents=True)
             shutil.copy2('/bin/true', binary)
             for library in needed:
                 subprocess.run(['patchelf', '--add-needed', library, str(binary)],
                                check=True, capture_output=True, text=True)
         fields = [
-            'Package: dsh-tauri-fixture',
+            'Package: dsh-ti-fixture',
             f'Version: {version}',
             f'Architecture: {DEB_ARCH[os.uname().machine]}',
             'Maintainer: fixture <fixture@example.invalid>',
@@ -83,7 +83,7 @@ class LinuxCompatDebTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.field(target, 'Depends'),
                          'zenity, libudev1, libgtk-3-0, libssl1.1')
-        self.assertEqual(self.field(target, 'Package'), 'dsh-tauri-fixture')
+        self.assertEqual(self.field(target, 'Package'), 'dsh-ti-fixture')
         self.assertEqual(self.field(target, 'Version'), '1.2.3')
         self.assertEqual(self.field(target, 'Description'), 'compat fixture')
         self.assertEqual(self.field(artifact, 'Depends'),
@@ -96,7 +96,7 @@ class LinuxCompatDebTest(unittest.TestCase):
         extracted = self.root / 'extracted'
         subprocess.run(['dpkg-deb', '--extract', str(target), str(extracted)],
                        check=True, capture_output=True, text=True)
-        self.assertEqual((extracted / 'usr/share/doc/dsh-tauri/README').read_text(encoding='utf-8'),
+        self.assertEqual((extracted / 'usr/share/doc/dsh-ti/README').read_text(encoding='utf-8'),
                          'fixture\n')
         control = self.root / 'control'
         subprocess.run(['dpkg-deb', '--control', str(target), str(control)],

@@ -46,7 +46,7 @@ body:
       label: 检查清单
       description: 提交之前，请确认你已完成以下事项
       options:
-        - label: 阅读了项目的 [README](https://github.com/dsh-tauri/deepseek-harness-desktop)
+        - label: 阅读了项目的 [README](https://github.com/dsh-ti/deepseek-harness-desktop)
           required: true
-        - label: 检查[已有 issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues) 中没有相同功能的请求，避免重复提交
+        - label: 检查[已有 issues](https://github.com/dsh-ti/deepseek-harness-desktop/issues) 中没有相同功能的请求，避免重复提交
           required: true

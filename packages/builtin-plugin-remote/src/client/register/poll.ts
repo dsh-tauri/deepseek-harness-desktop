@@ -1,5 +1,5 @@
 import type { MachineLifecycleState } from '../types/index'
-import { defineRegister } from 'dsh-tauri/client'
+import { defineRegister } from 'dsh-ti/client'
 import { poll } from '../service/machines'
 import { store } from '../store/index'
 

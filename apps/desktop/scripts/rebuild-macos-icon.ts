@@ -20,8 +20,8 @@ function generate(source: string, output: string) {
 }
 
 for (const [source, output] of [
-  ['deepseek-harness-desktop-tauri.svg', ''],
-  ['deepseek-harness-desktop-tauri-nightly.svg', 'nightly'],
+  ['dsh-ti.svg', ''],
+  ['dsh-ti-nightly.svg', 'nightly'],
 ]) {
   const svg = readFileSync(join(root, 'public', source), 'utf8').match(/<svg[^>]*>([\s\S]*)<\/svg>/)?.[1]
   if (!svg)

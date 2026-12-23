@@ -62,7 +62,7 @@ export const guard: Middleware = async (event, next) => {
     return await next()
   }
   catch (error) {
-    ctx.logger?.error(`[dsh-tauri] Routing processing failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+    ctx.logger?.error(`[dsh-ti] Routing processing failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`)
     throw error
   }
 }

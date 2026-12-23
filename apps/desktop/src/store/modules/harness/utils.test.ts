@@ -8,7 +8,7 @@ function translate(key: string) {
 }
 
 function payload(detail: InternalPluginPhaseDetail): InternalPluginsPhasePayload {
-  return { phase: 'progress', detail, completed: 1, total: 3, entry: 'dsh-tauri' }
+  return { phase: 'progress', detail, completed: 1, total: 3, entry: 'dsh-ti' }
 }
 
 describe('internalPluginReason', () => {

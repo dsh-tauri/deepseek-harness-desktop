@@ -1,4 +1,4 @@
-import { cssr } from 'dsh-tauri-ui/client'
+import { cssr } from 'dsh-ti-ui/client'
 import { modelStyles } from './styles'
 
 const { c } = cssr

@@ -508,19 +508,19 @@ mod tests {
             "internal",
             &[
                 (
-                    "dsh-tauri",
-                    r#"{"name":"dsh-tauri","version":"0.2.0","description":"bridge"}"#,
+                    "dsh-ti",
+                    r#"{"name":"dsh-ti","version":"0.2.0","description":"bridge"}"#,
                 ),
                 ("dshmarket", r#"{"name":"dshmarket","version":"1.13.1"}"#),
             ],
         );
         let mut presets = presets_for_test();
         presets.push(PreinstallPluginInfo {
-            id: "dsh-tauri".into(),
-            spec: "dsh-tauri@0.2.0".into(),
-            name: "DSH Tauri".into(),
+            id: "dsh-ti".into(),
+            spec: "dsh-ti@0.2.0".into(),
+            name: "DSH Ti".into(),
             description: "Message bridge".into(),
-            repo_url: "https://github.com/dsh-tauri/dsh-tauri".into(),
+            repo_url: "https://github.com/dsh-ti/dsh-ti".into(),
             recommended: true,
             fix: false,
             new: false,
@@ -533,7 +533,7 @@ mod tests {
         });
         let plugins = parse_plugins(&dir, &presets);
         assert_eq!(plugins.len(), 2);
-        let tauri = plugins.iter().find(|p| p.id == "dsh-tauri").unwrap();
+        let tauri = plugins.iter().find(|p| p.id == "dsh-ti").unwrap();
         assert!(tauri.internal);
         let market = plugins.iter().find(|p| p.id == "dshmarket").unwrap();
         assert!(!market.internal);
@@ -692,22 +692,22 @@ mod tests {
                     r#"{"name":"dshmarket","version":"1.13.1","dsh":{"bundle":{}}}"#,
                 ),
                 (
-                    "dsh-tauri-archive",
-                    r#"{"name":"dsh-tauri-archive","version":"0.1.0"}"#,
+                    "dsh-ti-archive",
+                    r#"{"name":"dsh-ti-archive","version":"0.1.0"}"#,
                 ),
                 ("dsh-other", r#"{"name":"dsh-other","version":"0.1.0"}"#),
             ],
         );
-        // dshmarket 由配置覆盖禁用；dsh-tauri-archive 显式 disabled: false（非禁用）
+        // dshmarket 由配置覆盖禁用；dsh-ti-archive 显式 disabled: false（非禁用）
         std::fs::write(
             dir.join("cordis.patch.yml"),
-            "- id: dshmarket\n  disabled: true\n- id: dsh-tauri-archive\n  disabled: false\n",
+            "- id: dshmarket\n  disabled: true\n- id: dsh-ti-archive\n  disabled: false\n",
         )
         .unwrap();
         let plugins = parse_plugins(&dir, &presets_for_test());
         let market = plugins.iter().find(|p| p.id == "dshmarket").unwrap();
         assert!(market.disabled);
-        let archive = plugins.iter().find(|p| p.id == "dsh-tauri-archive").unwrap();
+        let archive = plugins.iter().find(|p| p.id == "dsh-ti-archive").unwrap();
         assert!(!archive.disabled);
         let other = plugins.iter().find(|p| p.id == "dsh-other").unwrap();
         assert!(!other.disabled);

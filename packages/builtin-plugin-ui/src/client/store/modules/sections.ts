@@ -1,6 +1,6 @@
 import type { SettingsRow } from '../../types/sections'
 import type { SettingsSectionsState } from './sections.types'
-import { defineStore } from 'dsh-tauri/client'
+import { defineStore } from 'dsh-ti/client'
 
 const NO_ROWS: SettingsRow[] = []
 

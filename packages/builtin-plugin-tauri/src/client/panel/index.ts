@@ -53,7 +53,7 @@ export function definePanel(ctx: ClientContext, entry: PanelEntry): PanelHandle 
     select: () => {
       const occupants = ctx.slots.entriesOfSlot(PANEL_MAIN_SLOT)
       if (!occupants.some(occupant => occupant.options.key === id)) {
-        console.error(`dsh-tauri/client: panel "${id}" has no main-slot registration; select() ignored`)
+        console.error(`dsh-ti/client: panel "${id}" has no main-slot registration; select() ignored`)
         return
       }
       ctx.layout.selectPanel(id as never)

@@ -1,4 +1,4 @@
-import type { ClientContext } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { apply as notification } from '../packages/builtin-plugin-notification/src/client'
 import { apply as desktop } from '../packages/builtin-plugin-tauri/src/client/apply'

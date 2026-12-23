@@ -1,4 +1,4 @@
-import { defineStore } from 'dsh-tauri/client'
+import { defineStore } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../../../shared/constants'
 
 export const openInApp = defineStore({

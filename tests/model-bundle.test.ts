@@ -10,7 +10,7 @@ const yaml = createRequire(import.meta.resolve('@deepseek-ai/cordis-plugin-inclu
   load: (content: string, options: { schema: typeof entryListSchema }) => PatchOptions[]
 }
 
-const IDS = ['ui-settings-models', 'dsh-tauri-model']
+const IDS = ['ui-settings-models', 'dsh-ti-model']
 const OFFICIAL = [{ id: 'ui-settings-models', name: 'cordis:ui-settings-models' }]
 const BUNDLE_PATCH = readFileSync(new URL('../packages/builtin-plugin-model/cordis.patch.yml', import.meta.url), 'utf8')
 
@@ -49,11 +49,11 @@ async function createModelLoader(provideProfile = false) {
 
 it.each([
   { state: 'default', patch: '[]', expected: [0, 1] },
-  { state: 'the desktop editor is enabled', patch: '- id: dsh-tauri-model\n  disabled: false', expected: [0, 1] },
-  { state: 'the desktop editor is disabled', patch: '- id: dsh-tauri-model\n  disabled: true', expected: [1, 0] },
-  { state: 'the desktop editor is conditionally disabled', patch: '- id: dsh-tauri-model\n  disabled: !!js "ctx.get(\'profileContext\').name === \'web\'"', expected: [1, 0] },
+  { state: 'the desktop editor is enabled', patch: '- id: dsh-ti-model\n  disabled: false', expected: [0, 1] },
+  { state: 'the desktop editor is disabled', patch: '- id: dsh-ti-model\n  disabled: true', expected: [1, 0] },
+  { state: 'the desktop editor is conditionally disabled', patch: '- id: dsh-ti-model\n  disabled: !!js "ctx.get(\'profileContext\').name === \'web\'"', expected: [1, 0] },
   { state: 'the official page is explicitly enabled', patch: '- id: ui-settings-models\n  disabled: false', expected: [1, 1] },
-  { state: 'both are explicitly disabled', patch: '- id: dsh-tauri-model\n  disabled: true\n- id: ui-settings-models\n  disabled: true', expected: [0, 0] },
+  { state: 'both are explicitly disabled', patch: '- id: dsh-ti-model\n  disabled: true\n- id: ui-settings-models\n  disabled: true', expected: [0, 0] },
 ])('model bundle restores the official settings page while the desktop editor is off when $state', async ({ patch, expected }) => {
   const { ctx, active, applyPatch } = await createModelLoader(true)
   await applyPatch(yaml.load(patch, { schema: entryListSchema }))
@@ -62,7 +62,7 @@ it.each([
 })
 
 it('model bundle restores the default stack after an override is removed', async () => {
-  const userPatch = yaml.load('- id: dsh-tauri-model\n  disabled: true', { schema: entryListSchema })
+  const userPatch = yaml.load('- id: dsh-ti-model\n  disabled: true', { schema: entryListSchema })
   const { ctx, active, applyPatch } = await createModelLoader()
 
   for (const [patch, expected] of [[userPatch, [1, 0]], [[] as PatchOptions[], [0, 1]], [userPatch, [1, 0]]] as const) {

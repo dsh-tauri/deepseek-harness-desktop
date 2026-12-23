@@ -1,5 +1,5 @@
-import type { ClientContext } from 'dsh-tauri/client'
-import { defineRegister } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
+import { defineRegister } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../../shared/constants'
 import { NotificationSettingsGroup } from '../components/settings-group'
 import { SETTINGS_GENERAL_ITEM_ID, SETTINGS_GENERAL_ITEM_ORDER, SETTINGS_GENERAL_ITEM_SLOT } from '../constants'

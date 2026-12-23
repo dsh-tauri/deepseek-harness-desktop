@@ -1,5 +1,5 @@
 - insert:
-    - id: dsh-tauri-remote
-      name: dsh-tauri-remote
+    - id: dsh-ti-remote
+      name: dsh-ti-remote
     - id: dsh-taiwind
       name: dsh-taiwind

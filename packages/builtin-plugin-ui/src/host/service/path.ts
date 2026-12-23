@@ -1,5 +1,5 @@
 import type { OpenPathResult } from './path.types'
-import { defineService, openDirectory } from 'dsh-tauri'
+import { defineService, openDirectory } from 'dsh-ti'
 
 const ABSOLUTE_PATH_PATTERN = /^(?:[a-z]:[\\/]|[\\/])/i
 

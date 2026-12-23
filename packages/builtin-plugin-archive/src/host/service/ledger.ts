@@ -1,7 +1,7 @@
 import type { ArchiveRegistrySurface, ArchiveTableSurface, SessionHost, SessionLike } from '../types'
 import type { ArchivedListPayload } from './ledger.types'
 import { getServerContext } from 'dsh-h3/utils'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import { PLUGIN_ID } from '../../shared/constants'
 import { server } from '../server'
 import { session } from './session'

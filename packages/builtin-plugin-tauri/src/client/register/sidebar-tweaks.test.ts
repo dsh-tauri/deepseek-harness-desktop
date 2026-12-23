@@ -41,7 +41,7 @@ describe('sidebar tweaks', () => {
   it('hides the duplicate collapse toggle outside the macOS desktop', () => {
     mount()
     expect(mocks.mount).toHaveBeenCalledTimes(1)
-    expect(mocks.mount).toHaveBeenCalledWith({ id: 'dsh-tauri:sidebar-tweaks', head: true })
+    expect(mocks.mount).toHaveBeenCalledWith({ id: 'dsh-ti:sidebar-tweaks', head: true })
     expect(mocks.selectors).toContain('[data-sidebar-toggle="true"]')
   })
 

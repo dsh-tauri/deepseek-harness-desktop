@@ -1,5 +1,5 @@
-import type { ClientContext } from 'dsh-tauri/client'
-import { compact, defineRegister, uniq } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
+import { compact, defineRegister, uniq } from 'dsh-ti/client'
 import {
   SETTINGS_EXTERNAL_OVERLAY_SELECTORS,
   SETTINGS_UNDERLAY_SLOT_KEYS,
@@ -64,7 +64,7 @@ export const registerSettingsObstructions = defineRegister<ClientContext>((contr
     if (controller.isDisposed())
       return
 
-    if (document.querySelector('[data-slot-sidebar="dsh-tauri-ui"]') === null) {
+    if (document.querySelector('[data-slot-sidebar="dsh-ti-ui"]') === null) {
       restore()
       return
     }

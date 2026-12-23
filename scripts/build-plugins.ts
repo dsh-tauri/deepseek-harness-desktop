@@ -36,7 +36,7 @@ function bundledPackageNames(): string[] {
   }
   const names = Object.keys(manifest.dependencies ?? {})
   if (names.length === 0) {
-    throw new Error('PLUGIN_BUNDLE_EMPTY: dsh-tauri-bundle must depend on plugins')
+    throw new Error('PLUGIN_BUNDLE_EMPTY: dsh-ti-bundle must depend on plugins')
   }
   return names
 }
@@ -136,7 +136,7 @@ const BUILD_TOOL_PEERS = ['typescript', '@genapi/shared'] as const
 
 /**
  * 部署树的原生可选依赖必须一次带全宿主与远端平台。这棵树既是本机插件的解析根，
- * 也会被 SSH 插件原样打包同步到远端（`dsh-tauri-remote` 的 plugins-sync），而
+ * 也会被 SSH 插件原样打包同步到远端（`dsh-ti-remote` 的 plugins-sync），而
  * `pnpm deploy` 默认只落构建机平台的绑定：Windows 上打出的包装到 Linux 远端即
  * `Cannot find module '@tailwindcss/oxide-linux-x64-gnu'`（issue #1389）。
  *
@@ -919,9 +919,9 @@ function main(): void {
     '--filter',
     './packages/*',
     '--filter',
-    '!dsh-tauri-bundle',
+    '!dsh-ti-bundle',
     '--filter',
-    '!dsh-tauri-tsdown',
+    '!dsh-ti-tsdown',
     '-r',
     'run',
     'build',
@@ -945,7 +945,7 @@ function main(): void {
   try {
     run([
       '--filter',
-      'dsh-tauri-bundle',
+      'dsh-ti-bundle',
       'deploy',
       '--prod',
       '--config.inject-workspace-packages=true',

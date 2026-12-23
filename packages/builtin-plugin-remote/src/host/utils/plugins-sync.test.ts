@@ -216,7 +216,7 @@ function writePackage(dir: string, manifest: Record<string, unknown>): void {
 function createResources(options: { manifest?: string, plugins: string[], legacy?: string[] }): string {
   const resources = ensureDirectory(join(scratch(), 'resources'))
   const modules = ensureDirectory(join(resources, 'node_modules'))
-  writePackage(join(modules, 'dsh-tauri-remote'), { name: 'dsh-tauri-remote', version: '0.6.7', dsh: {} })
+  writePackage(join(modules, 'dsh-ti-remote'), { name: 'dsh-ti-remote', version: '0.6.7', dsh: {} })
   writePackage(join(modules, 'ssh2'), { name: 'ssh2', version: '1.16.0' })
   for (const name of [...options.plugins, ...options.legacy ?? []])
     writePackage(join(modules, name), { name, dsh: {} })
@@ -349,14 +349,14 @@ describe('远端捆绑插件换树与接线怎么排', () => {
 const RESOURCE_MANIFEST = `{
   "plugins": {
     // 已弃用的包：旧版本部署留下的残留
-    "depercated": ["dsh-tauri-panel",],
+    "depercated": ["dsh-ti-panel",],
     "built-in": [
-      { "id": "dsh-tauri", "spec": "dsh-tauri" },
-      { "id": "dsh-tauri-ui", "spec": "dsh-tauri-ui" },
-      { "id": "dsh-tauri-model", "spec": "dsh-tauri-model@0.3.0" },
-      { "id": "dsh-tauri-archive", "spec": "dsh-tauri-archive" },
-      { "id": "dsh-tauri-remote", "spec": "dsh-tauri-remote" },
-      { "id": "dsh-tauri-pet", "spec": "dsh-tauri-pet" },
+      { "id": "dsh-ti", "spec": "dsh-ti" },
+      { "id": "dsh-ti-ui", "spec": "dsh-ti-ui" },
+      { "id": "dsh-ti-model", "spec": "dsh-ti-model@0.3.0" },
+      { "id": "dsh-ti-archive", "spec": "dsh-ti-archive" },
+      { "id": "dsh-ti-remote", "spec": "dsh-ti-remote" },
+      { "id": "dsh-ti-pet", "spec": "dsh-ti-pet" },
     ],
   },
 }
@@ -366,25 +366,25 @@ describe('捆绑插件集合按资源清单收敛', () => {
   it('只接清单声明的内置插件，插件目录里旧版本残留的包不接', () => {
     const resources = createResources({
       manifest: RESOURCE_MANIFEST,
-      plugins: ['dsh-tauri', 'dsh-tauri-ui', 'dsh-tauri-model', 'dsh-tauri-pet'],
-      legacy: ['dsh-tauri-panel', 'dsh-tauri-ssh-ui'],
+      plugins: ['dsh-ti', 'dsh-ti-ui', 'dsh-ti-model', 'dsh-ti-pet'],
+      legacy: ['dsh-ti-panel', 'dsh-ti-ssh-ui'],
     })
 
-    const tree = findBundledPluginsTree(join(resources, 'node_modules', 'dsh-tauri-remote'))
+    const tree = findBundledPluginsTree(join(resources, 'node_modules', 'dsh-ti-remote'))
 
-    expect(tree?.pluginNames).toEqual(['dsh-tauri', 'dsh-tauri-model', 'dsh-tauri-ui'])
+    expect(tree?.pluginNames).toEqual(['dsh-ti', 'dsh-ti-model', 'dsh-ti-ui'])
   })
 
   it('只在发起端成立的插件不接进远端档案', () => {
     const resources = createResources({
       manifest: RESOURCE_MANIFEST,
-      plugins: ['dsh-tauri', 'dsh-tauri-pet'],
+      plugins: ['dsh-ti', 'dsh-ti-pet'],
     })
 
-    const tree = findBundledPluginsTree(join(resources, 'node_modules', 'dsh-tauri-remote'))
+    const tree = findBundledPluginsTree(join(resources, 'node_modules', 'dsh-ti-remote'))
 
-    expect(tree?.pluginNames).not.toContain('dsh-tauri-pet')
-    expect(tree?.pluginNames).not.toContain('dsh-tauri-remote')
+    expect(tree?.pluginNames).not.toContain('dsh-ti-pet')
+    expect(tree?.pluginNames).not.toContain('dsh-ti-remote')
   })
 
   it('清单里的注释与尾逗号都能解析', () => {
@@ -392,30 +392,30 @@ describe('捆绑插件集合按资源清单收敛', () => {
       manifest: `{
   "plugins": {
     "built-in": [
-      { "spec": "dsh-tauri" }, // 内置
-      { "spec": "dsh-tauri-ui" }, /* 另一个 */
+      { "spec": "dsh-ti" }, // 内置
+      { "spec": "dsh-ti-ui" }, /* 另一个 */
     ],
   },
 }`,
-      plugins: ['dsh-tauri', 'dsh-tauri-ui'],
+      plugins: ['dsh-ti', 'dsh-ti-ui'],
     })
 
-    expect(findBundledPluginsTree(join(resources, 'node_modules', 'dsh-tauri-remote'))?.pluginNames).toEqual(['dsh-tauri', 'dsh-tauri-ui'])
+    expect(findBundledPluginsTree(join(resources, 'node_modules', 'dsh-ti-remote'))?.pluginNames).toEqual(['dsh-ti', 'dsh-ti-ui'])
   })
 
   it('相邻的字符串条目之间的逗号不能被当成尾逗号删掉', () => {
     const resources = createResources({
-      manifest: `{ "plugins": { "built-in": ["dsh-tauri", "dsh-tauri-ui"] } }`,
-      plugins: ['dsh-tauri', 'dsh-tauri-ui'],
+      manifest: `{ "plugins": { "built-in": ["dsh-ti", "dsh-ti-ui"] } }`,
+      plugins: ['dsh-ti', 'dsh-ti-ui'],
     })
 
-    expect(findBundledPluginsTree(join(resources, 'node_modules', 'dsh-tauri-remote'))?.pluginNames).toEqual(['dsh-tauri', 'dsh-tauri-ui'])
+    expect(findBundledPluginsTree(join(resources, 'node_modules', 'dsh-ti-remote'))?.pluginNames).toEqual(['dsh-ti', 'dsh-ti-ui'])
   })
 
   it('清单缺失时不把带 dsh 字段的目录当成捆绑插件', () => {
-    const resources = createResources({ plugins: ['dsh-tauri'], legacy: ['dsh-tauri-panel'] })
+    const resources = createResources({ plugins: ['dsh-ti'], legacy: ['dsh-ti-panel'] })
 
-    expect(findBundledPluginsTree(join(resources, 'node_modules', 'dsh-tauri-remote'))).toBeUndefined()
+    expect(findBundledPluginsTree(join(resources, 'node_modules', 'dsh-ti-remote'))).toBeUndefined()
   })
 
   it('接线脚本收到的就是清单收敛后的插件名', () => {
@@ -426,10 +426,10 @@ describe('捆绑插件集合按资源清单收敛', () => {
       replaceTree: true,
       treeHash: HASH,
       treeVersion: '0.6.7',
-      pluginNames: ['dsh-tauri', 'dsh-tauri-ui'],
+      pluginNames: ['dsh-ti', 'dsh-ti-ui'],
     })
 
-    expect(script).toContain(`'["dsh-tauri","dsh-tauri-ui"]'`)
+    expect(script).toContain(`'["dsh-ti","dsh-ti-ui"]'`)
     expect(script).toContain('_compat_stage.js')
     expect(script).toContain('_compat_cleanup.js')
   })
@@ -439,7 +439,7 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
   it('技能扩展首次接线启用内核连接器，后续接线尊重用户关闭', () => {
     const root = scratch()
     const base = join(root, 'plugins')
-    const name = 'dsh-tauri-extension'
+    const name = 'dsh-ti-extension'
     writePackage(join(base, name), { name, dsh: {} })
     const profile = join(root, 'profile')
     writePackage(profile, { dsh: { profile: { bundles: ['custom'] } } })
@@ -459,63 +459,63 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
   it('新清单剔除旧扩展后，仍为未初始化的旧档案补齐连接器，并尊重已初始化档案的用户关闭', () => {
     const root = scratch()
     const base = join(root, 'plugins')
-    writePackage(join(base, 'dsh-tauri'), { name: 'dsh-tauri', dsh: {} })
+    writePackage(join(base, 'dsh-ti'), { name: 'dsh-ti', dsh: {} })
     const profile = join(root, 'profile')
     writePackage(profile, {
       dependencies: {
-        'dsh-tauri': `link:${join(base, 'dsh-tauri')}`,
-        'dsh-tauri-extension': `link:${join(base, 'dsh-tauri-extension')}`,
+        'dsh-ti': `link:${join(base, 'dsh-ti')}`,
+        'dsh-ti-extension': `link:${join(base, 'dsh-ti-extension')}`,
       },
-      dsh: { profile: { bundles: ['custom', 'dsh-tauri-extension', 'dsh-tauri'] } },
+      dsh: { profile: { bundles: ['custom', 'dsh-ti-extension', 'dsh-ti'] } },
     })
-    const options = { base, profilePkg: join(profile, 'package.json'), statePath: join(root, 'status'), allowlist: ['dsh-tauri'] }
+    const options = { base, profilePkg: join(profile, 'package.json'), statePath: join(root, 'status'), allowlist: ['dsh-ti'] }
     const first = runWireScript(options)
     expect(first.status, first.stderr).toBe(0)
     const doc = JSON.parse(readFileSync(options.profilePkg, 'utf8'))
-    expect(doc.dshTauriConnectorsInitialized).toBe(true)
-    expect(doc.dsh.profile.bundles).toEqual(['custom', 'dsh-tauri', '@deepseek-ai/dsh-client-ui-connectors'])
-    expect(doc.dependencies).toEqual({ 'dsh-tauri': `link:${join(base, 'dsh-tauri')}` })
+    expect(doc.dshTiConnectorsInitialized).toBe(true)
+    expect(doc.dsh.profile.bundles).toEqual(['custom', 'dsh-ti', '@deepseek-ai/dsh-client-ui-connectors'])
+    expect(doc.dependencies).toEqual({ 'dsh-ti': `link:${join(base, 'dsh-ti')}` })
 
     const initializedProfile = join(root, 'initialized-profile')
     writePackage(initializedProfile, {
-      dependencies: { 'dsh-tauri-extension': `link:${join(base, 'dsh-tauri-extension')}` },
+      dependencies: { 'dsh-ti-extension': `link:${join(base, 'dsh-ti-extension')}` },
       dsh: { profile: { bundles: ['custom'] } },
-      dshTauriConnectorsInitialized: true,
+      dshTiConnectorsInitialized: true,
     })
-    const second = runWireScript({ base, profilePkg: join(initializedProfile, 'package.json'), statePath: join(root, 'status2'), allowlist: ['dsh-tauri'] })
+    const second = runWireScript({ base, profilePkg: join(initializedProfile, 'package.json'), statePath: join(root, 'status2'), allowlist: ['dsh-ti'] })
     expect(second.status, second.stderr).toBe(0)
     const preserved = JSON.parse(readFileSync(join(initializedProfile, 'package.json'), 'utf8'))
-    expect(preserved.dshTauriConnectorsInitialized).toBe(true)
-    expect(preserved.dsh.profile.bundles).toEqual(['custom', 'dsh-tauri'])
-    expect(preserved.dependencies).toEqual({ 'dsh-tauri': `link:${join(base, 'dsh-tauri')}` })
+    expect(preserved.dshTiConnectorsInitialized).toBe(true)
+    expect(preserved.dsh.profile.bundles).toEqual(['custom', 'dsh-ti'])
+    expect(preserved.dependencies).toEqual({ 'dsh-ti': `link:${join(base, 'dsh-ti')}` })
   })
 
   it('重新接线补齐新内置插件、解绑旧扩展，同时保留用户已禁用的既有内置插件', () => {
     const root = scratch()
     const base = join(root, 'plugins')
-    for (const name of ['plugin-alpha', 'dsh-tauri-ui', 'dsh-unified-model', 'dsh-tauri-extension'])
+    for (const name of ['plugin-alpha', 'dsh-ti-ui', 'dsh-unified-model', 'dsh-ti-extension'])
       writePackage(join(base, name), { name, dsh: {} })
     const profile = join(root, 'profile')
     writePackage(profile, {
       dependencies: {
         'plugin-alpha': `link:${join(base, 'plugin-alpha')}`,
-        'dsh-tauri-ui': `link:${join(base, 'dsh-tauri-ui')}`, // 曾被用户禁用：依赖已托管但不在 bundles
-        'dsh-tauri-extension': `link:${join(base, 'dsh-tauri-extension')}`,
+        'dsh-ti-ui': `link:${join(base, 'dsh-ti-ui')}`, // 曾被用户禁用：依赖已托管但不在 bundles
+        'dsh-ti-extension': `link:${join(base, 'dsh-ti-extension')}`,
       },
-      dsh: { profile: { bundles: ['custom', 'plugin-alpha', 'dsh-tauri-extension'] } },
+      dsh: { profile: { bundles: ['custom', 'plugin-alpha', 'dsh-ti-extension'] } },
     })
-    const options = { base, profilePkg: join(profile, 'package.json'), statePath: join(root, 'status'), allowlist: ['dsh-tauri-ui', 'dsh-unified-model', 'plugin-alpha'] }
+    const options = { base, profilePkg: join(profile, 'package.json'), statePath: join(root, 'status'), allowlist: ['dsh-ti-ui', 'dsh-unified-model', 'plugin-alpha'] }
     const result = runWireScript(options)
     expect(result.status, result.stderr).toBe(0)
     const doc = JSON.parse(readFileSync(options.profilePkg, 'utf8'))
     expect(doc.dsh.profile.bundles).toEqual(['custom', 'plugin-alpha', 'dsh-unified-model', '@deepseek-ai/dsh-client-ui-connectors'])
     expect(doc.dependencies).toEqual({
       'plugin-alpha': `link:${join(base, 'plugin-alpha')}`,
-      'dsh-tauri-ui': `link:${join(base, 'dsh-tauri-ui')}`,
+      'dsh-ti-ui': `link:${join(base, 'dsh-ti-ui')}`,
       'dsh-unified-model': `link:${join(base, 'dsh-unified-model')}`,
     })
-    expect(existsSync(join(profile, 'node_modules', 'dsh-tauri-extension'))).toBe(false)
-    expect(doc.dshTauriConnectorsInitialized).toBe(true)
+    expect(existsSync(join(profile, 'node_modules', 'dsh-ti-extension'))).toBe(false)
+    expect(doc.dshTiConnectorsInitialized).toBe(true)
   })
 
   it('保留用户自行安装的同名内置插件，不覆盖版本、路径或禁用选择', () => {
@@ -559,7 +559,7 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
   it('旧版本残留的插件从远端档案解绑', () => {
     const home = ensureDirectory(join(scratch(), 'home'))
     const base = ensureDirectory(join(home, '.dsh-desktop', 'plugins', 'node_modules'))
-    for (const name of ['dsh-tauri', 'dsh-tauri-ui', 'dsh-tauri-panel'])
+    for (const name of ['dsh-ti', 'dsh-ti-ui', 'dsh-ti-panel'])
       writePackage(join(base, name), { name, dsh: {} })
     writePackage(join(base, 'h3'), { name: 'h3' })
     const profileDir = ensureDirectory(join(home, '.dsh', 'profiles', PROFILE))
@@ -567,31 +567,31 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
     writeFileSync(profilePkg, JSON.stringify({
       name: 'dsh-remote',
       dependencies: {
-        'dsh-tauri': `link:${join(base, 'dsh-tauri')}`,
-        'dsh-tauri-panel': `link:${join(base, 'dsh-tauri-panel')}`,
+        'dsh-ti': `link:${join(base, 'dsh-ti')}`,
+        'dsh-ti-panel': `link:${join(base, 'dsh-ti-panel')}`,
       },
-      dsh: { profile: { bundles: ['dsh-tauri', 'dsh-tauri-panel'] } },
+      dsh: { profile: { bundles: ['dsh-ti', 'dsh-ti-panel'] } },
     }))
 
     const result = runWireScript({
       base,
       profilePkg,
       statePath: join(home, '.dsh-desktop', 'profiles-sync', PROFILE),
-      allowlist: ['dsh-tauri', 'dsh-tauri-ui'],
+      allowlist: ['dsh-ti', 'dsh-ti-ui'],
     })
 
     expect(result.status, String(result.stderr)).toBe(0)
     const doc = JSON.parse(readFileSync(profilePkg, 'utf8')) as { dependencies: Record<string, string>, dsh: { profile: { bundles: string[] } } }
-    expect(Object.keys(doc.dependencies).sort()).toEqual(['dsh-tauri', 'dsh-tauri-ui'])
-    expect([...doc.dsh.profile.bundles].sort()).toEqual(['dsh-tauri', 'dsh-tauri-ui'])
-    expect(existsSync(join(profileDir, 'node_modules', 'dsh-tauri-ui'))).toBe(true)
-    expect(existsSync(join(profileDir, 'node_modules', 'dsh-tauri-panel')), '旧包必须从档案解绑').toBe(false)
+    expect(Object.keys(doc.dependencies).sort()).toEqual(['dsh-ti', 'dsh-ti-ui'])
+    expect([...doc.dsh.profile.bundles].sort()).toEqual(['dsh-ti', 'dsh-ti-ui'])
+    expect(existsSync(join(profileDir, 'node_modules', 'dsh-ti-ui'))).toBe(true)
+    expect(existsSync(join(profileDir, 'node_modules', 'dsh-ti-panel')), '旧包必须从档案解绑').toBe(false)
   })
 
   it('远端这份目录里没有的插件不接线', () => {
     const home = ensureDirectory(join(scratch(), 'home'))
     const base = ensureDirectory(join(home, '.dsh-desktop', 'plugins', 'node_modules'))
-    writePackage(join(base, 'dsh-tauri'), { name: 'dsh-tauri', dsh: {} })
+    writePackage(join(base, 'dsh-ti'), { name: 'dsh-ti', dsh: {} })
     const profileDir = ensureDirectory(join(home, '.dsh', 'profiles', PROFILE))
     const profilePkg = join(profileDir, 'package.json')
     writeFileSync(profilePkg, JSON.stringify({ name: 'dsh-remote' }))
@@ -600,12 +600,12 @@ describe.skipIf(!SYMLINK_AVAILABLE)('接线脚本只接清单里的内置插件'
       base,
       profilePkg,
       statePath: join(home, '.dsh-desktop', 'profiles-sync', PROFILE),
-      allowlist: ['dsh-tauri', 'dsh-tauri-archive'],
+      allowlist: ['dsh-ti', 'dsh-ti-archive'],
     })
 
     expect(result.status, String(result.stderr)).toBe(0)
     const doc = JSON.parse(readFileSync(profilePkg, 'utf8')) as { dependencies: Record<string, string> }
-    expect(Object.keys(doc.dependencies)).toEqual(['dsh-tauri'])
+    expect(Object.keys(doc.dependencies)).toEqual(['dsh-ti'])
   })
 })
 
@@ -615,8 +615,8 @@ describe('换树兼容旧包与回收', () => {
     const oldModules = join(root, 'old/node_modules')
     const newModules = join(root, 'new/node_modules')
     const profilesDir = join(root, 'profiles')
-    writePackage(join(oldModules, 'dsh-tauri-extension'), {
-      name: 'dsh-tauri-extension',
+    writePackage(join(oldModules, 'dsh-ti-extension'), {
+      name: 'dsh-ti-extension',
       version: '1.0.0',
       dsh: {},
       dependencies: { 'legacy-dep': '1.0.0' },
@@ -627,32 +627,32 @@ describe('换树兼容旧包与回收', () => {
     const otherProfile = join(profilesDir, 'other-profile')
     writePackage(otherProfile, {
       dependencies: {
-        'dsh-tauri-extension': `link:${join(oldModules, 'dsh-tauri-extension')}`,
+        'dsh-ti-extension': `link:${join(oldModules, 'dsh-ti-extension')}`,
         'plugin-alpha': `link:${join(oldModules, 'plugin-alpha')}`,
         'external-plugin': '1.2.3',
       },
-      dsh: { profile: { bundles: ['custom', 'dsh-tauri-extension'] } },
+      dsh: { profile: { bundles: ['custom', 'dsh-ti-extension'] } },
     })
     const compatFile = join(root, '_compat.json')
 
     const result = runNodeScript(COMPAT_STAGE_SCRIPT, [oldModules, newModules, profilesDir, compatFile])
 
     expect(result.status, result.stderr).toBe(0)
-    expect(JSON.parse(readFileSync(compatFile, 'utf8'))).toEqual(['dsh-tauri-extension', 'legacy-dep'])
-    expect(existsSync(join(newModules, 'dsh-tauri-extension/package.json'))).toBe(true)
+    expect(JSON.parse(readFileSync(compatFile, 'utf8'))).toEqual(['dsh-ti-extension', 'legacy-dep'])
+    expect(existsSync(join(newModules, 'dsh-ti-extension/package.json'))).toBe(true)
     expect(existsSync(join(newModules, 'legacy-dep/package.json'))).toBe(true)
     expect(existsSync(join(newModules, 'unused-old'))).toBe(false)
     expect(existsSync(join(newModules, 'plugin-alpha/package.json'))).toBe(true)
-    expect(JSON.parse(readFileSync(join(otherProfile, 'package.json'), 'utf8')).dsh.profile.bundles).toEqual(['custom', 'dsh-tauri-extension'])
+    expect(JSON.parse(readFileSync(join(otherProfile, 'package.json'), 'utf8')).dsh.profile.bundles).toEqual(['custom', 'dsh-ti-extension'])
 
     // 真实换树后远端路径不变（只是 old 被 new 替换），其余档案的 link 仍指向同一路径。
     const other = JSON.parse(readFileSync(join(otherProfile, 'package.json'), 'utf8'))
-    other.dependencies['dsh-tauri-extension'] = `link:${join(newModules, 'dsh-tauri-extension')}`
+    other.dependencies['dsh-ti-extension'] = `link:${join(newModules, 'dsh-ti-extension')}`
     other.dependencies['plugin-alpha'] = `link:${join(newModules, 'plugin-alpha')}`
     writeFileSync(join(otherProfile, 'package.json'), JSON.stringify(other))
     // 另一个档案仍托管引用时不能回收。
     expect(runNodeScript(COMPAT_CLEANUP_SCRIPT, [newModules, profilesDir, compatFile]).status).toBe(0)
-    expect(existsSync(join(newModules, 'dsh-tauri-extension/package.json'))).toBe(true)
+    expect(existsSync(join(newModules, 'dsh-ti-extension/package.json'))).toBe(true)
     expect(existsSync(join(newModules, 'legacy-dep/package.json'))).toBe(true)
 
     // 该档案重新接线后不再引用旧包：只回收兼容副本，不改档案清单。
@@ -660,7 +660,7 @@ describe('换树兼容旧包与回收', () => {
     other.dsh.profile.bundles = ['custom', 'plugin-alpha']
     writeFileSync(join(otherProfile, 'package.json'), JSON.stringify(other))
     expect(runNodeScript(COMPAT_CLEANUP_SCRIPT, [newModules, profilesDir, compatFile]).status).toBe(0)
-    expect(existsSync(join(newModules, 'dsh-tauri-extension'))).toBe(false)
+    expect(existsSync(join(newModules, 'dsh-ti-extension'))).toBe(false)
     expect(existsSync(join(newModules, 'legacy-dep'))).toBe(false)
     expect(existsSync(compatFile)).toBe(false)
     expect(JSON.parse(readFileSync(join(otherProfile, 'package.json'), 'utf8'))).toEqual(other)
@@ -779,21 +779,21 @@ describe.skipIf(!SHELL_AVAILABLE)('plugins-sync 远端换树脚本', () => {
   it.skipIf(!SYMLINK_AVAILABLE)('目标接线失败时其他档案仍加载旧扩展，重新连接该档案才补齐新插件并回收兼容旧包', () => {
     const sandbox = createSandbox()
     const baseModules = join(sandbox.plugins, 'node_modules')
-    writePackage(join(baseModules, 'dsh-tauri-extension'), { name: 'dsh-tauri-extension', version: '1.0.0', dsh: {}, dependencies: { 'legacy-dep': '1.0.0' } })
+    writePackage(join(baseModules, 'dsh-ti-extension'), { name: 'dsh-ti-extension', version: '1.0.0', dsh: {}, dependencies: { 'legacy-dep': '1.0.0' } })
     writePackage(join(baseModules, 'legacy-dep'), { name: 'legacy-dep', version: '1.0.0' })
     writePackage(join(baseModules, 'plugin-alpha'), { name: 'plugin-alpha', dsh: {} })
     const otherName = 'other-profile'
     const otherDir = ensureDirectory(join(sandbox.home, '.dsh', 'profiles', otherName))
     const otherModules = ensureDirectory(join(otherDir, 'node_modules'))
-    symlinkSync(join(baseModules, 'dsh-tauri-extension'), join(otherModules, 'dsh-tauri-extension'), 'dir')
+    symlinkSync(join(baseModules, 'dsh-ti-extension'), join(otherModules, 'dsh-ti-extension'), 'dir')
     symlinkSync(join(baseModules, 'plugin-alpha'), join(otherModules, 'plugin-alpha'), 'dir')
     const otherPkg = join(otherDir, 'package.json')
     writeFileSync(otherPkg, JSON.stringify({
       dependencies: {
-        'dsh-tauri-extension': `link:${join(baseModules, 'dsh-tauri-extension')}`,
+        'dsh-ti-extension': `link:${join(baseModules, 'dsh-ti-extension')}`,
         'plugin-alpha': `link:${join(baseModules, 'plugin-alpha')}`,
       },
-      dsh: { profile: { bundles: ['custom', 'dsh-tauri-extension'] } },
+      dsh: { profile: { bundles: ['custom', 'dsh-ti-extension'] } },
     }))
     const before = readFileSync(otherPkg, 'utf8')
 
@@ -801,15 +801,15 @@ describe.skipIf(!SHELL_AVAILABLE)('plugins-sync 远端换树脚本', () => {
     expect(failed.status).not.toBe(0)
     expect(markerOf(sandbox)).toBeUndefined()
     expect(readFileSync(otherPkg, 'utf8'), '其他档案清单不得被迁移脚本改写').toBe(before)
-    expect(readFileSync(join(baseModules, 'dsh-tauri-extension', 'package.json'), 'utf8')).toContain('dsh-tauri-extension')
+    expect(readFileSync(join(baseModules, 'dsh-ti-extension', 'package.json'), 'utf8')).toContain('dsh-ti-extension')
     expect(readFileSync(join(baseModules, 'legacy-dep', 'package.json'), 'utf8')).toContain('legacy-dep')
-    expect(readFileSync(join(otherModules, 'dsh-tauri-extension', 'package.json'), 'utf8')).toContain('dsh-tauri-extension')
+    expect(readFileSync(join(otherModules, 'dsh-ti-extension', 'package.json'), 'utf8')).toContain('dsh-ti-extension')
 
     const first = runSyncScript(sandbox)
     expect(first.status, first.stderr).toBe(0)
     expect(markerOf(sandbox)).toEqual({ hash: HASH, version: '0.6.7' })
     expect(readFileSync(otherPkg, 'utf8')).toBe(before)
-    expect(existsSync(join(otherModules, 'dsh-tauri-extension', 'package.json')), '尚未重新接线的档案仍能加载旧扩展').toBe(true)
+    expect(existsSync(join(otherModules, 'dsh-ti-extension', 'package.json')), '尚未重新接线的档案仍能加载旧扩展').toBe(true)
     expect(profileStateOf(sandbox, otherName), '不得把其他档案记成已完整接线').toBeUndefined()
 
     writePackage(join(baseModules, 'dsh-unified-model'), { name: 'dsh-unified-model', dsh: {} })
@@ -822,8 +822,8 @@ describe.skipIf(!SHELL_AVAILABLE)('plugins-sync 远端换树脚本', () => {
       'dsh-unified-model': `link:${join(baseModules, 'dsh-unified-model')}`,
     })
     expect(doc.dsh.profile.bundles).toEqual(['custom', 'dsh-unified-model', '@deepseek-ai/dsh-client-ui-connectors'])
-    expect(existsSync(join(otherModules, 'dsh-tauri-extension'))).toBe(false)
-    expect(existsSync(join(baseModules, 'dsh-tauri-extension')), '无档案引用后兼容旧包被回收').toBe(false)
+    expect(existsSync(join(otherModules, 'dsh-ti-extension'))).toBe(false)
+    expect(existsSync(join(baseModules, 'dsh-ti-extension')), '无档案引用后兼容旧包被回收').toBe(false)
     expect(existsSync(join(baseModules, 'legacy-dep'))).toBe(false)
     expect(profileStateOf(sandbox, otherName)).toBe(wiringStateOf(HASH, names))
   })

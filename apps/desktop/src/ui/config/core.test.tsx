@@ -154,8 +154,8 @@ beforeEach(async () => {
   coreAsarError = null
   asarWait = null
   depsRoot = {
-    root: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
-    defaultRoot: 'C:\\Users\\me\\AppData\\Roaming\\dsh-tauri\\dependencies',
+    root: 'C:\\Users\\me\\AppData\\Roaming\\dsh-ti\\dependencies',
+    defaultRoot: 'C:\\Users\\me\\AppData\\Roaming\\dsh-ti\\dependencies',
     custom: false,
     movable: true,
   }

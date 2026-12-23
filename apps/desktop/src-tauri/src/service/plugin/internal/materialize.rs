@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn materialize_links_creates_entry_and_manifest_entries() {
-        let (root, profile, links) = fixture("create", &["dsh-tauri", "dsh-tauri-ui"]);
+        let (root, profile, links) = fixture("create", &["dsh-ti", "dsh-ti-ui"]);
 
         materialize_links(&profile, &links).unwrap();
 
@@ -274,8 +274,8 @@ mod tests {
             );
         }
         let manifest = manifest(&profile);
-        assert_eq!(manifest["dependencies"]["dsh-tauri"], links[0].spec);
-        assert_eq!(manifest["dependencies"]["dsh-tauri-ui"], links[1].spec);
+        assert_eq!(manifest["dependencies"]["dsh-ti"], links[0].spec);
+        assert_eq!(manifest["dependencies"]["dsh-ti-ui"], links[1].spec);
         // 用户既有依赖与 bundle 顺序必须原样保留，新 bundle 追加在末尾
         assert_eq!(
             manifest["dependencies"]["dshmarket"],
@@ -286,8 +286,8 @@ mod tests {
             serde_json::json!([
                 "@deepseek-ai/dsh-base",
                 "dshmarket",
-                "dsh-tauri",
-                "dsh-tauri-ui"
+                "dsh-ti",
+                "dsh-ti-ui"
             ])
         );
         let _ = std::fs::remove_dir_all(root);
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn materialize_links_replaces_broken_entry_and_is_idempotent() {
-        let (root, profile, links) = fixture("replace", &["dsh-tauri"]);
+        let (root, profile, links) = fixture("replace", &["dsh-ti"]);
         let entry = links[0].entry.clone();
         std::fs::create_dir_all(&entry).unwrap();
         std::fs::write(entry.join("partial"), "broken").unwrap();
@@ -308,7 +308,7 @@ mod tests {
         let manifest = manifest(&profile);
         assert_eq!(
             manifest["dsh"]["profile"]["bundles"],
-            serde_json::json!(["@deepseek-ai/dsh-base", "dshmarket", "dsh-tauri"])
+            serde_json::json!(["@deepseek-ai/dsh-base", "dshmarket", "dsh-ti"])
         );
         let _ = std::fs::remove_dir_all(root);
     }
@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn materialize_links_reports_unresolvable_source() {
-        let (root, profile, links) = fixture("missing-source", &["dsh-tauri"]);
+        let (root, profile, links) = fixture("missing-source", &["dsh-ti"]);
         std::fs::remove_dir_all(&links[0].bundled).unwrap();
 
         let error = materialize_links(&profile, &links).expect_err("missing source must fail");
@@ -348,21 +348,21 @@ mod tests {
             error.starts_with("INTERNAL_PLUGIN_OFFLINE_LINK_FAILED:"),
             "{error}"
         );
-        assert!(error.contains("dsh-tauri"), "{error}");
+        assert!(error.contains("dsh-ti"), "{error}");
         // 失败时不得写入清单：半成品清单会让下一次启动少一个 bundle
         let manifest = manifest(&profile);
-        assert!(manifest["dependencies"].get("dsh-tauri").is_none());
+        assert!(manifest["dependencies"].get("dsh-ti").is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn upsert_manifest_rejects_non_object_manifest() {
         let links = vec![OfflineLink {
-            id: "dsh-tauri".to_string(),
-            name: "dsh-tauri".to_string(),
+            id: "dsh-ti".to_string(),
+            name: "dsh-ti".to_string(),
             spec: "link:C:/x".to_string(),
             bundled: PathBuf::from("C:/x"),
-            entry: PathBuf::from("C:/p/node_modules/dsh-tauri"),
+            entry: PathBuf::from("C:/p/node_modules/dsh-ti"),
         }];
         let mut manifest = serde_json::json!([]);
 
@@ -376,7 +376,7 @@ mod tests {
 
     #[test]
     fn materialize_links_holds_profile_writer_lock_and_releases_it() {
-        let (root, profile, links) = fixture("writer-lock", &["dsh-tauri"]);
+        let (root, profile, links) = fixture("writer-lock", &["dsh-ti"]);
         let held = crate::service::plugin::process::acquire_plugin_writer_lock(&profile).unwrap();
 
         let error = materialize_links(&profile, &links)
@@ -398,23 +398,23 @@ mod tests {
 
     #[test]
     fn materialize_links_skips_package_replaced_by_another_source() {
-        let (root, profile, links) = fixture("concurrent-source", &["dsh-tauri", "dsh-tauri-ui"]);
+        let (root, profile, links) = fixture("concurrent-source", &["dsh-ti", "dsh-ti-ui"]);
         let replaced_entry = links[0].entry.clone();
         std::fs::create_dir_all(&replaced_entry).unwrap();
         std::fs::write(
             replaced_entry.join("package.json"),
-            r#"{"name":"dsh-tauri","version":"9.9.9"}"#,
+            r#"{"name":"dsh-ti","version":"9.9.9"}"#,
         )
         .unwrap();
         std::fs::write(replaced_entry.join("marker"), "external install").unwrap();
         let manifest_path = profile.join("package.json");
         let mut manifest: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
-        manifest["dependencies"]["dsh-tauri"] = serde_json::json!("9.9.9");
+        manifest["dependencies"]["dsh-ti"] = serde_json::json!("9.9.9");
         manifest["dsh"]["profile"]["bundles"]
             .as_array_mut()
             .unwrap()
-            .push(serde_json::json!("dsh-tauri"));
+            .push(serde_json::json!("dsh-ti"));
         std::fs::write(&manifest_path, manifest.to_string()).unwrap();
 
         materialize_links(&profile, &links).unwrap();
@@ -422,14 +422,14 @@ mod tests {
         assert!(replaced_entry.join("marker").is_file());
         assert_eq!(
             std::fs::read_to_string(replaced_entry.join("package.json")).unwrap(),
-            r#"{"name":"dsh-tauri","version":"9.9.9"}"#
+            r#"{"name":"dsh-ti","version":"9.9.9"}"#
         );
         assert!(internal_plugin_entry_is_ready(&links[1].entry));
         let after: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
-        assert_eq!(after["dependencies"]["dsh-tauri"], "9.9.9");
+        assert_eq!(after["dependencies"]["dsh-ti"], "9.9.9");
         assert_eq!(
-            after["dependencies"]["dsh-tauri-ui"],
+            after["dependencies"]["dsh-ti-ui"],
             links[1].spec.as_str()
         );
         assert!(
@@ -437,7 +437,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|bundle| bundle == "dsh-tauri-ui")
+                .any(|bundle| bundle == "dsh-ti-ui")
         );
         let _ = std::fs::remove_dir_all(root);
     }

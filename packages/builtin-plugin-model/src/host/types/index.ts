@@ -1,4 +1,4 @@
-import type { GenerateOptions, StreamChunk, WebServerService } from 'dsh-tauri'
+import type { GenerateOptions, StreamChunk, WebServerService } from 'dsh-ti'
 
 export interface IndexInjectEntry {
   kind: 'global'

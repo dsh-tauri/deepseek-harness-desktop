@@ -1,4 +1,4 @@
-import { defineLocale } from 'dsh-tauri/client'
+import { defineLocale } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../constants'
 
 const zh = {

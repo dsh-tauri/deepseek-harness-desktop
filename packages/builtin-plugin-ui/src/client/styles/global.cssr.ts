@@ -1,6 +1,6 @@
 import { cssr } from '../utils/cssr'
 
-export const GLOBAL_STYLE_ID = 'dsh-tauri-ui-global-styles'
+export const GLOBAL_STYLE_ID = 'dsh-ti-ui-global-styles'
 
 export const EXTERNAL_LINK_MENU_ICON_SELECTOR = '[data-context-menu] [class$="viewport"]:has(> [class$="itemWrap"]:nth-child(1) > button > [class$="itemIcon"]:not(:empty)):has(> [class$="itemWrap"]:nth-child(2) > button > [class$="itemIcon"]:empty):has(> [class$="itemWrap"]:nth-child(3) > button > [class$="itemIcon"]:not(:empty)) > [class$="itemWrap"]:nth-child(2) > button > [class$="itemIcon"]:empty'
 
@@ -96,7 +96,7 @@ export default c([
     width: '36px',
     margin: '8px 0 10px',
   }),
-  c('[data-slot-sidebar="dsh-tauri-ui"]', [
+  c('[data-slot-sidebar="dsh-ti-ui"]', [
     c('[data-slot="settings.section"] > [data-slot-item] > :is(div, section, main, article, form)', {
       boxSizing: 'border-box',
       width: '100% !important',

@@ -1,5 +1,5 @@
 import type { NotificationSettings, NotificationSound, TurnCompleteMode } from '../../types'
-import { defineStore } from 'dsh-tauri/client'
+import { defineStore } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../../../shared/constants'
 
 export const notificationSettings = defineStore({

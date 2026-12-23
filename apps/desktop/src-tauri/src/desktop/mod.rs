@@ -32,7 +32,7 @@ mod tests {
 
     #[test]
     fn native_product_name_uses_the_build_config() {
-        for name in ["DSH Tauri", "DSH Tauri Nightly"] {
+        for name in ["DSH Ti", "DSH Ti Nightly"] {
             let mut context = mock_context(noop_assets());
             context.config_mut().product_name = Some(name.into());
             let app = mock_builder().build(context).unwrap();

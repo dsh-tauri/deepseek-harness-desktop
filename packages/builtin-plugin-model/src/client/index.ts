@@ -1,4 +1,4 @@
-import type { ClientContext } from 'dsh-tauri/client'
+import type { ClientContext } from 'dsh-ti/client'
 import { PLUGIN_ID } from '../shared/constants'
 import { LOCALE_EFFECT, MODELS_PAGE_EFFECT, STYLES_EFFECT } from './constants'
 import { locale } from './locales'

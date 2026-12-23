@@ -203,7 +203,7 @@ describe('指定版本下载脚本', () => {
   const plan: DshVersionInstallPlan = {
     os: 'linux',
     arch: 'x64',
-    repo: 'dsh-tauri/deepseek-harness-pkg',
+    repo: 'dsh-ti/deepseek-harness-pkg',
     tag: 'dsh-0.3.0-43000000000',
     version: '0.3.0-rc.1',
     dshEntry: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
@@ -635,7 +635,7 @@ describe('install 脚本的重新安装短路', () => {
       os: 'linux',
       arch: 'x64',
       matrix: { os: 'linux', arch: 'x64', dshKind: 'pkg-zip', nodeFilename: 'node-v22.22.0-linux-x64.tar.gz', dshZipName: 'deepseek-harness-pkg-linux.zip' },
-      repo: 'dsh-tauri/deepseek-harness-pkg',
+      repo: 'dsh-ti/deepseek-harness-pkg',
       dshEntry: 'node_modules/@deepseek-ai/dsh/lib/bin.js',
       dshVersion: '0.3.0-rc.1',
       node: { urls: ['https://example.invalid/node.tar.gz'], shasumUrls: ['https://example.invalid/SHASUMS256.txt'], shasumSha256: 'a'.repeat(64), filename: 'node-v22.22.0-linux-x64.tar.gz', version: 'v22.22.0' },

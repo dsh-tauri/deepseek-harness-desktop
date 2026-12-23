@@ -1,6 +1,6 @@
 import type { MachineId } from '../types/index'
 import type { HostKeyVerdict } from './known-hosts.types'
-import { defineService } from 'dsh-tauri'
+import { defineService } from 'dsh-ti'
 import { knownHostsFilePath } from '../config/runtime'
 import { readHostKeyRecords, writeHostKeyRecords } from './known-hosts.utils'
 

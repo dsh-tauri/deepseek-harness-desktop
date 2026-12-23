@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, KeyboardEvent } from 'react'
 import { IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
-import { tv, useWatchImmediate } from 'dsh-tauri/client'
+import { tv, useWatchImmediate } from 'dsh-ti/client'
 import { useRef, useState } from 'react'
 import { Icon } from './icon'
 import { Calendar } from './icons'

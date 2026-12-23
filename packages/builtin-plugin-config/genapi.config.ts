@@ -58,7 +58,7 @@ export default defineConfig({
       await writeFile(remoteEndpointManifest, `${JSON.stringify(remoteEndpoints, null, 2)}\n`)
     await ofetch.ts.dest(config)
   }),
-  meta: { import: { http: 'dsh-tauri/client' } },
+  meta: { import: { http: 'dsh-ti/client' } },
   transform: { operation: name => name.replace(/ApiTauri(?:Extension|Archive|Model|Ui|Notification|Worktree|Bridge|Remote)/, '') },
   patch: { operations: { post: 'postWorktree', delete: 'deleteWorktree' } },
   servers: [...plugins.map(plugin => ({

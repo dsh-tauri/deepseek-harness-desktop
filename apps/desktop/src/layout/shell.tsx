@@ -33,7 +33,7 @@ import { RemoteViewBridge } from './remote/view-bridge'
 import { PreinstallSetup } from './startup/preinstall'
 import { Setup } from './startup/setup'
 
-const REMOTE_SECTION = 'dsh-tauri-remote'
+const REMOTE_SECTION = 'dsh-ti-remote'
 const REMOTE_TAB_MACHINES = 'machines'
 const REMOTE_TAB_SYNC = 'sync'
 

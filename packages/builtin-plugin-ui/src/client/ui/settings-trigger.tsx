@@ -1,10 +1,10 @@
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { SessionId, SessionListState } from 'dsh-tauri/client'
+import type { SessionId, SessionListState } from 'dsh-ti/client'
 import type { ReactElement } from 'react'
 import type { SelectorHook } from '../types/selector'
 import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SlotOutlet } from '@deepseek-ai/dsh-client-ui-renderer'
-import { cn, uniq, useStore } from 'dsh-tauri/client'
+import { cn, uniq, useStore } from 'dsh-ti/client'
 import { useCallback, useState } from 'react'
 import { Gear } from '../components/icons'
 import {
@@ -79,7 +79,7 @@ export function SettingsTrigger({ wide, useSessions }: SettingsTriggerProps): Re
         }
         setMenuOpen(value => !value)
       }}
-      data-settings-trigger="dsh-tauri-ui"
+      data-settings-trigger="dsh-ti-ui"
       className={cn(
         'box-border flex flex-none items-center gap-[8px] w-[calc(100%+4px)] h-[42px] -mx-[2px] pr-[10px] pl-[8px] border-none rounded-[12px] bg-transparent [font-family:inherit] text-[14px] leading-[22px] text-primary overflow-hidden cursor-pointer hover:bg-hover',
         !wide && 'justify-center gap-0 w-[36px] h-[36px] mx-0 p-0 rounded-full',

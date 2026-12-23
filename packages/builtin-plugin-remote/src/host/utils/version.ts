@@ -50,7 +50,7 @@ export function assertSupportedDshVersion(version: string): void {
 
 export const OFFICIAL_INSTALL_REPO = 'https://github.com/deepseek-ai/deepseek-harness.git'
 
-export const OFFICIAL_PKG_REPO = 'dsh-tauri/deepseek-harness-pkg'
+export const OFFICIAL_PKG_REPO = 'dsh-ti/deepseek-harness-pkg'
 
 /**
  * 解析或回退 Harness 核心包的 GitHub 仓库全名。
@@ -180,7 +180,7 @@ async function fetchJson(url: string, headers: Record<string, string>, timeoutMs
 export async function listGithubReleases(repo: string, timeoutMs = 15_000): Promise<DshPkgReleaseMeta[]> {
   const json = await fetchJson(
     `https://api.github.com/repos/${repo}/releases?per_page=100`,
-    { 'accept': 'application/vnd.github+json', 'user-agent': 'dsh-tauri-remote' },
+    { 'accept': 'application/vnd.github+json', 'user-agent': 'dsh-ti-remote' },
     timeoutMs,
   )
   if (!Array.isArray(json))
@@ -195,7 +195,7 @@ export async function listGithubReleases(repo: string, timeoutMs = 15_000): Prom
 export async function listGithubAssets(repo: string, tag: string, timeoutMs = 15_000): Promise<GithubAsset[]> {
   const json = await fetchJson(
     `https://api.github.com/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`,
-    { 'accept': 'application/vnd.github+json', 'user-agent': 'dsh-tauri-remote' },
+    { 'accept': 'application/vnd.github+json', 'user-agent': 'dsh-ti-remote' },
     timeoutMs,
   )
   const assets = (json as { assets?: unknown }).assets

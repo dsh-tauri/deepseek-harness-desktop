@@ -37,7 +37,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
     ...actual,
     useMutation: () => ({ mutate: vi.fn(), isPending: false }),
     useQuery: () => ({ data: [] }),
-    useQueryClient: () => ({ ensureQueryData: () => Promise.resolve('dsh-tauri') }),
+    useQueryClient: () => ({ ensureQueryData: () => Promise.resolve('dsh-ti') }),
   }
 })
 vi.mock('@overlastic/react', () => ({ useOverlay: () => openOverlay }))
@@ -451,7 +451,7 @@ describe('native View menu recipients', () => {
 describe('native Help menu links', () => {
   it.each([
     ['desktop-documentation', 'https://dshtauri.mintlify.site'],
-    ['desktop-feedback', 'https://github.com/dsh-tauri/deepseek-harness-desktop/issues'],
+    ['desktop-feedback', 'https://github.com/dsh-ti/deepseek-harness-desktop/issues'],
     ['desktop-harness-feedback', 'https://trtgsjkv6r.feishu.cn/share/base/form/shrcnlCoGElW7MQznGy9r3YYXcg?hide_uid=1&hide_device_info=1&hide_harness_version=1'],
   ])('opens the expected destination for %s', async (action, url) => {
     render(<Navbar onRemoteChange={vi.fn()} />)

@@ -10,7 +10,7 @@ afterEach(() => {
 })
 
 function injections(embedded: string): IndexInjectRow[] {
-  vi.stubEnv('DSH_TAURI_DESKTOP', embedded)
+  vi.stubEnv('DSH_TI_DESKTOP', embedded)
   const rows: IndexInjectRow[] = []
   const ctx = {
     effect(callback: () => void) { callback() },

@@ -1,16 +1,16 @@
 {
-  "name": "dsh-tauri",
+  "name": "dsh-ti",
   "type": "module",
   "version": "1.0.0",
   "description": "DeepSeek Harness 桌面壳的消息与原生功能桥接插件。",
   "author": "Hairyf <wwu710632@gmail.com>",
   "license": "MIT",
-  "homepage": "https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/builtin-plugin-tauri",
+  "homepage": "https://github.com/dsh-ti/deepseek-harness-desktop/tree/main/packages/builtin-plugin-tauri",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dsh-tauri/deepseek-harness-desktop.git"
+    "url": "git+https://github.com/dsh-ti/deepseek-harness-desktop.git"
   },
-  "bugs": "https://github.com/dsh-tauri/deepseek-harness-desktop/issues",
+  "bugs": "https://github.com/dsh-ti/deepseek-harness-desktop/issues",
   "keywords": [
     "dsh",
     "plugin",
@@ -71,7 +71,7 @@
     "@types/lodash-es": "catalog:types",
     "css-render": "catalog:ui",
     "date-fns": "catalog:utils",
-    "dsh-tauri-config": "workspace:*",
+    "dsh-ti-config": "workspace:*",
     "lodash-es": "catalog:utils",
     "react-if-lite": "catalog:runtime",
     "tailwind-variants": "catalog:runtime",

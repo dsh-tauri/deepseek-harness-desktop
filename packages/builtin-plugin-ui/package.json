@@ -1,16 +1,16 @@
 {
-  "name": "dsh-tauri-ui",
+  "name": "dsh-ti-ui",
   "type": "module",
   "version": "1.0.0",
   "description": "DeepSeek Harness 桌面壳的 Tauri UI 定制插件：提供设置侧边栏、设置分区与共享 UI 集成点。",
   "author": "Hairyf <wwu710632@gmail.com>",
   "license": "MIT",
-  "homepage": "https://github.com/dsh-tauri/deepseek-harness-desktop/tree/main/packages/builtin-plugin-ui",
+  "homepage": "https://github.com/dsh-ti/deepseek-harness-desktop/tree/main/packages/builtin-plugin-ui",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dsh-tauri/deepseek-harness-desktop.git"
+    "url": "git+https://github.com/dsh-ti/deepseek-harness-desktop.git"
   },
-  "bugs": "https://github.com/dsh-tauri/deepseek-harness-desktop/issues",
+  "bugs": "https://github.com/dsh-ti/deepseek-harness-desktop/issues",
   "keywords": [
     "dsh",
     "plugin",
@@ -47,10 +47,10 @@
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-primitives",
         "@deepseek-ai/dsh-client-ui-renderer",
-        "dsh-tauri"
+        "dsh-ti"
       ],
       "external": [
-        "dsh-tauri/client"
+        "dsh-ti/client"
       ],
       "platform": "web"
     },
@@ -67,7 +67,7 @@
   },
   "dependencies": {
     "dsh-h3": "catalog:",
-    "dsh-tauri": "workspace:*",
+    "dsh-ti": "workspace:*",
     "h3": "catalog:"
   },
   "devDependencies": {
@@ -75,7 +75,7 @@
     "@gravity-ui/icons": "catalog:runtime",
     "@reause/core": "catalog:runtime",
     "css-render": "catalog:ui",
-    "dsh-tauri-config": "workspace:*",
+    "dsh-ti-config": "workspace:*",
     "tailwind-variants": "catalog:runtime",
     "tsdown": "catalog:cli"
   }

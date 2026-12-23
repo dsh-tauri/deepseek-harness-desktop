@@ -21,7 +21,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc --noEmit",
-    "genapi": "pnpm --filter dsh-tauri-config run genapi",
+    "genapi": "pnpm --filter dsh-ti-config run genapi",
     "release": "bumpp --pr",
     "build:plugins": "tsx scripts/build-plugins.ts"
   },

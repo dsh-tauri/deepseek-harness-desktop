@@ -1,8 +1,8 @@
 import type { TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { VariantProps } from 'dsh-tauri/client'
+import type { VariantProps } from 'dsh-ti/client'
 import type { HTMLAttributes, ReactElement, ReactNode } from 'react'
 import { Tag as PrimitiveTag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { tv } from 'dsh-tauri/client'
+import { tv } from 'dsh-ti/client'
 
 export type { TagTone }
 
