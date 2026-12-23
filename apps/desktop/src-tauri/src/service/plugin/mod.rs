@@ -48,7 +48,6 @@ mod preset;
 mod process;
 pub mod recovery;
 mod retire;
-mod runtime_patch;
 pub mod update;
 pub mod verify;
 pub mod watch;
@@ -83,7 +82,6 @@ pub use preset::repo_url_of;
 pub(crate) use preset::{
     current_preset_hash, load_presets, preinstall_pending, remove_legacy_bundled_plugins,
 };
-pub(crate) use runtime_patch::sync_layer_at as runtime_compat_patch_sync_at;
 pub(crate) use process::{
     acquire_operation_lock, acquire_process_lock, is_internal_plugin_startup_failure,
     is_process_cleanup_failure,

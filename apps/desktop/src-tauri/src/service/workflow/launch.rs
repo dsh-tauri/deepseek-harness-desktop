@@ -86,21 +86,17 @@ fn needs_native_bridge(dsh_binary: &Path) -> bool {
     cfg!(target_os = "linux") || config::asar_ancestor(dsh_binary).is_some()
 }
 
-fn runtime_overlay_patches(hmr: Option<PathBuf>, compat: Option<PathBuf>) -> Vec<PathBuf> {
-    [hmr, compat].into_iter().flatten().collect()
-}
-
 fn build_harness_args(
     dsh_binary: &Path,
     profile: &str,
-    patches: &[PathBuf],
+    patch: Option<&Path>,
     host: Option<std::net::IpAddr>,
     port: u16,
     heap_mb: Option<u32>,
     report_path: &Path,
     use_system_ca: bool,
 ) -> Vec<OsString> {
-    let mut args = Vec::with_capacity(17);
+    let mut args = Vec::with_capacity(15);
     args.extend(super::heap::heap_option_arg(heap_mb));
     let mut directory = OsString::from("--report-directory=");
     directory.push(report_path.parent().unwrap_or(Path::new(".")));
@@ -123,7 +119,7 @@ fn build_harness_args(
         OsString::from("--profile"),
         OsString::from(profile),
     ]);
-    for patch in patches {
+    if let Some(patch) = patch {
         args.push(OsString::from("--patch"));
         args.push(patch.as_os_str().to_os_string());
     }
@@ -1196,16 +1192,6 @@ pub(super) async fn launch_prepared(
     if let Some(path) = hmr_patch.as_deref() {
         log::info!("Injecting local plugin HMR layer: {}", path.display());
     }
-    // 官方通用设置不能被第三方 bundle 的补丁永久禁用：桌面外壳始终持有设置入口，
-    // 这里以最高优先级的运行时 overlay 重新启用，不触碰用户档案与插件文件。
-    let compat_patch = crate::service::plugin::runtime_compat_patch_sync_at(&base);
-    if let Some(path) = compat_patch.as_deref() {
-        log::info!(
-            "Injecting desktop runtime compatibility layer: {}",
-            path.display()
-        );
-    }
-    let overlay_patches = runtime_overlay_patches(hmr_patch, compat_patch);
 
     if let Some(parent) = pid_path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -1255,7 +1241,7 @@ pub(super) async fn launch_prepared(
                         let mut args = build_harness_args(
                             &dsh_binary_path,
                             &active_profile,
-                            &overlay_patches,
+                            hmr_patch.as_deref(),
                             service_host,
                             port,
                             heap_mb,
@@ -1473,11 +1459,11 @@ mod tests {
     /// 应用判为未知选项并立刻退出（实测）。
     #[test]
     fn patch_layer_argument_precedes_the_port_flags() {
-        let patches = [PathBuf::from("D:/app-data/cordis.hmr.patch.yml")];
+        let patch = Path::new("D:/app-data/cordis.hmr.patch.yml");
         let args = build_harness_args(
             Path::new("D:/core/lib/bin.js"),
             "tauri",
-            &patches,
+            Some(patch),
             None,
             3080,
             None,
@@ -1500,57 +1486,6 @@ mod tests {
                 "--no-open".to_string(),
             ]
         );
-    }
-
-    #[test]
-    fn multiple_patch_layers_keep_argv_order_and_precede_port_flags() {
-        let patches = [
-            PathBuf::from("D:/app-data/cordis.hmr.patch.yml"),
-            PathBuf::from("D:/app-data/cordis.desktop-compat.patch.yml"),
-        ];
-        let args = build_harness_args(
-            Path::new("D:/core/lib/bin.js"),
-            "tauri",
-            &patches,
-            None,
-            3080,
-            None,
-            Path::new("D:/app-data/logs/fatal.json"),
-            false,
-        );
-        assert_eq!(
-            text_args(&args),
-            vec![
-                "--report-on-fatalerror".to_string(),
-                "--report-directory=D:/app-data/logs".to_string(),
-                "--report-filename=fatal.json".to_string(),
-                "D:/core/lib/bin.js".to_string(),
-                "--profile".to_string(),
-                "tauri".to_string(),
-                "--patch".to_string(),
-                "D:/app-data/cordis.hmr.patch.yml".to_string(),
-                "--patch".to_string(),
-                "D:/app-data/cordis.desktop-compat.patch.yml".to_string(),
-                "--port".to_string(),
-                "3080".to_string(),
-                "--no-open".to_string(),
-            ]
-        );
-    }
-
-    #[test]
-    fn runtime_overlay_patches_keep_hmr_before_compat() {
-        let hmr = PathBuf::from("D:/app-data/cordis.hmr.patch.yml");
-        let compat = PathBuf::from("D:/app-data/cordis.desktop-compat.patch.yml");
-        assert_eq!(
-            runtime_overlay_patches(Some(hmr.clone()), Some(compat.clone())),
-            vec![hmr.clone(), compat.clone()]
-        );
-        assert_eq!(
-            runtime_overlay_patches(None, Some(compat.clone())),
-            vec![compat]
-        );
-        assert!(runtime_overlay_patches(None, None).is_empty());
     }
 
     #[test]
@@ -1558,7 +1493,7 @@ mod tests {
         let args = build_harness_args(
             Path::new("D:/core/lib/bin.js"),
             "tauri",
-            &[],
+            None,
             Some("192.168.1.20".parse().unwrap()),
             4000,
             None,
@@ -1585,7 +1520,7 @@ mod tests {
         let ipv6 = text_args(&build_harness_args(
             Path::new("D:/core/lib/bin.js"),
             "tauri",
-            &[],
+            None,
             Some("::1".parse().unwrap()),
             4000,
             None,
@@ -1601,7 +1536,7 @@ mod tests {
         let args = build_harness_args(
             bin,
             "desktop",
-            &[PathBuf::from("D:/patch.yml")],
+            Some(Path::new("D:/patch.yml")),
             None,
             3080,
             Some(4096),
@@ -1634,7 +1569,7 @@ mod tests {
         let args = build_harness_args(
             Path::new("D:/core/lib/bin.js"),
             "tauri",
-            &[],
+            None,
             None,
             3081,
             None,
@@ -1688,7 +1623,7 @@ mod tests {
         let args = build_harness_args(
             Path::new("D:/core/lib/bin.js"),
             "tauri",
-            &[],
+            None,
             None,
             3081,
             Some(4096),
@@ -1710,7 +1645,7 @@ mod tests {
         let plain = text_args(&build_harness_args(
             bin,
             "tauri",
-            &[],
+            None,
             None,
             3080,
             None,
@@ -1723,7 +1658,7 @@ mod tests {
         let carrier = text_args(&build_harness_args(
             bin,
             "desktop",
-            &[],
+            None,
             None,
             3080,
             None,
