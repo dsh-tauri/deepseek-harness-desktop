@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 #[cfg(windows)]
 use std::os::windows::fs::FileTypeExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Windows `ERROR_UNTRUSTED_MOUNT_POINT`：RedirectionGuard 强制执行下读取未提权
 /// 创建的 junction 一律得到该错误码；libuv 不认识它，Node 侧统一显示为 -4094/UNKNOWN。
@@ -275,28 +275,94 @@ pub(super) fn remove_stale_plugin_entry(entry: &Path) -> std::io::Result<()> {
     std::fs::remove_file(entry)
 }
 
-/// 判断某依赖值是否为「本地目录链接」形式（`link:` / `file:`）。
-///
-/// 内置插件统一以 `link:<捆绑目录绝对路径>` 安装；`file:` 是协议切换前的历史遗留
-/// 同义形式。用于启动自愈：当捆绑目录已不存在（如 debug 下切换 git 分支、某内置
-/// 插件源码目录消失）时，只有 `link:`/`file:` 依赖才意味着「这是我们装的本地链接」，
-/// 可以把悬空引用卸载；registry/git 引用（如 `dsh-tauri@0.2.0`、`github:x/y`）是用户
-/// 独立安装，绝不能误卸。路径值不做存在性判断，只判前缀。
-pub(super) fn is_local_link_dep(spec: &str) -> bool {
-    spec.starts_with("link:") || spec.starts_with("file:")
+fn is_local_archive_spec(spec: &str) -> bool {
+    let Some(raw) = spec.strip_prefix("file:") else {
+        return false;
+    };
+    let lower = raw.trim().to_ascii_lowercase();
+    [".tgz", ".tar.gz", ".tar", ".tbz2", ".txz", ".zip"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
 }
 
-/// 收集「本地链接目标已不存在、且不再是当前内置预设」的依赖名（排序后返回）。
-///
-/// 已删除的内置包不会出现在 `load_presets` 的预设清单里，孤儿分支永远碰不到它，
-/// 其 `link:` 悬空依赖与 `dsh.profile.bundles` 引用会永久留在 profile，令 dsh 每次
-/// 启动都报 `cannot resolve profile bundle <name>`。`keep`（当前预设的包名）必须
-/// 排除：预设的链接目标可能因应用升级/切分支而移动，那条路径要重装而不是卸载。
-/// 只认 `link:`/`file:` 本地链接；registry/git 引用缺产物属安装问题，绝不在此清理。
+fn resolve_local_dep_path(spec: &str, profile: &Path) -> Option<PathBuf> {
+    let raw = spec
+        .strip_prefix("link:")
+        .or_else(|| spec.strip_prefix("file:"))?;
+    let trimmed = raw.trim().trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = trimmed.replace(['/', '\\'], std::path::MAIN_SEPARATOR_STR);
+    let path = dunce::simplified(Path::new(&normalized)).to_path_buf();
+    Some(if path.is_absolute() {
+        path
+    } else {
+        profile.join(path)
+    })
+}
+
+fn normalized_path_segments(path: &Path) -> Vec<String> {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .map(|segment| segment.to_ascii_lowercase())
+        .collect()
+}
+
+fn path_within_root(path: &Path, root: &Path) -> bool {
+    let path_segments = normalized_path_segments(dunce::simplified(path));
+    let root_segments = normalized_path_segments(dunce::simplified(root));
+    !root_segments.is_empty()
+        && path_segments.len() > root_segments.len()
+        && path_segments.starts_with(&root_segments)
+}
+
+fn has_bundled_plugin_layout(path: &Path) -> bool {
+    let segments = normalized_path_segments(dunce::simplified(path));
+    if segments
+        .iter()
+        .any(|segment| matches!(segment.as_str(), "internal-plugins" | "preset-plugins"))
+    {
+        return true;
+    }
+    segments
+        .windows(2)
+        .any(|pair| pair[0] == "resources" && pair[1] == "node_modules")
+}
+
+/// 仅认桌面端托管过的本地目录链接，排除用户手动安装的本地压缩包与自定义目录（issue #1825）。
+pub(super) fn is_local_link_dep(spec: &str) -> bool {
+    spec.starts_with("link:") || (spec.starts_with("file:") && !is_local_archive_spec(spec))
+}
+
+pub(super) fn is_managed_internal_link_spec(
+    spec: &str,
+    profile: &Path,
+    managed_roots: &[PathBuf],
+) -> bool {
+    if !is_local_link_dep(spec) {
+        return false;
+    }
+    let Some(resolved) = resolve_local_dep_path(spec, profile) else {
+        return false;
+    };
+    if resolved.is_file() {
+        return false;
+    }
+    has_bundled_plugin_layout(&resolved)
+        || managed_roots
+            .iter()
+            .any(|root| path_within_root(&resolved, root))
+}
+
+/// 仅收集「源自桌面端内置目录布局或托管根、目标目录已消失且 node_modules 入口不可读」的孤儿内置插件（issue #1825）。
 pub(super) fn collect_dangling_local_link_deps(
     manifest: &serde_json::Value,
     keep: &HashSet<&str>,
     profile: &Path,
+    managed_roots: &[PathBuf],
 ) -> Vec<String> {
     let Some(dependencies) = manifest
         .get("dependencies")
@@ -309,8 +375,10 @@ pub(super) fn collect_dangling_local_link_deps(
         .filter(|(name, spec)| {
             !keep.contains(name.as_str())
                 && spec.as_str().is_some_and(|spec| {
-                    is_local_link_dep(spec) && !local_link_target_exists(spec, profile)
+                    is_managed_internal_link_spec(spec, profile, managed_roots)
+                        && !local_link_target_exists(spec, profile)
                 })
+                && !internal_plugin_entry_is_ready(&profile.join("node_modules").join(name))
         })
         .map(|(name, _)| name.clone())
         .collect();
@@ -320,26 +388,10 @@ pub(super) fn collect_dangling_local_link_deps(
 
 /// 本地链接依赖的目标目录是否存在（相对值按 profile 目录解析，容忍 verbatim 前缀）。
 pub(super) fn local_link_target_exists(spec: &str, profile: &Path) -> bool {
-    let Some(raw) = spec
-        .strip_prefix("link:")
-        .or_else(|| spec.strip_prefix("file:"))
-    else {
+    if !spec.starts_with("link:") && !spec.starts_with("file:") {
         return true;
-    };
-    let trimmed = raw.trim_end_matches(['/', '\\']);
-    if trimmed.is_empty() {
-        return false;
     }
-    // pnpm 在 Windows 上可能写入 `\\?\` / `//?/` verbatim 前缀，先经 dunce 归一化，
-    // 否则对同一目录的判存会因前缀不同而假阴性。
-    let normalized = trimmed.replace('/', std::path::MAIN_SEPARATOR_STR);
-    let path = dunce::simplified(Path::new(&normalized)).to_path_buf();
-    let resolved = if path.is_absolute() {
-        path
-    } else {
-        profile.join(path)
-    };
-    resolved.is_dir()
+    resolve_local_dep_path(spec, profile).is_some_and(|resolved| resolved.is_dir())
 }
 
 /// 判断 pnpm 写入 profile 的依赖值与期望的 `link:` 捆绑路径是否一致。
@@ -645,12 +697,12 @@ mod tests {
 
     #[test]
     fn local_link_dep_detects_only_directory_specs() {
-        // link:/file: 前缀 → 本地目录链接（含历史遗留 file: 形式）
         assert!(is_local_link_dep(
             "link:C:/Apps/dsh/resources/internal-plugins/dsh-tauri"
         ));
         assert!(is_local_link_dep("file:/Applications/.../dsh-tauri-ui"));
-        // 无前缀的裸路径、registry 版本、git 引用都不是本地链接，绝不能误卸
+        assert!(!is_local_link_dep("file:/home/user/Downloads/dsh-ops-0.5.11.tgz"));
+        assert!(!is_local_link_dep("file:/home/user/Downloads/penro-loop-1.1.0.tar.gz"));
         assert!(!is_local_link_dep("dsh-tauri@0.2.0"));
         assert!(!is_local_link_dep("github:dsh-market/dshmarket"));
         assert!(!is_local_link_dep("workspace:*"));
@@ -658,35 +710,62 @@ mod tests {
     }
 
     #[test]
-    fn dangling_local_link_deps_exclude_presets_and_registry_specs() {
-        let root =
-            std::env::temp_dir().join(format!("dsh-dangling-link-deps-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let profile = root.join("profile");
-        let alive = root.join("packages/dsh-tauri-ui");
+    fn dangling_local_link_deps_only_collect_broken_managed_internal_plugins() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let alive = root.path().join("resources/node_modules/dsh-tauri-ui");
+        let downloads = root.path().join("downloads");
+        let dev_packages = root.path().join("workspace/packages");
         std::fs::create_dir_all(&profile).unwrap();
         std::fs::create_dir_all(&alive).unwrap();
+        std::fs::create_dir_all(&downloads).unwrap();
+        let tarball = downloads.join("dsh-ops-0.5.11.tgz");
+        std::fs::write(&tarball, b"fake tarball").unwrap();
+        let ready_copy = profile.join("node_modules/dsh-tauri-ready-copy");
+        std::fs::create_dir_all(&ready_copy).unwrap();
+        std::fs::write(ready_copy.join("package.json"), br#"{"name":"dsh-tauri-ready-copy"}"#)
+            .unwrap();
+
         let alive_spec = format!("link:{}", alive.to_string_lossy());
+        let existing_tgz = format!("file:{}", tarball.to_string_lossy());
+        let missing_tgz = format!("file:{}", downloads.join("penro-loop-1.1.0.tgz").to_string_lossy());
+        let dev_removed = format!("link:{}", dev_packages.join("dsh-tauri-panel").to_string_lossy());
 
         let manifest = serde_json::json!({
             "dependencies": {
-                "dsh-tauri-panel": "link:D:/gone/packages/dsh-tauri-panel",
+                "dsh-tauri-extension": "link:/usr/lib/DSH Tauri/resources/node_modules/dsh-tauri-extension",
+                "dsh-tauri-legacy": "file:/Applications/DSH Tauri.app/Contents/Resources/resources/preset-plugins/dsh-tauri-legacy",
+                "dsh-tauri-appimage": "link:/home/user/.local/share/dsh-tauri/internal-plugins/0.38.0/node_modules/dsh-tauri-appimage",
+                "dsh-tauri-panel": dev_removed,
+                "dsh-tauri-ready-copy": "link:/usr/lib/DSH Tauri/resources/node_modules/dsh-tauri-ready-copy",
                 "dsh-tauri-ui": alive_spec,
-                "dsh-tauri": "link:D:/gone/packages/dsh-tauri",
+                "dsh-tauri": "link:/usr/lib/DSH Tauri/resources/node_modules/dsh-tauri",
+                "dsh-ops": existing_tgz,
+                "penro-loop": missing_tgz,
+                "user-local-dir": "link:/home/user/projects/user-local-dir",
+                "user-file-dir": "file:/home/user/projects/user-file-dir",
                 "dshmarket": "github:dsh-market/dshmarket",
-                "dsh-better-sidebar": "1.0.0",
-                "dsh-tauri-archive": "link:missing-sibling-package"
+                "dsh-better-sidebar": "1.0.0"
             }
         });
         let keep = HashSet::from(["dsh-tauri"]);
 
-        let dangling = collect_dangling_local_link_deps(&manifest, &keep, &profile);
+        let dangling = collect_dangling_local_link_deps(
+            &manifest,
+            &keep,
+            &profile,
+            std::slice::from_ref(&dev_packages),
+        );
 
         assert_eq!(
             dangling,
-            vec!["dsh-tauri-archive".to_string(), "dsh-tauri-panel".to_string()]
+            vec![
+                "dsh-tauri-appimage".to_string(),
+                "dsh-tauri-extension".to_string(),
+                "dsh-tauri-legacy".to_string(),
+                "dsh-tauri-panel".to_string(),
+            ]
         );
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -694,7 +773,9 @@ mod tests {
         let profile = std::env::temp_dir();
         let manifest = serde_json::json!({ "name": "dsh-profile-web", "private": true });
 
-        assert!(collect_dangling_local_link_deps(&manifest, &HashSet::new(), &profile).is_empty());
+        assert!(
+            collect_dangling_local_link_deps(&manifest, &HashSet::new(), &profile, &[]).is_empty()
+        );
     }
 
     #[test]

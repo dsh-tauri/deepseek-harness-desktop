@@ -105,7 +105,7 @@ struct DevPluginCandidate {
 }
 
 #[cfg(debug_assertions)]
-fn dev_plugins_root() -> PathBuf {
+pub(super) fn dev_plugins_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
