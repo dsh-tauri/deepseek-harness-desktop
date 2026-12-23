@@ -44,12 +44,12 @@
 
 ## 功能
 
-- 🪶 **原生桌面** — Rust 与 Tauri 2 的命令、ACL 层，窗口和界面由安装包内置的 Electron / Chromium 运行时（`tauri-runtime-electron`）渲染，前端为 React 19 + HeroUI 3。
-- 🔄 **运行时与内核管理** — 复用兼容的本地工具链，缺失时准备受管的 npm、pnpm 与 Harness 内核；Electron 运行时同时提供 Node，不再单独下载 Node。支持内核版本切换、ASAR / 目录格式切换、托管依赖根迁移与本地 CLI 内核更新。
-- 🧩 **插件管理** — 8 个内置插件；支持本地路径安装、内置插件停用、社区插件安装、升级、卸载、错误查看与预设管理。
+- 🪶 **原生桌面** — Rust 与 Tauri 2 的命令、ACL 层，窗口和界面由安装包内置的 Chromium 运行时。
+- 🔄 **运行时与内核管理** — 复用兼容的本地工具链，缺失时准备受管的 npm、pnpm 与 Harness 内核。
+- 🧩 **插件管理** — 支持本地路径安装、内置插件停用、社区插件安装、升级、卸载、错误查看与预设管理。
 - 🗂️ **档案配置** — 分别管理插件与设置，支持档案数据迁移、备份、克隆与还原。
 - 💽 **数据目录** — 在**配置 → 数据**查看、迁移与回滚 `$DSH_HOME`，并提供档案备份与全量恢复归档导出。
-- ⌨️ **命令行集成** — 通过托管 shim 提供 `dsh` / `pnpm`，需要时由随包 Electron 以 Node 模式执行，不是全局 npm 内核安装。
+- ⌨️ **命令行集成** — 通过托管 shim 提供 `dsh` / `pnpm` 命令支持。
 - 🖥️ **模型配置** — 内置模型插件提供提供商、模型与参数配置，并可自动补全端点能力。
 - 🌐 **远程 SSH** — 内置 Remote 插件管理 SSH 远端机器的连接、测试、一键安装与插件 / 技能同步。
 - 🔔 **原生通知** — 回合完成、权限审批与提问的系统通知，支持在通知中批准并点击返回会话。
@@ -70,26 +70,24 @@
 
 ## 可选预设
 
-首次运行引导提供以下社区预设，也可从**配置 → 插件 → 打开预设**进入。清单的 `checked` 是默认勾选的唯一依据，`recommended` 只决定「推荐」标记：
+首次运行引导提供以下社区预设：
 
-| 预设 | 说明 | 首次引导 |
-| --- | --- | --- |
-| [DSH NearToken](https://github.com/HuanLinOTO/dsh-neartoken) | 把 New API 站点接入 DSH 的模型供应商 | 推荐，默认勾选 |
-| [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) | 按会话隔离的右编辑器侧栏 | 推荐，默认勾选 |
-| [DSH Rewind](https://github.com/SiriLee/dsh-rewind) | 对话回退与工作区备份 | 推荐，默认勾选 |
-| [DSH Niubash](https://github.com/hairyf/dsh-niub) | 隐藏 Windows 的 pwsh，提供原生 Bash 工具（仅 Windows） | 推荐，默认勾选 |
-| [DS Bot](https://github.com/Fei-Craft/DS-Bot) | 长期在线的机器人团队、互发消息与群聊 | 推荐，不预选 |
-| [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | 端到端加密的 P2P / 中继远程访问，网页与手机客户端可用 | 推荐，不预选 |
-| [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Office 文档、PDF、演示文稿与表格 | 推荐，不预选 |
-| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | 接入本机 Codex、Claude Code 与 Antigravity (agy) 内核，支持自动识别、一键安装/更新、引导登录与原生模型/思考强度切换 | 可选 |
-| [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | 轻量桌宠插件 | 可选 |
-| [DSH IM](https://github.com/xmanrui/dsh-im) | IM 渠道与机器人管理（9 个渠道） | 可选 |
-| [DSH Market](https://github.com/dsh-market/dsh-market) | 社区插件市场 | 可选 |
-| [DSH GenUI](https://github.com/omdsh-dev/dsh-genui) | 在回复中渲染布局、图表、表单等交互界面 | 可选 |
-| [DSH Context](https://github.com/bowenliang123/dsh-context) | 上下文可视化与管理 | 可选 |
-| [Billion Context](https://github.com/ranxianglei/billion-context) | 上下文压缩与历史恢复 | 可选 |
-
-预设不计入内置插件数量，可用版本由清单声明的内核兼容范围决定；默认档案已启用官方插件市场并写入默认目录源。新增或更新预设请提交 [Issue](https://github.com/dsh-tauri/deepseek-harness-desktop/issues)。
+| 预设 | 说明 |
+| --- | --- |
+| [DSH NearToken](https://github.com/HuanLinOTO/dsh-neartoken) | 把 New API 站点接入 DSH 的模型供应商 |
+| [DSH Better Sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) | 按会话隔离的右编辑器侧栏 |
+| [DSH Rewind](https://github.com/SiriLee/dsh-rewind) | 对话回退与工作区备份 |
+| [DSH Niubash](https://github.com/hairyf/dsh-niub) | 隐藏 Windows 的 pwsh，提供原生 Bash 工具（仅 Windows） |
+| [DS Bot](https://github.com/Fei-Craft/DS-Bot) | 长期在线的机器人团队、互发消息与群聊 |
+| [DSH Harness Remote](https://github.com/liguobao/ds-harness-remote) | 端到端加密的 P2P / 中继远程访问，网页与手机客户端可用 |
+| [DSH Office Kit](https://github.com/hairyf/dsh-office-kit) | Office 文档、PDF、演示文稿与表格 |
+| [DSH Third Kernel](https://github.com/hairyf/dsh-third-kernel) | 接入本机 Codex、Claude Code 与 Antigravity (agy) 内核，<br />支持自动识别、一键安装/更新、引导登录与原生模型/思考强度切换 |
+| [DSH Pet Lite](https://github.com/hairyf/dsh-pet-lite) | 轻量桌宠插件 |
+| [DSH IM](https://github.com/xmanrui/dsh-im) | IM 渠道与机器人管理（9 个渠道） |
+| [DSH Market](https://github.com/dsh-market/dsh-market) | 社区插件市场 |
+| [DSH GenUI](https://github.com/omdsh-dev/dsh-genui) | 在回复中渲染布局、图表、表单等交互界面 |
+| [DSH Context](https://github.com/bowenliang123/dsh-context) | 上下文可视化与管理 |
+| [Billion Context](https://github.com/ranxianglei/billion-context) | 上下文压缩与历史恢复 |
 
 ## 快速开始
 
@@ -97,9 +95,9 @@
 
 | 平台 | 要求 | 安装包 |
 | --- | --- | --- |
-| Windows | Windows 10+；x64 / ARM64（内置 Chromium 运行时） | `_x64-setup.exe` / `_x64_en-US.msi`、`_arm64-setup.exe` / `_arm64_en-US.msi` |
+| Windows | Windows 10+；x64 / ARM64 | `_x64-setup.exe` / `_x64_en-US.msi`、`_arm64-setup.exe` / `_arm64_en-US.msi` |
 | macOS | macOS 12+；Intel / Apple Silicon | `_x64.dmg` / `_aarch64.dmg` |
-| Linux | x64 / ARM64；内置 Chromium 运行时；glibc 2.35 上限（基于 Ubuntu 22.04 构建） | `.AppImage` / `.deb` |
+| Linux | x64 / ARM64；glibc 2.35 上限（基于 Ubuntu 22.04 构建） | `.AppImage` / `.deb` |
 
 macOS 也可通过 Homebrew 安装：
 
@@ -107,25 +105,18 @@ macOS 也可通过 Homebrew 安装：
 brew install dsh-tauri/desktop/deepseek-harness
 ```
 
-Fedora 43+（x64 / ARM64）可通过 Copr 仓库安装，升级随 `dnf upgrade` 进行，应用内更新已关闭；想跟进预发布版可改装 `dsh-tauri-beta`（与 `dsh-tauri` 互斥，用 `sudo dnf swap dsh-tauri dsh-tauri-beta` 切换）：
+Fedora 43+（x64 / ARM64）可通过 Copr 仓库安装，升级随 `dnf upgrade` 进行，应用内更新已关闭：
 
 ```bash
 sudo dnf copr enable fairyband/dsh-tauri
 sudo dnf install dsh-tauri        # 正式版
 ```
 
-- 普通安装包首次启动需联网下载缺失的 npm、pnpm 与内核；Node 由随包 Electron 运行时提供，不再单独下载。Git 功能需要可用的 Git。
-- 包含 `Bundle` 后缀为离线安装包（`_Bundle_*.exe`、`_Bundle_*.deb`、两种 `_Bundle_*.dmg`），内置 npm、pnpm 与打包好的 dsh 内核，首次启动无需联网；Git 仍需系统安装或可选捆绑的 MinGit。
-- 面向统信 UOS 20 / Debian 10（glibc 2.28、OpenSSL 1.1）的 x64 用户可下载 `_amd64-glibc228.deb`；该构建关闭应用内自动更新，升级时重新下载同名兼容包。
+- 普通安装包首次启动需联网下载缺失的 npm、pnpm 与内核；Node 由随包运行时提供，Git 功能需要可用的 Git。
+- 包含 `Bundle` 后缀为离线安装包（`_Bundle_*`），内置 npm、pnpm 与打包 dsh 内核，首次启动无需联网。
+- 面向统信 UOS 20 / Debian 10 的 x64 用户可下载 `_amd64-glibc228.deb`。
 - 本地运行不等于完全离线：模型服务、插件安装、更新与桌宠预设素材仍可能联网。
 - Linux 显示、Wayland、AppImage 与权限问题的处理见[安装与故障排查文档](https://dshtauri.mintlify.site/zh-CN/help/troubleshooting)。
-
-### 桌面代理
-
-- 在**配置 → 环境 → 代理地址**设置 HTTP、HTTPS、SOCKS5 或 SOCKS5H 代理。
-- 用于桌面端依赖 / 内核下载、更新检查、插件元数据，以及 Harness 与插件子进程；桌面端请求与插件安装立即生效，Harness 服务进程下次启动生效。
-- 留空沿用系统 / 环境代理。HTTP(S) 代理对 Harness 内请求同样生效；SOCKS5 / SOCKS5H 仅作用于桌面端请求与 curl、git、pnpm 等子进程，Harness 内的模型 API、MCP、插件市场与插件自身请求会直连。
-- SOCKS5H 通过代理解析目标域名；本机回环连接始终直连。
 
 ## 运行方式
 
@@ -138,8 +129,6 @@ Windows 启动失败时会通过原生对话框显示具体错误。若出现 `S
 | 当前基线 | 版本 |
 | --- | --- |
 | 支持的内核最低版本 | `0.3.0-rc.1`，仅支持 0.3 系列，不保证所有插件兼容 |
-
-不再固定声明「推荐内核」；离线包随包内核取 [deepseek-harness-pkg](https://github.com/dsh-tauri/deepseek-harness-pkg) 的最新兼容稳定发行版。更早内核不再支持；旧兼容记录仅保留历史事实，不代表当前支持范围。
 
 - 内核与预设选择遵循[资源清单](<./apps/desktop/src-tauri/resources/manifest.jsonc>)及插件声明的版本范围；不保证任意最新上游版本都兼容。核心支持 ASAR 归档（默认）与本地 npm 目录两种格式，可在**配置 → 核心**切换。
 - 正式版默认启用 CLI 集成：Windows / macOS / Linux 自动更新 PATH。需重新打开终端，其他 shell 仍需要手动配置。
