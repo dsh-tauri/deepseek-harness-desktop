@@ -421,6 +421,20 @@ fn local_core_uses_pnpm_bin(bin: &Path) -> bool {
     !npm_layout && pnpm_layout
 }
 
+fn latest_version_query_args(uses_pnpm: bool) -> &'static [&'static str] {
+    if uses_pnpm {
+        &["view", "@deepseek-ai/dsh@latest", "version", "--json"]
+    } else {
+        &[
+            "view",
+            "@deepseek-ai/dsh@latest",
+            "version",
+            "--json",
+            "--prefer-online",
+        ]
+    }
+}
+
 pub async fn update_local_core<R: Runtime>(app_handle: AppHandle<R>) -> Result<String, String> {
     let _transition_guard = crate::service::workflow::acquire_core_transition().await?;
     crate::service::workflow::instances::require_exclusive_profile()?;
@@ -472,13 +486,7 @@ pub async fn update_local_core<R: Runtime>(app_handle: AppHandle<R>) -> Result<S
     let (target_version, status, stdout, stderr) =
         tauri::async_runtime::spawn_blocking(move || {
             let mut query = std::process::Command::new(&program);
-            query.args([
-                "view",
-                "@deepseek-ai/dsh@latest",
-                "version",
-                "--json",
-                "--prefer-online",
-            ]);
+            query.args(latest_version_query_args(uses_pnpm));
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
@@ -935,5 +943,23 @@ mod tests {
         assert!(dirs.contains(&default_bin));
         let _ = std::fs::remove_dir_all(&home);
         let _ = std::fs::remove_dir_all(&custom_home);
+    }
+
+    #[test]
+    fn latest_version_query_args_omits_npm_only_flag_for_pnpm() {
+        assert_eq!(
+            latest_version_query_args(true),
+            &["view", "@deepseek-ai/dsh@latest", "version", "--json"]
+        );
+        assert_eq!(
+            latest_version_query_args(false),
+            &[
+                "view",
+                "@deepseek-ai/dsh@latest",
+                "version",
+                "--json",
+                "--prefer-online",
+            ]
+        );
     }
 }

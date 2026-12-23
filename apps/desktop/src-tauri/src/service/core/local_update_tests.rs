@@ -47,10 +47,26 @@ fn local_update_isolation_checks_real_state_before_running_the_package_manager()
         let local_bin = bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
         std::fs::write(&local_bin, "local dsh fixture").unwrap();
         let marker = scratch.path().join("pm-called");
-        let script = if cfg!(windows) {
-            "@echo off\r\nif \"%1\"==\"view\" goto query\r\necho %* > \"%DSH_TEST_LOCAL_UPDATE_MARKER%\"\r\n\"%DSH_TEST_LOCAL_UPDATE_EXE%\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\r\nexit /b %errorlevel%\r\n:query\r\necho %* > \"%DSH_TEST_LOCAL_UPDATE_SCRATCH%/pm-query\"\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-failure\" exit /b 1\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-invalid\" goto invalid\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-array\" goto array\r\necho \"0.3.1\"\r\nexit /b 0\r\n:array\r\necho [\"0.3.1\"]\r\nexit /b 0\r\n:invalid\r\necho invalid\r\nexit /b 0\r\n"
-        } else {
-            "#!/bin/sh\nif [ \"$1\" = view ]; then\n printf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_SCRATCH/pm-query\"\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-failure ]; then exit 1; fi\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-invalid ]; then printf 'invalid\\n'; elif [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-array ]; then printf '[\"0.3.1\"]\\n'; else printf '\"0.3.1\"\\n'; fi\n exit 0\nfi\nprintf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_MARKER\"\nexec \"$DSH_TEST_LOCAL_UPDATE_EXE\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\n"
+        let script_for = |pm: &str| {
+            if cfg!(windows) {
+                let reject_prefer_online = if pm == "pnpm" {
+                    "for %%a in (%*) do if \"%%~a\"==\"--prefer-online\" (>&2 echo error: unexpected argument '--prefer-online' found && exit /b 1)\r\n"
+                } else {
+                    ""
+                };
+                format!(
+                    "@echo off\r\nif \"%1\"==\"view\" goto query\r\necho %* > \"%DSH_TEST_LOCAL_UPDATE_MARKER%\"\r\n\"%DSH_TEST_LOCAL_UPDATE_EXE%\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\r\nexit /b %errorlevel%\r\n:query\r\n{reject_prefer_online}echo %* > \"%DSH_TEST_LOCAL_UPDATE_SCRATCH%/pm-query\"\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-failure\" exit /b 1\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-invalid\" goto invalid\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-array\" goto array\r\necho \"0.3.1\"\r\nexit /b 0\r\n:array\r\necho [\"0.3.1\"]\r\nexit /b 0\r\n:invalid\r\necho invalid\r\nexit /b 0\r\n"
+                )
+            } else {
+                let reject_prefer_online = if pm == "pnpm" {
+                    " for arg in \"$@\"; do if [ \"$arg\" = --prefer-online ]; then printf \"error: unexpected argument '--prefer-online' found\\n\" >&2; exit 1; fi; done\n"
+                } else {
+                    ""
+                };
+                format!(
+                    "#!/bin/sh\nif [ \"$1\" = view ]; then\n{reject_prefer_online} printf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_SCRATCH/pm-query\"\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-failure ]; then exit 1; fi\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-invalid ]; then printf 'invalid\\n'; elif [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-array ]; then printf '[\"0.3.1\"]\\n'; else printf '\"0.3.1\"\\n'; fi\n exit 0\nfi\nprintf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_MARKER\"\nexec \"$DSH_TEST_LOCAL_UPDATE_EXE\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\n"
+                )
+            }
         };
         for pm in ["npm", "pnpm"] {
             let path = bin.join(if cfg!(windows) {
@@ -58,7 +74,7 @@ fn local_update_isolation_checks_real_state_before_running_the_package_manager()
             } else {
                 pm.into()
             });
-            std::fs::write(&path, script).unwrap();
+            std::fs::write(&path, script_for(pm)).unwrap();
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -423,7 +439,11 @@ fn local_update_isolation_child() {
             std::fs::read_to_string(scratch.join("pm-query"))
                 .unwrap()
                 .trim(),
-            "view @deepseek-ai/dsh@latest version --json --prefer-online"
+            if matches!(case.as_str(), "pnpm-success" | "pnpm-v11-success") {
+                "view @deepseek-ai/dsh@latest version --json"
+            } else {
+                "view @deepseek-ai/dsh@latest version --json --prefer-online"
+            }
         );
         assert_eq!(
             std::fs::read_to_string(&marker).unwrap().trim(),
