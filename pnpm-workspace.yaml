@@ -102,7 +102,7 @@ minimumReleaseAgeExclude:
   - '@overlastic/react@0.9.1'
   - '@deepseek-ai/dsh-error@0.3.0-rc.1'
   - '@deepseek-ai/dsh-fs-exec-host@0.3.0-rc.1'
-  - dsh-unified-provider@0.1.5
+  - dsh-unified-provider@0.1.6
 
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 525600
@@ -138,7 +138,7 @@ catalog:
   '@tauri-apps/plugin-store': ^2.4.4
   dsh-h3: 0.3.0
   dsh-taiwind: ^0.4.2
-  dsh-unified-provider: ^0.1.5
+  dsh-unified-provider: ^0.1.6
   fake-indexeddb: ^6.2.6
   h3: 2.0.1
   tauri-runtime-electron: ^0.0.0

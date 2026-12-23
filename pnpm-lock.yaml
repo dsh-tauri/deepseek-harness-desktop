@@ -72,8 +72,8 @@ catalogs:
       specifier: ^0.4.2
       version: 0.4.2
     dsh-unified-provider:
-      specifier: ^0.1.5
-      version: 0.1.5
+      specifier: ^0.1.6
+      version: 0.1.6
     fake-indexeddb:
       specifier: ^6.2.6
       version: 6.2.7
@@ -803,7 +803,7 @@ importers:
         version: link:../builtin-plugin-ui
       dsh-unified-provider:
         specifier: 'catalog:'
-        version: 0.1.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-experimental-speech-to-text@0.3.0-rc.3(f25e7cddbba1dcf09b0f7f00d73a4f6e))(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
+        version: 0.1.6(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-experimental-speech-to-text@0.3.0-rc.3(f25e7cddbba1dcf09b0f7f00d73a4f6e))(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
 
   packages/builtin-plugin-config:
     devDependencies:
@@ -4197,16 +4197,12 @@ packages:
       typescript:
         optional: true
 
-  dsh-taiwind@0.4.1:
-    resolution: {integrity: sha512-CgKnUY2SWPQltOYxdunOaIPERx8362NOqMdRVhQoGEpFS9dHYVGseuZxDCVXpbdHNxQk0ddflYDfBcal12gzjA==}
-    engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
-
   dsh-taiwind@0.4.2:
     resolution: {integrity: sha512-BpKs6pk3w8xLl913lHrgVx8ssW2FM10eMePmv7oDKn3qXpfGZ4V1SRREMKXBspVaeMvCntnDil0wcVs7gD/DMQ==}
     engines: {dsh: '>=0.3.0-alpha.1 <0.4.0', node: '>=22.18.0'}
 
-  dsh-unified-provider@0.1.5:
-    resolution: {integrity: sha512-KOiNfznbkpwFBQoRvFewHPO3kKwcNJLu6az8DrBQrXbIpurGz1FHm0OCbqq8dkBtcy6TYw746ag1gmi0QSvh+g==}
+  dsh-unified-provider@0.1.6:
+    resolution: {integrity: sha512-j0aZyuP65PkoNrq/8DP9Sa69E12rpoySaZmWL5g/IoRvDSsZadWodf9OgLkOLbl6u7YNxJBIq2vJx0MjBp7Rcw==}
     engines: {dsh: ^0.3.0-rc.1, node: ^24.22.3 || >=26.13.1}
     peerDependencies:
       '@deepseek-ai/dsh': ^0.3.0-rc.1
@@ -9922,12 +9918,6 @@ snapshots:
       - crossws
       - ocache
 
-  dsh-taiwind@0.4.1:
-    dependencies:
-      '@tailwindcss/oxide': 4.3.3
-      postcss: 8.5.20
-      tailwindcss: 4.3.3
-
   dsh-taiwind@0.4.2(@deepseek-ai/cordis@4.1.0):
     dependencies:
       '@tailwindcss/oxide': 4.3.3
@@ -9937,10 +9927,10 @@ snapshots:
     transitivePeerDependencies:
       - '@deepseek-ai/cordis'
 
-  dsh-unified-provider@0.1.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-experimental-speech-to-text@0.3.0-rc.3(f25e7cddbba1dcf09b0f7f00d73a4f6e))(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3):
+  dsh-unified-provider@0.1.6(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-experimental-speech-to-text@0.3.0-rc.3(f25e7cddbba1dcf09b0f7f00d73a4f6e))(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3):
     dependencies:
       dsh-h3: 0.3.0(patch_hash=fb603a9166c365bfba7e296110c01d40b1364eab7d98a50e0bc4179f43b18b2a)(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-host-webserver@0.3.0-rc.1(@deepseek-ai/cordis@4.1.0))(@genapi/shared@4.1.4)(typescript@5.8.3)
-      dsh-taiwind: 0.4.1
+      dsh-taiwind: 0.4.2(@deepseek-ai/cordis@4.1.0)
       h3: 2.1.2
       model-bank: 1.0.20261217035847(zod@4.6.7)
       zod: 4.6.7
