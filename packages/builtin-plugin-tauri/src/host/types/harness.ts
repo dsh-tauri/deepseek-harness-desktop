@@ -12,7 +12,7 @@ export type {
   HostConnectionHandle,
   HostConnectionRpc,
 } from '@deepseek-ai/dsh-client-connection'
-export type { ContentBlock, LlmRuntime, Message, MessageSource, UserMessage } from '@deepseek-ai/dsh-llm'
+export type { ContentBlock, GenerateOptions, LlmRuntime, Message, MessageSource, StreamChunk, UserMessage } from '@deepseek-ai/dsh-llm'
 export type { PermissionPresetService, PresetOption } from '@deepseek-ai/dsh-permission-presets'
 export type { Session, SessionId, SessionStore } from '@deepseek-ai/dsh-session'
 export type {
