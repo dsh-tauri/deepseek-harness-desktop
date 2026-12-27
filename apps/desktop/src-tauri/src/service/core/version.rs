@@ -783,7 +783,26 @@ pub async fn switch_to_local_pnpm_core(app_handle: &AppHandle) -> Result<Harness
     let mut attempted = old_setting.clone();
     attempted.active_core = Some(CoreSource::Local.as_str().to_string());
     attempted.package_manager = config::PACKAGE_MANAGER_PNPM.to_string();
-    let (row, value) = apply_local_pnpm_switch(app_handle, &core)?;
+    let (row, value) = match apply_local_pnpm_switch(app_handle, &core) {
+        Ok(applied) => applied,
+        Err(failure) => {
+            drop(transition_guard);
+            let mut message = failure.message;
+            if failure.rollback_ok && was_running && !workflow::has_owned_process() {
+                match workflow::start(app_handle.clone()).await {
+                    Ok(()) => message.push_str("; previous core was restarted"),
+                    Err(restart) => {
+                        message.push_str(&format!(
+                            "; restarting the previous core failed: {restart}"
+                        ))
+                    }
+                }
+            } else if !failure.rollback_ok {
+                message.push_str("; rollback failed, previous core was not restarted");
+            }
+            return Err(message);
+        }
+    };
     if let Err(error) = crate::service::cli::sync_from_settings(app_handle) {
         let rollback = rollback_local_pnpm_switch(app_handle, &old_setting, &attempted);
         let reverse_sync = crate::service::cli::sync_from_settings(app_handle).err();
@@ -837,7 +856,7 @@ fn resolve_local_pnpm_core<R: tauri::Runtime>(
 fn apply_local_pnpm_switch<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
     expected: &LocalCore,
-) -> Result<(HarnessCore, serde_json::Value), String> {
+) -> Result<(HarnessCore, serde_json::Value), LocalPnpmSwitchFailure> {
     let old_setting = config::get_store_dat_setting(app_handle);
     let mut attempted = old_setting.clone();
     attempted.active_core = Some(CoreSource::Local.as_str().to_string());
@@ -845,14 +864,23 @@ fn apply_local_pnpm_switch<R: tauri::Runtime>(
     let (_, value) = match config::stage_changed_setting_fields(app_handle, &old_setting, &attempted) {
         Ok(staged) => staged,
         Err(error) => {
-            if let Err(rollback_error) =
-                config::rollback_changed_setting_fields(app_handle, &old_setting, &attempted)
-            {
-                log::warn!(
-                    "restoring setting after local pnpm switch save failure failed: {rollback_error}"
-                );
-            }
-            return Err(error);
+            let rollback_ok = match config::rollback_changed_setting_fields(
+                app_handle,
+                &old_setting,
+                &attempted,
+            ) {
+                Ok(_) => true,
+                Err(rollback_error) => {
+                    log::warn!(
+                        "restoring setting after local pnpm switch save failure failed: {rollback_error}"
+                    );
+                    false
+                }
+            };
+            return Err(LocalPnpmSwitchFailure {
+                message: error,
+                rollback_ok,
+            });
         }
     };
     let current = local_core_for_layout(app_handle, LocalCoreLayout::Pnpm);
@@ -860,11 +888,12 @@ fn apply_local_pnpm_switch<R: tauri::Runtime>(
         same_dir(&core.package_dir, &expected.package_dir) && core.version == expected.version
     });
     if !same_core {
-        let _ = rollback_local_pnpm_switch(app_handle, &old_setting, &attempted);
-        return Err(
-            "CORE_SWITCH_CHANGED: the local pnpm core changed during the switch; please retry"
-                .to_string(),
-        );
+        return Err(local_pnpm_switch_failure(
+            app_handle,
+            &old_setting,
+            &attempted,
+            "CORE_SWITCH_CHANGED: the local pnpm core changed during the switch; please retry",
+        ));
     }
     let row = list_local(app_handle)
         .into_iter()
@@ -877,9 +906,37 @@ fn apply_local_pnpm_switch<R: tauri::Runtime>(
     match row {
         Some(row) => Ok((row, value)),
         None => {
-            let _ = rollback_local_pnpm_switch(app_handle, &old_setting, &attempted);
-            Err("CORE_SWITCH_CHANGED: active local core does not match the verified core".to_string())
+            Err(local_pnpm_switch_failure(
+                app_handle,
+                &old_setting,
+                &attempted,
+                "CORE_SWITCH_CHANGED: active local core does not match the verified core",
+            ))
         }
+    }
+}
+
+#[derive(Debug)]
+struct LocalPnpmSwitchFailure {
+    message: String,
+    rollback_ok: bool,
+}
+
+fn local_pnpm_switch_failure<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    old_setting: &config::Setting,
+    attempted: &config::Setting,
+    message: &str,
+) -> LocalPnpmSwitchFailure {
+    match rollback_local_pnpm_switch(app_handle, old_setting, attempted) {
+        Ok(()) => LocalPnpmSwitchFailure {
+            message: message.to_string(),
+            rollback_ok: true,
+        },
+        Err(rollback_error) => LocalPnpmSwitchFailure {
+            message: format!("{message}; rollback failed: {rollback_error}"),
+            rollback_ok: false,
+        },
     }
 }
 
@@ -2097,7 +2154,12 @@ mod tests {
         )
         .unwrap();
         let error = apply_local_pnpm_switch(app, &expected).unwrap_err();
-        assert!(error.starts_with("CORE_SWITCH_CHANGED:"), "{error}");
+        assert!(
+            error.message.starts_with("CORE_SWITCH_CHANGED:"),
+            "{}",
+            error.message
+        );
+        assert!(error.rollback_ok);
         let rolled_back = config::get_store_dat_setting(app);
         assert_eq!(rolled_back.active_core.as_deref(), Some("app"));
         assert_eq!(rolled_back.package_manager, "auto");
