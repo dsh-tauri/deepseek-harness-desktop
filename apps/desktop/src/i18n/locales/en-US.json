@@ -812,5 +812,6 @@
   "core.switch_local_pnpm_failed": "Failed to switch to local pnpm core",
   "core.package_manager_restart_hint": "Package manager preference updated; restarting the service to switch the local core...",
   "core.pnpm_bundled_policy": "The current toolchain mode requires the bundled runtime; using the bundled pnpm v{{version}}.",
-  "core.switch_local_pnpm_shim_failed": "Failed to refresh CLI shims after switching cores; the previous setting was restored. Check the command directory permissions and retry."
+  "core.switch_local_pnpm_shim_failed": "Failed to refresh CLI shims after switching cores; the previous setting was restored. Check the command directory permissions and retry.",
+  "core.package_manager_in_use": "Other profiles are still using the core. Close other profile windows before changing the package manager preference."
 }

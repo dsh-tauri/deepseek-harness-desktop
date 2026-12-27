@@ -427,14 +427,17 @@ pub fn shim_paths<R: Runtime>(
     let pnpm_native = toolchain.pnpm.native && pnpm_cli.is_some();
     let tool_node_electron = toolchain.node.source == crate::service::toolchain::ToolSource::Bundled;
     let preference = config::package_manager_preference(app_handle);
-    let preferred_local_core = preference.is_explicit().then(|| {
-        let layout = if preference.prefers_pnpm() {
-            crate::service::core::LocalCoreLayout::Pnpm
-        } else {
-            crate::service::core::LocalCoreLayout::Npm
-        };
-        crate::service::core::local_core_for_layout(app_handle, layout)
-    }).flatten();
+    let preferred_local_core = (preference.is_explicit()
+        && crate::service::core::active_source(app_handle) == crate::service::core::CoreSource::Local)
+        .then(|| {
+            let layout = if preference.prefers_pnpm() {
+                crate::service::core::LocalCoreLayout::Pnpm
+            } else {
+                crate::service::core::LocalCoreLayout::Npm
+            };
+            crate::service::core::local_core_for_layout(app_handle, layout)
+        })
+        .flatten();
     let prefer_baked_dsh = preferred_local_core.is_some();
     let dsh_bin = preferred_local_core
         .map(|core| core.bin)

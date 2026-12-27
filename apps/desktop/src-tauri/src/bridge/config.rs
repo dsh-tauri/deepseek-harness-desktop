@@ -453,6 +453,10 @@ pub async fn set_package_manager(
         cli::with_cli_sync(|| {
             let active_local =
                 crate::service::core::active_source(&handle) == crate::service::core::CoreSource::Local;
+            let current_preference = config::get_store_dat_setting(&handle).package_manager;
+            if active_local && normalized != current_preference {
+                crate::service::workflow::instances::require_exclusive_profile()?;
+            }
             let before = active_local.then(|| crate::service::core::active_dsh_binary(&handle));
             let status = apply_toolchain_setting_locked(&handle, None, |setting| {
                 setting.package_manager = normalized;

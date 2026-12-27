@@ -403,10 +403,14 @@ fn pnpm_global_roots() -> Vec<PathBuf> {
     )
 }
 
-fn probe_pnpm_roots() -> Option<PathBuf> {
-    pnpm_global_roots()
-        .iter()
-        .find_map(|root| probe_pnpm_global(root))
+fn pnpm_core_from_root_dirs(roots: &[PathBuf]) -> Option<LocalCore> {
+    roots.iter().find_map(|root| {
+        probe_pnpm_global(root).and_then(|dir| build_local_core(dir, LocalCoreLayout::Pnpm))
+    })
+}
+
+fn pnpm_core_from_roots() -> Option<LocalCore> {
+    pnpm_core_from_root_dirs(&pnpm_global_roots())
 }
 
 /// 由 dsh 可执行文件路径推导候选"安装前缀"（npm/pnpm 全局安装根目录）：
@@ -508,7 +512,7 @@ fn pnpm_core_at(bin: &Path) -> Option<LocalCore> {
 fn local_core_from_bins_and_root(
     bins: &[PathBuf],
     preference: PackageManagerPreference,
-    pnpm_root: impl FnOnce() -> Option<PathBuf>,
+    pnpm_root: impl FnOnce() -> Option<LocalCore>,
 ) -> Option<LocalCore> {
     match preference {
         PackageManagerPreference::Auto => {
@@ -522,7 +526,7 @@ fn local_core_from_bins_and_root(
         PackageManagerPreference::Pnpm => bins
             .iter()
             .find_map(|bin| pnpm_core_at(bin))
-            .or_else(|| pnpm_root().and_then(|dir| build_local_core(dir, LocalCoreLayout::Pnpm)))
+            .or_else(pnpm_root)
             .or_else(|| bins.iter().find_map(|bin| npm_core_at(bin))),
     }
 }
@@ -532,7 +536,7 @@ fn local_core_with_preference<R: Runtime>(
     preference: PackageManagerPreference,
 ) -> Option<LocalCore> {
     let bins = dsh_bin_candidates(app_handle);
-    local_core_from_bins_and_root(&bins, preference, probe_pnpm_roots)
+    local_core_from_bins_and_root(&bins, preference, pnpm_core_from_roots)
 }
 
 /// 本地核心：包目录 + 版本 + bin.js 入口。任一环节缺失视为不存在。
@@ -545,20 +549,20 @@ pub(crate) fn local_core_for_layout<R: Runtime>(
     layout: LocalCoreLayout,
 ) -> Option<LocalCore> {
     let bins = dsh_bin_candidates(app_handle);
-    local_core_for_layout_from_bins(&bins, layout, probe_pnpm_roots)
+    local_core_for_layout_from_bins(&bins, layout, pnpm_core_from_roots)
 }
 
 fn local_core_for_layout_from_bins(
     bins: &[PathBuf],
     layout: LocalCoreLayout,
-    pnpm_root: impl FnOnce() -> Option<PathBuf>,
+    pnpm_root: impl FnOnce() -> Option<LocalCore>,
 ) -> Option<LocalCore> {
     match layout {
         LocalCoreLayout::Npm => bins.iter().find_map(|bin| npm_core_at(bin)),
         LocalCoreLayout::Pnpm => bins
             .iter()
             .find_map(|bin| pnpm_core_at(bin))
-            .or_else(|| pnpm_root().and_then(|dir| build_local_core(dir, LocalCoreLayout::Pnpm))),
+            .or_else(pnpm_root),
     }
 }
 
@@ -1317,7 +1321,7 @@ mod tests {
         let core = local_core_from_bins_and_root(
             std::slice::from_ref(&npm_bin),
             PackageManagerPreference::Pnpm,
-            || Some(pnpm_pkg.clone()),
+            || build_local_core(pnpm_pkg.clone(), LocalCoreLayout::Pnpm),
         )
         .expect("pnpm global root must win over npm bin fallback");
         assert_eq!(core.package_dir, pnpm_pkg);
@@ -1336,7 +1340,7 @@ mod tests {
         let auto = local_core_from_bins_and_root(
             std::slice::from_ref(&npm_bin),
             PackageManagerPreference::Auto,
-            || Some(pnpm_pkg.clone()),
+            || build_local_core(pnpm_pkg.clone(), LocalCoreLayout::Pnpm),
         )
         .expect("auto keeps bin order");
         assert_eq!(auto.package_dir, npm_pkg);
@@ -1350,6 +1354,28 @@ mod tests {
         .expect("pnpm bin candidate wins before root probing");
         assert_eq!(bin_first.package_dir, pnpm_pkg);
         assert_eq!(bin_first.layout, LocalCoreLayout::Pnpm);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pnpm_global_roots_skip_incomplete_core_and_continue() {
+        let root = temp_dir("pm-root-dirs");
+        let broken_root = root.join("broken-home");
+        let broken_pkg = broken_root.join(
+            "global/v11/366a1d-18f20063dec3b9c2-0/node_modules/@deepseek-ai/dsh",
+        );
+        std::fs::create_dir_all(&broken_pkg).unwrap();
+        std::fs::write(
+            broken_pkg.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.9"}"#,
+        )
+        .unwrap();
+        let (_, valid_pkg) = pnpm_fixture(&root);
+        let valid_root = root.join("pnpm-home");
+        let core = pnpm_core_from_root_dirs(&[broken_root, valid_root])
+            .expect("incomplete root must not hide later valid root");
+        assert_eq!(core.package_dir, valid_pkg);
+        assert_eq!(core.layout, LocalCoreLayout::Pnpm);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

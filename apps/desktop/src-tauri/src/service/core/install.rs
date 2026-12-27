@@ -109,6 +109,16 @@ pub(crate) async fn install_into_with_registry(
             .filter(|path| path.is_file())
             .map(|path| (path, pnpm.native))
     });
+    let scanned_user_pnpm = if preference.prefers_pnpm()
+        && preferred_user_pnpm.is_none()
+        && resolved_pnpm
+            .as_ref()
+            .is_some_and(|pnpm| pnpm.source == crate::service::toolchain::ToolSource::UserEnv)
+    {
+        crate::service::toolchain::resolved_user_pnpm_for_core_install(app)
+    } else {
+        None
+    };
     let resolved_bundled = if preference.prefers_pnpm() {
         match resolved_pnpm.as_ref() {
             Some(pnpm)
@@ -126,7 +136,7 @@ pub(crate) async fn install_into_with_registry(
     } else {
         None
     };
-    let (program, prefix) = if let Some((path, native)) = preferred_user_pnpm {
+    let (program, prefix) = if let Some((path, native)) = preferred_user_pnpm.or(scanned_user_pnpm) {
         if native {
             (path, None)
         } else {

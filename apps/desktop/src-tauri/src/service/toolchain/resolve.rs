@@ -427,6 +427,66 @@ pub fn detect_user_toolchain(
     (user_node, user_npm)
 }
 
+struct MinimumPnpmProbe<'a> {
+    inner: &'a dyn ToolchainProbe,
+    minimum: semver::Version,
+}
+
+impl ToolchainProbe for MinimumPnpmProbe<'_> {
+    fn node(&self, path: &Path) -> ProbeOutcome {
+        self.inner.node(path)
+    }
+
+    fn bundled_node(&self, path: &Path) -> ProbeOutcome {
+        self.inner.bundled_node(path)
+    }
+
+    fn npm(&self, node: Option<&Path>, cli: &Path) -> ProbeOutcome {
+        self.inner.npm(node, cli)
+    }
+
+    fn pnpm(&self, node: Option<&Path>, entry: &Path, native: bool) -> ProbeOutcome {
+        let outcome = self.inner.pnpm(node, entry, native);
+        let acceptable = outcome
+            .version
+            .as_deref()
+            .and_then(|version| semver::Version::parse(version).ok())
+            .is_some_and(|version| version >= self.minimum);
+        if outcome.compatible && !acceptable {
+            return ProbeOutcome {
+                version: outcome.version,
+                compatible: false,
+                reason: Some(format!(
+                    "pnpm version is below required {}",
+                    self.minimum
+                )),
+                stderr: outcome.stderr,
+                electron: outcome.electron,
+            };
+        }
+        outcome
+    }
+}
+
+/// 扫描用户 pnpm 候选，跳过低于 `minimum` 或无法解析版本的候选，返回第一个满足完整版本门槛的候选。
+pub fn detect_user_pnpm_at_least(
+    inputs: &ToolchainInputs,
+    probe: &dyn ToolchainProbe,
+    minimum: &semver::Version,
+) -> Option<(PathBuf, String, bool)> {
+    let wrapped = MinimumPnpmProbe {
+        inner: probe,
+        minimum: minimum.clone(),
+    };
+    let probe_node = inputs
+        .bundled_node
+        .as_deref()
+        .or_else(|| inputs.selected.node.as_deref().map(Path::new));
+    let mut candidates = Vec::new();
+    let (pnpm, _) = detect_user_pnpm(inputs, &wrapped, probe_node, &mut candidates);
+    pnpm
+}
+
 fn takeover_flags(
     user_detected: bool,
     preferred: bool,
@@ -1297,5 +1357,27 @@ mod tests {
             status.diagnostics.get("pnpm_preference").map(String::as_str),
             Some("bundled_policy")
         );
+    }
+
+    #[test]
+    fn pnpm_candidate_scan_skips_older_versions_for_minimum_core_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let user_node = touch_node(root, "user-bin");
+        let old_pnpm = touch(root, "first/node_modules/pnpm/bin/pnpm.cjs");
+        let new_pnpm = touch(root, "second/node_modules/pnpm/bin/pnpm.cjs");
+        let mut inputs = base_inputs(root);
+        inputs.path_dirs = vec![root.join("first"), root.join("second")];
+        let probe = FakeProbe::default()
+            .node_ok(&user_node, "24.24.0")
+            .pnpm_ok(&old_pnpm, "10.25.9")
+            .pnpm_ok(&new_pnpm, "10.26.0");
+        let minimum = semver::Version::new(10, 26, 0);
+        let (path, version, _native) = detect_user_pnpm_at_least(&inputs, &probe, &minimum)
+            .expect("newer pnpm candidate must be selected");
+        assert_eq!(path, new_pnpm);
+        assert_eq!(version, "10.26.0");
+        let too_high = semver::Version::new(11, 0, 0);
+        assert!(detect_user_pnpm_at_least(&inputs, &probe, &too_high).is_none());
     }
 }

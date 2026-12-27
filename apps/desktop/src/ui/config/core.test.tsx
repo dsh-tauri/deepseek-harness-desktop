@@ -929,6 +929,26 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
     }))
   })
 
+  it('其他档案仍在使用核心时提示先关闭其他档案窗口', async () => {
+    renderCore()
+
+    const trigger = await screen.findByTestId('dsh-core-package-manager-select')
+    const select = trigger.closest('[data-slot="select"]')!.querySelector('select')! as HTMLSelectElement
+    await waitFor(() => expect(select.disabled).toBe(false))
+    const fallback = mocks.invoke.getMockImplementation()!
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'set_package_manager')
+        throw new Error('CORE_IN_USE: close windows using other profiles before changing shared core or data files')
+      return fallback(command, args)
+    })
+    fireEvent.change(select, { target: { value: 'pnpm' } })
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.package_manager_save_failed'], {
+      variant: 'danger',
+      description: enUS['core.package_manager_in_use'],
+    }))
+  })
+
   it('检测到本地 pnpm 核心且使用托管核心时显示切换入口，确认后切换并重启', async () => {
     cores = [
       { ...localFixture, packageManager: 'pnpm', active: false },

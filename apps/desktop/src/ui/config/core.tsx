@@ -118,7 +118,11 @@ export function ConfigCore() {
     },
     onError: (err) => {
       console.error('[ConfigCore] set package manager failed:', err)
-      toast(t('core.package_manager_save_failed'), { variant: 'danger' })
+      const message = err instanceof Error ? err.message : String(err)
+      toast(t('core.package_manager_save_failed'), {
+        variant: 'danger',
+        ...(message.startsWith('CORE_IN_USE') ? { description: t('core.package_manager_in_use') } : {}),
+      })
     },
   })
   const switchLocalPnpm = useMutation({
