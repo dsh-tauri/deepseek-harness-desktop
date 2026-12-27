@@ -772,5 +772,6 @@
   "core.package_manager_restart_hint": "包管理器偏好已更新，正在重启服务以切换本地核心…",
   "core.pnpm_bundled_policy": "当前工具链模式要求使用 DSH 自带运行时，将使用自带 pnpm v{{version}}。",
   "core.switch_local_pnpm_shim_failed": "切换核心后刷新命令行 shim 失败，已恢复原设置；请检查命令目录权限后重试。",
-  "core.package_manager_in_use": "其他档案仍在使用核心，请先关闭其他档案窗口后再修改包管理器偏好。"
+  "core.package_manager_in_use": "其他档案仍在使用核心，请先关闭其他档案窗口后再修改包管理器偏好。",
+  "core.switch_local_pnpm_changed": "本地 pnpm 核心在确认期间已变化，请刷新核心列表后重试。"
 }

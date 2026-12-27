@@ -126,7 +126,8 @@ export function ConfigCore() {
     },
   })
   const switchLocalPnpm = useMutation({
-    mutationFn: () => invoke<HarnessCore>('switch_to_local_pnpm_core'),
+    mutationFn: (expected: { expectedVersion: string, expectedDir: string }) =>
+      invoke<HarnessCore>('switch_to_local_pnpm_core', expected),
     onSuccess: invalidate,
   })
 
@@ -654,14 +655,21 @@ export function ConfigCore() {
       return
     }
     try {
-      await runBusy('local-pnpm', () => switchLocalPnpm.mutateAsync())
+      let switched: HarnessCore | undefined
+      await runBusy('local-pnpm', async () => {
+        switched = await switchLocalPnpm.mutateAsync({
+          expectedVersion: localPnpmCore.version,
+          expectedDir: localPnpmCore.dir,
+        })
+      })
+      const activatedVersion = switched?.version || version
       try {
         await store.setting.refresh()
       }
       catch (refreshError) {
         console.error('[ConfigCore] failed to refresh settings after local pnpm switch:', refreshError)
       }
-      const key = toast(t('core.activate_toast', { version }), {
+      const key = toast(t('core.activate_toast', { version: activatedVersion }), {
         variant: 'accent',
         description: t('core.switch_restart_hint'),
         timeout: 10_000,
@@ -694,6 +702,12 @@ export function ConfigCore() {
         toast(t('core.switch_local_pnpm_shim_failed'), {
           variant: 'danger',
           description: message,
+          timeout: 10_000,
+        })
+      }
+      else if (message.startsWith('CORE_SWITCH_CHANGED')) {
+        toast(t('core.switch_local_pnpm_changed'), {
+          variant: 'warning',
           timeout: 10_000,
         })
       }

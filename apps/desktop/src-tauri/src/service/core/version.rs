@@ -759,6 +759,9 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
     } else {
         return Err(format!("CORE_INVALID_ID: {id}"));
     }
+    if let Err(error) = crate::service::cli::sync_from_settings(app_handle) {
+        log::warn!("CLI shim sync after core switch failed: {error}");
+    }
     // 先释放切换锁再构造回包：重启流程要拿同一把锁与启动串行化，而回包已是纯本地
     // 构造（`list_local`），不必也不该在锁内多做一步。
     drop(transition_guard);
@@ -773,12 +776,30 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
 
 /// 改用本地 pnpm 核心：停止当前引擎，把包管理器偏好与活动核心一次性切到本地 pnpm 安装，
 /// 并同步 CLI shim；不重建或改动任何托管核心目录（issue #1834）。
-pub async fn switch_to_local_pnpm_core(app_handle: &AppHandle) -> Result<HarnessCore, String> {
+pub async fn switch_to_local_pnpm_core(
+    app_handle: &AppHandle,
+    expected_version: Option<&str>,
+    expected_dir: Option<&str>,
+) -> Result<HarnessCore, String> {
     let transition_guard = workflow::acquire_core_transition().await?;
     workflow::instances::require_exclusive_profile()?;
-    let core = resolve_local_pnpm_core(app_handle)?;
+    let core = resolve_local_pnpm_core(app_handle, expected_version, expected_dir)?;
     let was_running = workflow::has_owned_process();
-    stop_harness_for_core_switch(app_handle).await?;
+    if let Err(error) = stop_harness_for_core_switch(app_handle).await {
+        drop(transition_guard);
+        let mut message = error;
+        if was_running && !workflow::has_owned_process() {
+            match workflow::start(app_handle.clone()).await {
+                Ok(()) => message.push_str("; previous core was restarted"),
+                Err(restart) => {
+                    message.push_str(&format!(
+                        "; restarting the previous core failed: {restart}"
+                    ))
+                }
+            }
+        }
+        return Err(message);
+    }
     let old_setting = config::get_store_dat_setting(app_handle);
     let mut attempted = old_setting.clone();
     attempted.active_core = Some(CoreSource::Local.as_str().to_string());
@@ -839,6 +860,8 @@ pub async fn switch_to_local_pnpm_core(app_handle: &AppHandle) -> Result<Harness
 
 fn resolve_local_pnpm_core<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
+    expected_version: Option<&str>,
+    expected_dir: Option<&str>,
 ) -> Result<LocalCore, String> {
     let Some(core) = local_core_for_layout(app_handle, LocalCoreLayout::Pnpm) else {
         return Err("CORE_LOCAL_PNPM_NOT_FOUND: no pnpm-installed local core detected".to_string());
@@ -849,6 +872,22 @@ fn resolve_local_pnpm_core<R: tauri::Runtime>(
             "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported 0.3 series; install a supported version with pnpm or select an asar core in Settings > Core",
             core.version,
         ));
+    }
+    if let Some(version) = expected_version
+        && version != core.version
+    {
+        return Err(format!(
+            "CORE_SWITCH_CHANGED: expected local pnpm core {version}, found {}",
+            core.version
+        ));
+    }
+    if let Some(dir) = expected_dir
+        && !same_dir(Path::new(dir), &core.package_dir)
+    {
+        return Err(
+            "CORE_SWITCH_CHANGED: local pnpm core path changed; refresh the core list and retry"
+                .to_string(),
+        );
     }
     Ok(core)
 }
@@ -1307,6 +1346,9 @@ pub(crate) async fn switch_format_to(
             setting.dsh_pkg_commit = commit;
         });
         record_managed_core(app_handle);
+        if let Err(error) = crate::service::cli::sync_from_settings(app_handle) {
+            log::warn!("CLI shim sync after core format switch failed: {error}");
+        }
         return Ok(());
     }
 
@@ -1365,6 +1407,9 @@ pub(crate) async fn switch_format_to(
         setting.active_core = Some(CoreSource::App.as_str().to_string());
         setting.dsh_core_version = Some(version);
     });
+    if let Err(error) = crate::service::cli::sync_from_settings(app_handle) {
+        log::warn!("CLI shim sync after core format switch failed: {error}");
+    }
     Ok(())
 }
 
@@ -2140,7 +2185,19 @@ mod tests {
         assert_eq!(local_row.version, version);
         assert_eq!(active_source(app), CoreSource::App);
 
-        let expected = resolve_local_pnpm_core(app).unwrap();
+        let expected = resolve_local_pnpm_core(app, None, None).unwrap();
+        let mismatch_version =
+            resolve_local_pnpm_core(app, Some("9.9.9"), None).unwrap_err();
+        assert!(
+            mismatch_version.starts_with("CORE_SWITCH_CHANGED:"),
+            "{mismatch_version}"
+        );
+        let mismatch_dir =
+            resolve_local_pnpm_core(app, None, Some("/wrong/core/path")).unwrap_err();
+        assert!(
+            mismatch_dir.starts_with("CORE_SWITCH_CHANGED:"),
+            "{mismatch_dir}"
+        );
         let parsed = semver::Version::parse(&version).unwrap();
         let changed_version = format!(
             "{}.{}.{}",
@@ -2173,7 +2230,7 @@ mod tests {
             format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}"}}"#),
         )
         .unwrap();
-        let expected = resolve_local_pnpm_core(app).unwrap();
+        let expected = resolve_local_pnpm_core(app, None, None).unwrap();
         let (switched, _value) = apply_local_pnpm_switch(app, &expected).unwrap();
         assert_eq!(switched.source, CoreSource::Local);
         assert!(switched.active);
@@ -2206,7 +2263,7 @@ mod tests {
         );
 
         std::fs::remove_dir_all(&pnpm_home).unwrap();
-        let error = resolve_local_pnpm_core(app).unwrap_err();
+        let error = resolve_local_pnpm_core(app, None, None).unwrap_err();
         assert!(
             error.starts_with("CORE_LOCAL_PNPM_NOT_FOUND:"),
             "{error}"

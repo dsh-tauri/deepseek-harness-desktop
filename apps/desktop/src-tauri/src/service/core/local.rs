@@ -332,13 +332,17 @@ fn probe_package_dir(prefix: &Path) -> Option<PathBuf> {
     p.join("package.json").is_file().then_some(p)
 }
 
-fn probe_pnpm_global(prefix: &Path) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(prefix.join("global")).ok()?;
+fn pnpm_global_candidates(prefix: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(prefix.join("global")) else {
+        return Vec::new();
+    };
     let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     versions.sort_by_key(|dir| std::cmp::Reverse(version_key(dir)));
+    let mut candidates = Vec::new();
     for version in versions {
         if let Some(dir) = probe_package_dir(&version) {
-            return Some(dir);
+            candidates.push(dir);
+            continue;
         }
         let Ok(entries) = std::fs::read_dir(&version) else {
             continue;
@@ -354,11 +358,15 @@ fn probe_pnpm_global(prefix: &Path) -> Option<PathBuf> {
         children.sort();
         for (_, child) in children {
             if let Some(dir) = probe_package_dir(&child) {
-                return Some(dir);
+                candidates.push(dir);
             }
         }
     }
-    None
+    candidates
+}
+
+fn probe_pnpm_global(prefix: &Path) -> Option<PathBuf> {
+    pnpm_global_candidates(prefix).into_iter().next()
 }
 
 fn pnpm_home_roots(
@@ -403,10 +411,14 @@ fn pnpm_global_roots() -> Vec<PathBuf> {
     )
 }
 
+fn pnpm_core_in_prefix(prefix: &Path) -> Option<LocalCore> {
+    pnpm_global_candidates(prefix)
+        .into_iter()
+        .find_map(|dir| build_local_core(dir, LocalCoreLayout::Pnpm))
+}
+
 fn pnpm_core_from_root_dirs(roots: &[PathBuf]) -> Option<LocalCore> {
-    roots.iter().find_map(|root| {
-        probe_pnpm_global(root).and_then(|dir| build_local_core(dir, LocalCoreLayout::Pnpm))
-    })
+    roots.iter().find_map(|root| pnpm_core_in_prefix(root))
 }
 
 fn pnpm_core_from_roots() -> Option<LocalCore> {
@@ -506,7 +518,9 @@ fn npm_core_at(bin: &Path) -> Option<LocalCore> {
 }
 
 fn pnpm_core_at(bin: &Path) -> Option<LocalCore> {
-    probe_pnpm_package_dir(bin).and_then(|dir| build_local_core(dir, LocalCoreLayout::Pnpm))
+    prefix_candidates(bin)
+        .iter()
+        .find_map(|prefix| pnpm_core_in_prefix(prefix))
 }
 
 fn local_core_from_bins_and_root(
@@ -537,6 +551,13 @@ fn local_core_with_preference<R: Runtime>(
 ) -> Option<LocalCore> {
     let bins = dsh_bin_candidates(app_handle);
     local_core_from_bins_and_root(&bins, preference, pnpm_core_from_roots)
+}
+
+pub(crate) fn local_core_for_preference<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    preference: PackageManagerPreference,
+) -> Option<LocalCore> {
+    local_core_with_preference(app_handle, preference)
 }
 
 /// 本地核心：包目录 + 版本 + bin.js 入口。任一环节缺失视为不存在。
@@ -1376,6 +1397,48 @@ mod tests {
             .expect("incomplete root must not hide later valid root");
         assert_eq!(core.package_dir, valid_pkg);
         assert_eq!(core.layout, LocalCoreLayout::Pnpm);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn incomplete_pnpm_candidate_in_same_root_does_not_shadow_later_hash() {
+        let root = temp_dir("pm-same-root-order");
+        let pnpm_root = root.join("pnpm-home");
+        let incomplete = pnpm_root.join(
+            "global/v11/000-incomplete/node_modules/@deepseek-ai/dsh",
+        );
+        std::fs::create_dir_all(&incomplete).unwrap();
+        std::fs::write(
+            incomplete.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.9"}"#,
+        )
+        .unwrap();
+        let valid_pkg =
+            pnpm_root.join("global/v11/zzz-valid/node_modules/@deepseek-ai/dsh");
+        write_local_core(&valid_pkg, "0.3.2");
+        let bin = pnpm_root.join("bin/dsh");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(&bin, "wrapper").unwrap();
+
+        let core = pnpm_core_from_root_dirs(std::slice::from_ref(&pnpm_root))
+            .expect("later valid hash in same root");
+        assert_eq!(core.package_dir, valid_pkg);
+        let core = pnpm_core_at(&bin).expect("bin lookup scans all candidates in same root");
+        assert_eq!(core.package_dir, valid_pkg);
+        let core = local_core_for_layout_from_bins(
+            std::slice::from_ref(&bin),
+            LocalCoreLayout::Pnpm,
+            || None,
+        )
+        .expect("strict layout lookup skips incomplete same-root candidate");
+        assert_eq!(core.package_dir, valid_pkg);
+        let core = local_core_from_bins_and_root(
+            &[bin],
+            PackageManagerPreference::Pnpm,
+            || None,
+        )
+        .expect("explicit preference skips incomplete same-root candidate");
+        assert_eq!(core.package_dir, valid_pkg);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

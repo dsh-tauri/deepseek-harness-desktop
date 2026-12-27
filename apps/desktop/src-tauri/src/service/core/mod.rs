@@ -11,7 +11,7 @@ pub(crate) use install::install_into_with_registry;
 pub(crate) use legacy::is_directory_core;
 pub use legacy::retire_directory_core;
 pub use local::{local_core_package_dir, update_local_core};
-pub(crate) use local::{LocalCoreLayout, local_core_for_layout};
+pub(crate) use local::{LocalCoreLayout, local_core_for_layout, local_core_for_preference};
 pub(crate) use native::prepare_native_bridge;
 pub(crate) use runtime::prepare_active_runtime;
 #[allow(unused_imports)]

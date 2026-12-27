@@ -963,7 +963,10 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
     const dialog = await findDialog()
     fireEvent.click(within(dialog).getByRole('button', { name: enUS['core.switch_local_pnpm'] }))
 
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('switch_to_local_pnpm_core'))
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('switch_to_local_pnpm_core', {
+      expectedVersion: minimum,
+      expectedDir: '/fixture/local',
+    }))
     await waitFor(() => expect(mocks.settingRefresh).toHaveBeenCalled())
     await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
     expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
@@ -1024,6 +1027,25 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.switch_local_pnpm_shim_failed'], {
       variant: 'danger',
       description: 'CORE_SWITCH_SHIM_SYNC_FAILED: access denied',
+      timeout: 10_000,
+    }))
+    expect(mocks.restart).not.toHaveBeenCalled()
+  })
+
+  it('确认期间本地 pnpm 核心变化时提示刷新并重试', async () => {
+    cores = [
+      { ...localFixture, packageManager: 'pnpm', active: false },
+      { ...managedFixture, active: true },
+    ]
+    switchLocalPnpmError = `CORE_SWITCH_CHANGED: expected local pnpm core ${minimum}, found ${nextPatch}`
+    renderCore()
+
+    fireEvent.click(await screen.findByTestId('dsh-core-switch-local-pnpm'))
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: enUS['core.switch_local_pnpm'] }))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.switch_local_pnpm_changed'], {
+      variant: 'warning',
       timeout: 10_000,
     }))
     expect(mocks.restart).not.toHaveBeenCalled()

@@ -415,10 +415,24 @@ fn package_manager_status(
 
 fn package_manager_restart_required(
     before: Option<&std::path::Path>,
-    after_is_local: bool,
     after: Option<&std::path::Path>,
+    running: bool,
 ) -> bool {
-    before.is_some_and(|before| !after_is_local || after != Some(before))
+    running && before != after
+}
+
+fn effective_local_entry<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    preference: config::PackageManagerPreference,
+) -> Option<std::path::PathBuf> {
+    let setting = config::get_store_dat_setting(app_handle);
+    if setting.active_core.as_deref() == Some("app") {
+        return None;
+    }
+    let core = crate::service::core::local_core_for_preference(app_handle, preference)?;
+    let baseline = config::manifest::minimum_dsh_version(app_handle);
+    crate::service::core::core_supports_bundled_plugins(&core.version, baseline.as_deref())
+        .then_some(core.bin)
 }
 
 #[tauri::command]
@@ -441,6 +455,7 @@ pub async fn get_package_manager_status(
 /// 保存包管理器偏好（`auto` / `npm` / `pnpm`），同步重写 CLI shim 并返回最新解析状态。
 #[tauri::command]
 pub async fn set_package_manager(
+    window: crate::Window,
     app_handle: AppHandle,
     package_manager: String,
 ) -> Result<PackageManagerStatus, String> {
@@ -449,27 +464,30 @@ pub async fn set_package_manager(
         return Err(format!("PACKAGE_MANAGER_INVALID: {package_manager}"));
     }
     let handle = app_handle.clone();
+    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
     tauri::async_runtime::spawn_blocking(move || {
-        cli::with_cli_sync(|| {
-            let active_local =
-                crate::service::core::active_source(&handle) == crate::service::core::CoreSource::Local;
-            let current_preference = config::get_store_dat_setting(&handle).package_manager;
-            if active_local && normalized != current_preference {
-                crate::service::workflow::instances::require_exclusive_profile()?;
-            }
-            let before = active_local.then(|| crate::service::core::active_dsh_binary(&handle));
-            let status = apply_toolchain_setting_locked(&handle, None, |setting| {
-                setting.package_manager = normalized;
-            })?;
-            let after_is_local =
-                crate::service::core::active_source(&handle) == crate::service::core::CoreSource::Local;
-            let after = after_is_local.then(|| crate::service::core::active_dsh_binary(&handle));
-            let restart_required = package_manager_restart_required(
-                before.as_deref(),
-                after_is_local,
-                after.as_deref(),
-            );
-            Ok(package_manager_status(status, restart_required))
+        crate::service::workflow::instances::scope_sync(profile, || {
+            cli::with_cli_sync(|| {
+                let current_preference =
+                    config::get_store_dat_setting(&handle).package_manager_preference();
+                let target_preference =
+                    config::PackageManagerPreference::parse(&normalized).unwrap_or_default();
+                let before = effective_local_entry(&handle, current_preference);
+                let after = effective_local_entry(&handle, target_preference);
+                let changes_local_entry = before != after;
+                if changes_local_entry {
+                    crate::service::workflow::instances::require_exclusive_profile()?;
+                }
+                let status = apply_toolchain_setting_locked(&handle, None, |setting| {
+                    setting.package_manager = normalized;
+                })?;
+                let restart_required = package_manager_restart_required(
+                    before.as_deref(),
+                    after.as_deref(),
+                    crate::service::workflow::has_owned_process(),
+                );
+                Ok(package_manager_status(status, restart_required))
+            })
         })
     })
     .await
@@ -482,14 +500,16 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn package_manager_restart_is_required_only_when_active_local_core_changes() {
+    fn package_manager_restart_is_required_only_when_running_and_local_entry_changes() {
         let npm = Path::new("/cores/npm/bin.js");
         let pnpm = Path::new("/cores/pnpm/bin.js");
-        assert!(!package_manager_restart_required(None, true, Some(pnpm)));
-        assert!(!package_manager_restart_required(Some(npm), true, Some(npm)));
-        assert!(package_manager_restart_required(Some(npm), true, Some(pnpm)));
-        assert!(package_manager_restart_required(Some(npm), false, None));
-        assert!(package_manager_restart_required(Some(npm), true, None));
+        assert!(package_manager_restart_required(None, Some(pnpm), true));
+        assert!(!package_manager_restart_required(None, Some(pnpm), false));
+        assert!(!package_manager_restart_required(Some(npm), Some(npm), true));
+        assert!(package_manager_restart_required(Some(npm), Some(pnpm), true));
+        assert!(!package_manager_restart_required(Some(npm), Some(pnpm), false));
+        assert!(package_manager_restart_required(Some(npm), None, true));
+        assert!(!package_manager_restart_required(Some(npm), None, false));
     }
 }
 
