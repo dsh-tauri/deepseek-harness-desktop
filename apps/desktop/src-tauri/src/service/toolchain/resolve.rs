@@ -4,7 +4,7 @@ use super::{
     CandidateCheck, ProbeOutcome, ToolInfo, ToolSource, ToolchainProbe, ToolchainStatus,
     path_is_in_dir, skip_dir,
 };
-use crate::config::{ToolTakeoverSetting, ToolchainOverrideSetting};
+use crate::config::{PackageManagerPreference, ToolTakeoverSetting, ToolchainOverrideSetting};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ const MODE_DSH_ONLY_BUNDLED: &str = "dsh_only_bundled";
 #[derive(Debug, Clone)]
 pub struct ToolchainInputs {
     pub mode: String,
+    pub package_manager: PackageManagerPreference,
     pub bin_dir: PathBuf,
     pub path_dirs: Vec<PathBuf>,
     pub home_dir: Option<PathBuf>,
@@ -743,9 +744,31 @@ pub fn resolve_with_probe(
         "pnpm_source".to_string(),
         pnpm_info.source.as_str().to_string(),
     );
+    diagnostics.insert(
+        "package_manager".to_string(),
+        inputs.package_manager.as_str().to_string(),
+    );
+    if inputs.package_manager.prefers_pnpm() {
+        let pnpm_preference = match pnpm_info.source {
+            ToolSource::Bundled => {
+                if pnpm_info.user_detected {
+                    "bundled_fallback_incompatible"
+                } else {
+                    "bundled_fallback_missing"
+                }
+            }
+            ToolSource::Missing => "missing",
+            _ => "user",
+        };
+        diagnostics.insert(
+            "pnpm_preference".to_string(),
+            pnpm_preference.to_string(),
+        );
+    }
 
     ToolchainStatus {
         mode: inputs.mode.clone(),
+        package_manager: inputs.package_manager.as_str().to_string(),
         override_paths: inputs.override_setting.clone(),
         node: node_info,
         npm: npm_info,
@@ -905,6 +928,7 @@ mod tests {
     fn base_inputs(root: &Path) -> ToolchainInputs {
         ToolchainInputs {
             mode: "auto".to_string(),
+            package_manager: PackageManagerPreference::Auto,
             bin_dir: root.join("dsh-bin"),
             path_dirs: vec![root.join("user-bin")],
             home_dir: Some(root.join("home")),
@@ -1171,5 +1195,75 @@ mod tests {
         assert_eq!(env.get("DSH_TOOLCHAIN_NODE_COMPATIBLE").map(String::as_str), Some("1"));
         let json: serde_json::Value = serde_json::from_str(env.get("DSH_TOOLCHAIN").unwrap()).unwrap();
         assert_eq!(json["npm"]["version"], "11.21.3");
+    }
+
+    #[test]
+    fn pnpm_preference_reports_user_bundled_fallback_and_missing_states() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let user_node = touch_node(root, "user-bin");
+        let user_pnpm = touch(root, "user-bin/node_modules/pnpm/bin/pnpm.cjs");
+        let bundled_node = touch_node(root, "bundled");
+        let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
+        let bundled_pnpm = touch(root, "bundled-pnpm/bin/pnpm.cjs");
+
+        let mut inputs = base_inputs(root);
+        inputs.package_manager = PackageManagerPreference::Pnpm;
+        inputs.bundled_node = Some(bundled_node.clone());
+        inputs.bundled_npm_cli = Some(bundled_npm.clone());
+        inputs.bundled_pnpm_cli = Some(bundled_pnpm.clone());
+
+        let compatible_probe = FakeProbe::default()
+            .node_ok(&user_node, "24.24.0")
+            .node_ok(&bundled_node, "22.22.0")
+            .npm_ok(&bundled_npm, "10.9.4")
+            .pnpm_ok(&user_pnpm, "11.7.0")
+            .pnpm_ok(&bundled_pnpm, "11.7.0");
+        let status = resolve_with_probe(&inputs, &compatible_probe);
+        assert_eq!(status.package_manager, "pnpm");
+        assert_eq!(status.pnpm.source, ToolSource::UserEnv);
+        assert_eq!(
+            status.diagnostics.get("package_manager").map(String::as_str),
+            Some("pnpm")
+        );
+        assert_eq!(
+            status.diagnostics.get("pnpm_preference").map(String::as_str),
+            Some("user")
+        );
+
+        let outdated_probe = FakeProbe::default()
+            .node_ok(&user_node, "24.24.0")
+            .node_ok(&bundled_node, "22.22.0")
+            .npm_ok(&bundled_npm, "10.9.4")
+            .pnpm_ok(&bundled_pnpm, "11.7.0");
+        let mut outdated_probe = outdated_probe;
+        outdated_probe.pnpm.insert(
+            norm(&user_pnpm),
+            ProbeOutcome {
+                version: Some("9.15.0".to_string()),
+                compatible: false,
+                reason: Some("pnpm 9.15.0 is below the required major 10".to_string()),
+                stderr: None,
+                electron: false,
+            },
+        );
+        let status = resolve_with_probe(&inputs, &outdated_probe);
+        assert_eq!(status.pnpm.source, ToolSource::Bundled);
+        assert_eq!(
+            status.diagnostics.get("pnpm_preference").map(String::as_str),
+            Some("bundled_fallback_incompatible")
+        );
+
+        inputs.bundled_pnpm_cli = None;
+        inputs.path_dirs = vec![root.join("missing-bin")];
+        inputs.selected.pnpm = None;
+        inputs.override_setting.pnpm = None;
+        inputs.mode = "auto".to_string();
+        let status = resolve_with_probe(&inputs, &outdated_probe);
+        assert!(!status.pnpm.compatible);
+        assert_eq!(
+            status.diagnostics.get("pnpm_preference").map(String::as_str),
+            Some("missing")
+        );
     }
 }

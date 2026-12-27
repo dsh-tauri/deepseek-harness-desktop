@@ -92,7 +92,23 @@ pub(crate) async fn install_into_with_registry(
     }
     let node = crate::service::workflow::electron_executable(app)?;
     let bundled_pnpm = config::get_pnpm_binary_path(app);
-    let (program, prefix) = if bundled_pnpm.is_file() {
+    let preferred_user_pnpm = if config::package_manager_preference(app).prefers_pnpm() {
+        let pnpm = crate::service::toolchain::resolved_pnpm(app);
+        (pnpm.compatible && pnpm.source != crate::service::toolchain::ToolSource::Bundled)
+            .then(|| pnpm.path.map(std::path::PathBuf::from))
+            .flatten()
+            .filter(|path| path.is_file())
+            .map(|path| (path, pnpm.native))
+    } else {
+        None
+    };
+    let (program, prefix) = if let Some((path, native)) = preferred_user_pnpm {
+        if native {
+            (path, None)
+        } else {
+            (node.clone(), Some(path))
+        }
+    } else if bundled_pnpm.is_file() {
         (node.clone(), Some(bundled_pnpm))
     } else if let Some(user_pnpm) = crate::service::cli::find_user_pnpm(app) {
         (user_pnpm, None)

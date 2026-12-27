@@ -389,6 +389,64 @@ pub async fn set_toolchain_mode(
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
 }
 
+/// 包管理器偏好状态：当前偏好与解析出的 npm/pnpm 工具信息（issue #1834）。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageManagerStatus {
+    pub preference: String,
+    pub npm: crate::service::toolchain::ToolInfo,
+    pub pnpm: crate::service::toolchain::ToolInfo,
+}
+
+fn package_manager_status(
+    status: crate::service::toolchain::ToolchainStatus,
+) -> PackageManagerStatus {
+    PackageManagerStatus {
+        preference: status.package_manager,
+        npm: status.npm,
+        pnpm: status.pnpm,
+    }
+}
+
+#[tauri::command]
+pub async fn get_package_manager_status(
+    app_handle: AppHandle,
+) -> Result<PackageManagerStatus, String> {
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        cli::with_cli_sync(|| {
+            Ok(package_manager_status(
+                crate::service::toolchain::resolve(&handle, None),
+            ))
+        })
+    })
+    .await
+    .map_err(|error| format!("PACKAGE_MANAGER_STATUS_FAILED: {error}"))?
+}
+
+/// 保存包管理器偏好（`auto` / `npm` / `pnpm`），同步重写 CLI shim 并返回最新解析状态。
+#[tauri::command]
+pub async fn set_package_manager(
+    app_handle: AppHandle,
+    package_manager: String,
+) -> Result<PackageManagerStatus, String> {
+    let normalized = config::normalize_package_manager(&package_manager);
+    if normalized != package_manager {
+        return Err(format!("PACKAGE_MANAGER_INVALID: {package_manager}"));
+    }
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        cli::with_cli_sync(|| {
+            let status = apply_toolchain_setting_locked(&handle, None, |setting| {
+                setting.package_manager = normalized;
+            })?;
+            Ok(package_manager_status(status))
+        })
+    })
+    .await
+    .map_err(|error| format!("PACKAGE_MANAGER_UPDATE_FAILED: {error}"))?
+}
+
 /// 设置按任务/插件作用域（`default` 或档案/插件标识）的显式工具链覆盖。
 #[tauri::command]
 pub async fn set_toolchain_override(

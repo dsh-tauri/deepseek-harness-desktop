@@ -20,6 +20,7 @@ pub(crate) use core::{commit_staged_install, remove_dir_with_retry, rename_with_
 pub(crate) use github::fetch_dsh_pkg_asset;
 // 依赖任务清单与映射回写：安装流程与启动检测共用同一组任务定义。
 pub use installable::{Dsh, InstallKind, Installable, Npm, Pnpm, record_mappings, tasks};
+pub(crate) use installable::record_dsh_mapping;
 pub use progress::ProgressTracker;
 // GitHub API 限流冷却器：任何访问 api.github.com 的服务都应收敛到这一个入口
 pub use utils::github_api;

@@ -56,6 +56,15 @@
 - 🔔 **Native notifications** — System notifications for turn completion, permission approvals, and questions, with approval actions and click-to-focus.
 - 🎨 **Personalization** — 8 palettes, local UI scaling, terminal mode, adjustable opacity, and optional frosted blur.
 
+### Package manager preference and local pnpm core
+
+The **Package manager** selector in **Settings → Core** offers `Auto (default)`, `npm`, and `pnpm`:
+
+- **Auto** keeps the existing behavior: reuse a compatible local toolchain and fall back to managed copies when missing.
+- **npm / pnpm** makes local core detection, managed dependency resolution, and the `dsh` CLI shim prefer the selected package manager. `pnpm` supports pnpm 10+ and the isolated `global/v11/<hash>/` layout introduced in pnpm 11+.
+- When `pnpm` is selected but the system pnpm is missing or older than major 10, the UI explains the reason and falls back to the pnpm bundled with DSH; if neither is usable, it shows a clear error without blocking startup.
+- When a desktop-managed core is installed and a pnpm-managed local core is detected, the Core panel offers **Use local pnpm core**: it stops the running engine, switches the active core and package manager preference to the local pnpm core, and refreshes the CLI shim without rebuilding the managed core. The local core stays active across restarts.
+
 ## Built-in plugins
 
 First-party plugins shipped with desktop resources and auto-checked/repaired at startup; the current list follows `plugins.built-in` in [manifest.jsonc](<./apps/desktop/src-tauri/resources/manifest.jsonc>):

@@ -6,7 +6,10 @@
 //! 文本或 PATH 猜测入口。
 
 use crate::config;
-use crate::{AppHandle, config::ToolchainOverrideSetting};
+use crate::{
+    AppHandle,
+    config::ToolchainOverrideSetting,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -114,6 +117,7 @@ pub struct ToolInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolchainStatus {
     pub mode: String,
+    pub package_manager: String,
     pub override_paths: ToolchainOverrideSetting,
     pub node: ToolInfo,
     pub npm: ToolInfo,
@@ -293,6 +297,7 @@ pub fn inputs_for<R: tauri::Runtime>(
         .filter(|path| path.is_file());
     ToolchainInputs {
         mode: config::normalize_toolchain_mode(&setting.toolchain_mode),
+        package_manager: setting.package_manager_preference(),
         bin_dir,
         path_dirs: user_path_dirs(),
         home_dir: config::user_home_dir(),
@@ -309,6 +314,13 @@ pub fn inputs_for<R: tauri::Runtime>(
         bundled_npm_version: None,
         bundled_pnpm_version: None,
     }
+}
+
+/// 当前设置下解析出的 pnpm 工具信息（包管理器偏好提示与依赖自愈共用）。
+pub(crate) fn resolved_pnpm<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+) -> ToolInfo {
+    resolve(app_handle, None).pnpm
 }
 
 /// 本机 PATH 上兼容的用户 Node 与伴随 npm CLI（都来自用户环境时才返回）。

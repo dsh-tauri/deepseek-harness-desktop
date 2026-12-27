@@ -50,6 +50,7 @@ export interface ToolchainToolInfo {
 
 export interface ToolchainStatus {
   mode: string
+  package_manager?: string
   override_paths?: {
     node?: string | null
     npm?: string | null
@@ -70,4 +71,10 @@ export interface ToolchainStatus {
   last_applied_at: string | null
   migration_diffs: string[]
   diagnostics: Record<string, string>
+}
+
+export interface PackageManagerStatus {
+  preference: 'auto' | 'npm' | 'pnpm'
+  npm: ToolchainToolInfo
+  pnpm: ToolchainToolInfo
 }

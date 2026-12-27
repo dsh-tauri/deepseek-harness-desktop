@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { DependenciesRootPreview, DependenciesRootStatus, HarnessCore } from '@/types'
+import type { DependenciesRootPreview, DependenciesRootStatus, HarnessCore, PackageManagerStatus } from '@/types'
 import { OverlaysProvider } from '@overlastic/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -103,6 +103,40 @@ let depsRoot: DependenciesRootStatus
 let depsPreview: DependenciesRootPreview
 let depsPick: string | null
 let depsMigrateError: string | Error | null
+let packageManagerStatus: PackageManagerStatus
+let switchLocalPnpmError: string | Error | null
+
+function makeTool(name: 'npm' | 'pnpm', path: string, version: string, extra: Record<string, unknown> = {}) {
+  return {
+    tool: name,
+    path,
+    node_path: '/opt/node/bin/node',
+    version,
+    source: 'bundled',
+    compatible: true,
+    reason: null,
+    user_detected: false,
+    user_path: null,
+    native: false,
+    takeover_enabled: true,
+    takeover_available: true,
+    takeover_disabled: false,
+    takeover_reason: null,
+    candidates_checked: [],
+    stderr: null,
+    last_effective_at: null,
+    ...extra,
+  } as PackageManagerStatus['pnpm']
+}
+
+function makePackageManagerStatus(overrides: Partial<PackageManagerStatus> = {}): PackageManagerStatus {
+  return {
+    preference: 'auto',
+    npm: makeTool('npm', 'C:/DSH/npm/npm-cli.js', '10.9.4'),
+    pnpm: makeTool('pnpm', 'C:/DSH/pnpm/pnpm.cjs', '11.7.0'),
+    ...overrides,
+  }
+}
 
 let dialogsOpened = 0
 
@@ -169,6 +203,8 @@ beforeEach(async () => {
   }
   depsPick = 'D:\\DSH deps'
   depsMigrateError = null
+  packageManagerStatus = makePackageManagerStatus()
+  switchLocalPnpmError = null
   translations = createInstance()
   await translations.init({
     lng: 'en-US',
@@ -187,6 +223,21 @@ beforeEach(async () => {
       return cores.map(core => ({ ...core }))
     if (command === 'get_core_asar')
       return coreAsar
+    if (command === 'get_package_manager_status')
+      return { ...packageManagerStatus }
+    if (command === 'set_package_manager') {
+      packageManagerStatus = {
+        ...packageManagerStatus,
+        preference: args?.packageManager as PackageManagerStatus['preference'],
+      }
+      return { ...packageManagerStatus }
+    }
+    if (command === 'switch_to_local_pnpm_core') {
+      if (switchLocalPnpmError)
+        throw switchLocalPnpmError
+      cores = cores.map(core => ({ ...core, active: core.source === 'local' && core.packageManager === 'pnpm' }))
+      return { ...cores.find(core => core.active) }
+    }
     if (command === 'get_dependencies_root_status')
       return { ...depsRoot }
     if (command === 'pick_dependencies_root')
@@ -771,5 +822,122 @@ describe('npm 渠道（ASAR 关闭）的新交互', () => {
 
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: `app-${nextPatch}` }))
     expect(mocks.coreStart).not.toHaveBeenCalled()
+  })
+})
+
+describe('包管理器偏好与本地 pnpm 核心切换', () => {
+  it('默认显示自动偏好，切换为 pnpm 时调用 set_package_manager 并展示系统 pnpm 状态', async () => {
+    renderCore()
+
+    const trigger = await screen.findByTestId('dsh-core-package-manager-select')
+    const select = trigger.closest('[data-slot="select"]')!.querySelector('select')! as HTMLSelectElement
+    await waitFor(() => expect(select.disabled).toBe(false))
+    expect(select.value).toBe('auto')
+
+    packageManagerStatus = makePackageManagerStatus({
+      preference: 'pnpm',
+      pnpm: makeTool('pnpm', '/usr/local/bin/pnpm', '11.7.0', {
+        source: 'user_env',
+        user_detected: true,
+        user_path: '/usr/local/bin/pnpm',
+      }),
+    })
+    fireEvent.change(select, { target: { value: 'pnpm' } })
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_package_manager', { packageManager: 'pnpm' }))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.package_manager_saved'], { variant: 'success' }))
+    await waitFor(() => expect(screen.getByTestId('dsh-core-pnpm-status').textContent).toBe('Using system pnpm v11.7.0.'))
+  })
+
+  it('pnpm 偏好下系统 pnpm 不兼容时提示回退到自带 pnpm', async () => {
+    packageManagerStatus = makePackageManagerStatus({
+      preference: 'pnpm',
+      pnpm: makeTool('pnpm', 'C:/DSH/pnpm/pnpm.cjs', '11.7.0', {
+        source: 'bundled',
+        user_detected: true,
+        user_path: 'C:/Users/me/AppData/Roaming/npm/pnpm.cmd',
+      }),
+    })
+    renderCore()
+
+    await waitFor(() => expect(screen.getByTestId('dsh-core-pnpm-status').textContent).toBe('The system pnpm version is incompatible (requires 10+); falling back to the bundled pnpm v11.7.0.'))
+    expect(screen.getByTestId('dsh-core-pnpm-status').className).toContain('text-warning')
+  })
+
+  it('pnpm 偏好下没有可用 pnpm 时提示缺失错误', async () => {
+    packageManagerStatus = makePackageManagerStatus({
+      preference: 'pnpm',
+      pnpm: makeTool('pnpm', 'C:/DSH/pnpm/pnpm.cjs', '', {
+        path: null,
+        version: null,
+        source: 'missing',
+        compatible: false,
+        reason: 'no compatible runtime found',
+      }),
+    })
+    renderCore()
+
+    await waitFor(() => expect(screen.getByTestId('dsh-core-pnpm-status').textContent).toBe('No usable pnpm found (requires 10+). Install pnpm or switch back to Auto to use the bundled runtime.'))
+    expect(screen.getByTestId('dsh-core-pnpm-status').className).toContain('text-danger')
+  })
+
+  it('检测到本地 pnpm 核心且使用托管核心时显示切换入口，确认后切换并重启', async () => {
+    cores = [
+      { ...localFixture, packageManager: 'pnpm', active: false },
+      { ...managedFixture, active: true },
+    ]
+    renderCore()
+
+    const banner = await screen.findByTestId('dsh-core-local-pnpm-switch')
+    expect(banner.textContent).toContain(enUS['core.switch_local_pnpm_hint'].replace('{{version}}', minimum))
+    fireEvent.click(screen.getByTestId('dsh-core-switch-local-pnpm'))
+
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: enUS['core.switch_local_pnpm'] }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('switch_to_local_pnpm_core'))
+    await waitFor(() => expect(mocks.settingRefresh).toHaveBeenCalled())
+    await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
+    expect(mocks.invoke).not.toHaveBeenCalledWith('update_local_core')
+  })
+
+  it('本地核心不是 pnpm 安装或已经是当前核心时不显示切换入口', async () => {
+    cores = [
+      { ...localFixture, packageManager: 'npm', active: false },
+      { ...managedFixture, active: true },
+    ]
+    const { unmount } = renderCore()
+    await screen.findByRole('checkbox', { name: nextPatch })
+    expect(screen.queryByTestId('dsh-core-local-pnpm-switch')).toBeNull()
+    unmount()
+
+    cores = [
+      { ...localFixture, packageManager: 'pnpm', active: true },
+      { ...managedFixture, active: false },
+    ]
+    renderCore()
+    await screen.findByText(enUS['core.package_manager'])
+    expect(screen.queryByTestId('dsh-core-local-pnpm-switch')).toBeNull()
+  })
+
+  it('切换失败且后端未找到本地 pnpm 核心时提示安装指引', async () => {
+    cores = [
+      { ...localFixture, packageManager: 'pnpm', active: false },
+      { ...managedFixture, active: true },
+    ]
+    switchLocalPnpmError = 'CORE_LOCAL_PNPM_NOT_FOUND: no pnpm-installed local core detected'
+    renderCore()
+
+    fireEvent.click(await screen.findByTestId('dsh-core-switch-local-pnpm'))
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: enUS['core.switch_local_pnpm'] }))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.local_pnpm_not_found'], {
+      variant: 'warning',
+      description: enUS['core.local_pnpm_not_found_hint'],
+      timeout: 10_000,
+    }))
+    expect(mocks.restart).not.toHaveBeenCalled()
   })
 })

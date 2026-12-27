@@ -11,6 +11,7 @@ pub(crate) use install::install_into_with_registry;
 pub(crate) use legacy::is_directory_core;
 pub use legacy::retire_directory_core;
 pub use local::{local_core_package_dir, update_local_core};
+pub(crate) use local::{LocalCoreLayout, local_core_for_layout};
 pub(crate) use native::prepare_native_bridge;
 pub(crate) use runtime::prepare_active_runtime;
 #[allow(unused_imports)]
@@ -22,7 +23,9 @@ pub(crate) use source::{
     ensure_app_core_supported, installed_core_version, recorded_core_identity,
 };
 pub(crate) use version::switch_format_to;
-pub use version::{download_version, install_version, list, remove_version, set_active};
+pub use version::{
+    download_version, install_version, list, remove_version, set_active, switch_to_local_pnpm_core,
+};
 // 目录链接实现（Windows 符号链接 → 无特权时的 junction 回退）供插件模块复用：
 // pnpm 建链后回读失败时，桌面端自行落盘内置插件入口（见 plugin::internal::materialize）。
 pub(crate) use runtime::create_directory_link;

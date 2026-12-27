@@ -71,6 +71,8 @@ pub struct HarnessCore {
     /// 是否随安装包分发（离线包把内核托管到 `$Resources/dsh`）：核心面板把它置顶并
     /// 标记「本地」，且不提供卸载——它是内网/离线环境唯一的兜底内核。
     pub bundled: bool,
+    /// 本地核心由哪个包管理器安装（`npm` | `pnpm`）；托管核心行为 None。
+    pub package_manager: Option<String>,
     pub error: Option<String>,
 }
 

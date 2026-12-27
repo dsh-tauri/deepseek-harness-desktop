@@ -1,7 +1,7 @@
 import type { InstallProgress } from '@/store/modules/harness'
-import type { DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore } from '@/types'
+import type { DependenciesRootPreview, DependenciesRootProgress, DependenciesRootStatus, HarnessCore, PackageManagerStatus } from '@/types'
 import { ArrowRotateRight, ChevronRight, CircleArrowDown as DownloadIcon, FolderOpen } from '@gravity-ui/icons'
-import { Button, Checkbox, Chip, Description, Label, Spinner, Switch } from '@heroui/react'
+import { Button, Checkbox, Chip, Description, Label, ListBox, Select, Spinner, Switch } from '@heroui/react'
 import { useOverlay } from '@overlastic/react'
 import { useToggle } from '@reause/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -26,6 +26,12 @@ import { toast } from '@/utils/toast'
 /** 迁移进度面板保留的日志行数 */
 const PROGRESS_LOG_LIMIT = 8
 
+const PACKAGE_MANAGER_OPTIONS: Array<{ id: 'auto' | 'npm' | 'pnpm', labelKey: string }> = [
+  { id: 'auto', labelKey: 'core.package_manager_auto' },
+  { id: 'npm', labelKey: 'core.package_manager_npm' },
+  { id: 'pnpm', labelKey: 'core.package_manager_pnpm' },
+]
+
 export function ConfigCore() {
   const openDialog = useOverlay(Modal)
 
@@ -41,6 +47,10 @@ export function ConfigCore() {
     queryKey: queryKeys.coreAsar,
     queryFn: () => invoke<boolean>('get_core_asar'),
   })
+  const { data: packageManagerStatus } = useQuery({
+    queryKey: queryKeys.packageManager,
+    queryFn: () => invoke<PackageManagerStatus>('get_package_manager_status').catch(() => null),
+  })
   const activeCoreAsar = asarDraft ?? coreAsar ?? true
   const storedCoreAsar = coreAsar ?? true
   const formatDraftPending = activeCoreAsar !== storedCoreAsar
@@ -55,6 +65,7 @@ export function ConfigCore() {
   })
   useInvalidateOnSettingUpdated(queryKeys.cores)
   useInvalidateOnSettingUpdated(queryKeys.coreAsar)
+  useInvalidateOnSettingUpdated(queryKeys.packageManager)
   useInvalidateOnSettingUpdated(queryKeys.dependenciesRoot)
   const formatSwitchToastRef = useRef<{ key: string, version: string } | null>(null)
 
@@ -87,12 +98,28 @@ export function ConfigCore() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.coreAsar })
     },
   })
+  const setPackageManager = useMutation({
+    mutationFn: (value: 'auto' | 'npm' | 'pnpm') => invoke<PackageManagerStatus>('set_package_manager', { packageManager: value }),
+    onSuccess: (status) => {
+      queryClient.setQueryData(queryKeys.packageManager, status)
+      invalidate()
+      toast(t('core.package_manager_saved'), { variant: 'success' })
+    },
+    onError: (err) => {
+      console.error('[ConfigCore] set package manager failed:', err)
+      toast(t('core.package_manager_save_failed'), { variant: 'danger' })
+    },
+  })
+  const switchLocalPnpm = useMutation({
+    mutationFn: () => invoke<HarnessCore>('switch_to_local_pnpm_core'),
+    onSuccess: invalidate,
+  })
 
   const cores = coreList ?? []
   const loading = isLoading
   const error = coreError ? String(coreError) : ''
   /** 操作进行中标记（任一写操作 pending） */
-  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending || busyId !== null
+  const busy = activate.isPending || uninstall.isPending || updateLocal.isPending || setCoreAsar.isPending || setPackageManager.isPending || switchLocalPnpm.isPending || busyId !== null
 
   /** 「不兼容版本」分组是否展开：默认折叠，旧版本不参与首选 */
   const [showIncompatible, setShowIncompatible] = useState(false)
@@ -119,6 +146,23 @@ export function ConfigCore() {
       return -compareVersions(a.version || a.tag, b.version || b.tag)
     })
   const localCore = cores.find(c => c.source === 'local')
+  const packageManagerPreference = packageManagerStatus?.preference ?? 'auto'
+  const pnpmTool = packageManagerStatus?.pnpm
+  const localPnpmCore = cores.find(c => c.source === 'local' && c.packageManager === 'pnpm')
+  const managedCoreInstalled = cores.some(c => c.source === 'app' && c.present && !c.bundled)
+  const showLocalPnpmSwitch = !!localPnpmCore?.present && !localPnpmCore.active && managedCoreInstalled
+  const localPnpmCoreVersion = localPnpmCore ? displayVersion(localPnpmCore) : ''
+  const pnpmPreferenceHint = packageManagerPreference !== 'pnpm' || !pnpmTool
+    ? null
+    : !pnpmTool.compatible
+        ? { tone: 'danger', key: 'core.pnpm_missing', version: '' }
+        : pnpmTool.source === 'bundled'
+          ? {
+              tone: 'warning',
+              key: pnpmTool.user_detected ? 'core.pnpm_incompatible_fallback' : 'core.pnpm_missing_fallback',
+              version: pnpmTool.version ?? '',
+            }
+          : { tone: 'muted', key: 'core.pnpm_using_user', version: pnpmTool.version ?? '' }
   /** 随包内核随安装包分发、无法重下：这类构建不允许切换核心格式 */
   const bundledBuild = cores.some(core => core.bundled)
   const localCoreActive = cores.some(core => core.active && core.source === 'local')
@@ -552,6 +596,81 @@ export function ConfigCore() {
     }
   }
 
+  function onPackageManagerChange(value: string) {
+    if (busy || value === packageManagerPreference)
+      return
+    if (value === 'auto' || value === 'npm' || value === 'pnpm')
+      setPackageManager.mutate(value)
+  }
+
+  async function onSwitchToLocalPnpm() {
+    if (busy || !localPnpmCore)
+      return
+    if (isUnsupportedLocal(localPnpmCore)) {
+      toast(t('core.local_unsupported_toast'), {
+        variant: 'warning',
+        description: t('core.local_unsupported_hint', { series: MIN_SUPPORTED_CORE_SERIES, version: MIN_SUPPORTED_CORE_VERSION }),
+        timeout: 10_000,
+      })
+      return
+    }
+    const version = displayVersion(localPnpmCore)
+    try {
+      await openDialog({
+        status: 'warning',
+        title: t('core.switch_local_pnpm_confirm_title'),
+        description: <p>{t('core.switch_local_pnpm_confirm_desc', { version })}</p>,
+        confirmText: t('core.switch_local_pnpm'),
+      })
+    }
+    catch (e) {
+      silence(e, 'core local pnpm switch: dialog cancelled')
+      return
+    }
+    try {
+      await runBusy('local-pnpm', () => switchLocalPnpm.mutateAsync())
+      try {
+        await store.setting.refresh()
+      }
+      catch (refreshError) {
+        console.error('[ConfigCore] failed to refresh settings after local pnpm switch:', refreshError)
+      }
+      const key = toast(t('core.activate_toast', { version }), {
+        variant: 'accent',
+        description: t('core.switch_restart_hint'),
+        timeout: 10_000,
+      })
+      try {
+        await store.harness.restart()
+        toast.close(key)
+      }
+      catch (e) {
+        silence(e, 'core local pnpm switch: restart failure already shown by app error state')
+      }
+    }
+    catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (message.startsWith('CORE_LOCAL_PNPM_NOT_FOUND')) {
+        toast(t('core.local_pnpm_not_found'), {
+          variant: 'warning',
+          description: t('core.local_pnpm_not_found_hint'),
+          timeout: 10_000,
+        })
+      }
+      else if (message.startsWith('CORE_LOCAL_UNSUPPORTED')) {
+        toast(t('core.local_unsupported_toast'), {
+          variant: 'warning',
+          description: t('core.local_unsupported_hint', { series: MIN_SUPPORTED_CORE_SERIES, version: MIN_SUPPORTED_CORE_VERSION }),
+          timeout: 10_000,
+        })
+      }
+      else {
+        console.error('[ConfigCore] switch to local pnpm core failed:', err)
+        toast(t('core.switch_local_pnpm_failed'), { variant: 'danger', description: message })
+      }
+    }
+  }
+
   return (
     <div className="space-y-3">
       <Panel.Header
@@ -586,6 +705,75 @@ export function ConfigCore() {
           </div>
         )}
       />
+      {/* 包管理器偏好与本地 pnpm 核心切换入口 */}
+      <div className="flex flex-col gap-2 rounded-xl border border-line/50 px-3 py-2.5" data-testid="dsh-core-package-manager">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-xs font-medium text-ink">{t('core.package_manager')}</span>
+            <Description className="text-[10px] text-muted/70">{t('core.package_manager_hint')}</Description>
+          </div>
+          <Select
+            variant="secondary"
+            aria-label={t('core.package_manager')}
+            selectedKey={packageManagerPreference}
+            onSelectionChange={(key) => {
+              if (typeof key === 'string')
+                onPackageManagerChange(key)
+            }}
+            isDisabled={setPackageManager.isPending || packageManagerStatus === undefined}
+            className="w-[170px] shrink-0"
+          >
+            <Select.Trigger data-testid="dsh-core-package-manager-select" className="min-h-8! h-8 py-0 items-center">
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                {PACKAGE_MANAGER_OPTIONS.map(option => (
+                  <ListBox.Item
+                    key={option.id}
+                    id={option.id}
+                    textValue={t(option.labelKey)}
+                    className="min-h-8!"
+                    data-testid={`dsh-core-package-manager-${option.id}`}
+                  >
+                    {t(option.labelKey)}
+                  </ListBox.Item>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
+        </div>
+        <If cond={pnpmPreferenceHint !== null && pnpmPreferenceHint !== undefined}>
+          <Description
+            className={`text-[10px] leading-4 ${pnpmPreferenceHint?.tone === 'danger' ? 'text-danger' : pnpmPreferenceHint?.tone === 'warning' ? 'text-warning' : 'text-muted/70'}`}
+            data-testid="dsh-core-pnpm-status"
+          >
+            {pnpmPreferenceHint ? t(pnpmPreferenceHint.key, { version: pnpmPreferenceHint.version }) : ''}
+          </Description>
+        </If>
+        <If cond={showLocalPnpmSwitch && !!localPnpmCore}>
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 px-2.5 py-2" data-testid="dsh-core-local-pnpm-switch">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-xs font-medium text-ink">{t('core.switch_local_pnpm')}</span>
+              <Description className="text-[10px] leading-4 text-muted/80">
+                {t('core.switch_local_pnpm_hint', { version: localPnpmCoreVersion })}
+              </Description>
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              className="h-7 shrink-0 text-xs"
+              isDisabled={busy}
+              onPress={() => void onSwitchToLocalPnpm()}
+              data-testid="dsh-core-switch-local-pnpm"
+            >
+              <If cond={busyId === 'local-pnpm' && busy} then={<Spinner size="sm" color="current" />} />
+              {t('core.switch_local_pnpm')}
+            </Button>
+          </div>
+        </If>
+      </div>
       {/* 加载 / 失败 / 列表 */}
       <Panel.Loadable loading={loading} loadingLabel={t('core.loading')} error={error}>
         <div className="flex flex-col gap-4">

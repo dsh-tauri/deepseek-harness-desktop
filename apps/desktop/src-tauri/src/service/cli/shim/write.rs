@@ -426,6 +426,19 @@ pub fn shim_paths<R: Runtime>(
         .filter(|path| path.is_file());
     let pnpm_native = toolchain.pnpm.native && pnpm_cli.is_some();
     let tool_node_electron = toolchain.node.source == crate::service::toolchain::ToolSource::Bundled;
+    let preference = config::package_manager_preference(app_handle);
+    let preferred_local_core = preference.is_explicit().then(|| {
+        let layout = if preference.prefers_pnpm() {
+            crate::service::core::LocalCoreLayout::Pnpm
+        } else {
+            crate::service::core::LocalCoreLayout::Npm
+        };
+        crate::service::core::local_core_for_layout(app_handle, layout)
+    }).flatten();
+    let prefer_baked_dsh = preferred_local_core.is_some();
+    let dsh_bin = preferred_local_core
+        .map(|core| core.bin)
+        .unwrap_or_else(|| config::get_dsh_binary_path(app_handle));
     Ok(ShimPaths {
         node_bin,
         tool_node,
@@ -448,12 +461,13 @@ pub fn shim_paths<R: Runtime>(
         node_takeover: toolchain.node.takeover_enabled,
         npm_takeover: toolchain.npm.takeover_enabled,
         pnpm_takeover: toolchain.pnpm.takeover_enabled,
-        dsh_bin: config::get_dsh_binary_path(app_handle),
+        dsh_bin,
         pnpm_bin: config::get_pnpm_binary_path(app_handle),
         bundled_git_dir: bundled_git_dir(app_handle),
         system_ca,
         user_node,
         hide_console: false,
+        prefer_baked_dsh,
     })
 }
 
@@ -698,6 +712,7 @@ fn internal_pnpm_shim_paths<R: Runtime>(app_handle: &AppHandle<R>) -> Result<Shi
         system_ca,
         user_node: None,
         hide_console: false,
+        prefer_baked_dsh: false,
     })
 }
 

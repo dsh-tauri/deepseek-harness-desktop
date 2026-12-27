@@ -28,6 +28,7 @@ export const setting = defineStore({
     plugin_registry: null as string | null,
     core_npm_registry: null as string | null,
     core_asar: true as boolean,
+    package_manager: 'auto' as string,
     language: null as string | null,
     hydrated: false,
   }),
