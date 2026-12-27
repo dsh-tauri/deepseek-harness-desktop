@@ -1085,7 +1085,9 @@ test('linux systemd-run leaves probes, service mode and non-Node targets untouch
   const serviceArgs = linuxScopeArguments(f)
   serviceArgs.splice(serviceArgs.indexOf('--scope'), 1)
   const otherProgramArgs = linuxScopeArguments(f, { target: ['/usr/bin/true'] })
-  otherProgramArgs[otherProgramArgs.indexOf('--') + 1] = '/usr/bin/node'
+  const foreignProgram = path.join(f.root, 'foreign-node')
+  assert.notEqual(path.resolve(foreignProgram), path.resolve(process.execPath))
+  otherProgramArgs[otherProgramArgs.indexOf('--') + 1] = foreignProgram
   childProcess.spawn('systemd-run', probeArgs, options)
   childProcess.spawn('systemd-run', serviceArgs, options)
   childProcess.spawn('systemd-run', otherProgramArgs, options)
@@ -1231,6 +1233,48 @@ test('ordinary node-pty commands and non-Node scope targets keep their arguments
   assert.strictEqual(command.options, options)
   assert.equal(options.env.DSH_CORE_ARCHIVE, undefined)
   assert.equal(options.env.DSH_CORE_NATIVE_CACHE, undefined)
+})
+
+test('terminal scope drops the old node-pty registration after deregister and follows the new cache', (t) => {
+  const f = terminalScopeFixture(t)
+  const pty = f.load('node-pty')
+  const cacheA = f.cache
+  const cacheB = path.join(path.dirname(cacheA), 'cache-b')
+  const options = { cols: 80, rows: 24, cwd: f.archive, env: { PATH: process.env.PATH } }
+  const argsA = linuxScopeArguments(f, { unit: 'dsh-terminal-4242-cache-a' })
+  const first = pty.spawn('systemd-run', argsA, options)
+  assert.equal(first.options.env.DSH_CORE_ARCHIVE, f.archive)
+  assert.equal(first.options.env.DSH_CORE_NATIVE_CACHE, cacheA)
+  f.hook.deregister()
+  const argsDeregistered = linuxScopeArguments(f, { unit: 'dsh-terminal-4242-deregistered' })
+  const deregisteredOptions = { cols: 80, rows: 24, cwd: f.archive, env: { PATH: process.env.PATH } }
+  const deregistered = pty.spawn('systemd-run', argsDeregistered, deregisteredOptions)
+  assert.strictEqual(deregistered.args, argsDeregistered)
+  assert.strictEqual(deregistered.options, deregisteredOptions)
+  assert.equal(deregistered.options.env.DSH_CORE_ARCHIVE, undefined)
+  assert.equal(deregistered.options.env.DSH_CORE_NATIVE_CACHE, undefined)
+  const hookB = register(f.archive, cacheB)
+  t.after(() => hookB.deregister())
+  const argsB = linuxScopeArguments(f, { unit: 'dsh-terminal-4242-cache-b' })
+  const optionsB = { cols: 80, rows: 24, cwd: f.archive, env: { PATH: process.env.PATH } }
+  const second = pty.spawn('systemd-run', argsB, optionsB)
+  const delimiter = argsB.indexOf('--')
+  assert.deepEqual(second.args, [
+    ...argsB.slice(0, delimiter + 2),
+    '--require',
+    require.resolve('./asar-native.cjs'),
+    ...argsB.slice(delimiter + 2),
+  ])
+  assert.equal(second.options.env.DSH_CORE_ARCHIVE, f.archive)
+  assert.equal(second.options.env.DSH_CORE_NATIVE_CACHE, cacheB)
+  assert.notEqual(second.options.env.DSH_CORE_NATIVE_CACHE, cacheA)
+  hookB.deregister()
+  const argsFinal = linuxScopeArguments(f, { unit: 'dsh-terminal-4242-final' })
+  const finalOptions = { cols: 80, rows: 24, cwd: f.archive, env: { PATH: process.env.PATH } }
+  const final = pty.spawn('systemd-run', argsFinal, finalOptions)
+  assert.strictEqual(final.args, argsFinal)
+  assert.strictEqual(final.options, finalOptions)
+  assert.equal(final.options.env.DSH_CORE_NATIVE_CACHE, undefined)
 })
 
 test('junction alias of the archive keeps modules resolved from its real path materialized', { skip: process.platform !== 'win32' }, (t) => {

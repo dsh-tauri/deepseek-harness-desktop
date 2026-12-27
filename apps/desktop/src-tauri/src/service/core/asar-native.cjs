@@ -13,6 +13,8 @@ const CACHE_VERSION = '2'
 const registrations = new Map()
 const NODE_PTY_WRAPPED = Symbol.for('dsh.asarNative.nodePtySpawn')
 const NODE_PTY_MARKER = 'dsh-asar-native-node-pty'
+const nodePtyPatches = new Map()
+const nodePtyCaches = new Map()
 
 function insideRoot(root, filename) {
   const relative = path.relative(root, filename)
@@ -63,33 +65,91 @@ function rewriteLinuxScopeArguments(filename, args, inside) {
 function wrapNodePty(exports, archive, cache) {
   if (exports === null || (typeof exports !== 'object' && typeof exports !== 'function'))
     return exports
-  const roots = [path.resolve(archive), path.resolve(cache)]
-  for (const name of ['spawn', 'fork', 'createTerminal']) {
-    const method = exports[name]
-    if (typeof method !== 'function' || method[NODE_PTY_WRAPPED])
-      continue
-    const wrapped = function nodePtyLinuxScopeSpawn(filename, args, options, ...rest) {
-      let environment = options
-      if (Array.isArray(args)) {
-        const rewritten = rewriteLinuxScopeArguments(filename, args, candidate => insideAnyRoot(roots, candidate))
-        if (rewritten !== null) {
-          args = rewritten
-          environment = {
-            ...(options || {}),
-            env: {
-              ...((options && options.env) || process.env),
-              DSH_CORE_ARCHIVE: archive,
-              DSH_CORE_NATIVE_CACHE: cache,
-            },
+  const root = path.resolve(archive)
+  if (activeNodePtyCache(root) === null)
+    activateNodePty(root, cache)
+  let patch = nodePtyPatches.get(exports)
+  if (patch === undefined) {
+    patch = { archive: root, originals: new Map(), wrappers: new Map() }
+    for (const name of ['spawn', 'fork', 'createTerminal']) {
+      const original = exports[name]
+      if (typeof original !== 'function')
+        continue
+      patch.originals.set(name, original)
+      const wrapped = function nodePtyLinuxScopeSpawn(filename, args, options, ...rest) {
+        let environment = options
+        const activeCache = activeNodePtyCache(root)
+        if (activeCache !== null && Array.isArray(args)) {
+          const rewritten = rewriteLinuxScopeArguments(filename, args, candidate => insideAnyRoot([root, activeCache], candidate))
+          if (rewritten !== null) {
+            args = rewritten
+            environment = {
+              ...(options || {}),
+              env: {
+                ...((options && options.env) || process.env),
+                DSH_CORE_ARCHIVE: root,
+                DSH_CORE_NATIVE_CACHE: activeCache,
+              },
+            }
           }
         }
+        return Reflect.apply(patch.originals.get(name), this, [filename, args, environment, ...rest])
       }
-      return Reflect.apply(method, this, [filename, args, environment, ...rest])
+      Object.defineProperty(wrapped, NODE_PTY_WRAPPED, { value: true })
+      patch.wrappers.set(name, wrapped)
     }
-    Object.defineProperty(wrapped, NODE_PTY_WRAPPED, { value: true })
-    exports[name] = wrapped
+    nodePtyPatches.set(exports, patch)
+  }
+  for (const [name, wrapped] of patch.wrappers) {
+    if (exports[name] === patch.originals.get(name) || exports[name] === wrapped)
+      exports[name] = wrapped
   }
   return exports
+}
+
+function activeNodePtyCache(archive) {
+  const caches = nodePtyCaches.get(archive)
+  return caches && caches.length > 0 ? caches[caches.length - 1] : null
+}
+
+function activateNodePty(archive, cache) {
+  const root = path.resolve(archive)
+  const resolvedCache = path.resolve(cache)
+  const caches = nodePtyCaches.get(root) ?? []
+  if (!caches.includes(resolvedCache))
+    caches.push(resolvedCache)
+  nodePtyCaches.set(root, caches)
+  for (const [exports, patch] of nodePtyPatches) {
+    if (patch.archive !== root)
+      continue
+    for (const [name, wrapped] of patch.wrappers) {
+      if (exports[name] === patch.originals.get(name) || exports[name] === wrapped)
+        exports[name] = wrapped
+    }
+  }
+}
+
+function deactivateNodePty(archive, cache) {
+  const root = path.resolve(archive)
+  const resolvedCache = path.resolve(cache)
+  const caches = nodePtyCaches.get(root)
+  if (caches !== undefined) {
+    const index = caches.lastIndexOf(resolvedCache)
+    if (index >= 0)
+      caches.splice(index, 1)
+    if (caches.length === 0)
+      nodePtyCaches.delete(root)
+  }
+  if (activeNodePtyCache(root) !== null)
+    return
+  for (const [exports, patch] of nodePtyPatches) {
+    if (patch.archive !== root)
+      continue
+    for (const [name, wrapped] of patch.wrappers) {
+      if (exports[name] === wrapped)
+        exports[name] = patch.originals.get(name)
+    }
+  }
 }
 
 // 目录联接和符号链接让同一个归档、缓存、模块同时存在两种写法。按真实路径归一再比较，
@@ -713,6 +773,7 @@ module.exports = function registerNativePackages(archive, cache) {
       if (previousCache === undefined)
         delete process.env.DSH_CORE_NATIVE_CACHE
       else process.env.DSH_CORE_NATIVE_CACHE = previousCache
+      deactivateNodePty(archive, cache)
       // 联接可能已经改指向，缓存下来的真实路径不能跨注册沿用。
       realpaths.clear()
       for (const [name, value] of registrations) {
@@ -721,6 +782,7 @@ module.exports = function registerNativePackages(archive, cache) {
       }
     },
   }
+  activateNodePty(archive, cache)
   registrations.set(key, registration)
   registrations.set(requested, registration)
   return registration
