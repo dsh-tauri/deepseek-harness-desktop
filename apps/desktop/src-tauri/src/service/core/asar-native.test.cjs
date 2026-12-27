@@ -1316,6 +1316,43 @@ test('hoisted node-pty cache entry without an archive counterpart receives the t
   assert.equal(output.env.DSH_CORE_NATIVE_CACHE, f.cache)
 })
 
+test('terminal scope matches a real cache path after registering through a symlink alias', (t) => {
+  const root = fs.mkdtempSync(path.join(scratch, 'pty-alias-'))
+  const archive = path.join(root, 'core')
+  const real = path.join(root, 'real')
+  const alias = path.join(root, 'alias')
+  fs.mkdirSync(real)
+  fs.mkdirSync(path.join(archive, 'node_modules/node-pty/lib'), { recursive: true })
+  fs.symlinkSync(real, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  fs.writeFileSync(path.join(archive, 'node_modules/node-pty/package.json'), JSON.stringify({ name: 'node-pty', main: './lib/index.js' }))
+  fs.writeFileSync(path.join(archive, 'node_modules/node-pty/lib/index.js'), 'exports.spawn = function spawn(file, args, options) { return { file, args, options } }')
+  const cache = path.join(alias, 'cache')
+  const hook = register(archive, cache)
+  t.after(() => {
+    hook.deregister()
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+  const pty = createRequire(path.join(archive, 'entry.cjs'))('node-pty')
+  const realCache = path.join(real, 'cache')
+  const scope = {
+    runner: path.join(realCache, 'node_modules/@deepseek-ai/dsh-subprocess-local/lib/runner.js'),
+    entry: path.join(archive, 'worker.js'),
+  }
+  const args = linuxScopeArguments(scope)
+  const options = { cols: 80, rows: 24, cwd: archive, env: { PATH: process.env.PATH } }
+  const result = pty.spawn('systemd-run', args, options)
+  const delimiter = args.indexOf('--')
+  assert.deepEqual(result.args, [
+    ...args.slice(0, delimiter + 2),
+    '--require',
+    require.resolve('./asar-native.cjs'),
+    ...args.slice(delimiter + 2),
+  ])
+  assert.equal(result.options.env.DSH_CORE_ARCHIVE, archive)
+  assert.equal(result.options.env.DSH_CORE_NATIVE_CACHE, cache)
+  assert.equal(fs.existsSync(path.join(realCache, 'node_modules/node-pty/lib/index.js')), true)
+})
+
 test('junction alias of the archive keeps modules resolved from its real path materialized', { skip: process.platform !== 'win32' }, (t) => {
   const root = fs.mkdtempSync(path.join(scratch, 'junction-'))
   const archive = path.join(root, 'core')

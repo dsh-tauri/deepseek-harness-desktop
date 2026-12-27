@@ -22,17 +22,25 @@ function insideRoot(root, filename) {
 }
 
 function insideAnyRoot(roots, filename) {
-  const resolved = path.resolve(filename)
-  if (roots.some(root => insideRoot(root, resolved)))
-    return true
-  let real
+  const candidates = [path.resolve(filename)]
   try {
-    real = fs.realpathSync(resolved)
+    const real = fs.realpathSync(candidates[0])
+    if (real !== candidates[0])
+      candidates.push(real)
   }
-  catch {
-    return false
+  catch {}
+  const expanded = []
+  for (const root of roots) {
+    const resolved = path.resolve(root)
+    expanded.push(resolved)
+    try {
+      const real = fs.realpathSync(resolved)
+      if (real !== resolved)
+        expanded.push(real)
+    }
+    catch {}
   }
-  return real !== resolved && roots.some(root => insideRoot(root, real))
+  return candidates.some(candidate => expanded.some(root => insideRoot(root, candidate)))
 }
 
 // Linux systemd-run scope 会把 runner invocation 放在 `--` 之后；必须把预加载插在
