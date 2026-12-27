@@ -1277,6 +1277,45 @@ test('terminal scope drops the old node-pty registration after deregister and fo
   assert.equal(final.options.env.DSH_CORE_NATIVE_CACHE, undefined)
 })
 
+test('hoisted node-pty cache entry without an archive counterpart receives the terminal preload', { timeout: 15000 }, (t) => {
+  const f = terminalScopeFixture(t)
+  f.write('node_modules/owner/package.json', JSON.stringify({ name: 'owner', main: 'index.js', dependencies: { 'node-pty': '1' } }))
+  f.write('node_modules/owner/index.js', 'module.exports = require("node-pty")')
+  f.write('node_modules/owner/binding.node', 'not loaded')
+  f.load('owner')
+  assert.equal(fs.existsSync(path.join(f.archive, 'node_modules/owner/node_modules/node-pty/package.json')), false)
+  const nested = path.join(f.cache, 'node_modules/owner/node_modules/node-pty/lib/index.js')
+  assert.equal(fs.existsSync(nested), true)
+  const args = linuxScopeArguments(f, { unit: 'dsh-terminal-4242-hoisted' })
+  const script = [
+    'const pty = require(process.env.DSH_PROBE_NESTED)',
+    'const result = pty.spawn("systemd-run", JSON.parse(process.env.DSH_PROBE_ARGS), { env: { PATH: process.env.PATH } })',
+    'process.stdout.write(JSON.stringify({ args: result.args, env: result.options.env }))',
+  ].join('\n')
+  const child = childProcess.spawnSync(process.execPath, ['--require', require.resolve('./asar-native.cjs'), '-e', script], {
+    encoding: 'utf8',
+    timeout: 10000,
+    env: {
+      ...process.env,
+      DSH_CORE_ARCHIVE: f.archive,
+      DSH_CORE_NATIVE_CACHE: f.cache,
+      DSH_PROBE_NESTED: nested,
+      DSH_PROBE_ARGS: JSON.stringify(args),
+    },
+  })
+  assert.equal(child.status, 0, child.stderr)
+  const output = JSON.parse(child.stdout)
+  const delimiter = args.indexOf('--')
+  assert.deepEqual(output.args, [
+    ...args.slice(0, delimiter + 2),
+    '--require',
+    require.resolve('./asar-native.cjs'),
+    ...args.slice(delimiter + 2),
+  ])
+  assert.equal(output.env.DSH_CORE_ARCHIVE, f.archive)
+  assert.equal(output.env.DSH_CORE_NATIVE_CACHE, f.cache)
+})
+
 test('junction alias of the archive keeps modules resolved from its real path materialized', { skip: process.platform !== 'win32' }, (t) => {
   const root = fs.mkdtempSync(path.join(scratch, 'junction-'))
   const archive = path.join(root, 'core')

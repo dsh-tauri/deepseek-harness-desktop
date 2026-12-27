@@ -601,8 +601,9 @@ module.exports = function registerNativePackages(archive, cache) {
       if (typeof result.source !== 'string' && !Buffer.isBuffer(result.source))
         return result
       const filename = fileURLToPath(url)
-      const entry = inCache(filename) ?? inArchive(filename)
-      if (entry === null || !isNodePtyEntry(entry))
+      const cacheEntry = inCache(filename)
+      const entry = cacheEntry ?? inArchive(filename)
+      if (entry === null || !isNodePtyEntry(cacheEntry === null ? archive : cache, entry))
         return result
       const source = typeof result.source === 'string' ? result.source : result.source.toString('utf8')
       if (source.includes(NODE_PTY_MARKER))
@@ -634,7 +635,7 @@ module.exports = function registerNativePackages(archive, cache) {
   }
 
   const nodePtyMains = new Map()
-  function isNodePtyEntry(entry) {
+  function isNodePtyEntry(root, entry) {
     const parts = entry.split(path.sep)
     for (let index = parts.length - 2; index >= 0; index--) {
       if (parts[index] !== 'node_modules' || parts[index + 1] !== 'node-pty')
@@ -643,16 +644,17 @@ module.exports = function registerNativePackages(archive, cache) {
       if (rest.length === 0)
         return false
       const packagePath = path.join(...parts.slice(0, index + 2))
-      let main = nodePtyMains.get(packagePath)
+      const manifestKey = `${root}\0${packagePath}`
+      let main = nodePtyMains.get(manifestKey)
       if (main === undefined) {
         main = 'index.js'
         try {
-          const manifest = JSON.parse(fs.readFileSync(path.join(archive, packagePath, 'package.json'), 'utf8'))
+          const manifest = JSON.parse(fs.readFileSync(path.join(root, packagePath, 'package.json'), 'utf8'))
           if (typeof manifest.main === 'string')
             main = manifest.main
         }
         catch {}
-        nodePtyMains.set(packagePath, main)
+        nodePtyMains.set(manifestKey, main)
       }
       const normalized = path.normalize(main).replace(/^[\\/]+/, '').replace(/^\.[\\/]/, '')
       const relative = rest.join(path.sep)
