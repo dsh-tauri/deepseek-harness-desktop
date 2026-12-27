@@ -8,13 +8,122 @@ const fs = require('node:fs')
 const { createRequire, Module, syncBuiltinESMExports } = require('node:module')
 const path = require('node:path')
 const { test } = require('node:test')
-const { pathToFileURL } = require('node:url')
+const { fileURLToPath, pathToFileURL } = require('node:url')
 const { promisify } = require('node:util')
 const { Worker } = require('node:worker_threads')
 const register = require('./asar-native.cjs')
 
 const scratch = path.resolve('.temp/native-probe')
 fs.mkdirSync(scratch, { recursive: true })
+
+function animatorFixture(t, { platform = 'win32', pluginVersion = '0.3.0-rc.4', resourceVersion = '0.3.0-rc.4', corrupt = false, missing = false } = {}) {
+  runtimeVariant(t, platform, '44.7.0')
+  const root = fs.mkdtempSync(path.join(scratch, 'animator-'))
+  const archive = path.join(root, 'core')
+  const cache = path.join(root, 'cache')
+  const resources = path.join(root, 'resources')
+  const target = `${platform}-${process.arch}`
+  const executableName = platform === 'win32' ? 'dsh-cua-animator.exe' : 'dsh-cua-animator'
+  const animatorDir = path.join(resources, target)
+  fs.mkdirSync(archive)
+  fs.mkdirSync(animatorDir, { recursive: true })
+  const binary = Buffer.from('official animator fixture')
+  const binaryPath = path.join(animatorDir, executableName)
+  fs.writeFileSync(binaryPath, binary)
+  fs.writeFileSync(path.join(animatorDir, `${executableName}.config`), 'config')
+  fs.writeFileSync(path.join(animatorDir, 'WindowBorder.metal'), 'shader')
+  fs.writeFileSync(path.join(animatorDir, 'dsh-cua-animator.json'), JSON.stringify({
+    platform: target,
+    sha256: require('node:crypto').createHash('sha256').update(binary).digest('hex'),
+  }))
+  if (missing)
+    fs.rmSync(resources, { recursive: true, force: true })
+  else {
+    fs.writeFileSync(path.join(resources, 'manifest.json'), JSON.stringify({
+      schema: 1,
+      package: '@deepseek-ai/dsh-cua-animations',
+      version: resourceVersion,
+      upstreamTag: 'dsh-v0.3.0-rc.4',
+      upstreamCommit: '22a53e17f6b4c38096bfa655da76c46f2f9887b3',
+      targets: { [target]: { platform, arch: process.arch, entry: executableName } },
+    }))
+  }
+  if (corrupt)
+    fs.writeFileSync(binaryPath, 'tampered')
+  const previous = process.env.DSH_CUA_ANIMATOR_DIR
+  process.env.DSH_CUA_ANIMATOR_DIR = resources
+  const hook = register(archive, cache)
+  function write(filename, content) {
+    const destination = path.join(archive, filename)
+    fs.mkdirSync(path.dirname(destination), { recursive: true })
+    fs.writeFileSync(destination, content)
+    return destination
+  }
+  const f = { archive, cache, hook, write, target, executableName, load: createRequire(path.join(archive, 'entry.cjs')) }
+  t.after(() => {
+    f.hook.deregister()
+    if (previous === undefined)
+      delete process.env.DSH_CUA_ANIMATOR_DIR
+    else
+      process.env.DSH_CUA_ANIMATOR_DIR = previous
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+  return f
+}
+
+function writeAnimationPlugin(f, version = '0.3.0-rc.4', type = 'commonjs') {
+  const main = type === 'module' ? 'lib/index.js' : 'lib/index.cjs'
+  f.write('node_modules/@deepseek-ai/dsh-cua-animations/package.json', JSON.stringify({
+    name: '@deepseek-ai/dsh-cua-animations',
+    version,
+    type,
+    main,
+  }))
+  f.write(`node_modules/@deepseek-ai/dsh-cua-animations/${main}`,
+    type === 'module' ? 'export const directory = import.meta.url' : 'module.exports = __dirname')
+}
+
+test('official animation package is materialized with the bundled animator beside it', (t) => {
+  const f = animatorFixture(t)
+  writeAnimationPlugin(f)
+  const directory = f.load('@deepseek-ai/dsh-cua-animations')
+  const packageRoot = path.dirname(directory)
+  assert.match(packageRoot, /cua-animations-[0-9a-f]{16}$/)
+  assert.equal(path.basename(directory), 'lib')
+  const copied = path.join(packageRoot, 'native/bin', f.target)
+  assert.equal(fs.readFileSync(path.join(copied, f.executableName), 'utf8'), 'official animator fixture')
+  assert.equal(fs.readFileSync(path.join(copied, `${f.executableName}.config`), 'utf8'), 'config')
+  assert.equal(fs.readFileSync(path.join(copied, 'WindowBorder.metal'), 'utf8'), 'shader')
+})
+
+test('ESM animation package resolves its executable relative to the materialized package', async (t) => {
+  const f = animatorFixture(t, { platform: 'darwin' })
+  writeAnimationPlugin(f, '0.3.0-rc.4', 'module')
+  const archiveEntry = path.join(f.archive, 'node_modules/@deepseek-ai/dsh-cua-animations/lib/index.js')
+  const loaded = await import(`${pathToFileURL(archiveEntry).href}?animator-esm`)
+  assert.match(loaded.directory, /cua-animations-[0-9a-f]{16}\/lib\/index\.js$/)
+  const executable = path.resolve(path.dirname(fileURLToPath(loaded.directory)), '../native/bin', f.target, f.executableName)
+  assert.equal(fs.existsSync(executable), true)
+})
+
+for (const [label, options, pattern] of [
+  ['missing resources', { missing: true }, /CUA_ANIMATOR_RESOURCE_INVALID/],
+  ['corrupted executable', { corrupt: true }, /CUA_ANIMATOR_RESOURCE_INVALID/],
+  ['plugin version mismatch', { pluginVersion: '0.3.0-rc.5' }, /CUA_ANIMATOR_VERSION_MISMATCH/],
+]) {
+  test(`${label} logs a diagnostic and leaves the plugin loadable without overlays`, (t) => {
+    const errors = []
+    const original = console.error
+    console.error = (...args) => { errors.push(args.join(' ')) }
+    t.after(() => { console.error = original })
+    const f = animatorFixture(t, options)
+    writeAnimationPlugin(f, options.pluginVersion)
+    const directory = f.load('@deepseek-ai/dsh-cua-animations')
+    assert.equal(directory, path.join(f.archive, 'node_modules/@deepseek-ai/dsh-cua-animations/lib'))
+    assert.equal(errors.filter(line => pattern.test(line)).length, 1)
+    assert.equal(fs.readdirSync(path.dirname(f.cache)).some(name => name.startsWith('cua-animations-')), false)
+  })
+}
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(scratch, 'unit-'))

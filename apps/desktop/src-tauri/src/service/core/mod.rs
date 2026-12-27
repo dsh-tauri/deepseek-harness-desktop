@@ -1,4 +1,5 @@
 mod install;
+mod cua_animator;
 mod legacy;
 mod local;
 mod native;

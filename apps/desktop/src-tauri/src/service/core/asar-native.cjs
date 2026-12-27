@@ -1,6 +1,7 @@
 'use strict'
 
 const childProcess = require('node:child_process')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const { createRequire, Module, registerHooks, syncBuiltinESMExports } = require('node:module')
 const path = require('node:path')
@@ -10,6 +11,7 @@ const { promisify } = require('node:util')
 const workerThreads = require('node:worker_threads')
 
 const CACHE_VERSION = '2'
+const CUA_ANIMATOR_CACHE_VERSION = '1'
 const registrations = new Map()
 const NODE_PTY_WRAPPED = Symbol.for('dsh.asarNative.nodePtySpawn')
 const NODE_PTY_MARKER = 'dsh-asar-native-node-pty'
@@ -160,6 +162,37 @@ function deactivateNodePty(archive, cache) {
   }
 }
 
+const CUA_ANIMATOR_PACKAGE = '@deepseek-ai/dsh-cua-animations'
+
+function readCuaAnimatorSource() {
+  const root = process.env.DSH_CUA_ANIMATOR_DIR
+  if (!root)
+    return { status: 'absent' }
+  if (process.platform !== 'win32' && process.platform !== 'darwin')
+    return { status: 'absent' }
+  const target = `${process.platform}-${process.arch}`
+  const executable = process.platform === 'win32' ? 'dsh-cua-animator.exe' : 'dsh-cua-animator'
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'))
+    if (manifest.package !== CUA_ANIMATOR_PACKAGE || typeof manifest.version !== 'string' || manifest.version.length === 0)
+      throw new Error(`resource manifest does not describe ${CUA_ANIMATOR_PACKAGE}`)
+    const dir = path.join(root, target)
+    const binary = path.join(dir, executable)
+    if (!fs.statSync(binary).isFile())
+      throw new Error(`animator executable is missing: ${binary}`)
+    const record = JSON.parse(fs.readFileSync(path.join(dir, 'dsh-cua-animator.json'), 'utf8'))
+    const digest = crypto.createHash('sha256').update(fs.readFileSync(binary)).digest('hex')
+    if (record.platform !== target || record.sha256 !== digest)
+      throw new Error(`animator executable does not match its build record for ${target}`)
+    if (process.platform === 'darwin' && !fs.statSync(path.join(dir, 'WindowBorder.metal')).isFile())
+      throw new Error('animator shader WindowBorder.metal is missing')
+    return { status: 'ready', root, dir, target, version: manifest.version, sha256: digest }
+  }
+  catch (error) {
+    return { status: 'invalid', reason: error instanceof Error ? error.message : String(error) }
+  }
+}
+
 // 目录联接和符号链接让同一个归档、缓存、模块同时存在两种写法。按真实路径归一再比较，
 // 否则本机 C:\Users\<user>\AppData\Roaming\dsh-tauri 指向 E:\DSH-Tauri-data 时，
 // 归档里解析出来的模块路径会被判成“归档之外”，缓存永远不生效，Electron 只能每个进程
@@ -246,6 +279,36 @@ module.exports = function registerNativePackages(archive, cache) {
   const packages = new Map()
   const completed = new Set()
   const archived = archive.endsWith('.asar')
+  const reported = new Set()
+  function reportOnce(key, message) {
+    if (reported.has(key))
+      return
+    reported.add(key)
+    console.error(`[asar-native] ${message}`)
+  }
+  const cuaAnimator = readCuaAnimatorSource()
+  if (cuaAnimator.status === 'invalid')
+    reportOnce('cua-animator-invalid', `CUA_ANIMATOR_RESOURCE_INVALID: ${cuaAnimator.reason}; the CUA overlay stays disabled`)
+
+  function cuaAnimatorFor(root) {
+    if (cuaAnimator.status !== 'ready')
+      return null
+    if (path.basename(root) !== 'dsh-cua-animations' || path.basename(path.dirname(root)) !== '@deepseek-ai')
+      return null
+    let version
+    try {
+      version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version
+    }
+    catch (error) {
+      reportOnce('cua-animator-package', `CUA_ANIMATOR_DISABLED: cannot read the loaded animation plugin version: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+    if (version !== cuaAnimator.version) {
+      reportOnce(`cua-animator-version:${String(version)}`, `CUA_ANIMATOR_VERSION_MISMATCH: bundled animator ${cuaAnimator.version} cannot drive ${CUA_ANIMATOR_PACKAGE} ${String(version)}; the CUA overlay stays disabled`)
+      return null
+    }
+    return cuaAnimator
+  }
 
   function relative(root, filename) {
     const result = path.relative(root, filename)
@@ -349,7 +412,7 @@ module.exports = function registerNativePackages(archive, cache) {
     if (packages.has(root))
       return packages.get(root)
     const name = path.basename(root)
-    const native = name === 'node-pty' || name === 'sharp' || name === 'koffi' || hasNativeResources(root)
+    const native = name === 'node-pty' || name === 'sharp' || name === 'koffi' || hasNativeResources(root) || cuaAnimatorFor(root) !== null
     packages.set(root, native)
     return native
   }
@@ -534,7 +597,10 @@ module.exports = function registerNativePackages(archive, cache) {
 
   function materialize(root) {
     const entry = path.relative(archive, root)
-    const destination = path.join(cache, entry)
+    const animator = cuaAnimatorFor(root)
+    const destination = animator ? cuaAnimatorCache(root, animator) : path.join(cache, entry)
+    if (animator)
+      sources.set(destination, root)
     if (completed.has(root))
       return destination
     if (!complete(destination)) {
@@ -551,6 +617,11 @@ module.exports = function registerNativePackages(archive, cache) {
       try {
         copy(root, staging, false)
         const copies = hoist(root, staging)
+        if (animator) {
+          const target = path.join(staging, 'native', 'bin', animator.target)
+          fs.mkdirSync(path.dirname(target), { recursive: true })
+          copy(animator.dir, target, false)
+        }
         fs.writeFileSync(path.join(staging, '.dsh-native-complete'), CACHE_VERSION)
         publish(staging, destination)
         for (const copy of copies)
@@ -562,6 +633,18 @@ module.exports = function registerNativePackages(archive, cache) {
     }
     completed.add(root)
     return destination
+  }
+
+  function cuaAnimatorCache(root, animator) {
+    const stamp = fs.statSync(archive)
+    const key = crypto.createHash('sha256')
+      .update(JSON.stringify([
+        'cua-animations', CUA_ANIMATOR_CACHE_VERSION, archive, stamp.size, stamp.mtimeMs,
+        animator.version, animator.sha256, process.versions.electron ?? '', process.arch,
+      ]))
+      .digest('hex')
+      .slice(0, 16)
+    return path.join(path.dirname(cache), `cua-animations-${key}`)
   }
 
   // HMR 会在同步 resolve hook 之前预解析 require，必须先还原缓存模块的依赖查找位置。

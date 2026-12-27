@@ -39,6 +39,11 @@ jobs:
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
 
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@1.98.1
         with:
@@ -53,6 +58,10 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build Computer Use animator
+        shell: bash
+        run: node scripts/cua-animator.mjs build --platform win32 --arch x64
+
       - name: Prepare bundled resources
         uses: ./.github/actions/prepare-bundle-resources
         with:
@@ -61,8 +70,16 @@ jobs:
           dsh-tag: ${{ inputs.dsh_tag }}
           bundle-git: ${{ inputs.bundle_git }}
 
+      - name: Verify bundled core animation plugin compatibility
+        shell: bash
+        run: node scripts/cua-animator.mjs verify-core --archive apps/desktop/src-tauri/resources/dsh/core.asar
+
       - name: Build offline application
         run: pnpm tauri build --no-bundle
+
+      - name: Verify bundled Computer Use animator
+        shell: bash
+        run: node scripts/cua-animator.mjs verify --platform win32 --arch x64 --resources apps/desktop/src-tauri/target/release/resources/cua-animations
 
       - name: Build offline installer
         env:

@@ -55,6 +55,7 @@
 - 🌐 **Remote SSH** — The built-in Remote plugin manages SSH connections, tests, one-click installation, and plugin / skill sync on remote machines.
 - 🔔 **Native notifications** — System notifications for turn completion, permission approvals, and questions, with approval actions and click-to-focus.
 - 🎨 **Personalization** — 8 palettes, local UI scaling, terminal mode, adjustable opacity, and optional frosted blur.
+- 🖱️ **Computer Use animations** — Windows and macOS installers bundle the official `@deepseek-ai/dsh-cua-animations` native animator, showing a virtual pointer, click/drag feedback, and a highlighted window border during automated operations, with the official animation toggle in Preferences. Missing or failed components only disable the overlay with diagnostics; CUA execution is unaffected.
 
 ## Built-in plugins
 

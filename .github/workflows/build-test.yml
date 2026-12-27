@@ -42,9 +42,11 @@ jobs:
         include:
           - id: aarch64
             target: aarch64-apple-darwin
+            arch: arm64
             runner: macos-26
           - id: x86_64
             target: x86_64-apple-darwin
+            arch: x64
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -75,6 +77,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Build Computer Use animator
+        run: node scripts/cua-animator.mjs build --platform darwin --arch ${{ matrix.arch }}
+
       - name: Stamp nightly version
         if: inputs.nightly
         shell: bash
@@ -87,6 +92,12 @@ jobs:
       # 依然完整走一遍 beforeBuildCommand（build:plugins + 前端）+ cargo release 构建。
       - name: Build package
         run: pnpm tauri build --target ${{ matrix.target }} ${{ inputs.nightly && '--config src-tauri/tauri.nightly.conf.json' || '' }} --config src-tauri/tauri.macos-bundle.conf.json
+
+      - name: Verify bundled Computer Use animator
+        shell: bash
+        run: |
+          app="$(find "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos" -type d -name '*.app' -print -quit)"
+          node scripts/cua-animator.mjs verify --platform darwin --arch ${{ matrix.arch }} --resources "$app/Contents/Resources/resources/cua-animations"
 
       - name: Normalize release asset names
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg
@@ -195,6 +206,11 @@ jobs:
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
 
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@1.98.1
         with:
@@ -202,6 +218,10 @@ jobs:
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Build Computer Use animator
+        shell: bash
+        run: node scripts/cua-animator.mjs build --platform win32 --arch x64
 
       - name: Stamp nightly version
         if: inputs.nightly
@@ -222,6 +242,10 @@ jobs:
 
       - name: Build packages
         run: pnpm tauri build ${{ inputs.nightly && '--config src-tauri/tauri.nightly.conf.json' || '' }} --config release-msi-version.tmp.json
+
+      - name: Verify bundled Computer Use animator
+        shell: bash
+        run: node scripts/cua-animator.mjs verify --platform win32 --arch x64 --resources apps/desktop/src-tauri/target/release/resources/cua-animations
 
       - name: Normalize release asset names
         run: node scripts/rename-release-assets.mjs apps/desktop/src-tauri/target/release/bundle/nsis apps/desktop/src-tauri/target/release/bundle/msi

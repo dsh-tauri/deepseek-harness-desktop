@@ -47,3 +47,8 @@ runs:
           echo "::error::@tailwindcss/$oxide is missing for ${{ inputs.target }}; the app cannot load its native binding"
           exit 1
         fi
+        case "${{ inputs.target }}" in
+          aarch64-apple-darwin) animator_platform=darwin; animator_arch=arm64 ;;
+          *) animator_platform=darwin; animator_arch=x64 ;;
+        esac
+        node scripts/cua-animator.mjs verify --platform "$animator_platform" --arch "$animator_arch" --resources "$app_path/Contents/Resources/resources/cua-animations"

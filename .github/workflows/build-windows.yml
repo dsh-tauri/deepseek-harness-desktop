@@ -50,6 +50,11 @@ jobs:
       - name: Setup Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
 
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@1.98.1
         with:
@@ -64,6 +69,10 @@ jobs:
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Build Computer Use animator
+        shell: bash
+        run: node scripts/cua-animator.mjs build --platform win32 --arch ${{ matrix.arch }}
 
       # Windows runner 默认 PowerShell，$STAMP_VERSION 会被当成本地变量读成空串；显式用 bash。
       - name: Stamp injected version
@@ -90,6 +99,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build ${{ inputs.version != '' && '--config src-tauri/tauri.nightly.conf.json' || '' }} --target ${{ matrix.target }} --config release-msi-version.tmp.json
+
+      - name: Verify bundled Computer Use animator
+        shell: bash
+        run: node scripts/cua-animator.mjs verify --platform win32 --arch ${{ matrix.arch }} --resources apps/desktop/src-tauri/target/${{ matrix.target }}/release/resources/cua-animations
 
       # 安装包里的 Electron 运行时由 bundler 从这里取；缺了它 arm64 安装包会装上却启动不了。
       - name: Verify arm64 Electron runtime

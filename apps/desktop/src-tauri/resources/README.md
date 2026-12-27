@@ -160,6 +160,45 @@ Git is not needed to start dsh and is omitted by default. Git-backed features
 bundle. Community and preset plugin installation still needs network access;
 the offline bundle only removes first-launch dependency downloads.
 
+### Computer Use animator
+
+Windows and macOS installers carry the native animator for the official
+`@deepseek-ai/dsh-cua-animations` Host plugin. The build pins
+`@deepseek-ai/dsh-cua-animations@0.3.0-rc.4` from upstream tag
+`dsh-v0.3.0-rc.4` (commit `22a53e17f6b4c38096bfa655da76c46f2f9887b3`), matching
+the compatible 0.3 core series. `scripts/cua-animator.mjs build` downloads the
+official npm tarball after verifying its SHA-512 integrity, runs the upstream
+`native/build.mjs` entry, and verifies the executable's PE/Mach-O architecture,
+build record digest and companion files before writing
+`resources/cua-animations/manifest.json`. The generated `cua-animations/`
+directory is build output and is not committed.
+
+Build hosts need .NET SDK 10 or newer on Windows (`net48` project, C# 14) and
+the Swift 6 toolchain on macOS. Linux is outside the upstream animator's support
+matrix and is skipped. The build and bundle workflows run the script before
+bundling and verify the staged `resources/cua-animations` copy after
+`tauri build`; offline bundles also check that `core.asar` contains the matching
+animation plugin version before packaging.
+
+The installed layout is:
+
+| Path | Contents |
+| ---- | -------- |
+| `resources/cua-animations/manifest.json` | Pinned package version, upstream tag/commit, target metadata and file digests |
+| `resources/cua-animations/<platform>-<arch>/` | Upstream output: `dsh-cua-animator` executable, `dsh-cua-animator.json`, Windows `.config`/runtime DLLs, or macOS `WindowBorder.metal` |
+
+At launch on Windows and macOS, the app passes the resource directory to the
+core preload bridge. For archived (`core.asar`) cores, `asar-native.cjs`
+materializes the official animation package into the native cache with the
+animator placed under `native/bin/<platform>-<arch>/`, where the loaded plugin
+looks for it. For managed directory cores, `prepare_active_runtime` copies the
+same directory into matching (version-checked) plugin packages under the core's
+`node_modules`, including pnpm's `.pnpm` layout. Version mismatches, missing or
+corrupt resources, and copy failures only disable the overlay and are logged as
+`CUA_ANIMATOR_*` diagnostics; CUA execution and the core launch are unaffected.
+The animator process remains owned by the official plugin through
+`ctx.subprocess`, so CUA permissions do not change.
+
 ### Preset plugins — `plugins.preset`
 
 To propose a new preset plugin, open a PR that adds one entry:

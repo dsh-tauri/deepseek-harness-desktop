@@ -35,19 +35,52 @@ fn prepare_active_runtime_at(paths: &RuntimePreparationPaths<'_>) -> Result<(), 
 }
 
 pub(crate) async fn prepare_active_runtime(app_handle: &AppHandle) -> Result<(), String> {
-    if crate::service::core::active_source(app_handle) != CoreSource::App {
+    let source = crate::service::core::active_source(app_handle);
+    if source != CoreSource::App {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        if let Some(resource_root) = crate::config::manifest::resource_root(app_handle)
+            && let Some(package_dir) = super::local::local_core_package_dir(app_handle)
+        {
+            log_animator_sync(super::cua_animator::sync_cua_animator_for_package(
+                &package_dir,
+                &resource_root,
+            ));
+        }
         return Ok(());
     }
 
     let core_root = crate::config::get_dsh_install_path(app_handle);
     let core_binary = crate::config::get_dsh_binary_path(app_handle);
     let profile = crate::service::plugin::profile_dir(app_handle);
-    prepare_active_runtime_at(&RuntimePreparationPaths {
+    let result = prepare_active_runtime_at(&RuntimePreparationPaths {
         source: CoreSource::App,
         core_root: &core_root,
         core_binary: &core_binary,
         profile: &profile,
-    })
+    });
+    if result.is_ok() {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        if let Some(resource_root) = crate::config::manifest::resource_root(app_handle) {
+            log_animator_sync(super::cua_animator::sync_cua_animator(
+                &core_root,
+                &resource_root,
+            ));
+        }
+    }
+    result
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn log_animator_sync(report: super::cua_animator::SyncReport) {
+    for diagnostic in report.diagnostics {
+        log::warn!("{diagnostic}");
+    }
+    if report.synced > 0 {
+        log::info!(
+            "CUA_ANIMATOR_SYNCED: installed bundled animator into {} core package(s)",
+            report.synced
+        );
+    }
 }
 
 fn prune_stale_core_packages_at(profile: &Path, core_root: &Path) -> Result<(), String> {

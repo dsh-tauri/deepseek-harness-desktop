@@ -105,6 +105,14 @@ jobs:
           arch: ${{ matrix.arch }}
           dsh-tag: ${{ inputs.dsh_tag }}
 
+      - name: Build Computer Use animator
+        if: steps.check.outputs.should_run == 'true'
+        run: node scripts/cua-animator.mjs build --platform darwin --arch ${{ matrix.arch }}
+
+      - name: Verify bundled core animation plugin compatibility
+        if: steps.check.outputs.should_run == 'true'
+        run: node scripts/cua-animator.mjs verify-core --archive apps/desktop/src-tauri/resources/dsh/core.asar
+
       - name: Validate signing secrets
         if: steps.check.outputs.should_run == 'true'
         shell: bash
