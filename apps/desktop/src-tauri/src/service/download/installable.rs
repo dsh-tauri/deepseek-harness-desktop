@@ -333,10 +333,6 @@ impl Installable for Dsh {
 }
 
 pub(crate) fn record_dsh_mapping<R: Runtime>(app: &AppHandle<R>) {
-    if crate::service::core::active_source(app) == CoreSource::Local {
-        config::dependencies::record(app, InstallKind::Dsh.dependency_key(), None);
-        return;
-    }
     // 记录**当前生效的根**而不是清单托管根：随包资源构建（离线包）里用户可以把内核
     // 切到 AppData 的槽位，写回托管根会把这次切换悄悄改回随包内核。
     let active = config::dependencies::active_root(app, config::dependencies::DEP_DSH);

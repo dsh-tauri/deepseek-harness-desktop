@@ -776,12 +776,23 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
 pub async fn switch_to_local_pnpm_core(app_handle: &AppHandle) -> Result<HarnessCore, String> {
     let transition_guard = workflow::acquire_core_transition().await?;
     workflow::instances::require_exclusive_profile()?;
-    let _core = resolve_local_pnpm_core(app_handle)?;
+    let core = resolve_local_pnpm_core(app_handle)?;
     stop_harness_for_core_switch(app_handle).await?;
-    let row = apply_local_pnpm_switch(app_handle)?;
+    let old_setting = config::get_store_dat_setting(app_handle);
+    let old_mapping = config::dependencies::read_mapping(app_handle)
+        .get(config::dependencies::DEP_DSH)
+        .flatten();
+    let mut attempted = old_setting.clone();
+    attempted.active_core = Some(CoreSource::Local.as_str().to_string());
+    attempted.package_manager = config::PACKAGE_MANAGER_PNPM.to_string();
+    let (row, value) = apply_local_pnpm_switch(app_handle, &core)?;
     if let Err(error) = crate::service::cli::sync_from_settings(app_handle) {
-        log::warn!("CLI shim sync after local pnpm switch failed: {error}");
+        rollback_local_pnpm_switch(app_handle, &old_setting, &attempted, old_mapping);
+        let _ = crate::service::cli::sync_from_settings(app_handle);
+        drop(transition_guard);
+        return Err(format!("CORE_SWITCH_SHIM_SYNC_FAILED: {error}"));
     }
+    config::emit_staged_setting(app_handle, &value);
     drop(transition_guard);
     Ok(row)
 }
@@ -804,21 +815,76 @@ fn resolve_local_pnpm_core<R: tauri::Runtime>(
 
 fn apply_local_pnpm_switch<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,
-) -> Result<HarnessCore, String> {
+    expected: &LocalCore,
+) -> Result<(HarnessCore, serde_json::Value), String> {
     let old_setting = config::get_store_dat_setting(app_handle);
+    let old_mapping = config::dependencies::read_mapping(app_handle)
+        .get(config::dependencies::DEP_DSH)
+        .flatten();
     let mut attempted = old_setting.clone();
     attempted.active_core = Some(CoreSource::Local.as_str().to_string());
     attempted.package_manager = config::PACKAGE_MANAGER_PNPM.to_string();
-    let (_, value) = config::stage_changed_setting_fields(app_handle, &old_setting, &attempted)?;
+    let (_, value) = match config::stage_changed_setting_fields(app_handle, &old_setting, &attempted) {
+        Ok(staged) => staged,
+        Err(error) => {
+            if let Err(rollback_error) =
+                config::rollback_changed_setting_fields(app_handle, &old_setting, &attempted)
+            {
+                log::warn!(
+                    "restoring setting after local pnpm switch save failure failed: {rollback_error}"
+                );
+            }
+            return Err(error);
+        }
+    };
     if let Err(error) = config::dependencies::try_record(app_handle, config::dependencies::DEP_DSH, None) {
-        let _ = config::rollback_changed_setting_fields(app_handle, &old_setting, &attempted);
+        rollback_local_pnpm_switch(app_handle, &old_setting, &attempted, old_mapping);
         return Err(format!("CORE_SWITCH_FAILED: {error}"));
     }
-    config::emit_staged_setting(app_handle, &value);
-    list_local(app_handle)
+    let current = local_core_for_layout(app_handle, LocalCoreLayout::Pnpm);
+    let same_core = current.as_ref().is_some_and(|core| {
+        same_dir(&core.package_dir, &expected.package_dir) && core.version == expected.version
+    });
+    if !same_core {
+        rollback_local_pnpm_switch(app_handle, &old_setting, &attempted, old_mapping);
+        return Err(
+            "CORE_SWITCH_CHANGED: the local pnpm core changed during the switch; please retry"
+                .to_string(),
+        );
+    }
+    let row = list_local(app_handle)
         .into_iter()
-        .find(|c| c.active)
-        .ok_or_else(|| "CORE_NOT_FOUND: active core disappeared after switch".to_string())
+        .find(|c| {
+            c.active
+                && c.source == CoreSource::Local
+                && c.version == expected.version
+                && same_dir(Path::new(&c.dir), &expected.package_dir)
+        });
+    match row {
+        Some(row) => Ok((row, value)),
+        None => {
+            rollback_local_pnpm_switch(app_handle, &old_setting, &attempted, old_mapping);
+            Err("CORE_SWITCH_CHANGED: active local core does not match the verified core".to_string())
+        }
+    }
+}
+
+fn rollback_local_pnpm_switch<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    old_setting: &config::Setting,
+    attempted: &config::Setting,
+    old_mapping: Option<PathBuf>,
+) {
+    if let Err(error) =
+        config::rollback_changed_setting_fields(app_handle, old_setting, attempted)
+    {
+        log::warn!("restoring setting after local pnpm switch failure failed: {error}");
+    }
+    if let Err(error) =
+        config::dependencies::try_record(app_handle, config::dependencies::DEP_DSH, old_mapping)
+    {
+        log::warn!("restoring dependency mapping after local pnpm switch failure failed: {error}");
+    }
 }
 
 async fn rename_active_with_resweep(
@@ -2013,8 +2079,36 @@ mod tests {
         assert_eq!(local_row.version, version);
         assert_eq!(active_source(app), CoreSource::App);
 
-        resolve_local_pnpm_core(app).unwrap();
-        let switched = apply_local_pnpm_switch(app).unwrap();
+        let expected = resolve_local_pnpm_core(app).unwrap();
+        let parsed = semver::Version::parse(&version).unwrap();
+        let changed_version = format!(
+            "{}.{}.{}",
+            parsed.major,
+            parsed.minor,
+            parsed.patch + 1
+        );
+        std::fs::write(
+            local_pkg.join("package.json"),
+            format!(r#"{{"name":"@deepseek-ai/dsh","version":"{changed_version}"}}"#),
+        )
+        .unwrap();
+        let error = apply_local_pnpm_switch(app, &expected).unwrap_err();
+        assert!(error.starts_with("CORE_SWITCH_CHANGED:"), "{error}");
+        let rolled_back = config::get_store_dat_setting(app);
+        assert_eq!(rolled_back.active_core.as_deref(), Some("app"));
+        assert_eq!(rolled_back.package_manager, "auto");
+        assert_eq!(
+            config::dependencies::read_mapping(app).get(config::dependencies::DEP_DSH),
+            Some(Some(managed.clone()))
+        );
+
+        std::fs::write(
+            local_pkg.join("package.json"),
+            format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}"}}"#),
+        )
+        .unwrap();
+        let expected = resolve_local_pnpm_core(app).unwrap();
+        let (switched, _value) = apply_local_pnpm_switch(app, &expected).unwrap();
         assert_eq!(switched.source, CoreSource::Local);
         assert!(switched.active);
         assert_eq!(switched.package_manager.as_deref(), Some("pnpm"));
@@ -2037,7 +2131,12 @@ mod tests {
         crate::service::download::record_dsh_mapping(app);
         assert_eq!(
             config::dependencies::read_mapping(app).get(config::dependencies::DEP_DSH),
-            Some(None)
+            Some(Some(managed.clone()))
+        );
+        assert_eq!(active_source(app), CoreSource::Local);
+        assert_eq!(
+            crate::service::core::active_dsh_binary(app),
+            local_pkg.join("lib/bin.js")
         );
 
         std::fs::remove_dir_all(&pnpm_home).unwrap();

@@ -77,4 +77,6 @@ export interface PackageManagerStatus {
   preference: 'auto' | 'npm' | 'pnpm'
   npm: ToolchainToolInfo
   pnpm: ToolchainToolInfo
+  diagnostics?: Record<string, string>
+  restartRequired?: boolean
 }

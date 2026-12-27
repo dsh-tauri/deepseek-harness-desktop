@@ -751,7 +751,9 @@ pub fn resolve_with_probe(
     if inputs.package_manager.prefers_pnpm() {
         let pnpm_preference = match pnpm_info.source {
             ToolSource::Bundled => {
-                if pnpm_info.user_detected {
+                if bundled_mode(&inputs.mode) {
+                    "bundled_policy"
+                } else if pnpm_info.user_detected {
                     "bundled_fallback_incompatible"
                 } else {
                     "bundled_fallback_missing"
@@ -1264,6 +1266,36 @@ mod tests {
         assert_eq!(
             status.diagnostics.get("pnpm_preference").map(String::as_str),
             Some("missing")
+        );
+    }
+
+    #[test]
+    fn pnpm_preference_reports_bundled_policy_when_mode_forces_bundled_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let user_node = touch_node(root, "user-bin");
+        let user_pnpm = touch(root, "user-bin/node_modules/pnpm/bin/pnpm.cjs");
+        let bundled_node = touch_node(root, "bundled");
+        let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
+        let bundled_pnpm = touch(root, "bundled-pnpm/bin/pnpm.cjs");
+        let probe = FakeProbe::default()
+            .node_ok(&user_node, "24.24.0")
+            .node_ok(&bundled_node, "22.22.0")
+            .npm_ok(&bundled_npm, "10.9.4")
+            .pnpm_ok(&user_pnpm, "11.7.0")
+            .pnpm_ok(&bundled_pnpm, "11.7.0");
+        let mut inputs = base_inputs(root);
+        inputs.mode = "always_bundled".to_string();
+        inputs.package_manager = PackageManagerPreference::Pnpm;
+        inputs.bundled_node = Some(bundled_node);
+        inputs.bundled_npm_cli = Some(bundled_npm);
+        inputs.bundled_pnpm_cli = Some(bundled_pnpm);
+
+        let status = resolve_with_probe(&inputs, &probe);
+        assert_eq!(status.pnpm.source, ToolSource::Bundled);
+        assert_eq!(
+            status.diagnostics.get("pnpm_preference").map(String::as_str),
+            Some("bundled_policy")
         );
     }
 }

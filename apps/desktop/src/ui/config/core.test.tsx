@@ -134,6 +134,7 @@ function makePackageManagerStatus(overrides: Partial<PackageManagerStatus> = {})
     preference: 'auto',
     npm: makeTool('npm', 'C:/DSH/npm/npm-cli.js', '10.9.4'),
     pnpm: makeTool('pnpm', 'C:/DSH/pnpm/pnpm.cjs', '11.7.0'),
+    diagnostics: {},
     ...overrides,
   }
 }
@@ -836,6 +837,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
 
     packageManagerStatus = makePackageManagerStatus({
       preference: 'pnpm',
+      diagnostics: { pnpm_preference: 'user' },
       pnpm: makeTool('pnpm', '/usr/local/bin/pnpm', '11.7.0', {
         source: 'user_env',
         user_detected: true,
@@ -852,6 +854,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
   it('pnpm 偏好下系统 pnpm 不兼容时提示回退到自带 pnpm', async () => {
     packageManagerStatus = makePackageManagerStatus({
       preference: 'pnpm',
+      diagnostics: { pnpm_preference: 'bundled_fallback_incompatible' },
       pnpm: makeTool('pnpm', 'C:/DSH/pnpm/pnpm.cjs', '11.7.0', {
         source: 'bundled',
         user_detected: true,
@@ -867,6 +870,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
   it('pnpm 偏好下没有可用 pnpm 时提示缺失错误', async () => {
     packageManagerStatus = makePackageManagerStatus({
       preference: 'pnpm',
+      diagnostics: { pnpm_preference: 'missing' },
       pnpm: makeTool('pnpm', 'C:/DSH/pnpm/pnpm.cjs', '', {
         path: null,
         version: null,
@@ -879,6 +883,50 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
 
     await waitFor(() => expect(screen.getByTestId('dsh-core-pnpm-status').textContent).toBe('No usable pnpm found (requires 10+). Install pnpm or switch back to Auto to use the bundled runtime.'))
     expect(screen.getByTestId('dsh-core-pnpm-status').className).toContain('text-danger')
+  })
+
+  it('工具链模式要求内置运行时但系统 pnpm 可用时提示内置策略而非版本不兼容', async () => {
+    packageManagerStatus = makePackageManagerStatus({
+      preference: 'pnpm',
+      diagnostics: { pnpm_preference: 'bundled_policy' },
+      pnpm: makeTool('pnpm', 'C:/DSH/pnpm/pnpm.cjs', '11.7.0', {
+        source: 'bundled',
+        user_detected: true,
+        user_path: '/usr/local/bin/pnpm',
+      }),
+    })
+    renderCore()
+
+    await waitFor(() => expect(screen.getByTestId('dsh-core-pnpm-status').textContent).toBe('The current toolchain mode requires the bundled runtime; using the bundled pnpm v11.7.0.'))
+    expect(screen.getByTestId('dsh-core-pnpm-status').className).toContain('text-warning')
+  })
+
+  it('切换偏好导致活动本地核心入口变化时自动重启服务', async () => {
+    renderCore()
+
+    const trigger = await screen.findByTestId('dsh-core-package-manager-select')
+    const select = trigger.closest('[data-slot="select"]')!.querySelector('select')! as HTMLSelectElement
+    await waitFor(() => expect(select.disabled).toBe(false))
+    const fallback = mocks.invoke.getMockImplementation()!
+    mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'set_package_manager') {
+        packageManagerStatus = {
+          ...packageManagerStatus,
+          preference: args?.packageManager as PackageManagerStatus['preference'],
+          diagnostics: { pnpm_preference: 'user' },
+        }
+        return { ...packageManagerStatus, restartRequired: true }
+      }
+      return fallback(command, args)
+    })
+    fireEvent.change(select, { target: { value: 'pnpm' } })
+
+    await waitFor(() => expect(mocks.restart).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.package_manager_restart_hint'], {
+      variant: 'accent',
+      description: enUS['core.switch_restart_hint'],
+      timeout: 10_000,
+    }))
   })
 
   it('检测到本地 pnpm 核心且使用托管核心时显示切换入口，确认后切换并重启', async () => {
@@ -936,6 +984,26 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
     await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.local_pnpm_not_found'], {
       variant: 'warning',
       description: enUS['core.local_pnpm_not_found_hint'],
+      timeout: 10_000,
+    }))
+    expect(mocks.restart).not.toHaveBeenCalled()
+  })
+
+  it('切换后刷新命令行 shim 失败时提示已恢复原设置', async () => {
+    cores = [
+      { ...localFixture, packageManager: 'pnpm', active: false },
+      { ...managedFixture, active: true },
+    ]
+    switchLocalPnpmError = 'CORE_SWITCH_SHIM_SYNC_FAILED: access denied'
+    renderCore()
+
+    fireEvent.click(await screen.findByTestId('dsh-core-switch-local-pnpm'))
+    const dialog = await findDialog()
+    fireEvent.click(within(dialog).getByRole('button', { name: enUS['core.switch_local_pnpm'] }))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.switch_local_pnpm_shim_failed'], {
+      variant: 'danger',
+      description: 'CORE_SWITCH_SHIM_SYNC_FAILED: access denied',
       timeout: 10_000,
     }))
     expect(mocks.restart).not.toHaveBeenCalled()

@@ -469,44 +469,9 @@ fn layout_package_dir(bin: &Path, layout: LocalCoreLayout) -> Option<PathBuf> {
     }
 }
 
-fn package_dir_from_bin_with_layout(
-    bin: &Path,
-    preference: PackageManagerPreference,
-) -> Option<(PathBuf, LocalCoreLayout)> {
-    if preference.prefers_pnpm() {
-        probe_pnpm_package_dir(bin)
-            .map(|dir| (dir, LocalCoreLayout::Pnpm))
-            .or_else(|| probe_npm_package_dir(bin).map(|dir| (dir, LocalCoreLayout::Npm)))
-    } else {
-        probe_npm_package_dir(bin)
-            .map(|dir| (dir, LocalCoreLayout::Npm))
-            .or_else(|| probe_pnpm_package_dir(bin).map(|dir| (dir, LocalCoreLayout::Pnpm)))
-    }
-}
-
 /// 由 dsh bin 路径推导包目录（纯文件系统探测，便于测试）。
 fn package_dir_from_bin(bin: &Path) -> Option<PathBuf> {
-    package_dir_from_bin_with_layout(bin, PackageManagerPreference::Auto).map(|(dir, _)| dir)
-}
-
-fn resolve_bin_package(
-    bins: &[PathBuf],
-    preference: PackageManagerPreference,
-) -> Option<(PathBuf, LocalCoreLayout)> {
-    if preference.is_explicit() {
-        let target = if preference.prefers_pnpm() {
-            LocalCoreLayout::Pnpm
-        } else {
-            LocalCoreLayout::Npm
-        };
-        for bin in bins {
-            if let Some(dir) = layout_package_dir(bin, target) {
-                return Some((dir, target));
-            }
-        }
-    }
-    bins.iter()
-        .find_map(|bin| package_dir_from_bin_with_layout(bin, preference))
+    probe_npm_package_dir(bin).or_else(|| probe_pnpm_package_dir(bin))
 }
 
 /// 读取包目录 package.json 的 version 字段
@@ -532,22 +497,42 @@ fn build_local_core(package_dir: PathBuf, layout: LocalCoreLayout) -> Option<Loc
     })
 }
 
+fn npm_core_at(bin: &Path) -> Option<LocalCore> {
+    probe_npm_package_dir(bin).and_then(|dir| build_local_core(dir, LocalCoreLayout::Npm))
+}
+
+fn pnpm_core_at(bin: &Path) -> Option<LocalCore> {
+    probe_pnpm_package_dir(bin).and_then(|dir| build_local_core(dir, LocalCoreLayout::Pnpm))
+}
+
+fn local_core_from_bins_and_root(
+    bins: &[PathBuf],
+    preference: PackageManagerPreference,
+    pnpm_root: impl FnOnce() -> Option<PathBuf>,
+) -> Option<LocalCore> {
+    match preference {
+        PackageManagerPreference::Auto => {
+            let bin = bins.first()?;
+            npm_core_at(bin).or_else(|| pnpm_core_at(bin))
+        }
+        PackageManagerPreference::Npm => bins
+            .iter()
+            .find_map(|bin| npm_core_at(bin))
+            .or_else(|| bins.iter().find_map(|bin| pnpm_core_at(bin))),
+        PackageManagerPreference::Pnpm => bins
+            .iter()
+            .find_map(|bin| pnpm_core_at(bin))
+            .or_else(|| pnpm_root().and_then(|dir| build_local_core(dir, LocalCoreLayout::Pnpm)))
+            .or_else(|| bins.iter().find_map(|bin| npm_core_at(bin))),
+    }
+}
+
 fn local_core_with_preference<R: Runtime>(
     app_handle: &AppHandle<R>,
     preference: PackageManagerPreference,
 ) -> Option<LocalCore> {
     let bins = dsh_bin_candidates(app_handle);
-    if let Some((package_dir, layout)) = resolve_bin_package(&bins, preference) {
-        if let Some(core) = build_local_core(package_dir, layout) {
-            return Some(core);
-        }
-    }
-    if preference.prefers_pnpm() {
-        if let Some(package_dir) = probe_pnpm_roots() {
-            return build_local_core(package_dir, LocalCoreLayout::Pnpm);
-        }
-    }
-    None
+    local_core_from_bins_and_root(&bins, preference, probe_pnpm_roots)
 }
 
 /// 本地核心：包目录 + 版本 + bin.js 入口。任一环节缺失视为不存在。
@@ -560,11 +545,21 @@ pub(crate) fn local_core_for_layout<R: Runtime>(
     layout: LocalCoreLayout,
 ) -> Option<LocalCore> {
     let bins = dsh_bin_candidates(app_handle);
-    let package_dir = bins
-        .iter()
-        .find_map(|bin| layout_package_dir(bin, layout))
-        .or_else(|| (layout == LocalCoreLayout::Pnpm).then(probe_pnpm_roots).flatten())?;
-    build_local_core(package_dir, layout)
+    local_core_for_layout_from_bins(&bins, layout, probe_pnpm_roots)
+}
+
+fn local_core_for_layout_from_bins(
+    bins: &[PathBuf],
+    layout: LocalCoreLayout,
+    pnpm_root: impl FnOnce() -> Option<PathBuf>,
+) -> Option<LocalCore> {
+    match layout {
+        LocalCoreLayout::Npm => bins.iter().find_map(|bin| npm_core_at(bin)),
+        LocalCoreLayout::Pnpm => bins
+            .iter()
+            .find_map(|bin| pnpm_core_at(bin))
+            .or_else(|| pnpm_root().and_then(|dir| build_local_core(dir, LocalCoreLayout::Pnpm))),
+    }
 }
 
 /// 本地核心的包目录（「打开目录」入口用）；未检测到本地核心时返回 None。
@@ -1162,34 +1157,41 @@ mod tests {
         let (npm_bin, npm_pkg) = npm_fixture(&root);
         let (pnpm_bin, pnpm_pkg) = pnpm_fixture(&root);
 
-        assert_eq!(
-            resolve_bin_package(
-                &[npm_bin.clone(), pnpm_bin.clone()],
-                PackageManagerPreference::Pnpm
-            ),
-            Some((pnpm_pkg.clone(), LocalCoreLayout::Pnpm))
-        );
-        assert_eq!(
-            resolve_bin_package(
-                &[pnpm_bin.clone(), npm_bin.clone()],
-                PackageManagerPreference::Npm
-            ),
-            Some((npm_pkg.clone(), LocalCoreLayout::Npm))
-        );
-        assert_eq!(
-            resolve_bin_package(
-                &[npm_bin.clone(), pnpm_bin.clone()],
-                PackageManagerPreference::Auto
-            ),
-            Some((npm_pkg.clone(), LocalCoreLayout::Npm))
-        );
-        assert_eq!(
-            resolve_bin_package(
-                &[pnpm_bin.clone(), npm_bin.clone()],
-                PackageManagerPreference::Auto
-            ),
-            Some((pnpm_pkg.clone(), LocalCoreLayout::Pnpm))
-        );
+        let pnpm_core = local_core_from_bins_and_root(
+            &[npm_bin.clone(), pnpm_bin.clone()],
+            PackageManagerPreference::Pnpm,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(pnpm_core.package_dir, pnpm_pkg);
+        assert_eq!(pnpm_core.layout, LocalCoreLayout::Pnpm);
+
+        let npm_core = local_core_from_bins_and_root(
+            &[pnpm_bin.clone(), npm_bin.clone()],
+            PackageManagerPreference::Npm,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(npm_core.package_dir, npm_pkg);
+        assert_eq!(npm_core.layout, LocalCoreLayout::Npm);
+
+        let auto_npm = local_core_from_bins_and_root(
+            &[npm_bin.clone(), pnpm_bin.clone()],
+            PackageManagerPreference::Auto,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(auto_npm.package_dir, npm_pkg);
+        assert_eq!(auto_npm.layout, LocalCoreLayout::Npm);
+
+        let auto_pnpm = local_core_from_bins_and_root(
+            &[pnpm_bin.clone(), npm_bin.clone()],
+            PackageManagerPreference::Auto,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(auto_pnpm.package_dir, pnpm_pkg);
+        assert_eq!(auto_pnpm.layout, LocalCoreLayout::Pnpm);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1197,10 +1199,83 @@ mod tests {
     fn explicit_package_manager_preference_falls_back_when_preferred_layout_missing() {
         let root = temp_dir("pm-fallback");
         let (npm_bin, npm_pkg) = npm_fixture(&root);
-        assert_eq!(
-            resolve_bin_package(&[npm_bin], PackageManagerPreference::Pnpm),
-            Some((npm_pkg.clone(), LocalCoreLayout::Npm))
+        let core = local_core_from_bins_and_root(
+            std::slice::from_ref(&npm_bin),
+            PackageManagerPreference::Pnpm,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(core.package_dir, npm_pkg);
+        assert_eq!(core.layout, LocalCoreLayout::Npm);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn auto_only_resolves_the_first_dsh_candidate_while_explicit_preferences_scan() {
+        let root = temp_dir("pm-auto-first");
+        let (npm_bin, npm_pkg) = npm_fixture(&root);
+        let (pnpm_bin, pnpm_pkg) = pnpm_fixture(&root);
+        let broken_bin = root.join("volta/bin/dsh");
+        std::fs::create_dir_all(broken_bin.parent().unwrap()).unwrap();
+        std::fs::write(&broken_bin, "wrapper").unwrap();
+
+        assert!(
+            local_core_from_bins_and_root(
+                &[broken_bin.clone(), npm_bin.clone()],
+                PackageManagerPreference::Auto,
+                || None,
+            )
+            .is_none(),
+            "auto must not skip the first unresolved dsh candidate"
         );
+        let npm_core = local_core_from_bins_and_root(
+            &[broken_bin.clone(), npm_bin.clone()],
+            PackageManagerPreference::Npm,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(npm_core.package_dir, npm_pkg);
+        let pnpm_core = local_core_from_bins_and_root(
+            &[broken_bin, pnpm_bin],
+            PackageManagerPreference::Pnpm,
+            || None,
+        )
+        .unwrap();
+        assert_eq!(pnpm_core.package_dir, pnpm_pkg);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn invalid_pnpm_candidates_do_not_shadow_later_valid_cores() {
+        let root = temp_dir("pm-invalid-candidate");
+        let (_, valid_pkg) = pnpm_fixture(&root);
+        let broken_home = root.join("broken-pnpm");
+        let broken_pkg = broken_home.join(
+            "global/v11/366a1d-18f20063dec3b9c2-0/node_modules/@deepseek-ai/dsh",
+        );
+        std::fs::create_dir_all(&broken_pkg).unwrap();
+        std::fs::write(
+            broken_pkg.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.9"}"#,
+        )
+        .unwrap();
+        let broken_bin = broken_home.join("bin/dsh");
+        std::fs::create_dir_all(broken_bin.parent().unwrap()).unwrap();
+        std::fs::write(&broken_bin, "wrapper").unwrap();
+        let (valid_bin, _) = pnpm_fixture(&root);
+        let bins = vec![broken_bin, valid_bin];
+
+        let core = local_core_from_bins_and_root(
+            &bins,
+            PackageManagerPreference::Pnpm,
+            || None,
+        )
+        .expect("valid pnpm candidate after invalid one");
+        assert_eq!(core.package_dir, valid_pkg);
+        let layout_core =
+            local_core_for_layout_from_bins(&bins, LocalCoreLayout::Pnpm, || None)
+                .expect("strict layout lookup skips incomplete candidates");
+        assert_eq!(layout_core.package_dir, valid_pkg);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1231,5 +1306,50 @@ mod tests {
             pnpm_home_roots(None, Some(&home), None, None),
             vec![home]
         );
+    }
+
+    #[test]
+    fn explicit_pnpm_prefers_pnpm_global_root_before_npm_bin_fallback() {
+        let root = temp_dir("pm-root-order");
+        let (npm_bin, npm_pkg) = npm_fixture(&root);
+        let (pnpm_bin, pnpm_pkg) = pnpm_fixture(&root);
+
+        let core = local_core_from_bins_and_root(
+            std::slice::from_ref(&npm_bin),
+            PackageManagerPreference::Pnpm,
+            || Some(pnpm_pkg.clone()),
+        )
+        .expect("pnpm global root must win over npm bin fallback");
+        assert_eq!(core.package_dir, pnpm_pkg);
+        assert_eq!(core.layout, LocalCoreLayout::Pnpm);
+        assert_eq!(core.version, "0.3.2");
+
+        let fallback = local_core_from_bins_and_root(
+            std::slice::from_ref(&npm_bin),
+            PackageManagerPreference::Pnpm,
+            || None,
+        )
+        .expect("npm core fallback when no pnpm core exists");
+        assert_eq!(fallback.package_dir, npm_pkg);
+        assert_eq!(fallback.layout, LocalCoreLayout::Npm);
+
+        let auto = local_core_from_bins_and_root(
+            std::slice::from_ref(&npm_bin),
+            PackageManagerPreference::Auto,
+            || Some(pnpm_pkg.clone()),
+        )
+        .expect("auto keeps bin order");
+        assert_eq!(auto.package_dir, npm_pkg);
+        assert_eq!(auto.layout, LocalCoreLayout::Npm);
+
+        let bin_first = local_core_from_bins_and_root(
+            &[pnpm_bin, npm_bin],
+            PackageManagerPreference::Pnpm,
+            || None,
+        )
+        .expect("pnpm bin candidate wins before root probing");
+        assert_eq!(bin_first.package_dir, pnpm_pkg);
+        assert_eq!(bin_first.layout, LocalCoreLayout::Pnpm);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

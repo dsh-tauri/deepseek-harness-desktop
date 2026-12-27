@@ -768,5 +768,8 @@
   "core.switch_local_pnpm_confirm_desc": "将停止当前引擎并切换到本地 pnpm 核心 {{version}}，同时把包管理器偏好设为 pnpm。服务会自动重启。",
   "core.local_pnpm_not_found": "未检测到 pnpm 安装的本地核心",
   "core.local_pnpm_not_found_hint": "请先运行 pnpm install -g @deepseek-ai/dsh，然后刷新核心列表。",
-  "core.switch_local_pnpm_failed": "切换到本地 pnpm 核心失败"
+  "core.switch_local_pnpm_failed": "切换到本地 pnpm 核心失败",
+  "core.package_manager_restart_hint": "包管理器偏好已更新，正在重启服务以切换本地核心…",
+  "core.pnpm_bundled_policy": "当前工具链模式要求使用 DSH 自带运行时，将使用自带 pnpm v{{version}}。",
+  "core.switch_local_pnpm_shim_failed": "切换核心后刷新命令行 shim 失败，已恢复原设置；请检查命令目录权限后重试。"
 }

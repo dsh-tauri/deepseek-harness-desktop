@@ -396,16 +396,29 @@ pub struct PackageManagerStatus {
     pub preference: String,
     pub npm: crate::service::toolchain::ToolInfo,
     pub pnpm: crate::service::toolchain::ToolInfo,
+    pub diagnostics: std::collections::BTreeMap<String, String>,
+    pub restart_required: bool,
 }
 
 fn package_manager_status(
     status: crate::service::toolchain::ToolchainStatus,
+    restart_required: bool,
 ) -> PackageManagerStatus {
     PackageManagerStatus {
         preference: status.package_manager,
         npm: status.npm,
         pnpm: status.pnpm,
+        diagnostics: status.diagnostics,
+        restart_required,
     }
+}
+
+fn package_manager_restart_required(
+    before: Option<&std::path::Path>,
+    after_is_local: bool,
+    after: Option<&std::path::Path>,
+) -> bool {
+    before.is_some_and(|before| !after_is_local || after != Some(before))
 }
 
 #[tauri::command]
@@ -417,6 +430,7 @@ pub async fn get_package_manager_status(
         cli::with_cli_sync(|| {
             Ok(package_manager_status(
                 crate::service::toolchain::resolve(&handle, None),
+                false,
             ))
         })
     })
@@ -437,14 +451,42 @@ pub async fn set_package_manager(
     let handle = app_handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         cli::with_cli_sync(|| {
+            let active_local =
+                crate::service::core::active_source(&handle) == crate::service::core::CoreSource::Local;
+            let before = active_local.then(|| crate::service::core::active_dsh_binary(&handle));
             let status = apply_toolchain_setting_locked(&handle, None, |setting| {
                 setting.package_manager = normalized;
             })?;
-            Ok(package_manager_status(status))
+            let after_is_local =
+                crate::service::core::active_source(&handle) == crate::service::core::CoreSource::Local;
+            let after = after_is_local.then(|| crate::service::core::active_dsh_binary(&handle));
+            let restart_required = package_manager_restart_required(
+                before.as_deref(),
+                after_is_local,
+                after.as_deref(),
+            );
+            Ok(package_manager_status(status, restart_required))
         })
     })
     .await
     .map_err(|error| format!("PACKAGE_MANAGER_UPDATE_FAILED: {error}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::package_manager_restart_required;
+    use std::path::Path;
+
+    #[test]
+    fn package_manager_restart_is_required_only_when_active_local_core_changes() {
+        let npm = Path::new("/cores/npm/bin.js");
+        let pnpm = Path::new("/cores/pnpm/bin.js");
+        assert!(!package_manager_restart_required(None, true, Some(pnpm)));
+        assert!(!package_manager_restart_required(Some(npm), true, Some(npm)));
+        assert!(package_manager_restart_required(Some(npm), true, Some(pnpm)));
+        assert!(package_manager_restart_required(Some(npm), false, None));
+        assert!(package_manager_restart_required(Some(npm), true, None));
+    }
 }
 
 /// 设置按任务/插件作用域（`default` 或档案/插件标识）的显式工具链覆盖。

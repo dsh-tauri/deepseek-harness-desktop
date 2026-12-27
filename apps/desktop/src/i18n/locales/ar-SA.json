@@ -768,5 +768,8 @@
   "core.switch_local_pnpm_confirm_desc": "سيتم إيقاف المحرك الحالي والتبديل إلى نواة pnpm المحلية {{version}}، وسيتم تعيين تفضيل مدير الحزم إلى pnpm. ستتم إعادة تشغيل الخدمة تلقائيًا.",
   "core.local_pnpm_not_found": "لم يتم العثور على نواة محلية مثبتة عبر pnpm",
   "core.local_pnpm_not_found_hint": "شغّل pnpm install -g @deepseek-ai/dsh أولاً ثم حدّث قائمة النوى.",
-  "core.switch_local_pnpm_failed": "فشل التبديل إلى نواة pnpm المحلية"
+  "core.switch_local_pnpm_failed": "فشل التبديل إلى نواة pnpm المحلية",
+  "core.package_manager_restart_hint": "تم تحديث تفضيل مدير الحزم؛ تتم إعادة تشغيل الخدمة لتبديل النواة المحلية...",
+  "core.pnpm_bundled_policy": "يتطلب وضع سلسلة الأدوات الحالي بيئة التشغيل المضمّنة؛ سيتم استخدام pnpm المضمّن v{{version}}.",
+  "core.switch_local_pnpm_shim_failed": "فشل تحديث واجهات CLI بعد تبديل النواة، وتمت استعادة الإعداد السابق. تحقق من أذونات دليل الأوامر ثم أعد المحاولة."
 }

@@ -103,6 +103,17 @@ export function ConfigCore() {
     onSuccess: (status) => {
       queryClient.setQueryData(queryKeys.packageManager, status)
       invalidate()
+      if (status.restartRequired) {
+        const key = toast(t('core.package_manager_restart_hint'), {
+          variant: 'accent',
+          description: t('core.switch_restart_hint'),
+          timeout: 10_000,
+        })
+        void store.harness.restart().then(() => toast.close(key)).catch((e) => {
+          silence(e, 'package manager: restart failure already shown by app error state')
+        })
+        return
+      }
       toast(t('core.package_manager_saved'), { variant: 'success' })
     },
     onError: (err) => {
@@ -152,17 +163,28 @@ export function ConfigCore() {
   const managedCoreInstalled = cores.some(c => c.source === 'app' && c.present && !c.bundled)
   const showLocalPnpmSwitch = !!localPnpmCore?.present && !localPnpmCore.active && managedCoreInstalled
   const localPnpmCoreVersion = localPnpmCore ? displayVersion(localPnpmCore) : ''
+  const pnpmDiagnostic = packageManagerStatus?.diagnostics?.pnpm_preference
   const pnpmPreferenceHint = packageManagerPreference !== 'pnpm' || !pnpmTool
     ? null
-    : !pnpmTool.compatible
-        ? { tone: 'danger', key: 'core.pnpm_missing', version: '' }
-        : pnpmTool.source === 'bundled'
-          ? {
-              tone: 'warning',
-              key: pnpmTool.user_detected ? 'core.pnpm_incompatible_fallback' : 'core.pnpm_missing_fallback',
-              version: pnpmTool.version ?? '',
-            }
-          : { tone: 'muted', key: 'core.pnpm_using_user', version: pnpmTool.version ?? '' }
+    : pnpmDiagnostic === 'user'
+      ? { tone: 'muted', key: 'core.pnpm_using_user', version: pnpmTool.version ?? '' }
+      : pnpmDiagnostic === 'bundled_policy'
+        ? { tone: 'warning', key: 'core.pnpm_bundled_policy', version: pnpmTool.version ?? '' }
+        : pnpmDiagnostic === 'bundled_fallback_incompatible'
+          ? { tone: 'warning', key: 'core.pnpm_incompatible_fallback', version: pnpmTool.version ?? '' }
+          : pnpmDiagnostic === 'bundled_fallback_missing'
+            ? { tone: 'warning', key: 'core.pnpm_missing_fallback', version: pnpmTool.version ?? '' }
+            : pnpmDiagnostic === 'missing'
+              ? { tone: 'danger', key: 'core.pnpm_missing', version: '' }
+              : !pnpmTool.compatible
+                  ? { tone: 'danger', key: 'core.pnpm_missing', version: '' }
+                  : pnpmTool.source === 'bundled'
+                    ? {
+                        tone: 'warning',
+                        key: pnpmTool.user_detected ? 'core.pnpm_incompatible_fallback' : 'core.pnpm_missing_fallback',
+                        version: pnpmTool.version ?? '',
+                      }
+                    : { tone: 'muted', key: 'core.pnpm_using_user', version: pnpmTool.version ?? '' }
   /** 随包内核随安装包分发、无法重下：这类构建不允许切换核心格式 */
   const bundledBuild = cores.some(core => core.bundled)
   const localCoreActive = cores.some(core => core.active && core.source === 'local')
@@ -661,6 +683,13 @@ export function ConfigCore() {
         toast(t('core.local_unsupported_toast'), {
           variant: 'warning',
           description: t('core.local_unsupported_hint', { series: MIN_SUPPORTED_CORE_SERIES, version: MIN_SUPPORTED_CORE_VERSION }),
+          timeout: 10_000,
+        })
+      }
+      else if (message.startsWith('CORE_SWITCH_SHIM_SYNC_FAILED')) {
+        toast(t('core.switch_local_pnpm_shim_failed'), {
+          variant: 'danger',
+          description: message,
           timeout: 10_000,
         })
       }

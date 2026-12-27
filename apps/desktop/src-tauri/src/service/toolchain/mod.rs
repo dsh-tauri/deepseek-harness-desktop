@@ -323,6 +323,20 @@ pub(crate) fn resolved_pnpm<R: tauri::Runtime>(
     resolve(app_handle, None).pnpm
 }
 
+/// 强制解析随包 pnpm 的兼容性（忽略用户 pnpm 优先级，用于核心安装回退校验）。
+pub(crate) fn resolved_bundled_pnpm<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+) -> Option<(PathBuf, bool)> {
+    let mut inputs = inputs_for(app_handle, None);
+    inputs.mode = config::TOOLCHAIN_MODE_ALWAYS_BUNDLED.to_string();
+    inputs.override_setting.pnpm = None;
+    inputs.selected.pnpm = None;
+    let pnpm = resolve_with_probe(&inputs, &SystemProbe).pnpm;
+    let path = pnpm.path?;
+    (pnpm.compatible && pnpm.source == ToolSource::Bundled && Path::new(&path).is_file())
+        .then(|| (PathBuf::from(path), pnpm.native))
+}
+
 /// 本机 PATH 上兼容的用户 Node 与伴随 npm CLI（都来自用户环境时才返回）。
 pub fn local_user_toolchain<R: tauri::Runtime>(
     app_handle: &AppHandle<R>,

@@ -764,5 +764,8 @@
   "core.switch_local_pnpm_confirm_desc": "현재 엔진을 중지하고 로컬 pnpm 코어 {{version}}(으)로 전환하며 패키지 관리자 선호를 pnpm으로 설정합니다. 서비스가 자동으로 재시작됩니다.",
   "core.local_pnpm_not_found": "pnpm으로 설치된 로컬 코어를 찾지 못했습니다",
   "core.local_pnpm_not_found_hint": "먼저 pnpm install -g @deepseek-ai/dsh를 실행한 후 코어 목록을 새로 고치세요.",
-  "core.switch_local_pnpm_failed": "로컬 pnpm 코어 전환 실패"
+  "core.switch_local_pnpm_failed": "로컬 pnpm 코어 전환 실패",
+  "core.package_manager_restart_hint": "패키지 관리자 선호가 업데이트되었습니다. 로컬 코어를 전환하기 위해 서비스를 다시 시작합니다...",
+  "core.pnpm_bundled_policy": "현재 도구 체인 모드에서는 DSH 내장 런타임을 사용해야 하므로 내장 pnpm v{{version}}을(를) 사용합니다.",
+  "core.switch_local_pnpm_shim_failed": "코어 전환 후 CLI shim을 새로 고치지 못해 이전 설정으로 되돌렸습니다. 명령 디렉터리 권한을 확인한 후 다시 시도하세요."
 }
