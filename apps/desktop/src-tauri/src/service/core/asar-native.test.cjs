@@ -5,7 +5,7 @@ const { Buffer } = require('node:buffer')
 const childProcess = require('node:child_process')
 const { once } = require('node:events')
 const fs = require('node:fs')
-const { createRequire, Module } = require('node:module')
+const { createRequire, Module, syncBuiltinESMExports } = require('node:module')
 const path = require('node:path')
 const { test } = require('node:test')
 const { pathToFileURL } = require('node:url')
@@ -978,6 +978,259 @@ test('ordinary process without the runner selection keeps its argv', (t) => {
   const before = [...process.argv]
   f.register()
   assert.deepEqual(process.argv, before)
+})
+
+function linuxScopeFixture(t) {
+  const root = fs.mkdtempSync(path.join(scratch, 'scope-'))
+  const archive = path.join(root, 'core')
+  const cache = path.join(root, 'cache')
+  const runner = path.join(archive, 'node_modules/@deepseek-ai/dsh-subprocess-local/lib/runner.js')
+  fs.mkdirSync(path.dirname(runner), { recursive: true })
+  fs.mkdirSync(archive, { recursive: true })
+  fs.writeFileSync(runner, '')
+  const entry = path.join(archive, 'worker.js')
+  fs.writeFileSync(entry, '')
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  return { root, archive, cache, runner, entry }
+}
+
+function linuxScopeArguments(f, { unit = 'dsh-subprocess-4242-a1b2c3', runner = f.runner, target = [process.execPath, f.entry, '--keep', 'literal'] } = {}) {
+  return [
+    '--user',
+    '--scope',
+    '--quiet',
+    '--collect',
+    '--expand-environment=no',
+    `--unit=${unit}`,
+    '--',
+    process.execPath,
+    runner,
+    '--',
+    ...target,
+  ]
+}
+
+function captureChildSpawn(t, archive, cache) {
+  const originalSpawn = childProcess.spawn
+  const calls = []
+  childProcess.spawn = function captureSpawn(filename, args, options) {
+    calls.push({ filename, args, options })
+    return { pid: 4242 }
+  }
+  const hook = register(archive, cache)
+  t.after(() => {
+    hook.deregister()
+    childProcess.spawn = originalSpawn
+    syncBuiltinESMExports()
+  })
+  return calls
+}
+
+test('linux systemd-run scope hands its preload to the archived Node runner', async (t) => {
+  const f = linuxScopeFixture(t)
+  const calls = captureChildSpawn(t, f.archive, f.cache)
+  const { spawn } = await import('node:child_process')
+  const args = linuxScopeArguments(f)
+  const before = [...args]
+  const options = {
+    env: {
+      PATH: process.env.PATH,
+      ELECTRON_RUN_AS_NODE: '1',
+      DSH_SUBPROCESS_RUNNER: path.join(path.dirname(f.archive), 'request.json'),
+    },
+    detached: true,
+  }
+  assert.deepEqual(spawn('systemd-run', args, options), { pid: 4242 })
+  assert.equal(calls.length, 1)
+  const call = calls[0]
+  assert.equal(call.filename, 'systemd-run')
+  assert.deepEqual(args, before)
+  const delimiter = args.indexOf('--')
+  assert.deepEqual(call.args, [
+    ...args.slice(0, delimiter + 2),
+    '--require',
+    require.resolve('./asar-native.cjs'),
+    ...args.slice(delimiter + 2),
+  ])
+  assert.equal(call.options.detached, true)
+  assert.equal(call.options.env.DSH_CORE_ARCHIVE, f.archive)
+  assert.equal(call.options.env.DSH_CORE_NATIVE_CACHE, f.cache)
+  assert.equal(call.options.env.DSH_SUBPROCESS_RUNNER, path.join(f.root, 'request.json'))
+  assert.equal(call.options.env.ELECTRON_RUN_AS_NODE, '1')
+  assert.equal(call.options.env.NODE_OPTIONS, undefined)
+  assert.equal(options.env.DSH_CORE_ARCHIVE, undefined)
+  assert.equal(options.env.DSH_CORE_NATIVE_CACHE, undefined)
+})
+
+test('linux systemd-run leaves probes, service mode and non-Node targets untouched', (t) => {
+  const f = linuxScopeFixture(t)
+  const calls = captureChildSpawn(t, f.archive, f.cache)
+  const env = { PATH: process.env.PATH, DSH_SUBPROCESS_RUNNER: '/run/request.json' }
+  const options = { env }
+  const probeArgs = [
+    '--user',
+    '--scope',
+    '--quiet',
+    '--collect',
+    '--expand-environment=no',
+    '--unit=dsh-subprocess-probe-1-a',
+    '--',
+    'systemctl',
+    '--user',
+    'show',
+    'dsh-subprocess-probe-1-a.scope',
+    '--property=ActiveState',
+    '--value',
+  ]
+  const serviceArgs = linuxScopeArguments(f)
+  serviceArgs.splice(serviceArgs.indexOf('--scope'), 1)
+  const otherProgramArgs = linuxScopeArguments(f, { target: ['/usr/bin/true'] })
+  otherProgramArgs[otherProgramArgs.indexOf('--') + 1] = '/usr/bin/node'
+  childProcess.spawn('systemd-run', probeArgs, options)
+  childProcess.spawn('systemd-run', serviceArgs, options)
+  childProcess.spawn('systemd-run', otherProgramArgs, options)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[0].args, probeArgs)
+  assert.deepEqual(calls[1].args, serviceArgs)
+  assert.deepEqual(calls[2].args, otherProgramArgs)
+  for (const call of calls) {
+    assert.equal(call.options, options)
+    assert.equal(call.options.env, env)
+    assert.equal(call.options.env.DSH_CORE_ARCHIVE, undefined)
+    assert.equal(call.options.env.DSH_CORE_NATIVE_CACHE, undefined)
+  }
+})
+
+test('linux systemd-run keeps an existing runner preload and still restores the cache environment', (t) => {
+  const f = linuxScopeFixture(t)
+  const calls = captureChildSpawn(t, f.archive, f.cache)
+  const args = linuxScopeArguments(f)
+  args.splice(args.indexOf('--') + 2, 0, '--require', require.resolve('./asar-native.cjs'))
+  const before = [...args]
+  childProcess.spawn('systemd-run', args, { env: { PATH: process.env.PATH } })
+  assert.deepEqual(calls[0].args, before)
+  assert.equal(calls[0].args.filter(arg => arg === '--require').length, 1)
+  assert.equal(calls[0].options.env.DSH_CORE_ARCHIVE, f.archive)
+  assert.equal(calls[0].options.env.DSH_CORE_NATIVE_CACHE, f.cache)
+})
+
+test('fake systemd-run runner receives the preload and resolves archived koffi from the native cache', { skip: process.platform === 'win32', timeout: 15000 }, (t) => {
+  const f = linuxScopeFixture(t)
+  fs.mkdirSync(path.join(f.archive, 'node_modules/koffi/build'), { recursive: true })
+  fs.writeFileSync(path.join(f.archive, 'node_modules/koffi/package.json'), JSON.stringify({ name: 'koffi', main: 'index.js' }))
+  fs.writeFileSync(path.join(f.archive, 'node_modules/koffi/index.js'), 'module.exports = __dirname')
+  fs.writeFileSync(path.join(f.archive, 'node_modules/koffi/build/koffi.node'), 'fake native binding')
+  fs.writeFileSync(f.runner, [
+    'const koffi = require("koffi")',
+    'process.stdout.write(JSON.stringify({',
+    '  execArgv: process.execArgv,',
+    '  argv: process.argv.slice(2),',
+    '  archive: process.env.DSH_CORE_ARCHIVE,',
+    '  cache: process.env.DSH_CORE_NATIVE_CACHE,',
+    '  nodeOptions: process.env.NODE_OPTIONS,',
+    '  koffi,',
+    '}))',
+  ].join('\n'))
+  const bin = path.join(f.root, 'bin')
+  const fake = path.join(bin, 'systemd-run')
+  fs.mkdirSync(bin)
+  fs.writeFileSync(fake, '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do\n  if [ "$1" = "--" ]; then\n    shift\n    break\n  fi\n  shift\ndone\nexec "$@"\n', { mode: 0o755 })
+  const hook = register(f.archive, f.cache)
+  t.after(() => hook.deregister())
+  const result = childProcess.spawnSync(fake, linuxScopeArguments(f), {
+    encoding: 'utf8',
+    timeout: 10000,
+    env: {
+      PATH: process.env.PATH,
+      ELECTRON_RUN_AS_NODE: '1',
+      DSH_SUBPROCESS_RUNNER: path.join(f.root, 'request.json'),
+    },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const output = JSON.parse(result.stdout)
+  const bridge = require.resolve('./asar-native.cjs')
+  const preload = output.execArgv.indexOf('--require')
+  assert.ok(preload >= 0)
+  assert.equal(output.execArgv[preload + 1], bridge)
+  assert.deepEqual(output.argv, ['--', process.execPath, f.entry, '--keep', 'literal'])
+  assert.equal(output.archive, f.archive)
+  assert.equal(output.cache, f.cache)
+  assert.equal(output.nodeOptions, undefined)
+  assert.equal(fs.realpathSync(output.koffi), fs.realpathSync(path.join(f.cache, 'node_modules/koffi')))
+  assert.notEqual(fs.realpathSync(output.koffi), fs.realpathSync(path.join(f.archive, 'node_modules/koffi')))
+})
+
+function terminalScopeFixture(t) {
+  const f = fixture(t)
+  f.write('node_modules/node-pty/package.json', JSON.stringify({ name: 'node-pty', main: './lib/index.js' }))
+  f.write('node_modules/node-pty/lib/index.js', [
+    'exports.spawn = function spawn(file, args, options) { return { kind: "spawn", file, args, options } }',
+    'exports.fork = function fork(file, args, options) { return { kind: "fork", file, args, options } }',
+    'exports.createTerminal = function createTerminal(file, args, options) { return { kind: "createTerminal", file, args, options } }',
+    'exports.native = "native"',
+  ].join('\n'))
+  f.runner = path.join(f.archive, 'node_modules/@deepseek-ai/dsh-subprocess-local/lib/runner.js')
+  f.entry = path.join(f.archive, 'worker.js')
+  return f
+}
+
+test('linux terminal scope through node-pty receives the preload and cache environment', (t) => {
+  const f = terminalScopeFixture(t)
+  const pty = f.load('node-pty')
+  const args = linuxScopeArguments(f, { unit: 'dsh-terminal-4242-a1b2c3' })
+  const before = [...args]
+  const options = {
+    name: 'xterm-256color',
+    cols: 120,
+    rows: 40,
+    cwd: path.join(path.dirname(f.archive), 'scope-cwd'),
+    env: {
+      PATH: process.env.PATH,
+      ELECTRON_RUN_AS_NODE: '1',
+      DSH_SUBPROCESS_RUNNER: path.join(path.dirname(f.archive), 'request.json'),
+    },
+  }
+  const result = pty.spawn('systemd-run', args, options)
+  assert.equal(result.kind, 'spawn')
+  assert.equal(result.file, 'systemd-run')
+  assert.deepEqual(args, before)
+  const delimiter = args.indexOf('--')
+  assert.deepEqual(result.args, [
+    ...args.slice(0, delimiter + 2),
+    '--require',
+    require.resolve('./asar-native.cjs'),
+    ...args.slice(delimiter + 2),
+  ])
+  assert.equal(result.options.name, 'xterm-256color')
+  assert.equal(result.options.cols, 120)
+  assert.equal(result.options.rows, 40)
+  assert.equal(result.options.cwd, options.cwd)
+  assert.equal(result.options.env.DSH_CORE_ARCHIVE, f.archive)
+  assert.equal(result.options.env.DSH_CORE_NATIVE_CACHE, f.cache)
+  assert.equal(result.options.env.DSH_SUBPROCESS_RUNNER, options.env.DSH_SUBPROCESS_RUNNER)
+  assert.equal(result.options.env.ELECTRON_RUN_AS_NODE, '1')
+  assert.equal(options.env.DSH_CORE_ARCHIVE, undefined)
+  assert.equal(options.env.DSH_CORE_NATIVE_CACHE, undefined)
+  assert.equal(pty.native, 'native')
+})
+
+test('ordinary node-pty commands and non-Node scope targets keep their arguments and options', (t) => {
+  const f = terminalScopeFixture(t)
+  const pty = f.load('node-pty')
+  const options = { cols: 80, rows: 24, cwd: f.archive, env: { PATH: process.env.PATH, TERM: 'xterm-256color' } }
+  const args = ['-l', '--noprofile']
+  const shell = pty.spawn('/bin/sh', args, options)
+  assert.equal(shell.kind, 'spawn')
+  assert.equal(shell.file, '/bin/sh')
+  assert.strictEqual(shell.args, args)
+  assert.strictEqual(shell.options, options)
+  assert.equal(options.env.DSH_CORE_ARCHIVE, undefined)
+  const scopeArgs = ['--user', '--scope', '--quiet', '--collect', '--', '/usr/bin/true']
+  const command = pty.spawn('systemd-run', scopeArgs, options)
+  assert.strictEqual(command.args, scopeArgs)
+  assert.strictEqual(command.options, options)
+  assert.equal(options.env.DSH_CORE_ARCHIVE, undefined)
+  assert.equal(options.env.DSH_CORE_NATIVE_CACHE, undefined)
 })
 
 test('junction alias of the archive keeps modules resolved from its real path materialized', { skip: process.platform !== 'win32' }, (t) => {
