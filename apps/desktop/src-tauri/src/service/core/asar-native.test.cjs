@@ -16,7 +16,7 @@ const register = require('./asar-native.cjs')
 const scratch = path.resolve('.temp/native-probe')
 fs.mkdirSync(scratch, { recursive: true })
 
-function animatorFixture(t, { platform = 'win32', pluginVersion = '0.3.0-rc.4', resourceVersion = '0.3.0-rc.4', corrupt = false, missing = false } = {}) {
+function animatorFixture(t, { platform = 'win32', pluginVersion = '0.3.0-rc.4', resourceVersion = '0.3.0-rc.5', compatiblePluginVersions = ['0.3.0-rc.4', '0.3.0-rc.5'], corrupt = false, missing = false } = {}) {
   runtimeVariant(t, platform, '44.7.0')
   const root = fs.mkdtempSync(path.join(scratch, 'animator-'))
   const archive = path.join(root, 'core')
@@ -43,8 +43,9 @@ function animatorFixture(t, { platform = 'win32', pluginVersion = '0.3.0-rc.4', 
       schema: 1,
       package: '@deepseek-ai/dsh-cua-animations',
       version: resourceVersion,
-      upstreamTag: 'dsh-v0.3.0-rc.4',
-      upstreamCommit: '22a53e17f6b4c38096bfa655da76c46f2f9887b3',
+      upstreamTag: 'dsh-v0.3.0-rc.5',
+      upstreamCommit: '42235f1263a2e7bd2e07617d27f498dcbb77a261',
+      compatiblePluginVersions,
       targets: { [target]: { platform, arch: process.arch, entry: executableName } },
     }))
   }
@@ -83,18 +84,20 @@ function writeAnimationPlugin(f, version = '0.3.0-rc.4', type = 'commonjs') {
     type === 'module' ? 'export const directory = import.meta.url' : 'module.exports = __dirname')
 }
 
-test('official animation package is materialized with the bundled animator beside it', (t) => {
-  const f = animatorFixture(t)
-  writeAnimationPlugin(f)
-  const directory = f.load('@deepseek-ai/dsh-cua-animations')
-  const packageRoot = path.dirname(directory)
-  assert.match(packageRoot, /cua-animations-[0-9a-f]{16}$/)
-  assert.equal(path.basename(directory), 'lib')
-  const copied = path.join(packageRoot, 'native/bin', f.target)
-  assert.equal(fs.readFileSync(path.join(copied, f.executableName), 'utf8'), 'official animator fixture')
-  assert.equal(fs.readFileSync(path.join(copied, `${f.executableName}.config`), 'utf8'), 'config')
-  assert.equal(fs.readFileSync(path.join(copied, 'WindowBorder.metal'), 'utf8'), 'shader')
-})
+for (const pluginVersion of ['0.3.0-rc.4', '0.3.0-rc.5']) {
+  test(`official animation package ${pluginVersion} is materialized with the bundled rc.5 animator beside it`, (t) => {
+    const f = animatorFixture(t, { pluginVersion })
+    writeAnimationPlugin(f, pluginVersion)
+    const directory = f.load('@deepseek-ai/dsh-cua-animations')
+    const packageRoot = path.dirname(directory)
+    assert.match(packageRoot, /cua-animations-[0-9a-f]{16}$/)
+    assert.equal(path.basename(directory), 'lib')
+    const copied = path.join(packageRoot, 'native/bin', f.target)
+    assert.equal(fs.readFileSync(path.join(copied, f.executableName), 'utf8'), 'official animator fixture')
+    assert.equal(fs.readFileSync(path.join(copied, `${f.executableName}.config`), 'utf8'), 'config')
+    assert.equal(fs.readFileSync(path.join(copied, 'WindowBorder.metal'), 'utf8'), 'shader')
+  })
+}
 
 test('ESM animation package resolves its executable relative to the materialized package', async (t) => {
   const f = animatorFixture(t, { platform: 'darwin' })
@@ -106,10 +109,21 @@ test('ESM animation package resolves its executable relative to the materialized
   assert.equal(fs.existsSync(executable), true)
 })
 
+test('Linux ignores animator resources and leaves the animation plugin in the archive without overlay injection', (t) => {
+  const f = animatorFixture(t, { platform: 'linux' })
+  writeAnimationPlugin(f, '0.3.0-rc.4')
+  const directory = f.load('@deepseek-ai/dsh-cua-animations')
+  assert.equal(directory, path.join(f.archive, 'node_modules/@deepseek-ai/dsh-cua-animations/lib'))
+  assert.equal(fs.existsSync(path.join(f.archive, 'node_modules/@deepseek-ai/dsh-cua-animations/native')), false)
+  assert.equal(fs.readdirSync(path.dirname(f.cache)).some(name => name.startsWith('cua-animations-')), false)
+})
+
 for (const [label, options, pattern] of [
   ['missing resources', { missing: true }, /CUA_ANIMATOR_RESOURCE_INVALID/],
   ['corrupted executable', { corrupt: true }, /CUA_ANIMATOR_RESOURCE_INVALID/],
-  ['plugin version mismatch', { pluginVersion: '0.3.0-rc.5' }, /CUA_ANIMATOR_VERSION_MISMATCH/],
+  ['invalid compatibility manifest', { compatiblePluginVersions: null }, /CUA_ANIMATOR_RESOURCE_INVALID/],
+  ['plugin version 0.3.0-rc.6 mismatch', { pluginVersion: '0.3.0-rc.6' }, /CUA_ANIMATOR_VERSION_MISMATCH/],
+  ['plugin version 0.4.0-rc.1 mismatch', { pluginVersion: '0.4.0-rc.1' }, /CUA_ANIMATOR_VERSION_MISMATCH/],
 ]) {
   test(`${label} logs a diagnostic and leaves the plugin loadable without overlays`, (t) => {
     const errors = []

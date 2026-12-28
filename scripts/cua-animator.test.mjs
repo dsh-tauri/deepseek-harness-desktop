@@ -5,14 +5,18 @@ import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CUA_ANIMATOR_PACKAGE,
+  CUA_ANIMATOR_PLUGIN_VERSIONS,
   CUA_ANIMATOR_UPSTREAM_COMMIT,
   CUA_ANIMATOR_UPSTREAM_TAG,
   CUA_ANIMATOR_VERSION,
   MANIFEST_FILE,
+  buildAnimator,
+  executableName,
   matchingArchitecture,
   readAsarJson,
   RECORD_FILE,
   sha256Bytes,
+  targetName,
   verifyAnimatorResources,
   verifyCoreCompatibility,
 } from './cua-animator.mjs'
@@ -69,6 +73,7 @@ function writeResources(root, { platform = 'win32', arch = 'x64', executableByte
     version: CUA_ANIMATOR_VERSION,
     upstreamTag: CUA_ANIMATOR_UPSTREAM_TAG,
     upstreamCommit: CUA_ANIMATOR_UPSTREAM_COMMIT,
+    compatiblePluginVersions: [...CUA_ANIMATOR_PLUGIN_VERSIONS],
     targets: {
       [target]: {
         platform,
@@ -121,6 +126,43 @@ describe('matchingArchitecture', () => {
   })
 })
 
+describe('platform scope', () => {
+  it('rejects unsupported targets and never builds for another host platform', async () => {
+    expect(() => targetName('linux', 'x64')).toThrow(/unsupported target linux-x64/)
+    expect(() => executableName('linux')).toThrow(/unsupported platform linux/)
+    const other = process.platform === 'win32' ? 'darwin' : 'win32'
+    await expect(buildAnimator({ platform: other, arch: process.arch })).rejects.toThrow(new RegExp(`build ${other} on a matching runner`))
+  })
+
+  it('fails fast without touching existing resources when the native toolchain is unavailable', async () => {
+    const root = scratch()
+    const source = path.join(root, 'source')
+    mkdirSync(path.join(source, 'native'), { recursive: true })
+    writeFileSync(path.join(source, 'package.json'), JSON.stringify({
+      name: CUA_ANIMATOR_PACKAGE,
+      version: CUA_ANIMATOR_VERSION,
+    }))
+    writeFileSync(path.join(source, 'native/build.mjs'), [
+      'if (process.argv.includes("--check-toolchain")) {',
+      '  console.error("missing animator toolchain fixture")',
+      '  process.exit(2)',
+      '}',
+      'process.exit(1)',
+    ].join('\n'))
+    const resources = path.join(root, 'resources')
+    mkdirSync(resources, { recursive: true })
+    writeFileSync(path.join(resources, 'existing.txt'), 'keep')
+    await expect(buildAnimator({
+      platform: process.platform,
+      arch: process.arch,
+      resourcesDir: resources,
+      sourceDir: source,
+      env: { ...process.env, PATH: '' },
+    })).rejects.toThrow(/the \.NET SDK is required|missing animator toolchain fixture/)
+    expect(readFileSync(path.join(resources, 'existing.txt'), 'utf8')).toBe('keep')
+  })
+})
+
 describe('verifyAnimatorResources', () => {
   it('accepts a complete Windows resource directory whose hashes and architecture match', () => {
     const root = scratch()
@@ -159,14 +201,23 @@ describe('verifyAnimatorResources', () => {
     const root = scratch()
     writeResources(root)
     const manifest = JSON.parse(readFileSync(path.join(root, MANIFEST_FILE), 'utf8'))
-    manifest.version = '0.3.0-rc.5'
+    manifest.version = '0.3.0-rc.4'
     writeFileSync(path.join(root, MANIFEST_FILE), JSON.stringify(manifest))
     expect(() => verifyAnimatorResources(root, 'win32', 'x64')).toThrow(/does not match pinned/)
+  })
+
+  it('fails when the manifest compatibility list is wider than the pinned versions', () => {
+    const root = scratch()
+    writeResources(root)
+    const manifest = JSON.parse(readFileSync(path.join(root, MANIFEST_FILE), 'utf8'))
+    manifest.compatiblePluginVersions = [...CUA_ANIMATOR_PLUGIN_VERSIONS, '0.4.0-rc.1']
+    writeFileSync(path.join(root, MANIFEST_FILE), JSON.stringify(manifest))
+    expect(() => verifyAnimatorResources(root, 'win32', 'x64')).toThrow(/compatible plugin versions/)
   })
 })
 
 describe('verifyCoreCompatibility', () => {
-  it('compares the animation plugin version inside the packaged core archive', () => {
+  it('accepts only the explicitly compatible animation plugin versions inside the packaged core archive', () => {
     const root = scratch()
     const archive = path.join(root, 'core.asar')
     const member = `node_modules/${CUA_ANIMATOR_PACKAGE}/package.json`
@@ -174,7 +225,12 @@ describe('verifyCoreCompatibility', () => {
     expect(verifyCoreCompatibility(archive)).toEqual({ package: CUA_ANIMATOR_PACKAGE, version: CUA_ANIMATOR_VERSION })
     expect(readAsarJson(archive, member).version).toBe(CUA_ANIMATOR_VERSION)
 
-    writeAsar(archive, member, { name: CUA_ANIMATOR_PACKAGE, version: '0.3.0-rc.5' })
-    expect(() => verifyCoreCompatibility(archive)).toThrow(/pinned to 0\.3\.0-rc\.4/)
+    writeAsar(archive, member, { name: CUA_ANIMATOR_PACKAGE, version: '0.3.0-rc.4' })
+    expect(verifyCoreCompatibility(archive)).toEqual({ package: CUA_ANIMATOR_PACKAGE, version: '0.3.0-rc.4' })
+
+    for (const version of ['0.3.0-rc.6', '0.4.0-rc.1']) {
+      writeAsar(archive, member, { name: CUA_ANIMATOR_PACKAGE, version })
+      expect(() => verifyCoreCompatibility(archive)).toThrow(/compatible only with 0\.3\.0-rc\.4, 0\.3\.0-rc\.5/)
+    }
   })
 })

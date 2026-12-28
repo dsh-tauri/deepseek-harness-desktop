@@ -164,12 +164,14 @@ the offline bundle only removes first-launch dependency downloads.
 
 Windows and macOS installers carry the native animator for the official
 `@deepseek-ai/dsh-cua-animations` Host plugin. The build pins
-`@deepseek-ai/dsh-cua-animations@0.3.0-rc.4` from upstream tag
-`dsh-v0.3.0-rc.4` (commit `22a53e17f6b4c38096bfa655da76c46f2f9887b3`), matching
-the compatible 0.3 core series. `scripts/cua-animator.mjs build` downloads the
-official npm tarball after verifying its SHA-512 integrity, runs the upstream
-`native/build.mjs` entry, and verifies the executable's PE/Mach-O architecture,
-build record digest and companion files before writing
+`@deepseek-ai/dsh-cua-animations@0.3.0-rc.5` from upstream tag
+`dsh-v0.3.0-rc.5` (commit `42235f1263a2e7bd2e07617d27f498dcbb77a261`). The
+generated animator is recorded as `0.3.0-rc.5`; its manifest explicitly allows
+only the `0.3.0-rc.4` and `0.3.0-rc.5` plugin versions (the current bundled
+0.3 core still carries `0.3.0-rc.4`). `scripts/cua-animator.mjs build` downloads
+the official npm tarball after verifying its SHA-512 integrity, runs the
+upstream `native/build.mjs` entry, and verifies the executable's PE/Mach-O
+architecture, build record digest and companion files before writing
 `resources/cua-animations/manifest.json`. The generated `cua-animations/`
 directory is build output and is not committed.
 
@@ -178,13 +180,14 @@ the Swift 6 toolchain on macOS. Linux is outside the upstream animator's support
 matrix and is skipped. The build and bundle workflows run the script before
 bundling and verify the staged `resources/cua-animations` copy after
 `tauri build`; offline bundles also check that `core.asar` contains the matching
-animation plugin version before packaging.
+animation plugin version before packaging. Version mismatches outside the
+explicit `0.3.0-rc.4`/`0.3.0-rc.5` compatibility list are rejected.
 
 The installed layout is:
 
 | Path | Contents |
 | ---- | -------- |
-| `resources/cua-animations/manifest.json` | Pinned package version, upstream tag/commit, target metadata and file digests |
+| `resources/cua-animations/manifest.json` | Built package version, upstream tag/commit, compatible plugin versions, target metadata and file digests |
 | `resources/cua-animations/<platform>-<arch>/` | Upstream output: `dsh-cua-animator` executable, `dsh-cua-animator.json`, Windows `.config`/runtime DLLs, or macOS `WindowBorder.metal` |
 
 At launch on Windows and macOS, the app passes the resource directory to the

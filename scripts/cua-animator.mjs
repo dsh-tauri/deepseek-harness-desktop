@@ -22,11 +22,12 @@ import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const CUA_ANIMATOR_PACKAGE = '@deepseek-ai/dsh-cua-animations'
-export const CUA_ANIMATOR_VERSION = '0.3.0-rc.4'
-export const CUA_ANIMATOR_UPSTREAM_TAG = 'dsh-v0.3.0-rc.4'
-export const CUA_ANIMATOR_UPSTREAM_COMMIT = '22a53e17f6b4c38096bfa655da76c46f2f9887b3'
-export const CUA_ANIMATOR_TARBALL = 'https://registry.npmjs.org/@deepseek-ai/dsh-cua-animations/-/dsh-cua-animations-0.3.0-rc.4.tgz'
-export const CUA_ANIMATOR_INTEGRITY = 'sha512-ahsn7pCg2DQ0vvjr3uBLGH5gpdZDl4Oj4Bb3F1cKS+qKprBymCxHLxpG5UXH10ouyj828FB8cAF67RQiOv+Nqw=='
+export const CUA_ANIMATOR_VERSION = '0.3.0-rc.5'
+export const CUA_ANIMATOR_UPSTREAM_TAG = 'dsh-v0.3.0-rc.5'
+export const CUA_ANIMATOR_UPSTREAM_COMMIT = '42235f1263a2e7bd2e07617d27f498dcbb77a261'
+export const CUA_ANIMATOR_TARBALL = 'https://registry.npmjs.org/@deepseek-ai/dsh-cua-animations/-/dsh-cua-animations-0.3.0-rc.5.tgz'
+export const CUA_ANIMATOR_INTEGRITY = 'sha512-BMmIMZqa+a1tt7W8ooIOVoGrAiuBcJcSq7ZrC6RH/6FPTKUqYw4PqEjUaVF22IHudeBrwQ6kCV00/LL8pse+7w=='
+export const CUA_ANIMATOR_PLUGIN_VERSIONS = ['0.3.0-rc.4', '0.3.0-rc.5']
 
 export const CUA_ANIMATOR_TARGETS = {
   win32: {
@@ -195,6 +196,11 @@ export function verifyAnimatorResources(resourcesDir, platform, arch) {
     fail(`animator resource version ${String(manifest.version)} does not match pinned ${CUA_ANIMATOR_VERSION}`)
   if (manifest.upstreamTag !== CUA_ANIMATOR_UPSTREAM_TAG || manifest.upstreamCommit !== CUA_ANIMATOR_UPSTREAM_COMMIT)
     fail('animator resource provenance does not match the pinned upstream tag and commit')
+  const compatible = manifest.compatiblePluginVersions
+  if (!Array.isArray(compatible)
+    || compatible.length !== CUA_ANIMATOR_PLUGIN_VERSIONS.length
+    || !CUA_ANIMATOR_PLUGIN_VERSIONS.every(version => compatible.includes(version)))
+    fail('animator resource compatible plugin versions do not match the pinned compatibility list')
   const result = verifyTargetDirectory(path.join(resourcesDir, target), platform, arch, { manifest })
   return { ...result, version: manifest.version }
 }
@@ -238,8 +244,8 @@ export function verifyCoreCompatibility(archiveFile) {
   const manifest = readAsarJson(archiveFile, `node_modules/${CUA_ANIMATOR_PACKAGE}/package.json`)
   if (manifest.name !== CUA_ANIMATOR_PACKAGE)
     fail(`core archive contains ${String(manifest.name)} instead of ${CUA_ANIMATOR_PACKAGE}`)
-  if (manifest.version !== CUA_ANIMATOR_VERSION)
-    fail(`core archive carries ${CUA_ANIMATOR_PACKAGE}@${String(manifest.version)}, but the bundled animator is pinned to ${CUA_ANIMATOR_VERSION}`)
+  if (!CUA_ANIMATOR_PLUGIN_VERSIONS.includes(manifest.version))
+    fail(`core archive carries ${CUA_ANIMATOR_PACKAGE}@${String(manifest.version)}, but the bundled animator is pinned to ${CUA_ANIMATOR_VERSION} and compatible only with ${CUA_ANIMATOR_PLUGIN_VERSIONS.join(', ')}`)
   return { version: manifest.version, package: manifest.name }
 }
 
@@ -308,6 +314,9 @@ function writeManifest(resourcesDir, target, entry) {
     && previous?.version === CUA_ANIMATOR_VERSION
     && previous?.upstreamTag === CUA_ANIMATOR_UPSTREAM_TAG
     && previous?.upstreamCommit === CUA_ANIMATOR_UPSTREAM_COMMIT
+    && Array.isArray(previous?.compatiblePluginVersions)
+    && previous.compatiblePluginVersions.length === CUA_ANIMATOR_PLUGIN_VERSIONS.length
+    && CUA_ANIMATOR_PLUGIN_VERSIONS.every(version => previous.compatiblePluginVersions.includes(version))
   const previousTargets = samePin && previous?.targets && typeof previous.targets === 'object' ? previous.targets : {}
   const targets = Object.fromEntries(Object.entries(previousTargets)
     .filter(([key, value]) => key === `${value?.platform}-${value?.arch}` && CUA_ANIMATOR_TARGETS[value?.platform]?.[value?.arch]))
@@ -318,6 +327,7 @@ function writeManifest(resourcesDir, target, entry) {
     version: CUA_ANIMATOR_VERSION,
     upstreamTag: CUA_ANIMATOR_UPSTREAM_TAG,
     upstreamCommit: CUA_ANIMATOR_UPSTREAM_COMMIT,
+    compatiblePluginVersions: [...CUA_ANIMATOR_PLUGIN_VERSIONS],
     targets: Object.fromEntries(Object.entries(targets).sort(([a], [b]) => a.localeCompare(b))),
   }
   writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')

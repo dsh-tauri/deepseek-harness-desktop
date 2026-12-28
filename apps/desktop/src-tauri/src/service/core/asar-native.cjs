@@ -176,6 +176,12 @@ function readCuaAnimatorSource() {
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'))
     if (manifest.package !== CUA_ANIMATOR_PACKAGE || typeof manifest.version !== 'string' || manifest.version.length === 0)
       throw new Error(`resource manifest does not describe ${CUA_ANIMATOR_PACKAGE}`)
+    if (!Array.isArray(manifest.compatiblePluginVersions)
+      || manifest.compatiblePluginVersions.length === 0
+      || !manifest.compatiblePluginVersions.every(version => typeof version === 'string' && version.length > 0)
+      || !manifest.compatiblePluginVersions.includes(manifest.version))
+      throw new Error('resource manifest has an invalid compatiblePluginVersions list')
+    const pluginVersions = new Set(manifest.compatiblePluginVersions)
     const dir = path.join(root, target)
     const binary = path.join(dir, executable)
     if (!fs.statSync(binary).isFile())
@@ -186,7 +192,7 @@ function readCuaAnimatorSource() {
       throw new Error(`animator executable does not match its build record for ${target}`)
     if (process.platform === 'darwin' && !fs.statSync(path.join(dir, 'WindowBorder.metal')).isFile())
       throw new Error('animator shader WindowBorder.metal is missing')
-    return { status: 'ready', root, dir, target, version: manifest.version, sha256: digest }
+    return { status: 'ready', root, dir, target, version: manifest.version, sha256: digest, pluginVersions }
   }
   catch (error) {
     return { status: 'invalid', reason: error instanceof Error ? error.message : String(error) }
@@ -303,8 +309,8 @@ module.exports = function registerNativePackages(archive, cache) {
       reportOnce('cua-animator-package', `CUA_ANIMATOR_DISABLED: cannot read the loaded animation plugin version: ${error instanceof Error ? error.message : String(error)}`)
       return null
     }
-    if (version !== cuaAnimator.version) {
-      reportOnce(`cua-animator-version:${String(version)}`, `CUA_ANIMATOR_VERSION_MISMATCH: bundled animator ${cuaAnimator.version} cannot drive ${CUA_ANIMATOR_PACKAGE} ${String(version)}; the CUA overlay stays disabled`)
+    if (!cuaAnimator.pluginVersions.has(version)) {
+      reportOnce(`cua-animator-version:${String(version)}`, `CUA_ANIMATOR_VERSION_MISMATCH: bundled animator ${cuaAnimator.version} cannot drive ${CUA_ANIMATOR_PACKAGE} ${String(version)}; compatible plugin versions: ${[...cuaAnimator.pluginVersions].join(', ')}; the CUA overlay stays disabled`)
       return null
     }
     return cuaAnimator

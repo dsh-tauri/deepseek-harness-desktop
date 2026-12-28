@@ -37,6 +37,7 @@ pub(crate) struct SyncReport {
 struct BundledAnimator {
     directory: PathBuf,
     version: String,
+    compatible_plugin_versions: Vec<String>,
     sha256: String,
     executable: String,
 }
@@ -84,6 +85,27 @@ fn resolve_bundled_animator_at(
             )
         })?
         .to_string();
+    let compatible_plugin_versions = manifest
+        .get("compatiblePluginVersions")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|values| {
+            values
+                .iter()
+                .map(|value| {
+                    value
+                        .as_str()
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+        .filter(|versions| versions.iter().any(|candidate| candidate == &version))
+        .ok_or_else(|| {
+            format!(
+                "CUA_ANIMATOR_RESOURCE_INVALID: {} has no valid compatiblePluginVersions list for {version}",
+                manifest_path.display()
+            )
+        })?;
     let directory = root.join(target);
     let binary = directory.join(executable);
     let bytes = fs::read(&binary).map_err(|error| {
@@ -135,6 +157,7 @@ fn resolve_bundled_animator_at(
     Ok(BundledAnimator {
         directory,
         version,
+        compatible_plugin_versions,
         sha256,
         executable: executable.to_string(),
     })
@@ -322,12 +345,17 @@ fn sync_plugin_directories(
             ));
             continue;
         };
-        if version != animator.version {
+        if !animator
+            .compatible_plugin_versions
+            .iter()
+            .any(|candidate| candidate == &version)
+        {
             report.diagnostics.push(format!(
-                "CUA_ANIMATOR_VERSION_MISMATCH: bundled animator {} cannot drive {PACKAGE_NAME} {} at {}",
+                "CUA_ANIMATOR_VERSION_MISMATCH: bundled animator {} cannot drive {PACKAGE_NAME} {} at {}; compatible plugin versions: {}",
                 animator.version,
                 version,
-                plugin_directory.display()
+                plugin_directory.display(),
+                animator.compatible_plugin_versions.join(", ")
             ));
             continue;
         }
@@ -438,7 +466,8 @@ mod tests {
             serde_json::json!({
                 "schema": 1,
                 "package": PACKAGE_NAME,
-                "version": "0.3.0-rc.4",
+                "version": "0.3.0-rc.5",
+                "compatiblePluginVersions": ["0.3.0-rc.4", "0.3.0-rc.5"],
                 "targets": { target: { "platform": target.split('-').next().unwrap() } },
             }),
         );
@@ -514,7 +543,7 @@ mod tests {
 
         let mismatch = root.path().join("mismatch");
         let (core, resources) =
-            fixture(&mismatch, "win32-x64", "dsh-cua-animator.exe", "0.3.0-rc.5");
+            fixture(&mismatch, "win32-x64", "dsh-cua-animator.exe", "0.3.0-rc.6");
         let report = sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
         assert_eq!(report.synced, 0, "{report:?}");
         assert!(
@@ -530,6 +559,49 @@ mod tests {
                 .join("native")
                 .exists()
         );
+    }
+
+    #[test]
+    fn accepts_both_compatible_plugin_versions_and_rejects_other_versions() {
+        for version in ["0.3.0-rc.4", "0.3.0-rc.5"] {
+            let root = tempfile::tempdir().unwrap();
+            let (core, resources) = fixture(
+                root.path(),
+                "win32-x64",
+                "dsh-cua-animator.exe",
+                version,
+            );
+            let report =
+                sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
+            assert_eq!(report.synced, 1, "{version}: {report:?}");
+            assert!(report.diagnostics.is_empty(), "{version}: {report:?}");
+        }
+        for version in ["0.3.0-rc.3", "0.3.0-rc.6", "0.4.0-rc.1"] {
+            let root = tempfile::tempdir().unwrap();
+            let (core, resources) = fixture(
+                root.path(),
+                "win32-x64",
+                "dsh-cua-animator.exe",
+                version,
+            );
+            let report =
+                sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
+            assert_eq!(report.synced, 0, "{version}: {report:?}");
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|line| line.contains("CUA_ANIMATOR_VERSION_MISMATCH")),
+                "{version}: {report:?}"
+            );
+            assert!(
+                !core
+                    .join("node_modules")
+                    .join(PACKAGE_NAME)
+                    .join("native")
+                    .exists()
+            );
+        }
     }
 
     #[test]
