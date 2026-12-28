@@ -7,6 +7,7 @@ const ANIMATOR_DIR: &str = "cua-animations";
 const PACKAGE_NAME: &str = "@deepseek-ai/dsh-cua-animations";
 const MANIFEST_FILE: &str = "manifest.json";
 const RECORD_FILE: &str = "dsh-cua-animator.json";
+const MANAGED_MARKER: &str = ".dsh-cua-animator-managed";
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 const TARGET: Option<(&str, &str)> = Some(("win32-x64", "dsh-cua-animator.exe"));
@@ -242,6 +243,29 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn is_managed_animator(destination: &Path) -> bool {
+    let Ok(metadata) = fs::symlink_metadata(destination) else {
+        return false;
+    };
+    metadata.file_type().is_dir()
+        && fs::symlink_metadata(destination.join(MANAGED_MARKER))
+            .map(|marker| marker.file_type().is_file())
+            .unwrap_or(false)
+}
+
+fn remove_managed_animator(destination: &Path) -> Result<bool, String> {
+    if !is_managed_animator(destination) {
+        return Ok(false);
+    }
+    fs::remove_dir_all(destination).map_err(|error| {
+        format!(
+            "cannot remove managed animator {}: {error}",
+            destination.display()
+        )
+    })?;
+    Ok(true)
+}
+
 fn install_animator(
     plugin_directory: &Path,
     animator: &BundledAnimator,
@@ -255,6 +279,12 @@ fn install_animator(
         )
     })?;
     let destination = bin.join(target);
+    if fs::symlink_metadata(&destination).is_ok() && !is_managed_animator(&destination) {
+        return Err(format!(
+            "CUA_ANIMATOR_EXISTING_HELPER: preserving unmanaged animator directory {}; the bundled animator was not installed there",
+            destination.display()
+        ));
+    }
     let staging = bin.join(format!(
         ".{target}.staging-{}-{}",
         std::process::id(),
@@ -275,6 +305,16 @@ fn install_animator(
                 copied.display()
             ));
         }
+        fs::write(
+            staging.join(MANAGED_MARKER),
+            b"managed by DeepSeek Harness Desktop\n",
+        )
+        .map_err(|error| {
+            format!(
+                "cannot mark managed animator in {}: {error}",
+                staging.display()
+            )
+        })?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -298,8 +338,22 @@ fn install_animator(
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&staging);
+        if let Err(cleanup) = remove_managed_animator(&destination) {
+            let error = result.err().unwrap_or_default();
+            return Err(format!("{error}; {cleanup}"));
+        }
     }
     result
+}
+
+fn revoke_managed_animator(plugin_directory: &Path, target: &str, diagnostics: &mut Vec<String>) {
+    let destination = plugin_directory.join("native/bin").join(target);
+    if let Err(error) = remove_managed_animator(&destination) {
+        diagnostics.push(format!(
+            "CUA_ANIMATOR_REVOKE_FAILED: {}: {error}",
+            plugin_directory.display()
+        ));
+    }
 }
 
 fn sync_cua_animator_at(
@@ -308,16 +362,20 @@ fn sync_cua_animator_at(
     target: &str,
     executable: &str,
 ) -> SyncReport {
+    let plugin_directories = find_plugin_directories(core_root);
     let animator = match resolve_bundled_animator_at(resource_root, target, executable) {
         Ok(animator) => animator,
         Err(diagnostic) => {
+            let mut diagnostics = vec![diagnostic];
+            for plugin_directory in &plugin_directories {
+                revoke_managed_animator(plugin_directory, target, &mut diagnostics);
+            }
             return SyncReport {
                 synced: 0,
-                diagnostics: vec![diagnostic],
+                diagnostics,
             };
         }
     };
-    let plugin_directories = find_plugin_directories(core_root);
     sync_plugin_directories(&plugin_directories, &animator, target)
 }
 
@@ -343,6 +401,7 @@ fn sync_plugin_directories(
                 "CUA_ANIMATOR_DISABLED: cannot read the loaded animation plugin version from {}",
                 package_json.display()
             ));
+            revoke_managed_animator(plugin_directory, target, &mut report.diagnostics);
             continue;
         };
         if !animator
@@ -357,6 +416,7 @@ fn sync_plugin_directories(
                 plugin_directory.display(),
                 animator.compatible_plugin_versions.join(", ")
             ));
+            revoke_managed_animator(plugin_directory, target, &mut report.diagnostics);
             continue;
         }
         match install_animator(plugin_directory, animator, target) {
@@ -401,16 +461,20 @@ fn sync_cua_animator_for_package_at(
     target: &str,
     executable: &str,
 ) -> SyncReport {
+    let plugin_directories = resolve_installed_plugin_directories(package_dir);
     let animator = match resolve_bundled_animator_at(resource_root, target, executable) {
         Ok(animator) => animator,
         Err(diagnostic) => {
+            let mut diagnostics = vec![diagnostic];
+            for plugin_directory in &plugin_directories {
+                revoke_managed_animator(plugin_directory, target, &mut diagnostics);
+            }
             return SyncReport {
                 synced: 0,
-                diagnostics: vec![diagnostic],
+                diagnostics,
             };
         }
     };
-    let plugin_directories = resolve_installed_plugin_directories(package_dir);
     sync_plugin_directories(&plugin_directories, &animator, target)
 }
 
@@ -484,7 +548,7 @@ mod tests {
     }
 
     #[test]
-    fn syncs_matching_directory_core_plugin_and_replaces_previous_animator() {
+    fn syncs_matching_directory_core_plugin_and_replaces_previous_managed_animator() {
         let root = tempfile::tempdir().unwrap();
         let (core, resources) = fixture(
             root.path(),
@@ -498,6 +562,7 @@ mod tests {
             .join("native/bin/win32-x64");
         fs::create_dir_all(&destination).unwrap();
         fs::write(destination.join("dsh-cua-animator.exe"), "old").unwrap();
+        fs::write(destination.join(MANAGED_MARKER), "managed").unwrap();
 
         let report = sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
         assert_eq!(report.synced, 1, "{report:?}");
@@ -508,6 +573,200 @@ mod tests {
         );
         assert!(destination.join("dsh-cua-animator.exe.config").is_file());
         assert!(destination.join(RECORD_FILE).is_file());
+        assert!(is_managed_animator(&destination));
+    }
+
+    #[test]
+    fn preserves_existing_unmanaged_animator_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let (core, resources) = fixture(
+            root.path(),
+            "win32-x64",
+            "dsh-cua-animator.exe",
+            "0.3.0-rc.4",
+        );
+        let destination = core
+            .join("node_modules")
+            .join(PACKAGE_NAME)
+            .join("native/bin/win32-x64");
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(destination.join("dsh-cua-animator.exe"), "user helper").unwrap();
+        fs::write(destination.join("custom.dll"), "user dependency").unwrap();
+
+        let report = sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
+        assert_eq!(report.synced, 0, "{report:?}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("CUA_ANIMATOR_EXISTING_HELPER")),
+            "{report:?}"
+        );
+        assert_eq!(
+            fs::read(destination.join("dsh-cua-animator.exe")).unwrap(),
+            b"user helper"
+        );
+        assert_eq!(
+            fs::read(destination.join("custom.dll")).unwrap(),
+            b"user dependency"
+        );
+        assert!(!destination.join(MANAGED_MARKER).exists());
+    }
+
+    #[test]
+    fn invalid_resources_or_mismatch_revoke_previously_managed_directory_core_sync() {
+        let root = tempfile::tempdir().unwrap();
+        let (core, resources) = fixture(
+            root.path(),
+            "win32-x64",
+            "dsh-cua-animator.exe",
+            "0.3.0-rc.4",
+        );
+        let _plugin = core.join("node_modules").join(PACKAGE_NAME);
+        let destination = _plugin.join("native/bin/win32-x64");
+        let report = sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
+        assert_eq!(report.synced, 1, "{report:?}");
+        assert!(is_managed_animator(&destination));
+
+        let binary = resources
+            .join(ANIMATOR_DIR)
+            .join("win32-x64/dsh-cua-animator.exe");
+        fs::write(&binary, "tampered after previous sync").unwrap();
+        let report = sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
+        assert_eq!(report.synced, 0, "{report:?}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("CUA_ANIMATOR_RESOURCE_INVALID"))
+        );
+        assert!(!destination.exists());
+
+        fs::remove_dir_all(binary.parent().unwrap()).unwrap();
+        fs::remove_file(resources.join(ANIMATOR_DIR).join(MANIFEST_FILE)).unwrap();
+        let report = sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
+        assert_eq!(report.synced, 0, "{report:?}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("CUA_ANIMATOR_RESOURCE_MISSING"))
+        );
+
+        let (core, resources) = fixture(
+            &root.path().join("mismatch-after-sync"),
+            "win32-x64",
+            "dsh-cua-animator.exe",
+            "0.3.0-rc.4",
+        );
+        let mismatch_plugin = core.join("node_modules").join(PACKAGE_NAME);
+        let mismatch_destination = mismatch_plugin.join("native/bin/win32-x64");
+        let report = sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
+        assert_eq!(report.synced, 1, "{report:?}");
+        assert!(is_managed_animator(&mismatch_destination));
+        write_json(
+            &mismatch_plugin.join("package.json"),
+            serde_json::json!({ "name": PACKAGE_NAME, "version": "0.3.0-rc.6" }),
+        );
+        let report = sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
+        assert_eq!(report.synced, 0, "{report:?}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("CUA_ANIMATOR_VERSION_MISMATCH"))
+        );
+        assert!(!mismatch_destination.exists());
+    }
+
+    #[test]
+    fn failed_copy_revokes_previous_managed_animator_without_touching_unmanaged_ones() {
+        let root = tempfile::tempdir().unwrap();
+        let (core, resources) = fixture(
+            root.path(),
+            "win32-x64",
+            "dsh-cua-animator.exe",
+            "0.3.0-rc.4",
+        );
+        let plugin = core.join("node_modules").join(PACKAGE_NAME);
+        let destination = plugin.join("native/bin/win32-x64");
+        let report = sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
+        assert_eq!(report.synced, 1, "{report:?}");
+        assert!(is_managed_animator(&destination));
+
+        let animator = BundledAnimator {
+            directory: root.path().join("missing-animator-source"),
+            version: "0.3.0-rc.5".to_string(),
+            compatible_plugin_versions: vec!["0.3.0-rc.4".to_string()],
+            sha256: "0".repeat(64),
+            executable: "dsh-cua-animator.exe".to_string(),
+        };
+        let error = install_animator(&plugin, &animator, "win32-x64").unwrap_err();
+        assert!(error.contains("cannot inspect"), "{error}");
+        assert!(!destination.exists());
+
+        let unmanaged_core = root.path().join("unmanaged");
+        let (core, _resources) = fixture(
+            &unmanaged_core,
+            "win32-x64",
+            "dsh-cua-animator.exe",
+            "0.3.0-rc.4",
+        );
+        let plugin = core.join("node_modules").join(PACKAGE_NAME);
+        let destination = plugin.join("native/bin/win32-x64");
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(destination.join("dsh-cua-animator.exe"), "user helper").unwrap();
+        let animator = BundledAnimator {
+            directory: root.path().join("missing-animator-source"),
+            version: "0.3.0-rc.5".to_string(),
+            compatible_plugin_versions: vec!["0.3.0-rc.4".to_string()],
+            sha256: "0".repeat(64),
+            executable: "dsh-cua-animator.exe".to_string(),
+        };
+        let error = install_animator(&plugin, &animator, "win32-x64").unwrap_err();
+        assert!(error.contains("CUA_ANIMATOR_EXISTING_HELPER"), "{error}");
+        assert_eq!(
+            fs::read(destination.join("dsh-cua-animator.exe")).unwrap(),
+            b"user helper"
+        );
+    }
+
+    #[test]
+    fn mismatched_local_core_package_revokes_previously_managed_sibling_animator() {
+        let root = tempfile::tempdir().unwrap();
+        let (core, resources) = fixture(
+            root.path(),
+            "win32-x64",
+            "dsh-cua-animator.exe",
+            "0.3.0-rc.4",
+        );
+        let scope = core.join("node_modules/@deepseek-ai");
+        let dsh = scope.join("dsh");
+        let plugin = scope.join("dsh-cua-animations");
+        let destination = plugin.join("native/bin/win32-x64");
+        write_json(
+            &dsh.join("package.json"),
+            serde_json::json!({ "name": "@deepseek-ai/dsh", "version": "0.3.0-rc.4" }),
+        );
+        let report =
+            sync_cua_animator_for_package_at(&dsh, &resources, "win32-x64", "dsh-cua-animator.exe");
+        assert_eq!(report.synced, 1, "{report:?}");
+        assert!(is_managed_animator(&destination));
+
+        write_json(
+            &plugin.join("package.json"),
+            serde_json::json!({ "name": PACKAGE_NAME, "version": "0.4.0-rc.1" }),
+        );
+        let report =
+            sync_cua_animator_for_package_at(&dsh, &resources, "win32-x64", "dsh-cua-animator.exe");
+        assert_eq!(report.synced, 0, "{report:?}");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|line| line.contains("CUA_ANIMATOR_VERSION_MISMATCH"))
+        );
+        assert!(!destination.exists());
     }
 
     #[test]
@@ -565,12 +824,8 @@ mod tests {
     fn accepts_both_compatible_plugin_versions_and_rejects_other_versions() {
         for version in ["0.3.0-rc.4", "0.3.0-rc.5"] {
             let root = tempfile::tempdir().unwrap();
-            let (core, resources) = fixture(
-                root.path(),
-                "win32-x64",
-                "dsh-cua-animator.exe",
-                version,
-            );
+            let (core, resources) =
+                fixture(root.path(), "win32-x64", "dsh-cua-animator.exe", version);
             let report =
                 sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
             assert_eq!(report.synced, 1, "{version}: {report:?}");
@@ -578,12 +833,8 @@ mod tests {
         }
         for version in ["0.3.0-rc.3", "0.3.0-rc.6", "0.4.0-rc.1"] {
             let root = tempfile::tempdir().unwrap();
-            let (core, resources) = fixture(
-                root.path(),
-                "win32-x64",
-                "dsh-cua-animator.exe",
-                version,
-            );
+            let (core, resources) =
+                fixture(root.path(), "win32-x64", "dsh-cua-animator.exe", version);
             let report =
                 sync_cua_animator_at(&core, &resources, "win32-x64", "dsh-cua-animator.exe");
             assert_eq!(report.synced, 0, "{version}: {report:?}");
