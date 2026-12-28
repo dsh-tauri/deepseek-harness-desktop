@@ -1535,3 +1535,88 @@ test('re-registering after a junction retarget resolves the new target', { skip:
   assert.equal(createRequire(path.join(junction, 'entry.cjs'))('pkg'), 'two')
   assert.equal(fs.existsSync(path.join(cacheTwo, 'node_modules/pkg/index.js')), true)
 })
+
+const patchedPkgSharp = `'use strict'
+let sharp
+const errors = []
+if (!sharp && Boolean(process.versions.electron) && process.platform === 'linux') {
+  try {
+    sharp = require("@img/sharp-wasm32/sharp.node")
+  } catch (err) {
+    errors.push(err)
+  }
+}
+if (!sharp) {
+  try {
+    sharp = require("@img/sharp-linux-x64/sharp.node")
+  } catch (err) {
+    errors.push(err)
+  }
+}
+if (!sharp) {
+  const error = new Error('Could not load the "sharp" module using the linux-x64 runtime')
+  error.errors = errors
+  throw error
+}
+module.exports = sharp
+`
+
+function writePkgDirectoryCore(dir, { wasm }) {
+  const files = {
+    'package.json': JSON.stringify({ name: 'deepseek-harness-pkg', private: true, dependencies: { '@deepseek-ai/dsh': '0.3.0-rc.5' } }),
+    'node_modules/@deepseek-ai/dsh/package.json': JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.3.0-rc.5', bin: { dsh: 'lib/bin.js' } }),
+    'node_modules/@deepseek-ai/dsh/lib/bin.js': '// dsh cli\n',
+    'node_modules/sharp/package.json': JSON.stringify({ name: 'sharp', version: '0.35.5', main: 'dist/sharp.cjs' }),
+    'node_modules/sharp/dist/sharp.cjs': patchedPkgSharp,
+    'node_modules/@img/sharp-linux-x64/package.json': JSON.stringify({ name: '@img/sharp-linux-x64', version: '0.35.5' }),
+    'node_modules/@img/sharp-linux-x64/sharp.node': 'native-trap',
+    'node_modules/@emnapi/runtime/package.json': JSON.stringify({ name: '@emnapi/runtime', version: '1.11.3', main: 'index.js' }),
+    'node_modules/@emnapi/runtime/index.js': 'module.exports = {}\n',
+    'node_modules/tslib/package.json': JSON.stringify({ name: 'tslib', version: '2.8.1', main: 'tslib.js' }),
+    'node_modules/tslib/tslib.js': 'module.exports = {}\n',
+  }
+  if (wasm) {
+    files['node_modules/@img/sharp-wasm32/package.json'] = JSON.stringify({
+      name: '@img/sharp-wasm32',
+      version: '0.35.5',
+      main: 'index.cjs',
+      exports: { './sharp.node': './index.cjs', './package': './package.json' },
+    })
+    files['node_modules/@img/sharp-wasm32/index.cjs'] = 'module.exports = { runtime: "wasm", sharpVersion: "0.35.5", vips: "wasm-stub" }\n'
+  }
+  for (const [file, content] of Object.entries(files)) {
+    const full = path.join(dir, ...file.split('/'))
+    fs.mkdirSync(path.dirname(full), { recursive: true })
+    fs.writeFileSync(full, content)
+  }
+}
+
+function runPkgDirectoryProbe(t, options) {
+  const dir = fs.mkdtempSync(path.join(scratch, 'pkg-core-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  writePkgDirectoryCore(dir, options)
+  const result = childProcess.spawnSync(process.execPath, [path.join(__dirname, 'pkg-directory-core.probe.cjs'), dir], { encoding: 'utf8', timeout: 30000 })
+  assert.equal(result.status, 0, `probe failed: ${result.stderr}`)
+  return { output: JSON.parse(result.stdout), stderr: result.stderr }
+}
+
+test('Electron Linux loads a pkg directory core from wasm without touching native sharp', (t) => {
+  const { output, stderr } = runPkgDirectoryProbe(t, { wasm: true })
+  assert.equal(output.runtime, 'wasm')
+  assert.equal(output.sharpVersion, '0.35.5')
+  assert.equal(output.loadError, null)
+  assert.equal(output.refusedNativeCode, 'ERR_DSH_SHARP_ELECTRON_LINUX')
+  assert.deepEqual(output.dlopens, [])
+  assert.ok(output.loaded.some(file => file.includes('/@img/sharp-wasm32/index.cjs')), `未加载 wasm: ${output.loaded.join(', ')}`)
+  assert.ok(output.loaded.every(file => !file.includes('/@img/sharp-linux-x64/sharp.node')), '原生 sharp 不应进入模块缓存')
+  assert.match(stderr, /\[asar-native\] refusing @img\/sharp-linux-x64/)
+})
+
+test('a raw npm-installed directory core fails under the Electron Linux sharp guard', (t) => {
+  const { output, stderr } = runPkgDirectoryProbe(t, { wasm: false })
+  assert.equal(output.runtime, null)
+  assert.match(output.loadError?.message ?? '', /Could not load the "sharp" module using the linux-x64 runtime/)
+  assert.ok(output.loadError?.codes.includes('ERR_DSH_SHARP_ELECTRON_LINUX'), `缺少 guard 拒绝原因: ${JSON.stringify(output.loadError)}`)
+  assert.deepEqual(output.dlopens, [])
+  assert.match(stderr, /\[asar-native\] refusing @img\/sharp-linux-x64/)
+})

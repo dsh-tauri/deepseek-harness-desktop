@@ -13,7 +13,7 @@ vi.mock('../harness-updater', () => ({ harnessUpdater: { checkForUpdate: vi.fn()
 vi.mock('../plugins', () => import('../plugins/utils'))
 vi.mock('../preinstall', () => ({ preinstall: {} }))
 vi.mock('../recovery', () => ({ recovery: { listen: vi.fn(), clear: vi.fn(), reset: vi.fn(), reviewStartupRecovery: vi.fn() } }))
-vi.mock('../setting', () => ({ setting: { $state: { installed: true }, refresh: vi.fn() } }))
+vi.mock('../setting', () => ({ setting: { $state: { installed: true, core_asar: true }, refresh: vi.fn() } }))
 
 beforeEach(() => {
   vi.clearAllMocks()

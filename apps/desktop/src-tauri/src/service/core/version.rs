@@ -35,7 +35,7 @@ fn dependencies_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     config::dependencies::deps_root(app_handle)
 }
 
-fn same_dir(left: &Path, right: &Path) -> bool {
+pub(super) fn same_dir(left: &Path, right: &Path) -> bool {
     match (dunce::canonicalize(left), dunce::canonicalize(right)) {
         (Ok(left), Ok(right)) => left == right,
         _ => dunce::simplified(left) == dunce::simplified(right),
@@ -121,16 +121,26 @@ pub async fn list(app_handle: &AppHandle, core_asar: Option<bool>) -> Vec<Harnes
         let (release_metas, remote_catalog_available) = fetch_release_catalog(app_handle).await;
         rows_with_release_catalog(app_handle, release_metas, remote_catalog_available)
     } else {
-        match download::npm::fetch_versions(app_handle).await {
-            Ok(versions) => rows_with_npm_catalog(app_handle, versions, true),
-            Err(error) => {
-                log::warn!(
-                    "Failed to fetch dsh versions from npm ({}), falling back to disk scan",
-                    error
-                );
-                rows_with_npm_catalog(app_handle, Vec::new(), false)
+        let (versions, remote_catalog_available) = if super::directory_core_uses_pkg() {
+            let (release_metas, remote_catalog_available) =
+                fetch_release_catalog(app_handle).await;
+            (
+                super::directory_versions_from_releases(&release_metas),
+                remote_catalog_available,
+            )
+        } else {
+            match download::npm::fetch_versions(app_handle).await {
+                Ok(versions) => (versions, true),
+                Err(error) => {
+                    log::warn!(
+                        "Failed to fetch dsh versions from npm ({}), falling back to disk scan",
+                        error
+                    );
+                    (Vec::new(), false)
+                }
             }
-        }
+        };
+        rows_with_npm_catalog(app_handle, versions, remote_catalog_available)
     }
 }
 
@@ -528,15 +538,21 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
     });
 
     let mut active_rendered = false;
+    let delivery = super::directory_core_delivery();
     for version in &versions {
-        let slot = existing_slot_dir_in(&npm_root, version)
+        let installed = existing_slot_dir_in(&npm_root, version)
             .filter(|dir| installed_npm_slot(dir, app_handle));
-        let is_active = npm_running && recorded.as_deref() == Some(version.as_str()) && slot.is_some();
+        let slot = installed
+            .as_ref()
+            .filter(|dir| super::directory_slot_ready(dir, delivery));
+        let is_active =
+            npm_running && recorded.as_deref() == Some(version.as_str()) && installed.is_some();
         if is_active {
             active_rendered = true;
         }
-        let removable = slot.is_some() && !is_active;
-        let (present, path, dir) = if let Some(slot) = &slot {
+        let removable = installed.is_some() && !is_active;
+        let shown = if is_active { installed.as_ref() } else { slot };
+        let (present, path, dir) = if let Some(slot) = &shown {
             let slot = slot.to_string_lossy().into_owned();
             (true, slot.clone(), slot)
         } else {
@@ -624,7 +640,8 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
             if version.is_empty() {
                 continue;
             }
-            let present = installed_npm_slot(&dir, app_handle);
+            let present = installed_npm_slot(&dir, app_handle)
+                && super::directory_slot_ready(&dir, delivery);
             let orphaned = remote_catalog_available && !seen_versions.contains(&version);
             if !orphaned && !seen_versions.insert(version.clone()) {
                 continue;
@@ -828,6 +845,11 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
             setting.active_core = Some(CoreSource::App.as_str().to_string());
         });
         return Ok(());
+    }
+    if !super::directory_slot_ready(&target_dir, super::directory_core_delivery()) {
+        return Err(format!(
+            "CORE_VERSION_NOT_DELIVERED: {slot} was not installed from a deepseek-harness-pkg directory payload; reinstall it before switching on Linux"
+        ));
     }
     stop_harness_for_core_switch(app_handle).await?;
     config::dependencies::try_record(
@@ -1134,11 +1156,20 @@ pub(crate) async fn switch_format_to(
     })?;
     let root = config::dependencies::npm_deps_root(app_handle);
     let dest = safe_slot_path(&root, &version)?;
-    if !installed_npm_slot(&dest, app_handle) {
+    if !installed_npm_slot(&dest, app_handle)
+        || !super::directory_slot_ready(&dest, super::directory_core_delivery())
+    {
         let window = crate::utils::operation_window(app_handle)
             .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
         let mut tracker = download::ProgressTracker::new(&window, 1);
-        super::install_into(app_handle, &dest, &version, &mut tracker).await?;
+        super::install_into(
+            app_handle,
+            &dest,
+            &version,
+            &mut tracker,
+            super::PkgInstallSite::CallerSerialized,
+        )
+        .await?;
     }
     ensure_app_core_supported(
         &dest,
@@ -1200,13 +1231,27 @@ pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<Ha
     fs_guard::validate_id(version)?;
     let root = npm_dependencies_dir(app_handle);
     let dest = safe_slot_path(&root, version)?;
-    if installed_npm_slot(&dest, app_handle) {
+    if super::directory_core_uses_pkg() {
+        download::recover_interrupted_commit(&dest)
+            .await
+            .map_err(|error| format!("CORE_INSTALL_RECOVERY_FAILED: {error}"))?;
+    }
+    if installed_npm_slot(&dest, app_handle)
+        && super::directory_slot_ready(&dest, super::directory_core_delivery())
+    {
         return Ok(row_for_npm_version(app_handle, version, &dest));
     }
     let window = crate::utils::operation_window(app_handle)
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let mut tracker = download::ProgressTracker::new(&window, 1);
-    super::install_into(app_handle, &dest, version, &mut tracker).await?;
+    super::install_into(
+        app_handle,
+        &dest,
+        version,
+        &mut tracker,
+        super::PkgInstallSite::Standalone,
+    )
+    .await?;
     log::info!("Installed dsh core {version} to {}", dest.display());
     Ok(row_for_npm_version(app_handle, version, &dest))
 }

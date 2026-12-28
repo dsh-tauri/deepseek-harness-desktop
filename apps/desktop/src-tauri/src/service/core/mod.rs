@@ -7,7 +7,12 @@ mod source;
 mod version;
 
 pub use install::{format_pending, install_dir, install_into, resolve_target as resolve_install_target};
-pub(crate) use install::install_into_with_registry;
+pub(crate) use install::{
+    active_is_managed_npm_directory, directory_core_delivery, directory_core_uses_pkg,
+    directory_slot_ready, directory_versions_from_releases, install_into_with_registry,
+    is_pkg_directory_slot, pkg_release_tag_for_version, recover_interrupted_pkg_commits,
+    PkgInstallSite,
+};
 pub(crate) use legacy::is_directory_core;
 pub use legacy::retire_directory_core;
 pub use local::{local_core_package_dir, update_local_core};
@@ -20,6 +25,7 @@ pub use source::{
 pub(crate) use source::{
     app_core_meets_baseline, app_core_version, core_supports_bundled_plugins,
     ensure_app_core_supported, installed_core_version, recorded_core_identity,
+    running_npm_root,
 };
 pub(crate) use version::switch_format_to;
 pub use version::{download_version, install_version, list, remove_version, set_active};

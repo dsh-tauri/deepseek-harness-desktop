@@ -740,7 +740,11 @@ export const harness = defineStore({
         catch (err) {
           console.error('[Harness] failed to listen install-progress:', err)
         }
+        if (token !== bootToken)
+          return
         const runtimeInfo = await invoke<{ service_url: string }>('get_runtime_info')
+        if (token !== bootToken)
+          return
         this.serviceUrl = runtimeInfo.service_url
         this.webviewSrc = generateTimestampedUrl(runtimeInfo.service_url)
 
@@ -748,6 +752,8 @@ export const harness = defineStore({
         // 设置由 setting store 持有（与 Rust 共享同一份 .store.dat）。必须先等水合
         // 完成再读，否则会把默认值当成真实安装状态：多跑一次安装，还漏掉更新检查。
         await setting.refresh()
+        if (token !== bootToken)
+          return
         // 取快照：后面的 `install_dependencies` 会把 installed 置位并广播，
         // 而本次 boot 的判断应当基于「启动开始时是否已安装」
         const config = { ...setting.$state }
@@ -756,12 +762,21 @@ export const harness = defineStore({
         // 可能新增依赖（如 Windows 空白环境需要的 MinGit），必须进入幂等自愈。
         // 已全部就绪时不调用安装命令，因此不会联网，也不会闪现安装界面。
         const ready = await invoke<boolean>('runtime_ready')
-        if (!ready || !config.installed) {
-          if (!ready) {
+        if (token !== bootToken)
+          return
+        const pkgRepairPending = ready && config.installed && config.core_asar === false
+          ? await invoke<boolean>('pkg_directory_repair_pending')
+          : false
+        if (token !== bootToken)
+          return
+        if (!ready || !config.installed || pkgRepairPending) {
+          if (!ready || pkgRepairPending) {
             this.status = 'installing'
             this.installer = { ...initialInstaller, title: i18next.t('status.installing') }
           }
           await invoke('install_dependencies')
+          if (token !== bootToken)
+            return
         }
 
         // 内置插件自愈是独立、显式且有界的启动阶段。后端 heartbeat 只延长无活动
@@ -771,6 +786,8 @@ export const harness = defineStore({
         pluginActivitySequence++
         pluginActivityReason = i18next.t('status.internal_waiting')
         const installProfile = (await invoke<Profile[]>('get_profiles')).find(item => item.active)?.id
+        if (token !== bootToken)
+          return
         try {
           const result = await waitForActivityTask({
             task: invoke('ensure_internal_plugins'),

@@ -5,6 +5,7 @@ import { toast } from '@/utils/toast'
 import { harnessUpdater } from '../harness-updater'
 import { preinstall } from '../preinstall'
 import { recovery } from '../recovery'
+import { setting } from '../setting'
 import { PLUGIN_INACTIVITY_TIMEOUT } from './constants'
 import { harness } from './store'
 
@@ -17,7 +18,7 @@ vi.mock('@/utils/toast', () => ({ toast: Object.assign(vi.fn(() => 'approval'), 
 vi.mock('../harness-updater', () => ({ harnessUpdater: { checkForUpdate: vi.fn() } }))
 vi.mock('../plugins', () => import('../plugins/utils'))
 vi.mock('../recovery', () => ({ recovery: { clear: vi.fn(), reset: vi.fn(), reviewStartupRecovery: vi.fn() } }))
-vi.mock('../setting', () => ({ setting: { $state: { installed: true }, refresh: vi.fn() } }))
+vi.mock('../setting', () => ({ setting: { $state: { installed: true, core_asar: true }, refresh: vi.fn() } }))
 
 it.each([3221225477, -1073741819, 1])('handles runtime exit %s without blaming stale plugin failures for native crashes', async (exitCode) => {
   Object.assign(harness, { serviceHealthy: true, serviceRunning: true, busyAction: null })
@@ -45,6 +46,9 @@ it.each([3221225477, -1073741819, 1])('handles runtime exit %s without blaming s
 let ensure: () => Promise<void>
 let cancel: () => Promise<void>
 let launch: () => Promise<void>
+let runtimeReady = true
+let pkgRepairPending = false
+let installDependencies: () => Promise<boolean>
 
 beforeEach(async () => {
   vi.useFakeTimers()
@@ -63,10 +67,17 @@ beforeEach(async () => {
   ensure = async () => {}
   cancel = async () => {}
   launch = async () => {}
+  runtimeReady = true
+  pkgRepairPending = false
+  installDependencies = async () => false
+  setting.$state.installed = true
+  setting.$state.core_asar = true
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case 'get_runtime_info': return { service_url: 'http://127.0.0.1:3080' }
-      case 'runtime_ready': return true
+      case 'runtime_ready': return runtimeReady
+      case 'pkg_directory_repair_pending': return pkgRepairPending
+      case 'install_dependencies': return installDependencies()
       case 'get_profiles': return [{ id: 'tauri', active: true }]
       case 'ensure_internal_plugins': return ensure()
       case 'cancel_internal_plugins': return cancel()
@@ -104,6 +115,139 @@ it.each([
   expect(invoke).toHaveBeenCalledWith('launch_harness')
   expect(harness.serviceHealthy).toBe(true)
   expect(harness.status).toBe('ready')
+})
+
+it('enters the install flow for a legacy Linux directory core only when pkg repair is available', async () => {
+  setting.$state.core_asar = false
+  pkgRepairPending = true
+  installDependencies = vi.fn(async () => false)
+  await harness.boot()
+  expect(invoke).toHaveBeenCalledWith('pkg_directory_repair_pending')
+  expect(invoke).toHaveBeenCalledWith('install_dependencies')
+  expect(installDependencies).toHaveBeenCalledTimes(1)
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
+})
+
+it('boots a legacy Linux directory core without installing when no pkg repair is available', async () => {
+  setting.$state.core_asar = false
+  pkgRepairPending = false
+  installDependencies = vi.fn(async () => false)
+  await harness.boot()
+  expect(invoke).toHaveBeenCalledWith('pkg_directory_repair_pending')
+  expect(invoke).not.toHaveBeenCalledWith('install_dependencies')
+  expect(installDependencies).not.toHaveBeenCalled()
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
+})
+
+it('still installs missing runtime dependencies without probing pkg repair', async () => {
+  setting.$state.core_asar = false
+  runtimeReady = false
+  pkgRepairPending = false
+  installDependencies = vi.fn(async () => false)
+  await harness.boot()
+  expect(invoke).not.toHaveBeenCalledWith('pkg_directory_repair_pending')
+  expect(invoke).toHaveBeenCalledWith('install_dependencies')
+  expect(installDependencies).toHaveBeenCalledTimes(1)
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
+})
+
+it('ignores a stale boot that resumes after runtime_ready was superseded', async () => {
+  setting.$state.core_asar = false
+  const base = vi.mocked(invoke).getMockImplementation()!
+  let calls = 0
+  let resolveSlow!: (value: boolean) => void
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'runtime_ready' && calls++ === 0)
+      return await new Promise<boolean>((resolve) => { resolveSlow = resolve })
+    return base(command, args)
+  })
+  const slow = harness.boot()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(typeof resolveSlow).toBe('function')
+  await harness.boot()
+  expect(harness.serviceHealthy).toBe(true)
+  resolveSlow(false)
+  await slow
+  expect(invoke).not.toHaveBeenCalledWith('install_dependencies')
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
+})
+
+it('ignores a stale boot that resumes after pkg_directory_repair_pending was superseded', async () => {
+  setting.$state.core_asar = false
+  const base = vi.mocked(invoke).getMockImplementation()!
+  let calls = 0
+  let resolveSlow!: (value: boolean) => void
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'pkg_directory_repair_pending' && calls++ === 0)
+      return await new Promise<boolean>((resolve) => { resolveSlow = resolve })
+    return base(command, args)
+  })
+  const slow = harness.boot()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(typeof resolveSlow).toBe('function')
+  await harness.boot()
+  expect(harness.serviceHealthy).toBe(true)
+  resolveSlow(true)
+  await slow
+  expect(invoke).not.toHaveBeenCalledWith('install_dependencies')
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
+})
+
+it('ignores a stale boot that resumes after install_dependencies was superseded', async () => {
+  runtimeReady = false
+  const base = vi.mocked(invoke).getMockImplementation()!
+  let installCalls = 0
+  let resolveSlow!: () => void
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'install_dependencies' && installCalls++ === 0)
+      return await new Promise<boolean>((resolve) => { resolveSlow = () => resolve(false) })
+    return base(command, args)
+  })
+  const slow = harness.boot()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(typeof resolveSlow).toBe('function')
+  runtimeReady = true
+  await harness.boot()
+  expect(harness.serviceHealthy).toBe(true)
+  const settledPhase = harness.startupPhase
+  expect(settledPhase).toBe('client-modules')
+  const profileCalls = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'get_profiles').length
+  resolveSlow()
+  await slow
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'get_profiles')).toHaveLength(profileCalls)
+  expect(harness.startupPhase).toBe(settledPhase)
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
+})
+
+it('ignores a stale boot that resumes after get_profiles was superseded', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!
+  let profileCalls = 0
+  let resolveSlow!: (value: unknown) => void
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'get_profiles' && profileCalls++ === 0)
+      return await new Promise<unknown>((resolve) => { resolveSlow = resolve })
+    return base(command, args)
+  })
+  const slow = harness.boot()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(typeof resolveSlow).toBe('function')
+  await harness.boot()
+  expect(harness.serviceHealthy).toBe(true)
+  const settledPhase = harness.startupPhase
+  expect(settledPhase).toBe('client-modules')
+  const ensureCalls = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins').length
+  resolveSlow([{ id: 'tauri', active: true }])
+  await slow
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins')).toHaveLength(ensureCalls)
+  expect(harness.startupPhase).toBe(settledPhase)
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
 })
 
 it.each([
