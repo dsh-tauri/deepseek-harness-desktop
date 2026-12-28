@@ -318,6 +318,8 @@ fn pick(key: &str, lang: Lang) -> String {
         "menu.copy" => ("复制", "Copy", "복사", "Копировать", "نسخ"),
         "menu.paste" => ("粘贴", "Paste", "붙여넣기", "Вставить", "لصق"),
         "menu.select_all" => ("全选", "Select All", "모두 선택", "Выбрать все", "تحديد الكل"),
+        "ui_exit.recovery_failed_title" => ("DSH 界面意外退出", "DSH UI exited unexpectedly", "DSH UI가 예기치 않게 종료됨", "Интерфейс DSH неожиданно завершился", "خرجت واجهة DSH بشكل غير متوقع"),
+        "ui_exit.recovery_failed_body" => ("会话仍在后台运行，请重新打开 DSH Desktop 继续。", "Your sessions are still running in the background. Reopen DSH Desktop to continue.", "세션이 백그라운드에서 계속 실행 중입니다. 계속하려면 DSH Desktop을 다시 여세요.", "Сеансы всё ещё работают в фоне. Откройте DSH Desktop снова, чтобы продолжить.", "لا تزال الجلسات تعمل في الخلفية. أعد فتح DSH Desktop للمتابعة."),
         _ => (key, key, key, key, key),
     };
     match lang {

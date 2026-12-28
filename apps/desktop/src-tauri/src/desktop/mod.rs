@@ -13,6 +13,7 @@ pub mod session_key;
 pub(crate) mod single_instance;
 pub mod shell;
 pub mod startup;
+pub mod ui_exit;
 pub mod window;
 pub mod window_effects;
 pub mod zoom;
