@@ -206,6 +206,55 @@ export function verifyAnimatorResources(resourcesDir, platform, arch) {
   return { ...result, version: manifest.version }
 }
 
+export function refreshSignedAnimatorResources(resourcesDir, platform = 'darwin', arch = process.arch) {
+  if (platform !== 'darwin')
+    fail(`only macOS animator resources are code-signed after build, received ${platform}-${arch}`)
+  const target = targetName(platform, arch)
+  const spec = CUA_ANIMATOR_TARGETS[platform][arch]
+  const manifestFile = path.join(resourcesDir, MANIFEST_FILE)
+  if (!existsSync(manifestFile))
+    fail(`animator resource manifest is missing: ${manifestFile}`)
+  const manifest = readJson(manifestFile, 'animator resource manifest')
+  if (manifest.package !== CUA_ANIMATOR_PACKAGE || manifest.version !== CUA_ANIMATOR_VERSION)
+    fail('signed animator manifest does not match the pinned package and version')
+  if (manifest.upstreamTag !== CUA_ANIMATOR_UPSTREAM_TAG || manifest.upstreamCommit !== CUA_ANIMATOR_UPSTREAM_COMMIT)
+    fail('signed animator manifest provenance does not match the pinned upstream tag and commit')
+  const compatible = manifest.compatiblePluginVersions
+  if (!Array.isArray(compatible)
+    || compatible.length !== CUA_ANIMATOR_PLUGIN_VERSIONS.length
+    || !CUA_ANIMATOR_PLUGIN_VERSIONS.every(version => compatible.includes(version))) {
+    fail('signed animator manifest compatibility list does not match the pinned versions')
+  }
+  const entry = manifest.targets?.[target]
+  if (!entry || entry.platform !== platform || entry.arch !== arch || entry.entry !== spec.executable)
+    fail(`signed animator manifest has no matching entry for ${target}`)
+
+  const targetDir = path.join(resourcesDir, target)
+  const executable = path.join(targetDir, spec.executable)
+  if (!existsSync(executable) || !statSync(executable).isFile())
+    fail(`signed animator executable is missing: ${executable}`)
+  const bytes = readFileSync(executable)
+  if (!matchingArchitecture(bytes, { platform, arch }))
+    fail(`signed animator executable is no longer a ${target} binary: ${executable}`)
+  const recordFile = path.join(targetDir, RECORD_FILE)
+  if (!existsSync(recordFile) || !statSync(recordFile).isFile())
+    fail(`animator build record is missing: ${recordFile}`)
+  const record = readJson(recordFile, 'animator build record')
+  if (record.platform !== target)
+    fail(`animator build record names ${String(record.platform)}, expected ${target}`)
+  if (entry.sha256 !== record.sha256 || entry.files?.[spec.executable] !== record.sha256)
+    fail('animator manifest and build record disagree before refreshing the signed executable digest')
+
+  const sha256 = sha256Bytes(bytes)
+  record.sha256 = sha256
+  writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`, 'utf8')
+  entry.sha256 = sha256
+  entry.files = fileDigests(targetDir)
+  manifest.targets[target] = entry
+  writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+  return verifyAnimatorResources(resourcesDir, platform, arch)
+}
+
 export function readAsarJson(archiveFile, memberPath) {
   const fd = openSync(archiveFile, 'r')
   try {

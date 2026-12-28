@@ -15,6 +15,7 @@ import {
   matchingArchitecture,
   readAsarJson,
   RECORD_FILE,
+  refreshSignedAnimatorResources,
   sha256Bytes,
   targetName,
   verifyAnimatorResources,
@@ -216,6 +217,27 @@ describe('verifyAnimatorResources', () => {
     manifest.compatiblePluginVersions = [...CUA_ANIMATOR_PLUGIN_VERSIONS, '0.4.0-rc.1']
     writeFileSync(path.join(root, MANIFEST_FILE), JSON.stringify(manifest))
     expect(() => verifyAnimatorResources(root, 'win32', 'x64')).toThrow(/compatible plugin versions/)
+  })
+
+  it('records the post-signature macOS helper digest without changing the pinned provenance', () => {
+    const root = scratch()
+    const { dir, executable, target } = writeResources(root, { platform: 'darwin', arch: 'arm64' })
+    const signed = Buffer.concat([readFileSync(path.join(dir, executable)), Buffer.from('developer-id-signature')])
+    writeFileSync(path.join(dir, executable), signed)
+    expect(() => verifyAnimatorResources(root, 'darwin', 'arm64')).toThrow(/differs from its build record/)
+
+    const refreshed = refreshSignedAnimatorResources(root, 'darwin', 'arm64')
+    expect(refreshed.sha256).toBe(sha256Bytes(signed))
+    expect(verifyAnimatorResources(root, 'darwin', 'arm64').sha256).toBe(sha256Bytes(signed))
+    const manifest = JSON.parse(readFileSync(path.join(root, MANIFEST_FILE), 'utf8'))
+    const record = JSON.parse(readFileSync(path.join(dir, RECORD_FILE), 'utf8'))
+    expect(record.sha256).toBe(sha256Bytes(signed))
+    expect(record.platform).toBe(target)
+    expect(manifest.version).toBe(CUA_ANIMATOR_VERSION)
+    expect(manifest.upstreamTag).toBe(CUA_ANIMATOR_UPSTREAM_TAG)
+    expect(manifest.upstreamCommit).toBe(CUA_ANIMATOR_UPSTREAM_COMMIT)
+    expect(manifest.targets[target].sha256).toBe(sha256Bytes(signed))
+    expect(() => refreshSignedAnimatorResources(root, 'win32', 'x64')).toThrow(/only macOS/)
   })
 })
 
