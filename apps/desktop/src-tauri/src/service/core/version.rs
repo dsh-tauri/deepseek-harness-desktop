@@ -1229,6 +1229,30 @@ pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<Ha
     {
         return Ok(row_for_npm_version(app_handle, version, &dest));
     }
+    let replacing_active = installed_npm_slot(&dest, app_handle)
+        && same_dir(
+            &config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH),
+            &dest,
+        );
+    let _transition = if replacing_active {
+        let transition = workflow::acquire_core_transition().await?;
+        workflow::instances::require_exclusive_profile()?;
+        if workflow::has_owned_process() {
+            workflow::stop(app_handle.clone()).await?;
+        }
+        let handle = app_handle.clone();
+        let profile = crate::service::profile::active_profile(app_handle);
+        tauri::async_runtime::spawn_blocking(move || {
+            workflow::instances::scope_sync(profile, || {
+                workflow::terminate_stale_harness_processes(&handle)
+            })
+        })
+        .await
+        .map_err(|error| format!("CORE_INSTALL_STOP_FAILED: {error}"))??;
+        Some(transition)
+    } else {
+        None
+    };
     let window = crate::utils::operation_window(app_handle)
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let mut tracker = download::ProgressTracker::new(&window, 1);
@@ -1875,6 +1899,25 @@ mod tests {
             .expect("preserved in-place asar row");
         assert!(preserved.present && !preserved.active && !preserved.removable);
         assert_eq!(preserved.dir, asar_dir.to_string_lossy());
+    }
+
+    #[test]
+    fn install_version_guards_active_slot_replacement_with_shared_core_protection() {
+        let source = include_str!("version.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        let start = source.find("pub async fn install_version").unwrap();
+        let body = &source[start..];
+        let end = body.find("\n}\n").unwrap();
+        let body = &body[..end];
+        let transition = body.find("workflow::acquire_core_transition().await?").unwrap();
+        let exclusive = body
+            .find("workflow::instances::require_exclusive_profile()?")
+            .unwrap();
+        let stop = body.find("workflow::stop(app_handle.clone()).await?").unwrap();
+        let install = body.find("super::install_into(").unwrap();
+        assert!(transition < exclusive && exclusive < stop && stop < install);
     }
 
 }

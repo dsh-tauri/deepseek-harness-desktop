@@ -75,6 +75,18 @@ fn plan_pkg_directory_install(
     }
 }
 
+fn update_check_uses_pkg(core_asar: bool, uses_pkg_directory: bool) -> bool {
+    core_asar || uses_pkg_directory
+}
+
+fn can_defer_failed_pkg_repair(
+    optional_pkg_repair: bool,
+    old_core_runnable: bool,
+    old_slot_committed_pkg: bool,
+) -> bool {
+    optional_pkg_repair && old_core_runnable && !old_slot_committed_pkg
+}
+
 fn resolve_installed_update(
     local_active: bool,
     record_commit: Option<&str>,
@@ -423,14 +435,45 @@ pub async fn install_dependencies(
     // 返回 dsh 是否真正落盘更新：仅重装 npm/pnpm/Git 或全部任务被跳过（例如
     // 版本相同仅记录滞后）时为 false，前端据此决定是否重启页面/保留更新提示。
     // 已装核心高于最新稳定版时上面已把安装目标清空，workflow 不会把它当过期降级。
+    let active_managed_npm = core::active_is_managed_npm_directory(&app_handle);
+    let active_slot_is_pkg = active_managed_npm
+        && core::is_pkg_directory_slot(&config::dependencies::active_root(
+            &app_handle,
+            config::dependencies::DEP_DSH,
+        ));
+    let optional_pkg_repair = !core_asar
+        && core::directory_core_uses_pkg()
+        && dsh_files_ok
+        && npm_ok
+        && pnpm_ok
+        && git_ok
+        && dsh_need_install
+        && dsh_version.is_some()
+        && active_managed_npm
+        && !active_slot_is_pkg;
     let install_target = dsh_latest.and_then(Result::ok);
     let updated = match workflow::install(&app_handle, install_target, dsh_version).await {
         Ok(updated) => updated,
         Err(e) => {
             // 安装失败把状态复位，避免后续 install_dependencies 命中
             // “正在安装”被静默跳过（否则必须重启应用才能重试）
-            log::error!("Installation failed, resetting status: {e}");
             reset_install_status(&app_handle);
+            let old_slot_is_pkg = core::active_is_managed_npm_directory(&app_handle)
+                && core::is_pkg_directory_slot(&config::dependencies::active_root(
+                    &app_handle,
+                    config::dependencies::DEP_DSH,
+                ));
+            if can_defer_failed_pkg_repair(
+                optional_pkg_repair,
+                download::Dsh.check_installed(&app_handle),
+                old_slot_is_pkg,
+            ) {
+                log::warn!(
+                    "CORE_PKG_REPAIR_DEFERRED: optional Linux pkg directory repair failed, keeping intact legacy core: {e}"
+                );
+                return Ok(false);
+            }
+            log::error!("Installation failed, resetting status: {e}");
             return Err(e);
         }
     };
@@ -463,7 +506,7 @@ pub async fn check_dsh_update(
     let preview_active = active_is_preview_core(&app_handle);
     let active = active_dsh_version(&app_handle);
     let core_asar = config::get_store_dat_setting(&app_handle).core_asar;
-    let latest = if core_asar {
+    let latest = if update_check_uses_pkg(core_asar, core::directory_core_uses_pkg()) {
         match download::fetch_latest_dsh_pkg_info(&app_handle).await {
             Ok(latest) => download::parse_version_from_tag(&latest.tag),
             Err(e) => {
@@ -723,8 +766,9 @@ pub fn runtime_ready(app_handle: AppHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        install_lock, is_update_suppressed, plan_pkg_directory_install,
-        preserve_installed_version, resolve_installed_update, version_order,
+        can_defer_failed_pkg_repair, install_lock, is_update_suppressed,
+        plan_pkg_directory_install, preserve_installed_version, resolve_installed_update,
+        update_check_uses_pkg, version_order,
     };
     use std::cmp::Ordering;
 
@@ -983,6 +1027,21 @@ mod tests {
             ),
             (None, true)
         );
+    }
+
+    #[test]
+    fn update_check_follows_the_pkg_source_for_directory_cores_on_pkg_delivery() {
+        assert!(update_check_uses_pkg(true, false));
+        assert!(update_check_uses_pkg(false, true));
+        assert!(!update_check_uses_pkg(false, false));
+    }
+
+    #[test]
+    fn failed_optional_repair_is_deferred_only_while_the_old_core_is_intact() {
+        assert!(can_defer_failed_pkg_repair(true, true, false));
+        assert!(!can_defer_failed_pkg_repair(false, true, false));
+        assert!(!can_defer_failed_pkg_repair(true, false, false));
+        assert!(!can_defer_failed_pkg_repair(true, true, true));
     }
 
 }

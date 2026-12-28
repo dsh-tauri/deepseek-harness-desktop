@@ -352,6 +352,7 @@ async fn install_pkg_directory_into(
         format!("Verifying and extracting {tag} into {}", dir.display()),
     );
     publish_pkg_directory_payload(
+        app,
         dir,
         &asset_name,
         buffer,
@@ -372,6 +373,7 @@ async fn install_pkg_directory_into(
 }
 
 pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
+    app: &AppHandle<R>,
     dir: &Path,
     asset_name: &str,
     buffer: Vec<u8>,
@@ -382,14 +384,33 @@ pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
 ) -> Result<(), String> {
     download::verify_sha256(&buffer, digest)
         .map_err(|error| format!("CORE_INTEGRITY_FAILED: {error}"))?;
-    download::ensure_extract(tracker, asset_name.to_string(), buffer, dir.to_path_buf())
+    let parent = dir
+        .parent()
+        .ok_or_else(|| format!("CORE_INSTALL_DIR_INVALID: {}", dir.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
+    let leaf = dir
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| format!("CORE_INSTALL_DIR_INVALID: {}", dir.display()))?;
+    let work = tempfile::Builder::new()
+        .prefix(&format!(".{leaf}.pkg-install-"))
+        .tempdir_in(parent)
+        .map_err(|error| format!("CORE_INSTALL_STAGING_FAILED: {error}"))?;
+    let staged = work.path().join("core");
+    download::ensure_extract(tracker, asset_name.to_string(), buffer, staged.clone())
         .await
         .map_err(|error| format!("CORE_EXTRACT_FAILED: {error}"))?;
-    let installed = config::dsh_version_at(&config::manifest_in(dir));
+    let installed = config::dsh_version_at(&config::manifest_in(&staged));
     if installed.as_deref() != Some(version) {
         return Err(format!(
             "CORE_INSTALL_VERSION_MISMATCH: expected dsh {version}, payload declares {}",
             installed.as_deref().unwrap_or("<missing>")
+        ));
+    }
+    if !config::core_entry_exists(&config::dsh_binary_at(&staged, app)) {
+        return Err(format!(
+            "CORE_INSTALL_INCOMPLETE: {version} payload installed without a runnable entry"
         ));
     }
     let marker = serde_json::json!({
@@ -397,8 +418,10 @@ pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
         "asset": asset_name,
         "sha256": digest.strip_prefix("sha256:").unwrap_or(digest),
     });
-    std::fs::write(dir.join(PKG_DIRECTORY_MARKER), format!("{marker}\n"))
+    std::fs::write(staged.join(PKG_DIRECTORY_MARKER), format!("{marker}\n"))
         .map_err(|error| format!("CORE_INSTALL_PROVENANCE_FAILED: {error}"))?;
+    let backup = parent.join(format!(".{leaf}.backup"));
+    download::commit_staged_install(&staged, dir, &backup).await?;
     Ok(())
 }
 
@@ -524,7 +547,7 @@ mod tests {
         assert!(!is_pkg_directory_slot(&dir));
     }
 
-    fn pkg_directory_zip(version: &str) -> Vec<u8> {
+    fn pkg_directory_zip(version: &str, include_entry: bool) -> Vec<u8> {
         use std::io::{Cursor, Write};
         use zip::write::FileOptions;
         use zip::ZipWriter;
@@ -546,18 +569,14 @@ module.exports = sharp
 "#;
         let files = vec![
             (
-                "package.json",
+                "package.json".to_string(),
                 format!(
                     r#"{{"name":"deepseek-harness-pkg","private":true,"dependencies":{{"@deepseek-ai/dsh":"{version}"}}}}"#
                 ),
             ),
             (
-                "node_modules/@deepseek-ai/dsh/package.json".into(),
+                "node_modules/@deepseek-ai/dsh/package.json".to_string(),
                 format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}","bin":{{"dsh":"lib/bin.js"}}}}"#),
-            ),
-            (
-                "node_modules/@deepseek-ai/dsh/lib/bin.js".into(),
-                "// dsh cli\n".into(),
             ),
             (
                 "node_modules/sharp/package.json".into(),
@@ -594,6 +613,12 @@ module.exports = sharp
             ),
             ("node_modules/tslib/tslib.js".into(), "module.exports = {}\n".into()),
         ];
+        let files = files.into_iter().chain(include_entry.then(|| {
+            (
+                "node_modules/@deepseek-ai/dsh/lib/bin.js".to_string(),
+                "// dsh cli\n".to_string(),
+            )
+        }));
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         for (path, content) in files {
             writer
@@ -613,7 +638,7 @@ module.exports = sharp
         let version = "0.3.0-rc.5";
         let tag = "dsh-0.3.0-rc.5-999";
         let asset = "deepseek-harness-pkg-linux.zip";
-        let bytes = pkg_directory_zip(version);
+        let bytes = pkg_directory_zip(version, true);
         let digest = format!("{:x}", Sha256::digest(&bytes));
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().join(version);
@@ -630,6 +655,7 @@ module.exports = sharp
         let window = window.as_ref().window();
         let tracker = download::ProgressTracker::new(&window, 1);
         let failed = publish_pkg_directory_payload(
+            app.handle(),
             &dir,
             asset,
             bytes.clone(),
@@ -642,17 +668,31 @@ module.exports = sharp
         .unwrap_err();
         assert!(failed.contains("CORE_INTEGRITY_FAILED"), "{failed}");
         assert!(!dir.exists());
-        publish_pkg_directory_payload(&dir, asset, bytes, &digest, tag, version, &tracker)
-            .await
-            .unwrap();
+        publish_pkg_directory_payload(
+            app.handle(),
+            &dir,
+            asset,
+            bytes,
+            &digest,
+            tag,
+            version,
+            &tracker,
+        )
+        .await
+        .unwrap();
         assert!(dir.join("node_modules/sharp/dist/sharp.cjs").is_file());
         assert!(dir.join("node_modules/@deepseek-ai/dsh/lib/bin.js").is_file());
         assert!(is_pkg_directory_slot(&dir));
+        let existing = scratch.path().join("existing");
+        std::fs::create_dir_all(&existing).unwrap();
+        std::fs::write(existing.join("old-core.txt"), "old runnable core").unwrap();
+        let wrong_bytes = pkg_directory_zip("0.3.0-rc.4", true);
         let mismatch = publish_pkg_directory_payload(
-            &scratch.path().join("wrong"),
+            app.handle(),
+            &existing,
             asset,
-            pkg_directory_zip("0.3.0-rc.4"),
-            &format!("{:x}", Sha256::digest(pkg_directory_zip("0.3.0-rc.4"))),
+            wrong_bytes.clone(),
+            &format!("{:x}", Sha256::digest(&wrong_bytes)),
             tag,
             version,
             &tracker,
@@ -660,6 +700,30 @@ module.exports = sharp
         .await
         .unwrap_err();
         assert!(mismatch.contains("CORE_INSTALL_VERSION_MISMATCH"), "{mismatch}");
+        assert_eq!(
+            std::fs::read_to_string(existing.join("old-core.txt")).unwrap(),
+            "old runnable core"
+        );
+        assert!(!existing.join("package.json").exists());
+        assert!(!existing.join(PKG_DIRECTORY_MARKER).exists());
+        let missing_entry = pkg_directory_zip(version, false);
+        let incomplete = publish_pkg_directory_payload(
+            app.handle(),
+            &existing,
+            asset,
+            missing_entry.clone(),
+            &format!("{:x}", Sha256::digest(&missing_entry)),
+            tag,
+            version,
+            &tracker,
+        )
+        .await
+        .unwrap_err();
+        assert!(incomplete.contains("CORE_INSTALL_INCOMPLETE"), "{incomplete}");
+        assert_eq!(
+            std::fs::read_to_string(existing.join("old-core.txt")).unwrap(),
+            "old runnable core"
+        );
         let probe = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/service/core/pkg-directory-core.probe.cjs");
         let output = std::process::Command::new("node")
