@@ -294,6 +294,20 @@ pub(crate) fn escape_inherited_redirection_guard(
 
 /// 检测并启动 Harness 服务
 pub async fn start(app_handle: crate::AppHandle) -> Result<(), String> {
+    start_with_optional_transition(app_handle, None).await
+}
+
+pub(crate) async fn start_with_transition(
+    app_handle: crate::AppHandle,
+    transition: tokio::sync::OwnedMutexGuard<()>,
+) -> Result<(), String> {
+    start_with_optional_transition(app_handle, Some(transition)).await
+}
+
+async fn start_with_optional_transition(
+    app_handle: crate::AppHandle,
+    transition: Option<tokio::sync::OwnedMutexGuard<()>>,
+) -> Result<(), String> {
     // 先于 `installed` 判断：未安装时安装流程也在当前进程里跑 pnpm，继承的强制
     // 策略同样会让新建的 junction 读不回来，必须在任何安装动作前脱离。
     #[cfg(windows)]
@@ -336,7 +350,7 @@ pub async fn start(app_handle: crate::AppHandle) -> Result<(), String> {
     log::info!("Starting Harness service");
     status::set_status(status::Status::Starting);
     status::emit_status(&app_handle);
-    launch(app_handle).await?;
+    launch_with_optional_transition(app_handle, transition).await?;
     // 之后由 scheduler/task/tick_check_dsh_process/mod.rs 检测状态
 
     Ok(())
@@ -591,6 +605,13 @@ fn supervise_harness(
 
 /// 启动 Harness 服务进程
 pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
+    launch_with_optional_transition(app_handle, None).await
+}
+
+async fn launch_with_optional_transition(
+    app_handle: crate::AppHandle,
+    transition: Option<tokio::sync::OwnedMutexGuard<()>>,
+) -> Result<(), String> {
     // start 是常规启动入口，auto_start 关闭时前端还会走 launch_harness 直接调
     // launch；两处都必须先做逃逸探测（448 下插件核对必失败，见
     // [`escape_inherited_redirection_guard`]）。
@@ -618,15 +639,20 @@ pub async fn launch(app_handle: crate::AppHandle) -> Result<(), String> {
     setting.port = super::instances::port(&app_handle);
     // 本次启动要绑定的地址：端口自愈与 stdout 启动 URL 解析都必须以它为准。
     let host = setting.service_host();
-    let transition = super::process::acquire_core_transition();
-    tokio::pin!(transition);
-    let _transition_guard = loop {
-        if launch_guard().load(Ordering::SeqCst) && has_owned_process() {
-            return Ok(());
-        }
-        tokio::select! {
-            guard = &mut transition => break guard?,
-            _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+    let _transition_guard = match transition {
+        Some(guard) => guard,
+        None => {
+            let transition = super::process::acquire_core_transition();
+            tokio::pin!(transition);
+            loop {
+                if launch_guard().load(Ordering::SeqCst) && has_owned_process() {
+                    return Ok(());
+                }
+                tokio::select! {
+                    guard = &mut transition => break guard?,
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+                }
+            }
         }
     };
     let dsh_binary_path = crate::service::core::active_dsh_binary(&app_handle);

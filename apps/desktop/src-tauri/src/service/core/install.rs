@@ -536,11 +536,6 @@ async fn install_pkg_directory_into(
     )
     .await?;
     tracker.update(95.0, format!("Core {version} installed"), String::new());
-    if !runnable_pkg_directory_entry(app, dir) {
-        return Err(format!(
-            "CORE_INSTALL_INCOMPLETE: {version} installed without a runnable entry"
-        ));
-    }
     tracker.end_phase();
     Ok(())
 }

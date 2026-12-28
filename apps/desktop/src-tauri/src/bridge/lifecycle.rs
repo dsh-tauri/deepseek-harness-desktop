@@ -98,21 +98,14 @@ fn update_check_uses_pkg(core_asar: bool, uses_pkg_directory: bool) -> bool {
     core_asar || uses_pkg_directory
 }
 
-fn can_defer_failed_pkg_repair(
+fn can_defer_pkg_repair_failure(
     optional_pkg_repair: bool,
-    old_core_runnable: bool,
-    old_slot_committed_pkg: bool,
+    failure: &workflow::InstallFailure,
 ) -> bool {
-    optional_pkg_repair && old_core_runnable && !old_slot_committed_pkg
-}
-
-fn should_restore_failed_install(
-    was_running: bool,
-    still_owned: bool,
-    old_core_runnable: bool,
-    pkg_commit_happened: bool,
-) -> bool {
-    was_running && !still_owned && old_core_runnable && !pkg_commit_happened
+    optional_pkg_repair
+        && !failure.committed
+        && failure.previous_core_runnable
+        && (!failure.service_was_running || failure.service_restored)
 }
 
 fn resolve_installed_update(
@@ -249,7 +242,7 @@ pub async fn install_dependencies(
         if let Err(e) = workflow::install(&app_handle, None, None).await {
             log::error!("Auxiliary dependency installation failed, resetting status: {e}");
             reset_install_status(&app_handle);
-            return Err(e);
+            return Err(e.message);
         }
         sync_cli_link(&app_handle);
         return Ok(false);
@@ -499,69 +492,29 @@ pub async fn install_dependencies(
         && active_managed_npm
         && !active_slot_is_pkg;
     let install_target = dsh_latest.and_then(Result::ok);
-    let was_running_before_install = workflow::has_owned_process();
     let updated = match workflow::install(&app_handle, install_target, dsh_version).await {
         Ok(updated) => updated,
-        Err(e) => {
-            // 安装失败把状态复位，避免后续 install_dependencies 命中
-            // “正在安装”被静默跳过（否则必须重启应用才能重试）
-            reset_install_status(&app_handle);
-            let old_slot_is_pkg = core::active_is_managed_npm_directory(&app_handle)
-                && core::is_pkg_directory_slot(&config::dependencies::active_root(
-                    &app_handle,
-                    config::dependencies::DEP_DSH,
-                ));
-            let old_core_runnable = download::Dsh.check_installed(&app_handle);
-            let pkg_commit_happened = !active_slot_is_pkg && old_slot_is_pkg;
-            if should_restore_failed_install(
-                was_running_before_install,
-                workflow::has_owned_process(),
-                old_core_runnable,
-                pkg_commit_happened,
-            ) {
-                return match workflow::start(app_handle.clone()).await {
-                    Ok(()) => {
-                        log::warn!(
-                            "CORE_INSTALL_DEFERRED: installation failed before replacing the previous core; restored the running service: {e}"
-                        );
-                        Ok(false)
-                    }
-                    Err(restart) => {
-                        log::error!(
-                            "Installation failed: {e}; restoring the previous service failed: {restart}"
-                        );
-                        Err(format!(
-                            "{e}; restoring the previous service failed: {restart}"
-                        ))
-                    }
-                };
+        Err(failure) => {
+            let deferred_repair = can_defer_pkg_repair_failure(optional_pkg_repair, &failure);
+            if failure.service_restored {
+                workflow::status::set_status(workflow::status::Status::Running);
+                workflow::status::emit_status(&app_handle);
+            } else {
+                // 安装失败且没有已恢复的运行中服务时复位状态，避免后续
+                // install_dependencies 命中“正在安装/启动”被静默跳过。
+                reset_install_status(&app_handle);
             }
-            if can_defer_failed_pkg_repair(
-                optional_pkg_repair,
-                old_core_runnable,
-                old_slot_is_pkg,
-            ) {
+            if deferred_repair {
                 log::warn!(
-                    "CORE_PKG_REPAIR_DEFERRED: optional Linux pkg directory repair failed, keeping intact legacy core: {e}"
+                    "CORE_PKG_REPAIR_DEFERRED: optional Linux pkg directory repair failed, keeping intact legacy core: {}",
+                    failure.message
                 );
                 return Ok(false);
             }
-            log::error!("Installation failed, resetting status: {e}");
-            return Err(e);
+            log::error!("Installation failed, resetting status: {}", failure.message);
+            return Err(failure.message);
         }
     };
-    if !updated
-        && was_running_before_install
-        && !workflow::has_owned_process()
-        && download::Dsh.check_installed(&app_handle)
-    {
-        if let Err(restart) = workflow::start(app_handle.clone()).await {
-            reset_install_status(&app_handle);
-            return Err(format!(
-                "CORE_INSTALL_RESTART_FAILED: previous core was kept but its service did not restart: {restart}"
-            ));
-        }
-    }
     log::debug!("Installation completed, marked as installed");
     let mut setting = config::get_store_dat_setting(&app_handle);
     setting.installed = true;
@@ -853,9 +806,9 @@ pub async fn runtime_ready(app_handle: AppHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        can_defer_failed_pkg_repair, install_lock, is_update_suppressed,
+        can_defer_pkg_repair_failure, install_lock, is_update_suppressed,
         plan_pkg_directory_install, preserve_installed_version, resolve_installed_update,
-        should_restore_failed_install, update_check_uses_pkg, version_order,
+        update_check_uses_pkg, version_order,
     };
     use std::cmp::Ordering;
 
@@ -1124,11 +1077,40 @@ mod tests {
     }
 
     #[test]
-    fn failed_optional_repair_is_deferred_only_while_the_old_core_is_intact() {
-        assert!(can_defer_failed_pkg_repair(true, true, false));
-        assert!(!can_defer_failed_pkg_repair(false, true, false));
-        assert!(!can_defer_failed_pkg_repair(true, false, false));
-        assert!(!can_defer_failed_pkg_repair(true, true, true));
+    fn failed_optional_repair_is_deferred_only_before_commit_and_after_service_restore() {
+        let failure = |committed, service_was_running, service_restored, previous_core_runnable| {
+            crate::service::workflow::InstallFailure {
+                message: "boom".into(),
+                committed,
+                service_was_running,
+                service_restored,
+                previous_core_runnable,
+            }
+        };
+        assert!(!can_defer_pkg_repair_failure(
+            false,
+            &failure(false, true, true, true)
+        ));
+        assert!(can_defer_pkg_repair_failure(
+            true,
+            &failure(false, true, true, true)
+        ));
+        assert!(!can_defer_pkg_repair_failure(
+            true,
+            &failure(true, true, true, true)
+        ));
+        assert!(!can_defer_pkg_repair_failure(
+            true,
+            &failure(false, true, false, true)
+        ));
+        assert!(can_defer_pkg_repair_failure(
+            true,
+            &failure(false, false, false, true)
+        ));
+        assert!(!can_defer_pkg_repair_failure(
+            true,
+            &failure(false, true, true, false)
+        ));
     }
 
     #[test]
@@ -1198,15 +1180,6 @@ mod tests {
             ),
             (None, true)
         );
-    }
-
-    #[test]
-    fn failed_install_restores_only_the_previously_running_intact_core() {
-        assert!(should_restore_failed_install(true, false, true, false));
-        assert!(!should_restore_failed_install(false, false, true, false));
-        assert!(!should_restore_failed_install(true, true, true, false));
-        assert!(!should_restore_failed_install(true, false, false, false));
-        assert!(!should_restore_failed_install(true, false, true, true));
     }
 
 }
