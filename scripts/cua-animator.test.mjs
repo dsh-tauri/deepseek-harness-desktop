@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  buildAnimator,
   CUA_ANIMATOR_PACKAGE,
   CUA_ANIMATOR_PLUGIN_VERSIONS,
   CUA_ANIMATOR_UPSTREAM_COMMIT,
   CUA_ANIMATOR_UPSTREAM_TAG,
   CUA_ANIMATOR_VERSION,
-  MANIFEST_FILE,
-  buildAnimator,
   executableName,
+  MANIFEST_FILE,
   matchingArchitecture,
   readAsarJson,
   RECORD_FILE,
@@ -152,13 +152,16 @@ describe('platform scope', () => {
     const resources = path.join(root, 'resources')
     mkdirSync(resources, { recursive: true })
     writeFileSync(path.join(resources, 'existing.txt'), 'keep')
+    const expected = process.platform === 'win32' || process.platform === 'darwin'
+      ? /the \.NET SDK is required|missing animator toolchain fixture/
+      : /unsupported target/
     await expect(buildAnimator({
       platform: process.platform,
       arch: process.arch,
       resourcesDir: resources,
       sourceDir: source,
       env: { ...process.env, PATH: '' },
-    })).rejects.toThrow(/the \.NET SDK is required|missing animator toolchain fixture/)
+    })).rejects.toThrow(expected)
     expect(readFileSync(path.join(resources, 'existing.txt'), 'utf8')).toBe('keep')
   })
 })

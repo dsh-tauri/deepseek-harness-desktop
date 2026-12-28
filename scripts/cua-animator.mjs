@@ -199,8 +199,9 @@ export function verifyAnimatorResources(resourcesDir, platform, arch) {
   const compatible = manifest.compatiblePluginVersions
   if (!Array.isArray(compatible)
     || compatible.length !== CUA_ANIMATOR_PLUGIN_VERSIONS.length
-    || !CUA_ANIMATOR_PLUGIN_VERSIONS.every(version => compatible.includes(version)))
+    || !CUA_ANIMATOR_PLUGIN_VERSIONS.every(version => compatible.includes(version))) {
     fail('animator resource compatible plugin versions do not match the pinned compatibility list')
+  }
   const result = verifyTargetDirectory(path.join(resourcesDir, target), platform, arch, { manifest })
   return { ...result, version: manifest.version }
 }
