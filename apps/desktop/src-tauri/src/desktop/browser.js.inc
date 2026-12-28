@@ -7,6 +7,47 @@
   }
 
   const ipc = window.__TAURI_INTERNALS__
+  const TauriNotification = window.Notification
+  if (typeof TauriNotification === 'function' && typeof TauriNotification.prototype?.close !== 'function') {
+    // issue #1846：Tauri 只发不存 ID。各窗口随机起号，用负数避开内置会话通知的正数 ID。
+    let nextId = crypto.getRandomValues(new Int32Array(1))[0]
+    class DesktopNotification {
+      #id = nextId++ | 0x80000000
+      #plugin = window.__DSH_NOTIFICATIONS_AVAILABLE__ === true ? 'notifications' : 'notification'
+      #delivery
+
+      constructor(title, options) {
+        this.#delivery = ipc.invoke(`plugin:${this.#plugin}|notify`, {
+          options: { ...options, title, id: this.#id },
+        }).catch((error) => {
+          console.warn('Desktop notification failed', error)
+          this.onerror?.(new Event('error'))
+          return false
+        })
+      }
+
+      close() {
+        const delivery = this.#delivery
+        if (!delivery) return
+        this.#delivery = undefined
+        delivery.then(async (sent) => {
+          if (sent === false) return
+          try {
+            await ipc.invoke(`plugin:${this.#plugin}|remove_active`, { notifications: [{ id: this.#id }] })
+          }
+          catch (error) {
+            this.#delivery = delivery
+            console.warn('Desktop notification close failed', error)
+            return
+          }
+          this.onclose?.(new Event('close'))
+        })
+      }
+    }
+
+    window.Notification = Object.setPrototypeOf(DesktopNotification, TauriNotification)
+  }
+
   const listeners = new Map()
   let subscription
 
