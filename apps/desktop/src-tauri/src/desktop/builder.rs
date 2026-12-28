@@ -130,7 +130,7 @@ pub fn setup(app_handle: crate::AppHandle) {
     });
 }
 
-pub fn tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
+pub fn tray(app: &crate::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     if let Err(error) = build_tray(app) {
         log::warn!("[tray] LINUX_TRAY_FAILED: {error}");
@@ -142,7 +142,7 @@ pub fn tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn retry_tray_on_watcher<R: Runtime>(app: crate::AppHandle<R>) {
+fn retry_tray_on_watcher(app: crate::AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("linux-tray-watcher".into())
         .spawn(move || {
@@ -213,7 +213,7 @@ fn retry_tray_on_watcher<R: Runtime>(app: crate::AppHandle<R>) {
     }
 }
 
-fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
+fn build_tray(app: &crate::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/macos-tray.png"))?;
     #[cfg(not(target_os = "macos"))]
@@ -221,6 +221,7 @@ fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
 
     let open_label = crate::config::i18n::t("menu.open_panel");
     let copy_login_link_label = crate::config::i18n::t("menu.copy_login_link");
+    let reload_label = crate::config::i18n::t("menu.reload_page");
     let quit_label = crate::config::i18n::t("menu.quit");
     let menu = Menu::with_items(
         app,
@@ -233,14 +234,19 @@ fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
                 true,
                 None::<&str>,
             )?,
+            &MenuItem::with_id(app, "reload", reload_label, true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?,
         ],
     )?;
 
-    fn handle_menu_event<R: Runtime>(app: &crate::AppHandle<R>, event: &MenuEvent) {
+    fn handle_menu_event(app: &crate::AppHandle, event: &MenuEvent) {
         match tray_action(event.id().as_ref()) {
             TrayAction::Open => show_main_window(app),
+            TrayAction::Reload => {
+                crate::desktop::renderer_recovery::reload_main_window(app);
+                show_main_window(app);
+            }
             TrayAction::CopyLoginLink => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -303,6 +309,7 @@ fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrayAction {
     Open,
+    Reload,
     CopyLoginLink,
     Quit,
     Ignore,
@@ -311,6 +318,7 @@ enum TrayAction {
 fn tray_action(id: &str) -> TrayAction {
     match id {
         "open" => TrayAction::Open,
+        "reload" => TrayAction::Reload,
         "copy-login-link" => TrayAction::CopyLoginLink,
         "quit" => TrayAction::Quit,
         _ => TrayAction::Ignore,
@@ -756,6 +764,7 @@ mod tray_tests {
     #[test]
     fn tray_menu_routes_each_item_to_its_action() {
         assert_eq!(tray_action("open"), TrayAction::Open);
+        assert_eq!(tray_action("reload"), TrayAction::Reload);
         assert_eq!(tray_action("copy-login-link"), TrayAction::CopyLoginLink);
         assert_eq!(tray_action("quit"), TrayAction::Quit);
         assert_eq!(tray_action("copy-login-link-extra"), TrayAction::Ignore);
@@ -1169,7 +1178,16 @@ fn shell_injection(
     app: &crate::AppHandle<ElectronRuntime>,
 ) -> tauri::Result<crate::desktop::shell::ShellInjection> {
     let appearance = crate::config::get_store_dat_setting(app).appearance;
-    crate::desktop::shell::ShellInjection::new(main_shell_theme(app), appearance.translucent())
+    let recovery = crate::desktop::renderer_recovery::local_page_url(
+        app,
+        crate::desktop::renderer_recovery::RECOVERY_PAGE,
+    )
+    .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
+    crate::desktop::shell::ShellInjection::new(
+        main_shell_theme(app),
+        appearance.translucent(),
+        recovery.as_str(),
+    )
         .ok_or_else(|| {
         tauri::Error::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,

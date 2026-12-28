@@ -9,7 +9,7 @@ use tauri_runtime_electron::{WebviewLoadState, on_webview_load_state};
 
 use crate::{AppHandle, Webview};
 
-const RECOVERY_PAGE: &str = "recovery.html";
+pub(crate) const RECOVERY_PAGE: &str = "recovery.html";
 const DEFAULT_STABLE_WINDOW: Duration = Duration::from_secs(60);
 const DEFAULT_LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_FALLBACK_DELAY: Duration = Duration::from_secs(5);
@@ -128,7 +128,7 @@ impl RendererRecovery {
     }
 
     pub(crate) fn remember_document(&mut self, url: &str) {
-        if is_restorable_document(url) && !is_recovery_page_url(url) {
+        if is_restorable_document(url) {
             self.last_document_url = Some(url.to_owned());
         }
     }
@@ -281,6 +281,13 @@ impl RendererRecovery {
         if !matches!(self.phase, Phase::Fallback) {
             return None;
         }
+        self.begin_manual_reload()
+    }
+
+    pub(crate) fn begin_manual_reload(&mut self) -> Option<u64> {
+        if !matches!(self.phase, Phase::Idle | Phase::Fallback) {
+            return None;
+        }
         self.attempts = 0;
         self.fallback_reloads = 0;
         self.settled_at = None;
@@ -410,7 +417,8 @@ pub(crate) fn install(app: &AppHandle, webview: &Webview, label: &str) -> tauri:
     }
     let state = Arc::new(Mutex::new(RendererRecovery::new(RecoveryConfig::default())));
     if let Ok(raw) = webview.url() {
-        lock_recovery(&state).remember_document(raw.as_str());
+        let mut recovery = lock_recovery(&state);
+        remember_current_document(app, &mut recovery, raw.as_str());
     }
     app.state::<RendererRecoveries>()
         .0
@@ -459,11 +467,11 @@ fn handle_load_state(
     let raw_url = webview.url().ok();
     let is_recovery_page = raw_url
         .as_ref()
-        .is_some_and(|raw| is_recovery_page_url(raw.as_str()));
+        .is_some_and(|raw| is_recovery_page_url(app, raw.as_str()));
     let decision = {
         let mut recovery = lock_recovery(state);
         if let Some(raw) = raw_url.as_ref() {
-            recovery.remember_document(raw.as_str());
+            remember_current_document(app, &mut recovery, raw.as_str());
         }
         recovery.observe(
             event,
@@ -567,19 +575,7 @@ fn fire_scheduled(
         return;
     };
     let result = match action.target {
-        RecoveryTarget::Document => {
-            let on_recovery_page = webview
-                .url()
-                .ok()
-                .is_some_and(|raw| is_recovery_page_url(raw.as_str()));
-            if on_recovery_page {
-                navigate_remembered_document(app, webview, state)
-            } else {
-                webview
-                    .reload()
-                    .map_err(|error| format!("RENDERER_RECOVERY_RELOAD_FAILED: {error}"))
-            }
-        }
+        RecoveryTarget::Document => dispatch_document_attempt(app, webview, state),
         RecoveryTarget::Fallback => local_page_url(app, RECOVERY_PAGE).and_then(|url| {
             webview
                 .navigate(url)
@@ -740,7 +736,65 @@ fn navigate_remembered_document(
         .map_err(|error| format!("RENDERER_RECOVERY_NAVIGATE_FAILED: {error}"))
 }
 
-fn local_page_url(app: &AppHandle, page: &str) -> Result<tauri::Url, String> {
+fn dispatch_document_attempt(
+    app: &AppHandle,
+    webview: &Webview,
+    state: &Arc<Mutex<RendererRecovery>>,
+) -> Result<(), String> {
+    let on_recovery_page = webview
+        .url()
+        .ok()
+        .is_some_and(|raw| is_recovery_page_url(app, raw.as_str()));
+    if on_recovery_page {
+        navigate_remembered_document(app, webview, state)
+    } else {
+        webview
+            .reload()
+            .map_err(|error| format!("RENDERER_RECOVERY_RELOAD_FAILED: {error}"))
+    }
+}
+
+pub(crate) fn reload_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(crate::desktop::builder::MAIN_WINDOW_LABEL) else {
+        log::warn!(
+            "[renderer-recovery] window=main action=menu-reload-skipped reason=window-missing"
+        );
+        return;
+    };
+    let label = window.label().to_owned();
+    let webview: &Webview = window.as_ref();
+    let Some(state) = recovery_for(app, &label) else {
+        log::warn!(
+            "[renderer-recovery] window={label} action=menu-reload-skipped reason=state-missing"
+        );
+        return;
+    };
+    let (generation, timeout) = {
+        let mut recovery = lock_recovery(&state);
+        let Some(generation) = recovery.begin_manual_reload() else {
+            return;
+        };
+        (generation, recovery.load_timeout())
+    };
+    match dispatch_document_attempt(app, webview, &state) {
+        Ok(()) => {
+            log::warn!(
+                "[renderer-recovery] window={label} action=menu-reload-dispatched origin={}",
+                current_origin(webview)
+            );
+            arm_load_timeout_with(app, webview, &label, &state, generation, timeout);
+        }
+        Err(error) => {
+            log::warn!(
+                "[renderer-recovery] window={label} action=menu-reload-failed error={error}"
+            );
+            let decision = lock_recovery(&state).on_dispatch_failed(generation);
+            execute_decision(app, webview, &label, &state, decision);
+        }
+    }
+}
+
+pub(crate) fn local_page_url(app: &AppHandle, page: &str) -> Result<tauri::Url, String> {
     fn parse_page(raw: &str) -> Result<tauri::Url, String> {
         tauri::Url::parse(raw)
             .map_err(|error| format!("RENDERER_RECOVERY_NAVIGATE_FAILED: {error}"))
@@ -785,13 +839,18 @@ pub(crate) fn redact_endpoint(raw: &str) -> String {
     }
 }
 
-fn is_recovery_page_url(raw: &str) -> bool {
+fn same_page(expected: &tauri::Url, raw: &str) -> bool {
     let Ok(url) = tauri::Url::parse(raw) else {
         return false;
     };
-    url.path()
-        .trim_end_matches('/')
-        .ends_with(&format!("/{RECOVERY_PAGE}"))
+    url.scheme() == expected.scheme()
+        && url.host_str() == expected.host_str()
+        && url.port_or_known_default() == expected.port_or_known_default()
+        && url.path() == expected.path()
+}
+
+fn is_recovery_page_url(app: &AppHandle, raw: &str) -> bool {
+    local_page_url(app, RECOVERY_PAGE).is_ok_and(|page| same_page(&page, raw))
 }
 
 fn is_restorable_document(raw: &str) -> bool {
@@ -799,6 +858,20 @@ fn is_restorable_document(raw: &str) -> bool {
         return false;
     };
     matches!(url.scheme(), "http" | "https" | "tauri")
+}
+
+fn rememberable_document(recovery_page: &tauri::Url, raw: &str) -> bool {
+    is_restorable_document(raw) && !same_page(recovery_page, raw)
+}
+
+fn remember_current_document(app: &AppHandle, recovery: &mut RendererRecovery, raw: &str) {
+    if let Ok(page) = local_page_url(app, RECOVERY_PAGE) {
+        if rememberable_document(&page, raw) {
+            recovery.remember_document(raw);
+        }
+    } else if is_restorable_document(raw) {
+        recovery.remember_document(raw);
+    }
 }
 
 fn current_origin(webview: &Webview) -> String {
@@ -1239,18 +1312,79 @@ mod tests {
     }
 
     #[test]
-    fn recovery_page_is_never_remembered_as_the_document_to_retry() {
+    fn recovery_page_identity_requires_local_origin_and_is_not_remembered() {
+        let local = tauri::Url::parse("http://tauri.localhost/recovery.html").unwrap();
+        assert!(same_page(
+            &local,
+            "http://tauri.localhost/recovery.html?t=2#frag"
+        ));
+        assert!(rememberable_document(&local, TOKEN_URL));
+        assert!(!rememberable_document(
+            &local,
+            "http://tauri.localhost/recovery.html?t=2"
+        ));
+        assert!(rememberable_document(
+            &local,
+            "http://127.0.0.1:3080/recovery.html"
+        ));
+        assert!(rememberable_document(
+            &local,
+            "https://tauri.localhost/recovery.html"
+        ));
+        assert!(!same_page(&local, "https://tauri.localhost/recovery.html"));
+        assert!(!rememberable_document(&local, "about:blank"));
+        let linux = tauri::Url::parse("tauri://localhost/recovery.html").unwrap();
+        assert!(same_page(&linux, "tauri://localhost/recovery.html"));
+        assert!(!same_page(&linux, "http://127.0.0.1:3080/recovery.html"));
+        assert!(!same_page(&linux, "tauri://localhost/recovery.html/extra"));
+
         let mut recovery = state();
         recovery.remember_document(TOKEN_URL);
-        recovery.remember_document("http://localhost:1420/recovery.html?t=2");
-        recovery.remember_document("tauri://localhost/recovery.html");
         recovery.remember_document("about:blank");
         assert_eq!(recovery.document_url(), Some(TOKEN_URL));
-        assert!(is_recovery_page_url(
-            "http://localhost:1420/recovery.html?x=1"
-        ));
-        assert!(is_recovery_page_url("tauri://localhost/recovery.html"));
-        assert!(!is_recovery_page_url(TOKEN_URL));
+        recovery.remember_document("http://127.0.0.1:3080/recovery.html");
+        assert_eq!(
+            recovery.document_url(),
+            Some("http://127.0.0.1:3080/recovery.html")
+        );
+    }
+
+    #[test]
+    fn manual_menu_reload_from_idle_resets_budget_and_is_rejected_while_busy() {
+        let mut recovery = state();
+        let now = Instant::now();
+        let generation = recovery
+            .begin_manual_reload()
+            .expect("idle window allows manual reload");
+        assert_eq!(generation, 1);
+        assert_eq!(
+            recovery.on_load_finished(now, false),
+            RecoveryDecision::Recovered {
+                target: RecoveryTarget::Document,
+                attempt: 0,
+            }
+        );
+        let (first, ..) = reload(recovery.on_process_gone(now, false));
+        assert!(recovery.begin_scheduled(first).is_some());
+        recovery.on_load_finished(now + Duration::from_secs(1), false);
+        let generation = recovery
+            .begin_manual_reload()
+            .expect("idle window allows manual reload after recovery");
+        assert_eq!(
+            recovery.on_load_finished(now + Duration::from_secs(2), false),
+            RecoveryDecision::Recovered {
+                target: RecoveryTarget::Document,
+                attempt: 0,
+            }
+        );
+        let (_, target, attempt, delay) =
+            reload(recovery.on_process_gone(now + Duration::from_secs(3), false));
+        assert_eq!(
+            (target, attempt, delay),
+            (RecoveryTarget::Document, 1, Duration::ZERO)
+        );
+        assert!(recovery.begin_manual_reload().is_none());
+        assert!(generation > first);
     }
 
     #[test]
