@@ -26,7 +26,5 @@ export interface HarnessCore {
   orphaned: boolean
   /** 随安装包分发的内核（离线包 `$Resources/dsh`）：面板置顶并标记「本地」，不可卸载 */
   bundled: boolean
-  /** 本地核心由哪个包管理器安装（`npm` | `pnpm`）；托管核心行不存在 */
-  packageManager?: 'npm' | 'pnpm' | null
   error?: string | null
 }

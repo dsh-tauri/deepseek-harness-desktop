@@ -90,7 +90,6 @@ impl Installable for Npm {
     fn check_installed(&self, app: &AppHandle) -> bool {
         config::get_npm_cli_path(app).is_file()
             || crate::service::toolchain::local_user_toolchain(app).is_some()
-            || npm_satisfied_by_preferred_pnpm(app)
     }
     fn record_mapping(&self, app: &AppHandle) {
         if config::get_npm_cli_path(app).is_file() {
@@ -99,16 +98,10 @@ impl Installable for Npm {
                 InstallKind::Npm.dependency_key(),
                 Some(config::get_npm_install_path(app)),
             );
-        } else if crate::service::toolchain::local_user_toolchain(app).is_some()
-            || npm_satisfied_by_preferred_pnpm(app)
-        {
+        } else if crate::service::toolchain::local_user_toolchain(app).is_some() {
             config::dependencies::record(app, InstallKind::Npm.dependency_key(), None);
         }
     }
-}
-
-fn npm_satisfied_by_preferred_pnpm<R: Runtime>(app: &AppHandle<R>) -> bool {
-    config::package_manager_preference(app).prefers_pnpm() && pnpm_installed(app)
 }
 
 /// 回写全部依赖的映射（幂等；内容未变化时不落盘）。
@@ -328,19 +321,15 @@ impl Installable for Dsh {
             && !self.format_mismatch(app)
     }
     fn record_mapping(&self, app: &AppHandle) {
-        record_dsh_mapping(app);
-    }
-}
-
-pub(crate) fn record_dsh_mapping<R: Runtime>(app: &AppHandle<R>) {
-    // 记录**当前生效的根**而不是清单托管根：随包资源构建（离线包）里用户可以把内核
-    // 切到 AppData 的槽位，写回托管根会把这次切换悄悄改回随包内核。
-    let active = config::dependencies::active_root(app, config::dependencies::DEP_DSH);
-    if config::core_entry_exists(&config::get_dsh_binary_path(app)) {
-        config::dependencies::record(app, InstallKind::Dsh.dependency_key(), Some(active));
-    } else if crate::service::core::active_version(app).is_some() {
-        // 只有系统（本地）核心可用：该依赖由系统环境满足。
-        config::dependencies::record(app, InstallKind::Dsh.dependency_key(), None);
+        // 记录**当前生效的根**而不是清单托管根：随包资源构建（离线包）里用户可以把内核
+        // 切到 AppData 的槽位，写回托管根会把这次切换悄悄改回随包内核。
+        let active = config::dependencies::active_root(app, config::dependencies::DEP_DSH);
+        if config::core_entry_exists(&config::get_dsh_binary_path(app)) {
+            config::dependencies::record(app, InstallKind::Dsh.dependency_key(), Some(active));
+        } else if crate::service::core::active_version(app).is_some() {
+            // 只有系统（本地）核心可用：该依赖由系统环境满足。
+            config::dependencies::record(app, InstallKind::Dsh.dependency_key(), None);
+        }
     }
 }
 
@@ -348,16 +337,8 @@ pub(crate) fn record_dsh_mapping<R: Runtime>(app: &AppHandle<R>) {
 pub struct Pnpm;
 
 pub(crate) fn pnpm_installed<R: Runtime>(app: &AppHandle<R>) -> bool {
-    if config::get_pnpm_binary_path(app).exists() {
-        return true;
-    }
-    if crate::service::cli::find_user_pnpm(app).is_none() {
-        return false;
-    }
-    if !config::package_manager_preference(app).prefers_pnpm() {
-        return true;
-    }
-    crate::service::toolchain::resolved_pnpm(app).compatible
+    config::get_pnpm_binary_path(app).exists()
+        || crate::service::cli::find_user_pnpm(app).is_some()
 }
 
 #[async_trait]
@@ -382,10 +363,7 @@ impl Installable for Pnpm {
         let bundled_present = config::get_pnpm_binary_path(app).exists();
         if bundled_present {
             config::dependencies::record(app, InstallKind::Pnpm.dependency_key(), Some(managed));
-        } else if crate::service::cli::find_user_pnpm(app).is_some()
-            && (!config::package_manager_preference(app).prefers_pnpm()
-                || crate::service::toolchain::resolved_pnpm(app).compatible)
-        {
+        } else if crate::service::cli::find_user_pnpm(app).is_some() {
             config::dependencies::record(app, InstallKind::Pnpm.dependency_key(), None);
         }
     }

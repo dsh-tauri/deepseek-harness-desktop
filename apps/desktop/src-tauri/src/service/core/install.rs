@@ -91,76 +91,8 @@ pub(crate) async fn install_into_with_registry(
         ));
     }
     let node = crate::service::workflow::electron_executable(app)?;
-    let preference = config::package_manager_preference(app);
     let bundled_pnpm = config::get_pnpm_binary_path(app);
-    let resolved_pnpm = preference
-        .prefers_pnpm()
-        .then(|| crate::service::toolchain::resolved_pnpm(app));
-    let preferred_user_pnpm = resolved_pnpm.as_ref().and_then(|pnpm| {
-        let supported = pnpm.compatible
-            && pnpm.source != crate::service::toolchain::ToolSource::Bundled
-            && pnpm
-                .version
-                .as_deref()
-                .is_some_and(pnpm_supports_core_allow_builds);
-        supported
-            .then(|| pnpm.path.clone().map(std::path::PathBuf::from))
-            .flatten()
-            .filter(|path| path.is_file())
-            .map(|path| (path, pnpm.native))
-    });
-    let scanned_user_pnpm = if preference.prefers_pnpm()
-        && preferred_user_pnpm.is_none()
-        && resolved_pnpm
-            .as_ref()
-            .is_some_and(|pnpm| pnpm.source == crate::service::toolchain::ToolSource::UserEnv)
-    {
-        crate::service::toolchain::resolved_user_pnpm_for_core_install(app)
-    } else {
-        None
-    };
-    let resolved_bundled = if preference.prefers_pnpm() {
-        match resolved_pnpm.as_ref() {
-            Some(pnpm)
-                if pnpm.compatible
-                    && pnpm.source == crate::service::toolchain::ToolSource::Bundled =>
-            {
-                pnpm.path
-                    .clone()
-                    .map(std::path::PathBuf::from)
-                    .filter(|path| path.is_file())
-                    .map(|path| (path, pnpm.native))
-            }
-            _ => crate::service::toolchain::resolved_bundled_pnpm(app),
-        }
-    } else {
-        None
-    };
-    let (program, prefix) = if let Some((path, native)) = preferred_user_pnpm.or(scanned_user_pnpm) {
-        if native {
-            (path, None)
-        } else {
-            (node.clone(), Some(path))
-        }
-    } else if let Some((path, native)) = resolved_bundled {
-        if native {
-            (path, None)
-        } else {
-            (node.clone(), Some(path))
-        }
-    } else if preference.prefers_pnpm() {
-        let user_pnpm_present = crate::service::cli::find_user_pnpm(app).is_some();
-        return Err(match (
-            resolved_pnpm.as_ref().and_then(|pnpm| pnpm.version.as_deref()),
-            user_pnpm_present,
-        ) {
-            (Some(version), _) => format!(
-                "PNPM_VERSION_UNSUPPORTED: core installation requires pnpm 10.26.0 or newer (found {version}); install the bundled pnpm or upgrade pnpm"
-            ),
-            (None, true) => "PNPM_VERSION_UNSUPPORTED: unable to verify pnpm version; core installation requires pnpm 10.26.0 or newer".to_string(),
-            (None, false) => "PNPM_MISSING: pnpm is required to install the core".to_string(),
-        });
-    } else if bundled_pnpm.is_file() {
+    let (program, prefix) = if bundled_pnpm.is_file() {
         (node.clone(), Some(bundled_pnpm))
     } else if let Some(user_pnpm) = crate::service::cli::find_user_pnpm(app) {
         (user_pnpm, None)
@@ -272,10 +204,6 @@ pub(crate) async fn install_into_with_registry(
     Ok(())
 }
 
-fn pnpm_supports_core_allow_builds(version: &str) -> bool {
-    semver::Version::parse(version).is_ok_and(|version| version >= semver::Version::new(10, 26, 0))
-}
-
 pub async fn resolve_target(app: &AppHandle, target: Option<&str>) -> Result<String, String> {
     if let Some(version) = target {
         return Ok(version.to_string());
@@ -341,25 +269,5 @@ mod tests {
         assert!(tail.contains("line-19"));
         assert!(!tail.contains("line-7"));
         assert!(tail.starts_with("line-8"));
-    }
-
-    #[test]
-    fn core_install_user_pnpm_requires_allow_builds_support() {
-        for (version, supported) in [
-            ("10.25.9", false),
-            ("10.26.0", true),
-            ("10.26.1", true),
-            ("11.7.0", true),
-            ("12.29.0", true),
-            ("9.15.0", false),
-            ("invalid", false),
-            ("", false),
-        ] {
-            assert_eq!(
-                pnpm_supports_core_allow_builds(version),
-                supported,
-                "{version}"
-            );
-        }
     }
 }
