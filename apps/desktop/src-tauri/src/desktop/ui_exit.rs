@@ -446,25 +446,55 @@ fn read_history(path: &Path) -> Result<Vec<u64>, String> {
     Ok(history)
 }
 
-fn write_history(path: &Path, history: &[u64]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
+#[cfg(unix)]
+fn sync_parent_dir(parent: &Path) -> std::io::Result<()> {
+    fs::File::open(parent)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_parent_dir(_parent: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+fn write_history_with(
+    path: &Path,
+    history: &[u64],
+    commit: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|value| !value.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
     let body = serde_json::json!({ "restarts": history }).to_string();
     let temp = path.with_extension(format!("tmp-{}", std::process::id()));
-    let mut file = fs::File::create(&temp)?;
-    file.write_all(body.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    match fs::rename(&temp, path) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            let _ = fs::remove_file(&temp);
-            let mut file = fs::File::create(path)?;
-            file.write_all(body.as_bytes())?;
-            file.sync_all()
-        }
+    let staged = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(body.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        Ok(())
+    })();
+    if let Err(error) = staged {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
     }
+    if let Err(error) = commit(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    sync_parent(parent)?;
+    Ok(())
+}
+
+fn write_history(path: &Path, history: &[u64]) -> std::io::Result<()> {
+    write_history_with(
+        path,
+        history,
+        |temp, destination| fs::rename(temp, destination),
+        sync_parent_dir,
+    )
 }
 
 fn recent_history(history: &[u64], now: u64) -> Vec<u64> {
@@ -487,9 +517,19 @@ fn start_recovery(
     now: u64,
     spawn: impl FnOnce() -> Result<u32, String>,
 ) -> Result<u32, RecoveryStartError> {
+    start_recovery_with(path, history, now, write_history, spawn)
+}
+
+fn start_recovery_with(
+    path: &Path,
+    history: &[u64],
+    now: u64,
+    persist: impl FnOnce(&Path, &[u64]) -> std::io::Result<()>,
+    spawn: impl FnOnce() -> Result<u32, String>,
+) -> Result<u32, RecoveryStartError> {
     let mut updated = recent_history(history, now);
     updated.push(now);
-    write_history(path, &updated).map_err(|error| {
+    persist(path, &updated).map_err(|error| {
         RecoveryStartError::StateWrite(format!("UI_RECOVERY_STATE_WRITE_FAILED: {error}"))
     })?;
     spawn().map_err(RecoveryStartError::Spawn)
@@ -524,10 +564,14 @@ fn spawn_replacement() -> Result<u32, String> {
         const DETACHED_PROCESS: u32 = 0x0000_0008;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         #[cfg(not(debug_assertions))]
         crate::desktop::single_instance::release_for_relaunch();
         command.creation_flags(
-            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB,
+            DETACHED_PROCESS
+                | CREATE_NEW_PROCESS_GROUP
+                | CREATE_BREAKAWAY_FROM_JOB
+                | CREATE_NO_WINDOW,
         );
         let child = match command.spawn() {
             Ok(child) => child,
@@ -539,7 +583,9 @@ fn spawn_replacement() -> Result<u32, String> {
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
-                    .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+                    .creation_flags(
+                        DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW,
+                    );
                 retry.spawn().map_err(|error| {
                     format!("UI_RECOVERY_SPAWN_FAILED: initial={initial}; retry={error}")
                 })?
@@ -1067,6 +1113,50 @@ mod tests {
             ),
             RecoveryAction::Skip(RecoverySkip::NotUnexpected)
         );
+    }
+
+    #[test]
+    fn failed_history_commit_preserves_previous_budget_and_failed_persist_blocks_spawn() {
+        let root = tempfile::tempdir().unwrap();
+        let path: PathBuf = root.path().join("ui-exit-recovery.json");
+        let now = 1_000_000_000;
+        write_history(&path, &[now - 5_000]).unwrap();
+        let failed = write_history_with(
+            &path,
+            &[now],
+            |_, _| Err(std::io::Error::other("rename failed")),
+            |_| Ok(()),
+        );
+        assert!(failed.is_err());
+        assert_eq!(read_history(&path).unwrap(), vec![now - 5_000]);
+        let failed = write_history_with(
+            &path,
+            &[now],
+            |temp, destination| fs::rename(temp, destination),
+            |_| Err(std::io::Error::other("parent fsync failed")),
+        );
+        assert!(failed.is_err());
+        assert_eq!(read_history(&path).unwrap(), vec![now]);
+        let mut spawned = false;
+        let result = start_recovery_with(
+            &path,
+            &[now - 5_000],
+            now,
+            |_, _| Err(std::io::Error::other("disk full")),
+            || {
+                spawned = true;
+                Ok(1)
+            },
+        );
+        assert!(matches!(result, Err(RecoveryStartError::StateWrite(_))));
+        assert!(!spawned);
+        assert_eq!(read_history(&path).unwrap(), vec![now]);
+        let leftovers: Vec<_> = fs::read_dir(root.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty());
     }
 
     #[test]
