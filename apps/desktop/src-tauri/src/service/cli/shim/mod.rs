@@ -184,6 +184,7 @@ mod test_util {
             system_ca: false,
             user_node: None,
             hide_console: false,
+            prefer_baked_dsh: false,
         }
     }
 

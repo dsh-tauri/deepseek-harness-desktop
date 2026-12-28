@@ -87,3 +87,23 @@ pub async fn update_local_core(
     })
     .await
 }
+
+/// 改用本地 pnpm 核心：把活动核心与包管理器偏好切到本地 pnpm 安装并同步 CLI shim。
+#[tauri::command]
+pub async fn switch_to_local_pnpm_core(
+    window: crate::Window,
+    app_handle: AppHandle,
+    expected_version: Option<String>,
+    expected_dir: Option<String>,
+) -> Result<core::HarnessCore, String> {
+    let profile = crate::service::workflow::instances::window_profile(&app_handle, window.label());
+    crate::service::workflow::instances::scope(
+        profile,
+        core::switch_to_local_pnpm_core(
+            &app_handle,
+            expected_version.as_deref(),
+            expected_dir.as_deref(),
+        ),
+    )
+    .await
+}

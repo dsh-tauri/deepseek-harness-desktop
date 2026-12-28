@@ -4,7 +4,7 @@ use super::{
     CandidateCheck, ProbeOutcome, ToolInfo, ToolSource, ToolchainProbe, ToolchainStatus,
     path_is_in_dir, skip_dir,
 };
-use crate::config::{ToolTakeoverSetting, ToolchainOverrideSetting};
+use crate::config::{PackageManagerPreference, ToolTakeoverSetting, ToolchainOverrideSetting};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,7 @@ const MODE_DSH_ONLY_BUNDLED: &str = "dsh_only_bundled";
 #[derive(Debug, Clone)]
 pub struct ToolchainInputs {
     pub mode: String,
+    pub package_manager: PackageManagerPreference,
     pub bin_dir: PathBuf,
     pub path_dirs: Vec<PathBuf>,
     pub home_dir: Option<PathBuf>,
@@ -426,6 +427,66 @@ pub fn detect_user_toolchain(
     (user_node, user_npm)
 }
 
+struct MinimumPnpmProbe<'a> {
+    inner: &'a dyn ToolchainProbe,
+    minimum: semver::Version,
+}
+
+impl ToolchainProbe for MinimumPnpmProbe<'_> {
+    fn node(&self, path: &Path) -> ProbeOutcome {
+        self.inner.node(path)
+    }
+
+    fn bundled_node(&self, path: &Path) -> ProbeOutcome {
+        self.inner.bundled_node(path)
+    }
+
+    fn npm(&self, node: Option<&Path>, cli: &Path) -> ProbeOutcome {
+        self.inner.npm(node, cli)
+    }
+
+    fn pnpm(&self, node: Option<&Path>, entry: &Path, native: bool) -> ProbeOutcome {
+        let outcome = self.inner.pnpm(node, entry, native);
+        let acceptable = outcome
+            .version
+            .as_deref()
+            .and_then(|version| semver::Version::parse(version).ok())
+            .is_some_and(|version| version >= self.minimum);
+        if outcome.compatible && !acceptable {
+            return ProbeOutcome {
+                version: outcome.version,
+                compatible: false,
+                reason: Some(format!(
+                    "pnpm version is below required {}",
+                    self.minimum
+                )),
+                stderr: outcome.stderr,
+                electron: outcome.electron,
+            };
+        }
+        outcome
+    }
+}
+
+/// 扫描用户 pnpm 候选，跳过低于 `minimum` 或无法解析版本的候选，返回第一个满足完整版本门槛的候选。
+pub fn detect_user_pnpm_at_least(
+    inputs: &ToolchainInputs,
+    probe: &dyn ToolchainProbe,
+    minimum: &semver::Version,
+) -> Option<(PathBuf, String, bool)> {
+    let wrapped = MinimumPnpmProbe {
+        inner: probe,
+        minimum: minimum.clone(),
+    };
+    let probe_node = inputs
+        .bundled_node
+        .as_deref()
+        .or_else(|| inputs.selected.node.as_deref().map(Path::new));
+    let mut candidates = Vec::new();
+    let (pnpm, _) = detect_user_pnpm(inputs, &wrapped, probe_node, &mut candidates);
+    pnpm
+}
+
 fn takeover_flags(
     user_detected: bool,
     preferred: bool,
@@ -743,9 +804,33 @@ pub fn resolve_with_probe(
         "pnpm_source".to_string(),
         pnpm_info.source.as_str().to_string(),
     );
+    diagnostics.insert(
+        "package_manager".to_string(),
+        inputs.package_manager.as_str().to_string(),
+    );
+    if inputs.package_manager.prefers_pnpm() {
+        let pnpm_preference = match pnpm_info.source {
+            ToolSource::Bundled => {
+                if bundled_mode(&inputs.mode) {
+                    "bundled_policy"
+                } else if pnpm_info.user_detected {
+                    "bundled_fallback_incompatible"
+                } else {
+                    "bundled_fallback_missing"
+                }
+            }
+            ToolSource::Missing => "missing",
+            _ => "user",
+        };
+        diagnostics.insert(
+            "pnpm_preference".to_string(),
+            pnpm_preference.to_string(),
+        );
+    }
 
     ToolchainStatus {
         mode: inputs.mode.clone(),
+        package_manager: inputs.package_manager.as_str().to_string(),
         override_paths: inputs.override_setting.clone(),
         node: node_info,
         npm: npm_info,
@@ -905,6 +990,7 @@ mod tests {
     fn base_inputs(root: &Path) -> ToolchainInputs {
         ToolchainInputs {
             mode: "auto".to_string(),
+            package_manager: PackageManagerPreference::Auto,
             bin_dir: root.join("dsh-bin"),
             path_dirs: vec![root.join("user-bin")],
             home_dir: Some(root.join("home")),
@@ -1171,5 +1257,127 @@ mod tests {
         assert_eq!(env.get("DSH_TOOLCHAIN_NODE_COMPATIBLE").map(String::as_str), Some("1"));
         let json: serde_json::Value = serde_json::from_str(env.get("DSH_TOOLCHAIN").unwrap()).unwrap();
         assert_eq!(json["npm"]["version"], "11.21.3");
+    }
+
+    #[test]
+    fn pnpm_preference_reports_user_bundled_fallback_and_missing_states() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let user_node = touch_node(root, "user-bin");
+        let user_pnpm = touch(root, "user-bin/node_modules/pnpm/bin/pnpm.cjs");
+        let bundled_node = touch_node(root, "bundled");
+        let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
+        let bundled_pnpm = touch(root, "bundled-pnpm/bin/pnpm.cjs");
+
+        let mut inputs = base_inputs(root);
+        inputs.package_manager = PackageManagerPreference::Pnpm;
+        inputs.bundled_node = Some(bundled_node.clone());
+        inputs.bundled_npm_cli = Some(bundled_npm.clone());
+        inputs.bundled_pnpm_cli = Some(bundled_pnpm.clone());
+
+        let compatible_probe = FakeProbe::default()
+            .node_ok(&user_node, "24.24.0")
+            .node_ok(&bundled_node, "22.22.0")
+            .npm_ok(&bundled_npm, "10.9.4")
+            .pnpm_ok(&user_pnpm, "11.7.0")
+            .pnpm_ok(&bundled_pnpm, "11.7.0");
+        let status = resolve_with_probe(&inputs, &compatible_probe);
+        assert_eq!(status.package_manager, "pnpm");
+        assert_eq!(status.pnpm.source, ToolSource::UserEnv);
+        assert_eq!(
+            status.diagnostics.get("package_manager").map(String::as_str),
+            Some("pnpm")
+        );
+        assert_eq!(
+            status.diagnostics.get("pnpm_preference").map(String::as_str),
+            Some("user")
+        );
+
+        let outdated_probe = FakeProbe::default()
+            .node_ok(&user_node, "24.24.0")
+            .node_ok(&bundled_node, "22.22.0")
+            .npm_ok(&bundled_npm, "10.9.4")
+            .pnpm_ok(&bundled_pnpm, "11.7.0");
+        let mut outdated_probe = outdated_probe;
+        outdated_probe.pnpm.insert(
+            norm(&user_pnpm),
+            ProbeOutcome {
+                version: Some("9.15.0".to_string()),
+                compatible: false,
+                reason: Some("pnpm 9.15.0 is below the required major 10".to_string()),
+                stderr: None,
+                electron: false,
+            },
+        );
+        let status = resolve_with_probe(&inputs, &outdated_probe);
+        assert_eq!(status.pnpm.source, ToolSource::Bundled);
+        assert_eq!(
+            status.diagnostics.get("pnpm_preference").map(String::as_str),
+            Some("bundled_fallback_incompatible")
+        );
+
+        inputs.bundled_pnpm_cli = None;
+        inputs.path_dirs = vec![root.join("missing-bin")];
+        inputs.selected.pnpm = None;
+        inputs.override_setting.pnpm = None;
+        inputs.mode = "auto".to_string();
+        let status = resolve_with_probe(&inputs, &outdated_probe);
+        assert!(!status.pnpm.compatible);
+        assert_eq!(
+            status.diagnostics.get("pnpm_preference").map(String::as_str),
+            Some("missing")
+        );
+    }
+
+    #[test]
+    fn pnpm_preference_reports_bundled_policy_when_mode_forces_bundled_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let user_node = touch_node(root, "user-bin");
+        let user_pnpm = touch(root, "user-bin/node_modules/pnpm/bin/pnpm.cjs");
+        let bundled_node = touch_node(root, "bundled");
+        let bundled_npm = touch(root, "bundled/node_modules/npm/bin/npm-cli.js");
+        let bundled_pnpm = touch(root, "bundled-pnpm/bin/pnpm.cjs");
+        let probe = FakeProbe::default()
+            .node_ok(&user_node, "24.24.0")
+            .node_ok(&bundled_node, "22.22.0")
+            .npm_ok(&bundled_npm, "10.9.4")
+            .pnpm_ok(&user_pnpm, "11.7.0")
+            .pnpm_ok(&bundled_pnpm, "11.7.0");
+        let mut inputs = base_inputs(root);
+        inputs.mode = "always_bundled".to_string();
+        inputs.package_manager = PackageManagerPreference::Pnpm;
+        inputs.bundled_node = Some(bundled_node);
+        inputs.bundled_npm_cli = Some(bundled_npm);
+        inputs.bundled_pnpm_cli = Some(bundled_pnpm);
+
+        let status = resolve_with_probe(&inputs, &probe);
+        assert_eq!(status.pnpm.source, ToolSource::Bundled);
+        assert_eq!(
+            status.diagnostics.get("pnpm_preference").map(String::as_str),
+            Some("bundled_policy")
+        );
+    }
+
+    #[test]
+    fn pnpm_candidate_scan_skips_older_versions_for_minimum_core_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let user_node = touch_node(root, "user-bin");
+        let old_pnpm = touch(root, "first/node_modules/pnpm/bin/pnpm.cjs");
+        let new_pnpm = touch(root, "second/node_modules/pnpm/bin/pnpm.cjs");
+        let mut inputs = base_inputs(root);
+        inputs.path_dirs = vec![root.join("first"), root.join("second")];
+        let probe = FakeProbe::default()
+            .node_ok(&user_node, "24.24.0")
+            .pnpm_ok(&old_pnpm, "10.25.9")
+            .pnpm_ok(&new_pnpm, "10.26.0");
+        let minimum = semver::Version::new(10, 26, 0);
+        let (path, version, _native) = detect_user_pnpm_at_least(&inputs, &probe, &minimum)
+            .expect("newer pnpm candidate must be selected");
+        assert_eq!(path, new_pnpm);
+        assert_eq!(version, "10.26.0");
+        let too_high = semver::Version::new(11, 0, 0);
+        assert!(detect_user_pnpm_at_least(&inputs, &probe, &too_high).is_none());
     }
 }

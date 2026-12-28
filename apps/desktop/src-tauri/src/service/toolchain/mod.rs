@@ -6,7 +6,10 @@
 //! 文本或 PATH 猜测入口。
 
 use crate::config;
-use crate::{AppHandle, config::ToolchainOverrideSetting};
+use crate::{
+    AppHandle,
+    config::ToolchainOverrideSetting,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -15,7 +18,9 @@ mod probe;
 mod resolve;
 
 pub use probe::SystemProbe;
-pub use resolve::{ToolchainInputs, detect_user_toolchain, resolve_with_probe};
+pub use resolve::{
+    ToolchainInputs, detect_user_pnpm_at_least, detect_user_toolchain, resolve_with_probe,
+};
 
 pub const MIN_PNPM_MAJOR: u32 = 10;
 
@@ -114,6 +119,7 @@ pub struct ToolInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolchainStatus {
     pub mode: String,
+    pub package_manager: String,
     pub override_paths: ToolchainOverrideSetting,
     pub node: ToolInfo,
     pub npm: ToolInfo,
@@ -293,6 +299,7 @@ pub fn inputs_for<R: tauri::Runtime>(
         .filter(|path| path.is_file());
     ToolchainInputs {
         mode: config::normalize_toolchain_mode(&setting.toolchain_mode),
+        package_manager: setting.package_manager_preference(),
         bin_dir,
         path_dirs: user_path_dirs(),
         home_dir: config::user_home_dir(),
@@ -309,6 +316,37 @@ pub fn inputs_for<R: tauri::Runtime>(
         bundled_npm_version: None,
         bundled_pnpm_version: None,
     }
+}
+
+/// 当前设置下解析出的 pnpm 工具信息（包管理器偏好提示与依赖自愈共用）。
+pub(crate) fn resolved_pnpm<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+) -> ToolInfo {
+    resolve(app_handle, None).pnpm
+}
+
+/// 强制解析随包 pnpm 的兼容性（忽略用户 pnpm 优先级，用于核心安装回退校验）。
+pub(crate) fn resolved_bundled_pnpm<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+) -> Option<(PathBuf, bool)> {
+    let mut inputs = inputs_for(app_handle, None);
+    inputs.mode = config::TOOLCHAIN_MODE_ALWAYS_BUNDLED.to_string();
+    inputs.override_setting.pnpm = None;
+    inputs.selected.pnpm = None;
+    let pnpm = resolve_with_probe(&inputs, &SystemProbe).pnpm;
+    let path = pnpm.path?;
+    (pnpm.compatible && pnpm.source == ToolSource::Bundled && Path::new(&path).is_file())
+        .then(|| (PathBuf::from(path), pnpm.native))
+}
+
+/// 扫描全部用户 pnpm 候选，返回第一个完整版本满足托管核心安装门槛的入口。
+pub(crate) fn resolved_user_pnpm_for_core_install<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+) -> Option<(PathBuf, bool)> {
+    let inputs = inputs_for(app_handle, None);
+    let minimum = semver::Version::new(10, 26, 0);
+    let (path, _version, native) = detect_user_pnpm_at_least(&inputs, &SystemProbe, &minimum)?;
+    path.is_file().then_some((path, native))
 }
 
 /// 本机 PATH 上兼容的用户 Node 与伴随 npm CLI（都来自用户环境时才返回）。
