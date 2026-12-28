@@ -1225,10 +1225,6 @@ pub fn build_main_window(
     apply_window_background(app, &webview_window);
     #[cfg(any(windows, target_os = "macos"))]
     apply_shell_window_material(app, &webview_window);
-    if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &webview_window) {
-        log::warn!("[zoom] document zoom hook was not registered: {error}");
-    }
-
     if let Err(error) = webview_window.restore_state(WINDOW_STATE_FLAGS) {
         log::warn!("[window-state] geometry restore failed: {error}");
     }
@@ -1370,9 +1366,6 @@ pub fn build_shell_window(
     #[cfg(any(windows, target_os = "macos"))]
     apply_shell_window_material(app, &window);
 
-    if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &window) {
-        log::warn!("[zoom] document zoom hook was not registered: {error}");
-    }
     let _ = window.set_focus();
 
     Ok(window)

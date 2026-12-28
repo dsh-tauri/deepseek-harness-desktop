@@ -147,32 +147,44 @@ impl RendererRecovery {
         event: WebviewLoadState,
         now: Instant,
         app_exiting: bool,
+        is_recovery_page: bool,
     ) -> RecoveryDecision {
         match event {
             WebviewLoadState::Started => self.on_load_started(now),
-            WebviewLoadState::Finished => self.on_load_finished(now),
+            WebviewLoadState::Finished => self.on_load_finished(now, is_recovery_page),
             WebviewLoadState::Failed => self.on_load_failed(now),
             WebviewLoadState::ProcessGone => self.on_process_gone(now, app_exiting),
         }
     }
 
-    pub(crate) fn on_load_started(&mut self, _now: Instant) -> RecoveryDecision {
+    pub(crate) fn on_load_started(&mut self, now: Instant) -> RecoveryDecision {
         if matches!(self.phase, Phase::Idle | Phase::Fallback) {
+            self.reset_if_stable(now);
             self.settled_at = None;
         }
         RecoveryDecision::Noop
     }
 
-    pub(crate) fn on_load_finished(&mut self, now: Instant) -> RecoveryDecision {
+    pub(crate) fn on_load_finished(
+        &mut self,
+        now: Instant,
+        is_recovery_page: bool,
+    ) -> RecoveryDecision {
         match &self.phase {
             Phase::Idle => {
-                self.settled_at = Some(now);
+                self.settled_at = (!is_recovery_page).then_some(now);
                 RecoveryDecision::Noop
             }
             Phase::Loading {
-                target, attempt, ..
+                generation,
+                target,
+                attempt,
             } => {
-                let (target, attempt) = (*target, *attempt);
+                let (generation, target, attempt) = (*generation, *target, *attempt);
+                if is_recovery_page != (target == RecoveryTarget::Fallback) {
+                    self.settled_at = None;
+                    return self.after_failed_dispatch(generation, target);
+                }
                 self.settled_at = Some(now);
                 self.phase = match target {
                     RecoveryTarget::Document => Phase::Idle,
@@ -181,7 +193,7 @@ impl RendererRecovery {
                 RecoveryDecision::Recovered { target, attempt }
             }
             Phase::Fallback => {
-                self.settled_at = Some(now);
+                self.settled_at = is_recovery_page.then_some(now);
                 RecoveryDecision::Noop
             }
             Phase::Scheduled { .. } | Phase::Closed => RecoveryDecision::Noop,
@@ -330,6 +342,8 @@ impl RendererRecovery {
 
     fn next_fallback_attempt(&mut self) -> RecoveryDecision {
         if self.fallback_reloads >= self.config.fallback_reloads {
+            self.phase = Phase::Fallback;
+            self.settled_at = None;
             return RecoveryDecision::Ignore(RecoverySkip::Exhausted);
         }
         self.fallback_reloads += 1;
@@ -443,13 +457,24 @@ fn handle_load_state(
 ) {
     let now = Instant::now();
     let raw_url = webview.url().ok();
+    let is_recovery_page = raw_url
+        .as_ref()
+        .is_some_and(|raw| is_recovery_page_url(raw.as_str()));
     let decision = {
         let mut recovery = lock_recovery(state);
         if let Some(raw) = raw_url.as_ref() {
             recovery.remember_document(raw.as_str());
         }
-        recovery.observe(event, now, crate::APP_EXITING.load(Ordering::SeqCst))
+        recovery.observe(
+            event,
+            now,
+            crate::APP_EXITING.load(Ordering::SeqCst),
+            is_recovery_page,
+        )
     };
+    if event == WebviewLoadState::Finished {
+        crate::desktop::zoom::apply_zoom_after_load(app, webview, event);
+    }
     execute_decision(app, webview, label, state, decision);
 }
 
@@ -542,9 +567,24 @@ fn fire_scheduled(
         return;
     };
     let result = match action.target {
-        RecoveryTarget::Document => webview.reload().map_err(|error| error.to_string()),
-        RecoveryTarget::Fallback => local_page_url(app, RECOVERY_PAGE)
-            .and_then(|url| webview.navigate(url).map_err(|error| error.to_string())),
+        RecoveryTarget::Document => {
+            let on_recovery_page = webview
+                .url()
+                .ok()
+                .is_some_and(|raw| is_recovery_page_url(raw.as_str()));
+            if on_recovery_page {
+                navigate_remembered_document(app, webview, state)
+            } else {
+                webview
+                    .reload()
+                    .map_err(|error| format!("RENDERER_RECOVERY_RELOAD_FAILED: {error}"))
+            }
+        }
+        RecoveryTarget::Fallback => local_page_url(app, RECOVERY_PAGE).and_then(|url| {
+            webview
+                .navigate(url)
+                .map_err(|error| format!("RENDERER_RECOVERY_NAVIGATE_FAILED: {error}"))
+        }),
     };
     match result {
         Ok(()) => {
@@ -581,8 +621,11 @@ fn navigate_fallback(
     if crate::APP_EXITING.load(Ordering::SeqCst) {
         return;
     }
-    let result = local_page_url(app, RECOVERY_PAGE)
-        .and_then(|url| webview.navigate(url).map_err(|error| error.to_string()));
+    let result = local_page_url(app, RECOVERY_PAGE).and_then(|url| {
+        webview
+            .navigate(url)
+            .map_err(|error| format!("RENDERER_RECOVERY_NAVIGATE_FAILED: {error}"))
+    });
     match result {
         Ok(()) => {
             log::warn!("[renderer-recovery] window={label} action=fallback-dispatched");
@@ -651,25 +694,17 @@ pub(crate) fn retry_harness_renderer(app: AppHandle, webview: Webview) -> Result
     crate::desktop::window::require_shell(&webview)?;
     let label = webview.window().label().to_owned();
     let state = recovery_for(&app, &label).ok_or("RENDERER_RECOVERY_NOT_ACTIVE")?;
-    let (stored_url, timeout) = {
+    let timeout = {
         let recovery = lock_recovery(&state);
         if !recovery.can_retry_from_fallback() {
             return Err("RENDERER_RECOVERY_NOT_RETRYABLE".into());
         }
-        (
-            recovery.document_url().map(str::to_owned),
-            recovery.load_timeout(),
-        )
-    };
-    let url = match stored_url {
-        Some(raw) => tauri::Url::parse(&raw)
-            .map_err(|error| format!("RENDERER_RECOVERY_URL_INVALID: {error}"))?,
-        None => local_page_url(&app, "index.html")?,
+        recovery.load_timeout()
     };
     let generation = lock_recovery(&state)
         .retry_from_fallback()
         .ok_or("RENDERER_RECOVERY_NOT_RETRYABLE")?;
-    match webview.navigate(url) {
+    match navigate_remembered_document(&app, &webview, &state) {
         Ok(()) => {
             log::warn!(
                 "[renderer-recovery] window={label} action=manual-retry-dispatched origin={}",
@@ -684,25 +719,44 @@ pub(crate) fn retry_harness_renderer(app: AppHandle, webview: Webview) -> Result
                 recovery.on_dispatch_failed(generation)
             };
             execute_decision(&app, &webview, &label, &state, decision);
-            Err(error.to_string())
+            Err(error)
         }
     }
 }
 
+fn navigate_remembered_document(
+    app: &AppHandle,
+    webview: &Webview,
+    state: &Arc<Mutex<RendererRecovery>>,
+) -> Result<(), String> {
+    let stored_url = lock_recovery(state).document_url().map(str::to_owned);
+    let url = match stored_url {
+        Some(raw) => tauri::Url::parse(&raw)
+            .map_err(|error| format!("RENDERER_RECOVERY_URL_INVALID: {error}"))?,
+        None => local_page_url(app, "index.html")?,
+    };
+    webview
+        .navigate(url)
+        .map_err(|error| format!("RENDERER_RECOVERY_NAVIGATE_FAILED: {error}"))
+}
+
 fn local_page_url(app: &AppHandle, page: &str) -> Result<tauri::Url, String> {
+    fn parse_page(raw: &str) -> Result<tauri::Url, String> {
+        tauri::Url::parse(raw)
+            .map_err(|error| format!("RENDERER_RECOVERY_NAVIGATE_FAILED: {error}"))
+    }
     #[cfg(not(debug_assertions))]
     let _ = app;
     #[cfg(debug_assertions)]
     {
         if let Some(dev) = app.config().build.dev_url.as_ref() {
             let base = dev.as_str().trim_end_matches('/');
-            return tauri::Url::parse(&format!("{base}/{page}")).map_err(|error| error.to_string());
+            return parse_page(&format!("{base}/{page}"));
         }
         if let Ok(dev) = std::env::var("TAURI_DEV_URL") {
             let base = dev.trim_end_matches('/');
             if !base.is_empty() {
-                return tauri::Url::parse(&format!("{base}/{page}"))
-                    .map_err(|error| error.to_string());
+                return parse_page(&format!("{base}/{page}"));
             }
         }
     }
@@ -711,7 +765,7 @@ fn local_page_url(app: &AppHandle, page: &str) -> Result<tauri::Url, String> {
     } else {
         "tauri://localhost"
     };
-    tauri::Url::parse(&format!("{base}/{page}")).map_err(|error| error.to_string())
+    parse_page(&format!("{base}/{page}"))
 }
 
 pub(crate) fn redact_endpoint(raw: &str) -> String {
@@ -784,7 +838,7 @@ mod tests {
         );
         assert!(recovery.begin_scheduled(first).is_some());
         assert_eq!(
-            recovery.on_load_finished(start + Duration::from_secs(1)),
+            recovery.on_load_finished(start + Duration::from_secs(1), false),
             RecoveryDecision::Recovered {
                 target: RecoveryTarget::Document,
                 attempt: 1
@@ -809,7 +863,7 @@ mod tests {
                 assert_eq!(generation, 4);
                 assert!(recovery.begin_scheduled(third).is_none());
                 assert_eq!(
-                    recovery.on_load_finished(start + Duration::from_secs(31)),
+                    recovery.on_load_finished(start + Duration::from_secs(31), true),
                     RecoveryDecision::Recovered {
                         target: RecoveryTarget::Fallback,
                         attempt: 3,
@@ -826,7 +880,7 @@ mod tests {
         let mut recovery = state();
         let now = Instant::now();
         assert_eq!(
-            recovery.observe(WebviewLoadState::ProcessGone, now, false),
+            recovery.observe(WebviewLoadState::ProcessGone, now, false, false),
             RecoveryDecision::Reload {
                 generation: 1,
                 target: RecoveryTarget::Document,
@@ -835,7 +889,7 @@ mod tests {
             }
         );
         assert_eq!(
-            recovery.observe(WebviewLoadState::ProcessGone, now, false),
+            recovery.observe(WebviewLoadState::ProcessGone, now, false, false),
             RecoveryDecision::Ignore(RecoverySkip::Duplicate)
         );
         let action = recovery
@@ -857,7 +911,7 @@ mod tests {
         );
         assert!(recovery.begin_scheduled(1).is_some());
         assert_eq!(
-            recovery.on_load_finished(now + Duration::from_secs(1)),
+            recovery.on_load_finished(now + Duration::from_secs(1), false),
             RecoveryDecision::Recovered {
                 target: RecoveryTarget::Document,
                 attempt: 1
@@ -883,7 +937,7 @@ mod tests {
             RecoveryDecision::ShowFallback { generation: 4 }
         );
         assert_eq!(
-            recovery.on_load_finished(now + Duration::from_secs(34)),
+            recovery.on_load_finished(now + Duration::from_secs(34), true),
             RecoveryDecision::Recovered {
                 target: RecoveryTarget::Fallback,
                 attempt: 3
@@ -953,7 +1007,7 @@ mod tests {
         let (generation, ..) = reload(recovery.on_process_gone(now, false));
         assert!(recovery.begin_scheduled(generation).is_some());
         assert_eq!(
-            recovery.on_load_finished(now + Duration::from_secs(1)),
+            recovery.on_load_finished(now + Duration::from_secs(1), false),
             RecoveryDecision::Recovered {
                 target: RecoveryTarget::Document,
                 attempt: 1
@@ -965,7 +1019,7 @@ mod tests {
         let mut fresh = state();
         let (generation, ..) = reload(fresh.on_process_gone(now, false));
         assert!(fresh.begin_scheduled(generation).is_some());
-        fresh.on_load_finished(now + Duration::from_secs(1));
+        fresh.on_load_finished(now + Duration::from_secs(1), false);
         let (_, target, attempt, delay) =
             reload(fresh.on_process_gone(now + Duration::from_secs(61), false));
         assert_eq!(
@@ -980,7 +1034,7 @@ mod tests {
         let now = Instant::now();
         let (generation, ..) = reload(recovery.on_process_gone(now, false));
         assert!(recovery.begin_scheduled(generation).is_some());
-        recovery.on_load_finished(now + Duration::from_secs(1));
+        recovery.on_load_finished(now + Duration::from_secs(1), false);
         assert_eq!(
             recovery.on_load_started(now + Duration::from_secs(2)),
             RecoveryDecision::Noop
@@ -990,6 +1044,52 @@ mod tests {
         assert_eq!(
             (target, attempt, delay),
             (RecoveryTarget::Document, 2, Duration::from_millis(1_500))
+        );
+    }
+
+    #[test]
+    fn navigation_after_stable_window_keeps_reset_budget() {
+        let mut recovery = state();
+        let now = Instant::now();
+        let (generation, ..) = reload(recovery.on_process_gone(now, false));
+        assert!(recovery.begin_scheduled(generation).is_some());
+        recovery.on_load_finished(now + Duration::from_secs(1), false);
+        assert_eq!(
+            recovery.on_load_started(now + Duration::from_secs(62)),
+            RecoveryDecision::Noop
+        );
+        let (_, target, attempt, delay) =
+            reload(recovery.on_process_gone(now + Duration::from_secs(63), false));
+        assert_eq!(
+            (target, attempt, delay),
+            (RecoveryTarget::Document, 1, Duration::ZERO)
+        );
+    }
+
+    #[test]
+    fn fallback_navigation_after_stable_window_resets_spent_fallback_budget() {
+        let mut recovery = state();
+        let now = Instant::now();
+        reach_fallback(&mut recovery, now);
+        let (generation, ..) =
+            reload(recovery.on_process_gone(now + Duration::from_secs(32), false));
+        assert!(recovery.begin_scheduled(generation).is_some());
+        assert_eq!(
+            recovery.on_load_finished(now + Duration::from_secs(40), true),
+            RecoveryDecision::Recovered {
+                target: RecoveryTarget::Fallback,
+                attempt: 1,
+            }
+        );
+        assert_eq!(
+            recovery.on_load_started(now + Duration::from_secs(105)),
+            RecoveryDecision::Noop
+        );
+        let (_, target, attempt, delay) =
+            reload(recovery.on_process_gone(now + Duration::from_secs(106), false));
+        assert_eq!(
+            (target, attempt, delay),
+            (RecoveryTarget::Fallback, 1, Duration::from_secs(5))
         );
     }
 
@@ -1022,7 +1122,7 @@ mod tests {
             closed.on_process_gone(now, false),
             RecoveryDecision::Ignore(RecoverySkip::WindowClosed)
         );
-        assert_eq!(closed.on_load_finished(now), RecoveryDecision::Noop);
+        assert_eq!(closed.on_load_finished(now, false), RecoveryDecision::Noop);
         assert_eq!(closed.on_load_failed(now), RecoveryDecision::Noop);
     }
 
@@ -1040,7 +1140,7 @@ mod tests {
         assert_eq!(retry_generation, 5);
         assert!(recovery.retry_from_fallback().is_none());
         assert_eq!(
-            recovery.on_load_finished(now + Duration::from_secs(40)),
+            recovery.on_load_finished(now + Duration::from_secs(40), false),
             RecoveryDecision::Recovered {
                 target: RecoveryTarget::Document,
                 attempt: 0
@@ -1053,6 +1153,50 @@ mod tests {
             (6, RecoveryTarget::Document, 1, Duration::ZERO)
         );
         assert_eq!(recovery.document_url(), Some(TOKEN_URL));
+    }
+
+    #[test]
+    fn finished_on_recovery_page_never_counts_as_document_recovery() {
+        let mut recovery = state();
+        let now = Instant::now();
+        recovery.remember_document(TOKEN_URL);
+        reach_fallback(&mut recovery, now);
+        let retry_generation = recovery
+            .retry_from_fallback()
+            .expect("fallback allows retry");
+        assert_eq!(
+            recovery.on_load_finished(now + Duration::from_secs(40), true),
+            RecoveryDecision::Reload {
+                generation: retry_generation + 1,
+                target: RecoveryTarget::Document,
+                attempt: 1,
+                delay: Duration::ZERO,
+            }
+        );
+        assert!(recovery.begin_scheduled(retry_generation + 1).is_some());
+        assert_eq!(
+            recovery.on_load_finished(now + Duration::from_secs(41), false),
+            RecoveryDecision::Recovered {
+                target: RecoveryTarget::Document,
+                attempt: 1,
+            }
+        );
+        assert_eq!(recovery.document_url(), Some(TOKEN_URL));
+    }
+
+    #[test]
+    fn fallback_finishing_on_document_page_is_not_treated_as_fallback_ready() {
+        let mut recovery = state();
+        let now = Instant::now();
+        reach_fallback(&mut recovery, now);
+        let (generation, ..) =
+            reload(recovery.on_process_gone(now + Duration::from_secs(32), false));
+        assert!(recovery.begin_scheduled(generation).is_some());
+        assert_eq!(
+            recovery.on_load_finished(now + Duration::from_secs(40), false),
+            RecoveryDecision::Ignore(RecoverySkip::Exhausted)
+        );
+        assert!(recovery.can_retry_from_fallback());
     }
 
     #[test]
@@ -1071,10 +1215,12 @@ mod tests {
             recovery.on_timeout(generation, now + Duration::from_secs(60)),
             RecoveryDecision::Ignore(RecoverySkip::Exhausted)
         );
+        assert!(recovery.can_retry_from_fallback());
         assert_eq!(
             recovery.on_process_gone(now + Duration::from_secs(61), false),
             RecoveryDecision::Ignore(RecoverySkip::Exhausted)
         );
+        assert!(recovery.retry_from_fallback().is_some());
     }
 
     #[test]
@@ -1082,7 +1228,10 @@ mod tests {
         let mut recovery = state();
         let now = Instant::now();
         assert_eq!(recovery.on_load_started(now), RecoveryDecision::Noop);
-        assert_eq!(recovery.on_load_finished(now), RecoveryDecision::Noop);
+        assert_eq!(
+            recovery.on_load_finished(now, false),
+            RecoveryDecision::Noop
+        );
         assert_eq!(recovery.on_load_failed(now), RecoveryDecision::Noop);
         assert_eq!(recovery.on_timeout(0, now), RecoveryDecision::Noop);
         assert!(recovery.begin_scheduled(0).is_none());
