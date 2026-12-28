@@ -827,8 +827,37 @@ describe('npm 渠道（ASAR 关闭）的新交互', () => {
 })
 
 describe('包管理器偏好与本地 pnpm 核心切换', () => {
-  it('默认显示自动偏好，切换为 pnpm 时调用 set_package_manager 并展示系统 pnpm 状态', async () => {
+  async function renderCoreWithAdvanced() {
+    const result = renderCore()
+    fireEvent.click(await screen.findByRole('switch', { name: 'Advanced options' }))
+    await screen.findByTestId('dsh-core-package-manager')
+    return result
+  }
+
+  it('高级选项关闭时保持旧布局且不显示偏好，开启后显示包管理器偏好与切换入口', async () => {
+    cores = [
+      { ...localFixture, packageManager: 'pnpm', active: false },
+      { ...managedFixture, active: true },
+    ]
     renderCore()
+    expect(await screen.findByRole('checkbox', { name: nextPatch })).toBeTruthy()
+    expect(screen.queryByTestId('dsh-core-package-manager')).toBeNull()
+    expect(screen.queryByTestId('dsh-core-package-manager-select')).toBeNull()
+    expect(screen.queryByTestId('dsh-core-local-pnpm-switch')).toBeNull()
+    expect(screen.queryByText(enUS['core.package_manager'])).toBeNull()
+    expect(screen.getByRole('switch', { name: 'Advanced options' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: enUS['core.refresh'] })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Advanced options' }))
+    expect(await screen.findByTestId('dsh-core-package-manager')).toBeTruthy()
+    expect(screen.getByTestId('dsh-core-package-manager-select')).toBeTruthy()
+    expect(await screen.findByTestId('dsh-core-local-pnpm-switch')).toBeTruthy()
+    expect(screen.getByText(enUS['core.package_manager'])).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'ASAR' })).toBeTruthy()
+  })
+
+  it('默认显示自动偏好，切换为 pnpm 时调用 set_package_manager 并展示系统 pnpm 状态', async () => {
+    await renderCoreWithAdvanced()
 
     const trigger = await screen.findByTestId('dsh-core-package-manager-select')
     const select = trigger.closest('[data-slot="select"]')!.querySelector('select')! as HTMLSelectElement
@@ -861,7 +890,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
         user_path: 'C:/Users/me/AppData/Roaming/npm/pnpm.cmd',
       }),
     })
-    renderCore()
+    await renderCoreWithAdvanced()
 
     await waitFor(() => expect(screen.getByTestId('dsh-core-pnpm-status').textContent).toBe('The system pnpm version is incompatible (requires 10+); falling back to the bundled pnpm v11.7.0.'))
     expect(screen.getByTestId('dsh-core-pnpm-status').className).toContain('text-warning')
@@ -879,7 +908,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
         reason: 'no compatible runtime found',
       }),
     })
-    renderCore()
+    await renderCoreWithAdvanced()
 
     await waitFor(() => expect(screen.getByTestId('dsh-core-pnpm-status').textContent).toBe('No usable pnpm found (requires 10+). Install pnpm or switch back to Auto to use the bundled runtime.'))
     expect(screen.getByTestId('dsh-core-pnpm-status').className).toContain('text-danger')
@@ -895,14 +924,14 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
         user_path: '/usr/local/bin/pnpm',
       }),
     })
-    renderCore()
+    await renderCoreWithAdvanced()
 
     await waitFor(() => expect(screen.getByTestId('dsh-core-pnpm-status').textContent).toBe('The current toolchain mode requires the bundled runtime; using the bundled pnpm v11.7.0.'))
     expect(screen.getByTestId('dsh-core-pnpm-status').className).toContain('text-warning')
   })
 
   it('切换偏好导致活动本地核心入口变化时自动重启服务', async () => {
-    renderCore()
+    await renderCoreWithAdvanced()
 
     const trigger = await screen.findByTestId('dsh-core-package-manager-select')
     const select = trigger.closest('[data-slot="select"]')!.querySelector('select')! as HTMLSelectElement
@@ -930,7 +959,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
   })
 
   it('其他档案仍在使用核心时提示先关闭其他档案窗口', async () => {
-    renderCore()
+    await renderCoreWithAdvanced()
 
     const trigger = await screen.findByTestId('dsh-core-package-manager-select')
     const select = trigger.closest('[data-slot="select"]')!.querySelector('select')! as HTMLSelectElement
@@ -954,7 +983,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
       { ...localFixture, packageManager: 'pnpm', active: false },
       { ...managedFixture, active: true },
     ]
-    renderCore()
+    await renderCoreWithAdvanced()
 
     const banner = await screen.findByTestId('dsh-core-local-pnpm-switch')
     expect(banner.textContent).toContain(enUS['core.switch_local_pnpm_hint'].replace('{{version}}', minimum))
@@ -978,7 +1007,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
       { ...localFixture, packageManager: 'npm', active: false },
       { ...managedFixture, active: true },
     ]
-    const { unmount } = renderCore()
+    const { unmount } = await renderCoreWithAdvanced()
     await screen.findByRole('checkbox', { name: nextPatch })
     expect(screen.queryByTestId('dsh-core-local-pnpm-switch')).toBeNull()
     unmount()
@@ -987,7 +1016,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
       { ...localFixture, packageManager: 'pnpm', active: true },
       { ...managedFixture, active: false },
     ]
-    renderCore()
+    await renderCoreWithAdvanced()
     await screen.findByText(enUS['core.package_manager'])
     expect(screen.queryByTestId('dsh-core-local-pnpm-switch')).toBeNull()
   })
@@ -998,7 +1027,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
       { ...managedFixture, active: true },
     ]
     switchLocalPnpmError = 'CORE_LOCAL_PNPM_NOT_FOUND: no pnpm-installed local core detected'
-    renderCore()
+    await renderCoreWithAdvanced()
 
     fireEvent.click(await screen.findByTestId('dsh-core-switch-local-pnpm'))
     const dialog = await findDialog()
@@ -1018,7 +1047,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
       { ...managedFixture, active: true },
     ]
     switchLocalPnpmError = 'CORE_SWITCH_SHIM_SYNC_FAILED: access denied'
-    renderCore()
+    await renderCoreWithAdvanced()
 
     fireEvent.click(await screen.findByTestId('dsh-core-switch-local-pnpm'))
     const dialog = await findDialog()
@@ -1038,7 +1067,7 @@ describe('包管理器偏好与本地 pnpm 核心切换', () => {
       { ...managedFixture, active: true },
     ]
     switchLocalPnpmError = `CORE_SWITCH_CHANGED: expected local pnpm core ${minimum}, found ${nextPatch}`
-    renderCore()
+    await renderCoreWithAdvanced()
 
     fireEvent.click(await screen.findByTestId('dsh-core-switch-local-pnpm'))
     const dialog = await findDialog()

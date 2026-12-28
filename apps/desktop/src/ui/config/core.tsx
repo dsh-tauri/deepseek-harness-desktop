@@ -752,75 +752,6 @@ export function ConfigCore() {
           </div>
         )}
       />
-      {/* 包管理器偏好与本地 pnpm 核心切换入口 */}
-      <div className="flex flex-col gap-2 rounded-xl border border-line/50 px-3 py-2.5" data-testid="dsh-core-package-manager">
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-xs font-medium text-ink">{t('core.package_manager')}</span>
-            <Description className="text-[10px] text-muted/70">{t('core.package_manager_hint')}</Description>
-          </div>
-          <Select
-            variant="secondary"
-            aria-label={t('core.package_manager')}
-            selectedKey={packageManagerPreference}
-            onSelectionChange={(key) => {
-              if (typeof key === 'string')
-                onPackageManagerChange(key)
-            }}
-            isDisabled={setPackageManager.isPending || packageManagerStatus === undefined}
-            className="w-[170px] shrink-0"
-          >
-            <Select.Trigger data-testid="dsh-core-package-manager-select" className="min-h-8! h-8 py-0 items-center">
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox>
-                {PACKAGE_MANAGER_OPTIONS.map(option => (
-                  <ListBox.Item
-                    key={option.id}
-                    id={option.id}
-                    textValue={t(option.labelKey)}
-                    className="min-h-8!"
-                    data-testid={`dsh-core-package-manager-${option.id}`}
-                  >
-                    {t(option.labelKey)}
-                  </ListBox.Item>
-                ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
-        </div>
-        <If cond={pnpmPreferenceHint !== null && pnpmPreferenceHint !== undefined}>
-          <Description
-            className={`text-[10px] leading-4 ${pnpmPreferenceHint?.tone === 'danger' ? 'text-danger' : pnpmPreferenceHint?.tone === 'warning' ? 'text-warning' : 'text-muted/70'}`}
-            data-testid="dsh-core-pnpm-status"
-          >
-            {pnpmPreferenceHint ? t(pnpmPreferenceHint.key, { version: pnpmPreferenceHint.version }) : ''}
-          </Description>
-        </If>
-        <If cond={showLocalPnpmSwitch && !!localPnpmCore}>
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 px-2.5 py-2" data-testid="dsh-core-local-pnpm-switch">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-xs font-medium text-ink">{t('core.switch_local_pnpm')}</span>
-              <Description className="text-[10px] leading-4 text-muted/80">
-                {t('core.switch_local_pnpm_hint', { version: localPnpmCoreVersion })}
-              </Description>
-            </div>
-            <Button
-              size="sm"
-              variant="primary"
-              className="h-7 shrink-0 text-xs"
-              isDisabled={busy}
-              onPress={() => void onSwitchToLocalPnpm()}
-              data-testid="dsh-core-switch-local-pnpm"
-            >
-              <If cond={busyId === 'local-pnpm' && busy} then={<Spinner size="sm" color="current" />} />
-              {t('core.switch_local_pnpm')}
-            </Button>
-          </div>
-        </If>
-      </div>
       {/* 加载 / 失败 / 列表 */}
       <Panel.Loadable loading={loading} loadingLabel={t('core.loading')} error={error}>
         <div className="flex flex-col gap-4">
@@ -876,6 +807,73 @@ export function ConfigCore() {
                   <Panel.Progress percentage={depsProgressPercentage} logs={depsLogs} />
                 </div>
               </If>
+              {/* 包管理器偏好与本地 pnpm 核心切换入口 */}
+              <div className="mt-2 flex flex-col gap-1 border-t border-line/30 pt-2" data-testid="dsh-core-package-manager">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-ink">{t('core.package_manager')}</span>
+                  <Select
+                    variant="secondary"
+                    aria-label={t('core.package_manager')}
+                    selectedKey={packageManagerPreference}
+                    onSelectionChange={(key) => {
+                      if (typeof key === 'string')
+                        onPackageManagerChange(key)
+                    }}
+                    isDisabled={setPackageManager.isPending || packageManagerStatus === undefined}
+                    className="w-[170px] shrink-0"
+                  >
+                    <Select.Trigger data-testid="dsh-core-package-manager-select" className="min-h-8! h-8 py-0 items-center">
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {PACKAGE_MANAGER_OPTIONS.map(option => (
+                          <ListBox.Item
+                            key={option.id}
+                            id={option.id}
+                            textValue={t(option.labelKey)}
+                            className="min-h-8!"
+                            data-testid={`dsh-core-package-manager-${option.id}`}
+                          >
+                            {t(option.labelKey)}
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
+                </div>
+                <Description className="text-[10px] text-muted/70">{t('core.package_manager_hint')}</Description>
+                <If cond={pnpmPreferenceHint !== null && pnpmPreferenceHint !== undefined}>
+                  <Description
+                    className={`text-[10px] leading-4 ${pnpmPreferenceHint?.tone === 'danger' ? 'text-danger' : pnpmPreferenceHint?.tone === 'warning' ? 'text-warning' : 'text-muted/70'}`}
+                    data-testid="dsh-core-pnpm-status"
+                  >
+                    {pnpmPreferenceHint ? t(pnpmPreferenceHint.key, { version: pnpmPreferenceHint.version }) : ''}
+                  </Description>
+                </If>
+                <If cond={showLocalPnpmSwitch && !!localPnpmCore}>
+                  <div className="mt-1 flex items-center justify-between gap-3 rounded-lg border border-accent/30 bg-accent/5 px-2.5 py-2" data-testid="dsh-core-local-pnpm-switch">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-xs font-medium text-ink">{t('core.switch_local_pnpm')}</span>
+                      <Description className="text-[10px] leading-4 text-muted/80">
+                        {t('core.switch_local_pnpm_hint', { version: localPnpmCoreVersion })}
+                      </Description>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      className="h-7 shrink-0 text-xs"
+                      isDisabled={busy}
+                      onPress={() => void onSwitchToLocalPnpm()}
+                      data-testid="dsh-core-switch-local-pnpm"
+                    >
+                      <If cond={busyId === 'local-pnpm' && busy} then={<Spinner size="sm" color="current" />} />
+                      {t('core.switch_local_pnpm')}
+                    </Button>
+                  </div>
+                </If>
+              </div>
             </div>
           </If>
           {/* 本地核心提示：未检测到时说明如何安装。放在列表首位，先解释「为什么没有本地行」 */}
