@@ -114,6 +114,7 @@ pub struct ToolInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolchainStatus {
     pub mode: String,
+    pub package_manager: String,
     pub override_paths: ToolchainOverrideSetting,
     pub node: ToolInfo,
     pub npm: ToolInfo,
@@ -293,6 +294,7 @@ pub fn inputs_for<R: tauri::Runtime>(
         .filter(|path| path.is_file());
     ToolchainInputs {
         mode: config::normalize_toolchain_mode(&setting.toolchain_mode),
+        package_manager: config::normalize_package_manager(&setting.package_manager),
         bin_dir,
         path_dirs: user_path_dirs(),
         home_dir: config::user_home_dir(),

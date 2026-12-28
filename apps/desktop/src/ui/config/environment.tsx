@@ -54,6 +54,12 @@ const TOOLCHAIN_MODES: Array<{ id: string, labelKey: string }> = [
   { id: 'always_bundled', labelKey: 'ui.toolchain_mode_always' },
 ]
 
+const PACKAGE_MANAGERS: Array<{ id: string, labelKey: string }> = [
+  { id: 'auto', labelKey: 'ui.package_manager_auto' },
+  { id: 'npm', labelKey: 'ui.package_manager_npm' },
+  { id: 'pnpm', labelKey: 'ui.package_manager_pnpm' },
+]
+
 const SOURCE_KEY: Record<ToolSource, string> = {
   override: 'ui.toolchain_source_override',
   user_env: 'ui.toolchain_source_user_env',
@@ -258,6 +264,18 @@ export function ConfigEnvironment() {
     onError: (err: unknown) => {
       console.error('[ConfigEnvironment] set toolchain mode failed:', err)
       toast(t('messages.toolchain_update_failed'), { variant: 'danger' })
+    },
+  })
+
+  const { mutate: onSetPackageManager, isPending: settingPackageManager } = useMutation({
+    mutationFn: (packageManager: string) => invoke<ToolchainStatus>('set_package_manager', { packageManager }),
+    onSuccess: (status) => {
+      queryClient.setQueryData(queryKeys.toolchainStatus, status)
+      toast(t('messages.package_manager_saved'))
+    },
+    onError: (err: unknown) => {
+      console.error('[ConfigEnvironment] set package manager failed:', err)
+      toast(t('messages.package_manager_update_failed'), { variant: 'danger' })
     },
   })
 
@@ -535,6 +553,44 @@ export function ConfigEnvironment() {
                       data-testid={`dsh-toolchain-mode-${mode.id}`}
                     >
                       {t(mode.labelKey)}
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
+          </div>
+          <div className="flex items-center justify-between gap-4 py-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-[13px] font-medium leading-5 text-ink">{t('ui.package_manager')}</span>
+              <Description className="text-xs leading-4 text-muted" data-testid="dsh-package-manager-hint">{t('ui.package_manager_hint')}</Description>
+            </div>
+            <Select
+              variant="secondary"
+              aria-label={t('ui.package_manager')}
+              selectedKey={toolchain?.package_manager ?? 'auto'}
+              onSelectionChange={(key) => {
+                if (typeof key === 'string' && key !== toolchain?.package_manager) {
+                  onSetPackageManager(key)
+                }
+              }}
+              isDisabled={settingPackageManager || toolchain == null}
+              className="w-[220px] shrink-0"
+            >
+              <Select.Trigger data-testid="dsh-package-manager" className="min-h-8! h-8 py-0 items-center">
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover>
+                <ListBox>
+                  {PACKAGE_MANAGERS.map(manager => (
+                    <ListBox.Item
+                      key={manager.id}
+                      id={manager.id}
+                      textValue={t(manager.labelKey)}
+                      className="min-h-8!"
+                      data-testid={`dsh-package-manager-${manager.id}`}
+                    >
+                      {t(manager.labelKey)}
                     </ListBox.Item>
                   ))}
                 </ListBox>

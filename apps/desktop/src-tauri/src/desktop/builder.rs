@@ -1835,6 +1835,7 @@ pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'st
         crate::bridge::get_toolchain_status,
         crate::bridge::set_tool_takeover,
         crate::bridge::set_toolchain_mode,
+        crate::bridge::set_package_manager,
         crate::bridge::set_toolchain_override,
         crate::bridge::cleanup_toolchain_path,
         crate::bridge::revoke_toolchain,
