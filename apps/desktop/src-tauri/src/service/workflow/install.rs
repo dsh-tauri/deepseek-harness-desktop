@@ -182,6 +182,7 @@ pub async fn install(
                 &version,
                 &mut tracker,
                 &npm_registry,
+                crate::service::core::PkgInstallSite::CallerSerialized,
             )
             .await?;
             tracker.skip_phases(1);

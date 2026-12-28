@@ -775,6 +775,8 @@ export const harness = defineStore({
             this.installer = { ...initialInstaller, title: i18next.t('status.installing') }
           }
           await invoke('install_dependencies')
+          if (token !== bootToken)
+            return
         }
 
         // 内置插件自愈是独立、显式且有界的启动阶段。后端 heartbeat 只延长无活动
@@ -784,6 +786,8 @@ export const harness = defineStore({
         pluginActivitySequence++
         pluginActivityReason = i18next.t('status.internal_waiting')
         const installProfile = (await invoke<Profile[]>('get_profiles')).find(item => item.active)?.id
+        if (token !== bootToken)
+          return
         try {
           const result = await waitForActivityTask({
             task: invoke('ensure_internal_plugins'),

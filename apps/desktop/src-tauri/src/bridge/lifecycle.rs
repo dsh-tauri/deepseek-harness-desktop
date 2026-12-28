@@ -173,6 +173,7 @@ pub async fn install_dependencies(
         return Ok(false);
     };
 
+    core::recover_interrupted_pkg_commits(&app_handle).await;
     // 以实际安装状态为准：本地安装与 GitHub 最新 release 的 commit hash
     // 不一致时，说明上游 pkg 有更新/修复，需要自动重新下载。
     let dsh_files_ok = download::Dsh.check_installed(&app_handle);
@@ -566,6 +567,7 @@ pub async fn check_dsh_update(
 /// 返回 false，避免把会保留的旧槽位反复当作待安装。runtime_ready 自身保持纯本地判定。
 #[tauri::command]
 pub async fn pkg_directory_repair_pending(app_handle: AppHandle) -> bool {
+    core::recover_interrupted_pkg_commits(&app_handle).await;
     if !core::directory_core_uses_pkg()
         || !download::Dsh.check_installed(&app_handle)
         || !core::active_is_managed_npm_directory(&app_handle)
@@ -756,7 +758,8 @@ pub fn get_dsh_status(
 /// 已就绪——此时前端跳过安装/下载界面，交给 install_dependencies 内部自愈
 /// 补记 installed 后直接启动，避免自动重开时闪现误导用户的安装界面。
 #[tauri::command]
-pub fn runtime_ready(app_handle: AppHandle) -> bool {
+pub async fn runtime_ready(app_handle: AppHandle) -> bool {
+    core::recover_interrupted_pkg_commits(&app_handle).await;
     download::Dsh.check_installed(&app_handle)
         && download::Npm.check_installed(&app_handle)
         && download::Pnpm.check_installed(&app_handle)

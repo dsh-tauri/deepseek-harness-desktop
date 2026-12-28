@@ -198,6 +198,58 @@ it('ignores a stale boot that resumes after pkg_directory_repair_pending was sup
   expect(harness.serviceHealthy).toBe(true)
 })
 
+it('ignores a stale boot that resumes after install_dependencies was superseded', async () => {
+  runtimeReady = false
+  const base = vi.mocked(invoke).getMockImplementation()!
+  let installCalls = 0
+  let resolveSlow!: () => void
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'install_dependencies' && installCalls++ === 0)
+      return await new Promise<boolean>((resolve) => { resolveSlow = () => resolve(false) })
+    return base(command, args)
+  })
+  const slow = harness.boot()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(typeof resolveSlow).toBe('function')
+  runtimeReady = true
+  await harness.boot()
+  expect(harness.serviceHealthy).toBe(true)
+  const settledPhase = harness.startupPhase
+  expect(settledPhase).toBe('client-modules')
+  const profileCalls = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'get_profiles').length
+  resolveSlow()
+  await slow
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'get_profiles')).toHaveLength(profileCalls)
+  expect(harness.startupPhase).toBe(settledPhase)
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
+})
+
+it('ignores a stale boot that resumes after get_profiles was superseded', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!
+  let profileCalls = 0
+  let resolveSlow!: (value: unknown) => void
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === 'get_profiles' && profileCalls++ === 0)
+      return await new Promise<unknown>((resolve) => { resolveSlow = resolve })
+    return base(command, args)
+  })
+  const slow = harness.boot()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(typeof resolveSlow).toBe('function')
+  await harness.boot()
+  expect(harness.serviceHealthy).toBe(true)
+  const settledPhase = harness.startupPhase
+  expect(settledPhase).toBe('client-modules')
+  const ensureCalls = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins').length
+  resolveSlow([{ id: 'tauri', active: true }])
+  await slow
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'ensure_internal_plugins')).toHaveLength(ensureCalls)
+  expect(harness.startupPhase).toBe(settledPhase)
+  expect(harness.status).toBe('ready')
+  expect(harness.serviceHealthy).toBe(true)
+})
+
 it.each([
   'PNPM_PROBE_TREE_CLEANUP_FAILED: process tree exit unconfirmed',
   'PNPM_PROBE_CLEANUP_TIMEOUT: cleanup did not finish',

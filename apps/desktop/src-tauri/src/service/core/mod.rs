@@ -10,7 +10,8 @@ pub use install::{format_pending, install_dir, install_into, resolve_target as r
 pub(crate) use install::{
     active_is_managed_npm_directory, directory_core_delivery, directory_core_uses_pkg,
     directory_slot_ready, directory_versions_from_releases, install_into_with_registry,
-    is_pkg_directory_slot, pkg_release_tag_for_version,
+    is_pkg_directory_slot, pkg_release_tag_for_version, recover_interrupted_pkg_commits,
+    PkgInstallSite,
 };
 pub(crate) use legacy::is_directory_core;
 pub use legacy::retire_directory_core;

@@ -35,7 +35,7 @@ fn dependencies_dir<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBuf {
     config::dependencies::deps_root(app_handle)
 }
 
-fn same_dir(left: &Path, right: &Path) -> bool {
+pub(super) fn same_dir(left: &Path, right: &Path) -> bool {
     match (dunce::canonicalize(left), dunce::canonicalize(right)) {
         (Ok(left), Ok(right)) => left == right,
         _ => dunce::simplified(left) == dunce::simplified(right),
@@ -1162,7 +1162,14 @@ pub(crate) async fn switch_format_to(
         let window = crate::utils::operation_window(app_handle)
             .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
         let mut tracker = download::ProgressTracker::new(&window, 1);
-        super::install_into(app_handle, &dest, &version, &mut tracker).await?;
+        super::install_into(
+            app_handle,
+            &dest,
+            &version,
+            &mut tracker,
+            super::PkgInstallSite::CallerSerialized,
+        )
+        .await?;
     }
     ensure_app_core_supported(
         &dest,
@@ -1224,39 +1231,27 @@ pub async fn install_version(app_handle: &AppHandle, version: &str) -> Result<Ha
     fs_guard::validate_id(version)?;
     let root = npm_dependencies_dir(app_handle);
     let dest = safe_slot_path(&root, version)?;
+    if super::directory_core_uses_pkg() {
+        download::recover_interrupted_commit(&dest)
+            .await
+            .map_err(|error| format!("CORE_INSTALL_RECOVERY_FAILED: {error}"))?;
+    }
     if installed_npm_slot(&dest, app_handle)
         && super::directory_slot_ready(&dest, super::directory_core_delivery())
     {
         return Ok(row_for_npm_version(app_handle, version, &dest));
     }
-    let replacing_active = installed_npm_slot(&dest, app_handle)
-        && same_dir(
-            &config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH),
-            &dest,
-        );
-    let _transition = if replacing_active {
-        let transition = workflow::acquire_core_transition().await?;
-        workflow::instances::require_exclusive_profile()?;
-        if workflow::has_owned_process() {
-            workflow::stop(app_handle.clone()).await?;
-        }
-        let handle = app_handle.clone();
-        let profile = crate::service::profile::active_profile(app_handle);
-        tauri::async_runtime::spawn_blocking(move || {
-            workflow::instances::scope_sync(profile, || {
-                workflow::terminate_stale_harness_processes(&handle)
-            })
-        })
-        .await
-        .map_err(|error| format!("CORE_INSTALL_STOP_FAILED: {error}"))??;
-        Some(transition)
-    } else {
-        None
-    };
     let window = crate::utils::operation_window(app_handle)
         .ok_or("WINDOW_NOT_FOUND: current profile window missing")?;
     let mut tracker = download::ProgressTracker::new(&window, 1);
-    super::install_into(app_handle, &dest, version, &mut tracker).await?;
+    super::install_into(
+        app_handle,
+        &dest,
+        version,
+        &mut tracker,
+        super::PkgInstallSite::Standalone,
+    )
+    .await?;
     log::info!("Installed dsh core {version} to {}", dest.display());
     Ok(row_for_npm_version(app_handle, version, &dest))
 }
@@ -1899,25 +1894,6 @@ mod tests {
             .expect("preserved in-place asar row");
         assert!(preserved.present && !preserved.active && !preserved.removable);
         assert_eq!(preserved.dir, asar_dir.to_string_lossy());
-    }
-
-    #[test]
-    fn install_version_guards_active_slot_replacement_with_shared_core_protection() {
-        let source = include_str!("version.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
-        let start = source.find("pub async fn install_version").unwrap();
-        let body = &source[start..];
-        let end = body.find("\n}\n").unwrap();
-        let body = &body[..end];
-        let transition = body.find("workflow::acquire_core_transition().await?").unwrap();
-        let exclusive = body
-            .find("workflow::instances::require_exclusive_profile()?")
-            .unwrap();
-        let stop = body.find("workflow::stop(app_handle.clone()).await?").unwrap();
-        let install = body.find("super::install_into(").unwrap();
-        assert!(transition < exclusive && exclusive < stop && stop < install);
     }
 
 }

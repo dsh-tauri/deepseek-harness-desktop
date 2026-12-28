@@ -1,8 +1,11 @@
 use crate::AppHandle;
 use crate::config;
 use crate::service::download::{self, npm};
+use crate::service::workflow;
+use async_trait::async_trait;
 use std::path::Path;
 use std::process::Stdio;
+use tokio::sync::OwnedMutexGuard;
 use tokio::process::Command;
 
 const ALLOW_BUILDS: &str = "packages:\n  - '.'\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: false\n";
@@ -12,6 +15,65 @@ pub(crate) const PKG_DIRECTORY_MARKER: &str = ".dsh-pkg-directory.json";
 pub(crate) enum DirectoryCoreDelivery {
     PnpmRegistry,
     PkgRelease,
+}
+
+/// 调用方是否已持有共享核心转换锁并停掉活动服务。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PkgInstallSite {
+    CallerSerialized,
+    Standalone,
+}
+
+pub(crate) enum PkgCommitProtection<'a, R: tauri::Runtime> {
+    CallerSerialized,
+    Standalone(&'a dyn PkgSlotService<R>),
+}
+
+#[async_trait]
+pub(crate) trait PkgSlotService<R: tauri::Runtime>: Send + Sync {
+    async fn acquire_core_transition(&self) -> Result<OwnedMutexGuard<()>, String>;
+    fn require_exclusive_profile(&self) -> Result<(), String>;
+    fn has_owned_process(&self) -> bool;
+    async fn stop(&self, app: AppHandle<R>) -> Result<(), String>;
+    async fn terminate_stale(&self, app: AppHandle<R>) -> Result<(), String>;
+    async fn start(&self, app: AppHandle<R>) -> Result<(), String>;
+}
+
+pub(crate) struct SystemPkgSlotService;
+
+#[async_trait]
+impl PkgSlotService<tauri_runtime_electron::ElectronRuntime> for SystemPkgSlotService {
+    async fn acquire_core_transition(&self) -> Result<OwnedMutexGuard<()>, String> {
+        workflow::acquire_core_transition().await
+    }
+
+    fn require_exclusive_profile(&self) -> Result<(), String> {
+        workflow::instances::require_exclusive_profile()
+    }
+
+    fn has_owned_process(&self) -> bool {
+        workflow::has_owned_process()
+    }
+
+    async fn stop(&self, app: AppHandle) -> Result<(), String> {
+        workflow::stop(app).await
+    }
+
+    async fn terminate_stale(&self, app: AppHandle) -> Result<(), String> {
+        let handle = app.clone();
+        let profile = crate::service::profile::active_profile(&app);
+        tauri::async_runtime::spawn_blocking(move || {
+            workflow::instances::scope_sync(profile, || {
+                workflow::terminate_stale_harness_processes(&handle)
+            })
+        })
+        .await
+        .map_err(|error| format!("CORE_INSTALL_STOP_FAILED: {error}"))?
+    }
+
+    async fn start(&self, app: AppHandle) -> Result<(), String> {
+        workflow::start(app).await
+    }
 }
 
 pub(crate) fn directory_core_delivery_for_os(os: &str) -> DirectoryCoreDelivery {
@@ -87,6 +149,56 @@ pub(crate) fn active_is_managed_npm_directory<R: tauri::Runtime>(app: &AppHandle
         && crate::service::core::running_npm_root(app)
 }
 
+fn is_active_shared_slot<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path) -> bool {
+    super::active_source(app) == super::CoreSource::App
+        && super::version::same_dir(
+            &config::dependencies::active_root(app, config::dependencies::DEP_DSH),
+            dir,
+        )
+}
+
+fn runnable_pkg_directory_entry<R: tauri::Runtime>(app: &AppHandle<R>, dir: &Path) -> bool {
+    std::fs::metadata(config::dsh_binary_at(dir, app))
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+}
+
+async fn recover_interrupted_commit_slots(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut slots = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(leaf) = name
+            .strip_prefix('.')
+            .and_then(|value| value.strip_suffix(".backup"))
+            .filter(|value| !value.is_empty() && !value.starts_with('.'))
+        else {
+            continue;
+        };
+        slots.push(root.join(leaf));
+    }
+    for dest in slots {
+        match download::recover_interrupted_commit(&dest).await {
+            Ok(true) => log::warn!(
+                "INSTALL_RECOVERED: restored interrupted pkg directory core slot {} from its local backup",
+                dest.display()
+            ),
+            Ok(false) => {}
+            Err(error) => log::warn!(
+                "INSTALL_RECOVERY_FAILED: {}: {error}",
+                dest.display()
+            ),
+        }
+    }
+}
+
+pub(crate) async fn recover_interrupted_pkg_commits<R: tauri::Runtime>(app: &AppHandle<R>) {
+    if directory_core_uses_pkg() {
+        recover_interrupted_commit_slots(&config::dependencies::npm_deps_root(app)).await;
+    }
+}
+
 fn output_tail(stdout: &[u8], stderr: &[u8]) -> String {
     let mut lines: Vec<String> = stdout
         .iter()
@@ -152,9 +264,10 @@ pub async fn install_into(
     dir: &Path,
     version: &str,
     tracker: &mut download::ProgressTracker<'_, tauri_runtime_electron::ElectronRuntime>,
+    site: PkgInstallSite,
 ) -> Result<(), String> {
     let registry = npm::registry_base(app);
-    install_into_with_registry(app, dir, version, tracker, &registry).await
+    install_into_with_registry(app, dir, version, tracker, &registry, site).await
 }
 
 pub(crate) async fn install_into_with_registry(
@@ -163,6 +276,7 @@ pub(crate) async fn install_into_with_registry(
     version: &str,
     tracker: &mut download::ProgressTracker<'_, tauri_runtime_electron::ElectronRuntime>,
     registry: &str,
+    site: PkgInstallSite,
 ) -> Result<(), String> {
     if is_asar_core(dir) {
         return Err(format!(
@@ -171,7 +285,7 @@ pub(crate) async fn install_into_with_registry(
         ));
     }
     if directory_core_uses_pkg() {
-        return install_pkg_directory_into(app, dir, version, tracker).await;
+        return install_pkg_directory_into(app, dir, version, tracker, site).await;
     }
     let node = crate::service::workflow::electron_executable(app)?;
     let bundled_pnpm = config::get_pnpm_binary_path(app);
@@ -324,6 +438,7 @@ async fn install_pkg_directory_into(
     dir: &Path,
     version: &str,
     tracker: &mut download::ProgressTracker<'_, tauri_runtime_electron::ElectronRuntime>,
+    site: PkgInstallSite,
 ) -> Result<(), String> {
     let tag = resolve_pkg_directory_tag(app, version).await?;
     let info = download::fetch_dsh_pkg_asset(app, &tag, Some(false))
@@ -360,10 +475,16 @@ async fn install_pkg_directory_into(
         &tag,
         version,
         tracker,
+        match site {
+            PkgInstallSite::CallerSerialized => PkgCommitProtection::CallerSerialized,
+            PkgInstallSite::Standalone => {
+                PkgCommitProtection::Standalone(&SystemPkgSlotService)
+            }
+        },
     )
     .await?;
     tracker.update(95.0, format!("Core {version} installed"), String::new());
-    if !config::core_entry_exists(&config::dsh_binary_at(dir, app)) {
+    if !runnable_pkg_directory_entry(app, dir) {
         return Err(format!(
             "CORE_INSTALL_INCOMPLETE: {version} installed without a runnable entry"
         ));
@@ -381,6 +502,7 @@ pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
     tag: &str,
     version: &str,
     tracker: &'a download::ProgressTracker<'a, R>,
+    protection: PkgCommitProtection<'_, R>,
 ) -> Result<(), String> {
     download::verify_sha256(&buffer, digest)
         .map_err(|error| format!("CORE_INTEGRITY_FAILED: {error}"))?;
@@ -408,7 +530,7 @@ pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
             installed.as_deref().unwrap_or("<missing>")
         ));
     }
-    if !config::core_entry_exists(&config::dsh_binary_at(&staged, app)) {
+    if !runnable_pkg_directory_entry(app, &staged) {
         return Err(format!(
             "CORE_INSTALL_INCOMPLETE: {version} payload installed without a runnable entry"
         ));
@@ -420,9 +542,85 @@ pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
     });
     std::fs::write(staged.join(PKG_DIRECTORY_MARKER), format!("{marker}\n"))
         .map_err(|error| format!("CORE_INSTALL_PROVENANCE_FAILED: {error}"))?;
-    let backup = parent.join(format!(".{leaf}.backup"));
-    download::commit_staged_install(&staged, dir, &backup).await?;
-    Ok(())
+    match protection {
+        PkgCommitProtection::CallerSerialized => {
+            let lock = download::slot_lock(dir);
+            let _slot = lock.lock().await;
+            download::commit_staged_install(&staged, dir, &download::install_backup_path(dir))
+                .await
+        }
+        PkgCommitProtection::Standalone(service) => {
+            commit_standalone_pkg_payload(app, service, &staged, dir).await
+        }
+    }
+}
+
+async fn commit_standalone_pkg_payload<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    service: &dyn PkgSlotService<R>,
+    staged: &Path,
+    dir: &Path,
+) -> Result<(), String> {
+    commit_pkg_payload_guarded(
+        app.clone(),
+        service,
+        staged,
+        dir,
+        || is_active_shared_slot(app, dir),
+        config::dsh_binary_at(dir, app),
+    )
+    .await
+}
+
+async fn commit_pkg_payload_guarded<R: tauri::Runtime, F: Fn() -> bool>(
+    app: AppHandle<R>,
+    service: &dyn PkgSlotService<R>,
+    staged: &Path,
+    dir: &Path,
+    is_active: F,
+    old_entry: std::path::PathBuf,
+) -> Result<(), String> {
+    let transition = service.acquire_core_transition().await?;
+    let lock = download::slot_lock(dir);
+    let slot = lock.lock().await;
+    let backup = download::install_backup_path(dir);
+    if !is_active() {
+        return download::commit_staged_install(staged, dir, &backup).await;
+    }
+    service.require_exclusive_profile()?;
+    let was_running = service.has_owned_process();
+    let result = async {
+        if was_running {
+            service.stop(app.clone()).await?;
+        }
+        service.terminate_stale(app.clone()).await?;
+        download::commit_staged_install(staged, dir, &backup).await
+    }
+    .await;
+    drop(slot);
+    drop(transition);
+    match result {
+        Ok(()) => {
+            if was_running && !service.has_owned_process() {
+                service.start(app.clone()).await.map_err(|error| {
+                    format!("CORE_INSTALL_RESTART_FAILED: {error}")
+                })?;
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if was_running
+                && !service.has_owned_process()
+                && old_entry.is_file()
+                && let Err(restart) = service.start(app.clone()).await
+            {
+                return Err(format!(
+                    "{error}; restarting the previous core failed: {restart}"
+                ));
+            }
+            Err(error)
+        }
+    }
 }
 
 pub fn format_pending(app: &AppHandle) -> bool {
@@ -547,7 +745,14 @@ mod tests {
         assert!(!is_pkg_directory_slot(&dir));
     }
 
-    fn pkg_directory_zip(version: &str, include_entry: bool) -> Vec<u8> {
+    #[derive(Clone, Copy)]
+    enum TestEntry {
+        File,
+        Missing,
+        Directory,
+    }
+
+    fn pkg_directory_zip(version: &str, entry: TestEntry) -> Vec<u8> {
         use std::io::{Cursor, Write};
         use zip::write::FileOptions;
         use zip::ZipWriter;
@@ -613,12 +818,10 @@ module.exports = sharp
             ),
             ("node_modules/tslib/tslib.js".into(), "module.exports = {}\n".into()),
         ];
-        let files = files.into_iter().chain(include_entry.then(|| {
-            (
-                "node_modules/@deepseek-ai/dsh/lib/bin.js".to_string(),
-                "// dsh cli\n".to_string(),
-            )
-        }));
+        let files: Vec<(String, String)> = files
+            .into_iter()
+            .map(|(path, content)| (path.to_string(), content))
+            .collect();
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
         for (path, content) in files {
             writer
@@ -629,6 +832,26 @@ module.exports = sharp
                 .unwrap();
             writer.write_all(content.as_bytes()).unwrap();
         }
+        match entry {
+            TestEntry::File => {
+                writer
+                    .start_file(
+                        "deepseek-harness-pkg-linux/node_modules/@deepseek-ai/dsh/lib/bin.js",
+                        FileOptions::default(),
+                    )
+                    .unwrap();
+                writer.write_all(b"// dsh cli\n").unwrap();
+            }
+            TestEntry::Directory => {
+                writer
+                    .add_directory(
+                        "deepseek-harness-pkg-linux/node_modules/@deepseek-ai/dsh/lib/bin.js/",
+                        FileOptions::default(),
+                    )
+                    .unwrap();
+            }
+            TestEntry::Missing => {}
+        }
         writer.finish().unwrap().into_inner()
     }
 
@@ -638,7 +861,7 @@ module.exports = sharp
         let version = "0.3.0-rc.5";
         let tag = "dsh-0.3.0-rc.5-999";
         let asset = "deepseek-harness-pkg-linux.zip";
-        let bytes = pkg_directory_zip(version, true);
+        let bytes = pkg_directory_zip(version, TestEntry::File);
         let digest = format!("{:x}", Sha256::digest(&bytes));
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path().join(version);
@@ -663,6 +886,7 @@ module.exports = sharp
             tag,
             version,
             &tracker,
+            PkgCommitProtection::CallerSerialized,
         )
         .await
         .unwrap_err();
@@ -677,6 +901,7 @@ module.exports = sharp
             tag,
             version,
             &tracker,
+            PkgCommitProtection::CallerSerialized,
         )
         .await
         .unwrap();
@@ -686,7 +911,7 @@ module.exports = sharp
         let existing = scratch.path().join("existing");
         std::fs::create_dir_all(&existing).unwrap();
         std::fs::write(existing.join("old-core.txt"), "old runnable core").unwrap();
-        let wrong_bytes = pkg_directory_zip("0.3.0-rc.4", true);
+        let wrong_bytes = pkg_directory_zip("0.3.0-rc.4", TestEntry::File);
         let mismatch = publish_pkg_directory_payload(
             app.handle(),
             &existing,
@@ -696,6 +921,7 @@ module.exports = sharp
             tag,
             version,
             &tracker,
+            PkgCommitProtection::CallerSerialized,
         )
         .await
         .unwrap_err();
@@ -706,7 +932,7 @@ module.exports = sharp
         );
         assert!(!existing.join("package.json").exists());
         assert!(!existing.join(PKG_DIRECTORY_MARKER).exists());
-        let missing_entry = pkg_directory_zip(version, false);
+        let missing_entry = pkg_directory_zip(version, TestEntry::Missing);
         let incomplete = publish_pkg_directory_payload(
             app.handle(),
             &existing,
@@ -716,6 +942,7 @@ module.exports = sharp
             tag,
             version,
             &tracker,
+            PkgCommitProtection::CallerSerialized,
         )
         .await
         .unwrap_err();
@@ -724,6 +951,29 @@ module.exports = sharp
             std::fs::read_to_string(existing.join("old-core.txt")).unwrap(),
             "old runnable core"
         );
+        let directory_entry = pkg_directory_zip(version, TestEntry::Directory);
+        let incomplete_dir = publish_pkg_directory_payload(
+            app.handle(),
+            &existing,
+            asset,
+            directory_entry.clone(),
+            &format!("{:x}", Sha256::digest(&directory_entry)),
+            tag,
+            version,
+            &tracker,
+            PkgCommitProtection::CallerSerialized,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            incomplete_dir.contains("CORE_INSTALL_INCOMPLETE"),
+            "{incomplete_dir}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(existing.join("old-core.txt")).unwrap(),
+            "old runnable core"
+        );
+        assert!(!existing.join("package.json").exists());
         let probe = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/service/core/pkg-directory-core.probe.cjs");
         let output = std::process::Command::new("node")
@@ -742,5 +992,216 @@ module.exports = sharp
         assert_eq!(report["refusedNativeCode"], "ERR_DSH_SHARP_ELECTRON_LINUX");
         assert_eq!(report["dlopens"], serde_json::json!([]));
         assert_eq!(report["loadError"], serde_json::Value::Null);
+    }
+
+    struct FakePkgService {
+        events: std::sync::Mutex<Vec<&'static str>>,
+        owned: std::sync::atomic::AtomicBool,
+        exclusive_error: std::sync::Mutex<Option<String>>,
+        transition: std::sync::Arc<tokio::sync::Mutex<()>>,
+        slot_dir: std::sync::Mutex<Option<std::path::PathBuf>>,
+    }
+
+    impl FakePkgService {
+        fn new(owned: bool) -> Self {
+            Self {
+                events: std::sync::Mutex::new(Vec::new()),
+                owned: std::sync::atomic::AtomicBool::new(owned),
+                exclusive_error: std::sync::Mutex::new(None),
+                transition: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+                slot_dir: std::sync::Mutex::new(None),
+            }
+        }
+
+        fn events(&self) -> Vec<&'static str> {
+            self.events.lock().unwrap().clone()
+        }
+
+        fn is_owned(&self) -> bool {
+            self.owned.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl<R: tauri::Runtime> PkgSlotService<R> for FakePkgService {
+        async fn acquire_core_transition(&self) -> Result<OwnedMutexGuard<()>, String> {
+            self.events.lock().unwrap().push("transition");
+            Ok(self.transition.clone().lock_owned().await)
+        }
+
+        fn require_exclusive_profile(&self) -> Result<(), String> {
+            self.events.lock().unwrap().push("exclusive");
+            match self.exclusive_error.lock().unwrap().clone() {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
+        }
+
+        fn has_owned_process(&self) -> bool {
+            self.is_owned()
+        }
+
+        async fn stop(&self, _app: AppHandle<R>) -> Result<(), String> {
+            let transition_held = self.transition.try_lock().is_err();
+            let slot_held = self
+                .slot_dir
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|dir| download::slot_lock(dir).try_lock().is_err());
+            self.events.lock().unwrap().push(if transition_held && slot_held {
+                "stop(locked)"
+            } else {
+                "stop(unlocked)"
+            });
+            self.owned
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+
+        async fn terminate_stale(&self, _app: AppHandle<R>) -> Result<(), String> {
+            self.events.lock().unwrap().push("terminate");
+            Ok(())
+        }
+
+        async fn start(&self, _app: AppHandle<R>) -> Result<(), String> {
+            self.events.lock().unwrap().push("start");
+            self.owned
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    fn standalone_commit_fixture() -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        tauri::App<tauri::test::MockRuntime>,
+    ) {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().join("0.3.0-rc.5");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("old-core.txt"), "old working core").unwrap();
+        std::fs::write(dir.join("entry.js"), "// old entry\n").unwrap();
+        let staged = scratch.path().join("staged");
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::write(staged.join("new-core.txt"), "new pkg payload").unwrap();
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        (scratch, dir, staged, app)
+    }
+
+    #[tokio::test]
+    async fn standalone_active_slot_commit_holds_transition_and_slot_lock_through_stop() {
+        let (_scratch, dir, staged, app) = standalone_commit_fixture();
+        let service = FakePkgService::new(true);
+        *service.slot_dir.lock().unwrap() = Some(dir.clone());
+        let checked_under_locks = std::sync::atomic::AtomicBool::new(false);
+        let is_active = || {
+            let transition_held = service.transition.try_lock().is_err();
+            let slot_held = download::slot_lock(&dir).try_lock().is_err();
+            checked_under_locks.store(transition_held && slot_held, std::sync::atomic::Ordering::SeqCst);
+            true
+        };
+        commit_pkg_payload_guarded(
+            app.handle().clone(),
+            &service,
+            &staged,
+            &dir,
+            is_active,
+            dir.join("entry.js"),
+        )
+        .await
+        .unwrap();
+        assert!(checked_under_locks.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(
+            service.events(),
+            vec!["transition", "exclusive", "stop(locked)", "terminate", "start"]
+        );
+        assert!(dir.join("new-core.txt").is_file());
+        assert!(!dir.join("old-core.txt").exists());
+        assert!(service.is_owned());
+        assert!(service.transition.try_lock().is_ok());
+        assert!(download::slot_lock(&dir).try_lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn standalone_inactive_slot_commit_does_not_stop_or_activate_the_running_core() {
+        let (_scratch, dir, staged, app) = standalone_commit_fixture();
+        let service = FakePkgService::new(true);
+        *service.slot_dir.lock().unwrap() = Some(dir.clone());
+        let checked_under_locks = std::sync::atomic::AtomicBool::new(false);
+        let is_active = || {
+            let transition_held = service.transition.try_lock().is_err();
+            let slot_held = download::slot_lock(&dir).try_lock().is_err();
+            checked_under_locks.store(transition_held && slot_held, std::sync::atomic::Ordering::SeqCst);
+            false
+        };
+        commit_pkg_payload_guarded(
+            app.handle().clone(),
+            &service,
+            &staged,
+            &dir,
+            is_active,
+            dir.join("entry.js"),
+        )
+        .await
+        .unwrap();
+        assert!(checked_under_locks.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(service.events(), vec!["transition"]);
+        assert!(dir.join("new-core.txt").is_file());
+        assert!(service.is_owned());
+        assert!(download::slot_lock(&dir).try_lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn standalone_active_slot_commit_refuses_to_stop_when_exclusive_check_rejects() {
+        let (_scratch, dir, staged, app) = standalone_commit_fixture();
+        let service = FakePkgService::new(true);
+        *service.exclusive_error.lock().unwrap() = Some("CORE_IN_USE: other profile".into());
+        let error = commit_pkg_payload_guarded(
+            app.handle().clone(),
+            &service,
+            &staged,
+            &dir,
+            || true,
+            dir.join("entry.js"),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("CORE_IN_USE"), "{error}");
+        assert_eq!(service.events(), vec!["transition", "exclusive"]);
+        assert!(dir.join("old-core.txt").is_file());
+        assert!(!dir.join("new-core.txt").exists());
+        assert!(service.is_owned());
+    }
+
+    #[tokio::test]
+    async fn standalone_active_slot_commit_restarts_old_core_when_commit_fails_after_stop() {
+        let (_scratch, dir, _staged, app) = standalone_commit_fixture();
+        let missing_staged = dir.parent().unwrap().join("missing-staged");
+        let service = FakePkgService::new(true);
+        *service.slot_dir.lock().unwrap() = Some(dir.clone());
+        let error = commit_pkg_payload_guarded(
+            app.handle().clone(),
+            &service,
+            &missing_staged,
+            &dir,
+            || true,
+            dir.join("entry.js"),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("INSTALL_COMMIT_FAILED"), "{error}");
+        assert_eq!(
+            service.events(),
+            vec!["transition", "exclusive", "stop(locked)", "terminate", "start"]
+        );
+        assert!(dir.join("old-core.txt").is_file());
+        assert!(dir.join("entry.js").is_file());
+        assert!(!dir.join("new-core.txt").exists());
+        assert!(service.is_owned());
+        assert!(download::slot_lock(&dir).try_lock().is_ok());
     }
 }
