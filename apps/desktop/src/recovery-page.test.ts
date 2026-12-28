@@ -68,6 +68,26 @@ it('reports a failed retry and lets the user try again', async () => {
   dom.window.close()
 })
 
+it('re-enables retry when native reports a retryable fallback after an accepted retry', async () => {
+  const invoke = vi.fn<(command: string) => Promise<unknown>>().mockResolvedValue(undefined)
+  const dom = load(invoke)
+  const document = dom.window.document
+  const retry = document.getElementById('retry') as HTMLButtonElement
+  retry.click()
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledExactlyOnceWith('retry_harness_renderer', {}))
+  await Promise.resolve()
+  expect(retry.disabled).toBe(true)
+  expect(document.getElementById('status')?.textContent).toBe('')
+  const hook = (dom.window as unknown as { __DSH_RECOVERY_RETRY_READY__?: () => void }).__DSH_RECOVERY_RETRY_READY__
+  expect(hook).toBeTypeOf('function')
+  hook?.()
+  expect(retry.disabled).toBe(false)
+  retry.click()
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2))
+  expect(retry.disabled).toBe(true)
+  dom.window.close()
+})
+
 it('quits the application from the recovery page', async () => {
   const invoke = vi.fn<(command: string) => Promise<unknown>>().mockResolvedValue(undefined)
   const dom = load(invoke, 'en-US')

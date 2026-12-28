@@ -1236,7 +1236,7 @@ pub fn build_main_window(
         crate::desktop::window::on_new_window(app_handle.clone(), url, features)
     })?;
     let main_view: &crate::Webview = webview_window.as_ref();
-    crate::desktop::renderer_recovery::install(app, main_view, MAIN_WINDOW_LABEL)?;
+    crate::desktop::renderer_recovery::install(app, main_view, MAIN_WINDOW_LABEL);
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
@@ -1376,7 +1376,7 @@ pub fn build_shell_window(
         crate::desktop::window::on_new_window(app_handle.clone(), url, features)
     })?;
     let view: &crate::Webview = window.as_ref();
-    crate::desktop::renderer_recovery::install(app, view, window.label())?;
+    crate::desktop::renderer_recovery::install(app, view, window.label());
     #[cfg(windows)]
     apply_windows_window_icon(&window);
     apply_window_background(app, &window);

@@ -10,6 +10,7 @@ use tauri_runtime_electron::{WebviewLoadState, on_webview_load_state};
 use crate::{AppHandle, Webview};
 
 pub(crate) const RECOVERY_PAGE: &str = "recovery.html";
+const RECOVERY_RETRY_READY_SCRIPT: &str = "typeof globalThis.__DSH_RECOVERY_RETRY_READY__ === 'function' && globalThis.__DSH_RECOVERY_RETRY_READY__()";
 const DEFAULT_STABLE_WINDOW: Duration = Duration::from_secs(60);
 const DEFAULT_LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFAULT_FALLBACK_DELAY: Duration = Duration::from_secs(5);
@@ -394,15 +395,32 @@ impl RendererRecovery {
 #[derive(Default)]
 pub(crate) struct RendererRecoveries(Mutex<HashMap<String, Arc<Mutex<RendererRecovery>>>>);
 
+impl RendererRecoveries {
+    fn get(&self, label: &str) -> Option<Arc<Mutex<RendererRecovery>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get(label)
+            .cloned()
+    }
+
+    fn insert(&self, label: &str, state: Arc<Mutex<RendererRecovery>>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(label.to_owned(), state);
+    }
+
+    fn remove(&self, label: &str) -> Option<Arc<Mutex<RendererRecovery>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(label)
+    }
+}
+
 fn recovery_for(app: &AppHandle, label: &str) -> Option<Arc<Mutex<RendererRecovery>>> {
-    let registry = app.try_state::<RendererRecoveries>()?;
-    let state = registry
-        .0
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(label)
-        .cloned();
-    state
+    app.try_state::<RendererRecoveries>()?.get(label)
 }
 
 fn lock_recovery(
@@ -411,7 +429,7 @@ fn lock_recovery(
     state.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-pub(crate) fn install(app: &AppHandle, webview: &Webview, label: &str) -> tauri::Result<()> {
+pub(crate) fn install(app: &AppHandle, webview: &Webview, label: &str) {
     if app.try_state::<RendererRecoveries>().is_none() {
         app.manage(RendererRecoveries::default());
     }
@@ -420,17 +438,30 @@ pub(crate) fn install(app: &AppHandle, webview: &Webview, label: &str) -> tauri:
         let mut recovery = lock_recovery(&state);
         remember_current_document(app, &mut recovery, raw.as_str());
     }
-    app.state::<RendererRecoveries>()
-        .0
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .insert(label.to_owned(), state.clone());
+    let registry = app.state::<RendererRecoveries>();
+    registry.insert(label, state.clone());
     let app_handle = app.clone();
     let view = webview.clone();
     let owner = label.to_owned();
-    on_webview_load_state(webview, move |event| {
+    let hook = on_webview_load_state(webview, move |event| {
         handle_load_state(&app_handle, &view, &owner, &state, event);
-    })
+    });
+    settle_hook_registration(&registry, label, hook);
+}
+
+fn settle_hook_registration<E: std::fmt::Display>(
+    registry: &RendererRecoveries,
+    label: &str,
+    result: Result<(), E>,
+) -> bool {
+    let Err(error) = result else {
+        return true;
+    };
+    if let Some(state) = registry.remove(label) {
+        lock_recovery(&state).close();
+    }
+    log::warn!("[renderer-recovery] window={label} action=hook-registration-failed error={error}");
+    false
 }
 
 pub(crate) fn mark_window_closing(app: &AppHandle, label: &str) {
@@ -444,13 +475,9 @@ pub(crate) fn mark_app_exiting() {
 }
 
 pub(crate) fn forget(app: &AppHandle, label: &str) {
-    let removed = app.try_state::<RendererRecoveries>().and_then(|registry| {
-        registry
-            .0
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(label)
-    });
+    let removed = app
+        .try_state::<RendererRecoveries>()
+        .and_then(|registry| registry.remove(label));
     if let Some(state) = removed {
         lock_recovery(&state).close();
     }
@@ -529,6 +556,31 @@ fn execute_decision(
             );
             navigate_fallback(app, webview, label, state, generation);
         }
+    }
+    notify_retry_ready_if_fallback(webview, label, state);
+}
+
+fn retry_ready_script(retryable_fallback: bool, app_exiting: bool) -> Option<&'static str> {
+    (retryable_fallback && !app_exiting).then_some(RECOVERY_RETRY_READY_SCRIPT)
+}
+
+fn notify_retry_ready_if_fallback(
+    webview: &Webview,
+    label: &str,
+    state: &Arc<Mutex<RendererRecovery>>,
+) {
+    let retryable = lock_recovery(state).can_retry_from_fallback();
+    if !retryable {
+        return;
+    }
+    let Some(script) = retry_ready_script(retryable, crate::APP_EXITING.load(Ordering::SeqCst))
+    else {
+        return;
+    };
+    if let Err(error) = webview.eval(script) {
+        log::warn!(
+            "[renderer-recovery] window={label} action=retry-ready-notify-failed error={error}"
+        );
     }
 }
 
@@ -949,6 +1001,55 @@ mod tests {
         }
     }
 
+    fn exhaust_manual_retry(
+        recovery: &mut RendererRecovery,
+        now: Instant,
+        timeout: bool,
+    ) -> &'static str {
+        let generation = match &recovery.phase {
+            Phase::Loading {
+                generation,
+                target: RecoveryTarget::Document,
+                ..
+            } => *generation,
+            _ => panic!("expected manual retry loading document"),
+        };
+        let mut decision = if timeout {
+            recovery.on_timeout(generation, now)
+        } else {
+            recovery.on_load_failed(now)
+        };
+        loop {
+            match decision {
+                RecoveryDecision::Reload {
+                    generation,
+                    target: RecoveryTarget::Document,
+                    ..
+                } => {
+                    assert!(recovery.begin_scheduled(generation).is_some());
+                    decision = if timeout {
+                        recovery.on_timeout(generation, now + Duration::from_secs(30))
+                    } else {
+                        recovery.on_load_failed(now + Duration::from_secs(1))
+                    };
+                }
+                RecoveryDecision::ShowFallback { .. } => {
+                    assert_eq!(
+                        recovery.on_load_finished(now + Duration::from_secs(40), true),
+                        RecoveryDecision::Recovered {
+                            target: RecoveryTarget::Fallback,
+                            attempt: 3,
+                        }
+                    );
+                    break;
+                }
+                other => panic!("unexpected decision {other:?}"),
+            }
+        }
+        retry_ready_script(recovery.can_retry_from_fallback(), false)
+            .expect("fallback stays retryable")
+    }
+
     #[test]
     fn clean_exit_schedules_reload_and_ignores_duplicate_signal() {
         let mut recovery = state();
@@ -1227,6 +1328,64 @@ mod tests {
             (6, RecoveryTarget::Document, 1, Duration::ZERO)
         );
         assert_eq!(recovery.document_url(), Some(TOKEN_URL));
+    }
+
+    #[test]
+    fn failed_or_timed_out_manual_retry_returns_to_retryable_fallback_and_notifies_page() {
+        let now = Instant::now();
+        for timeout in [false, true] {
+            let mut recovery = state();
+            recovery.remember_document(TOKEN_URL);
+            reach_fallback(&mut recovery, now);
+            assert!(recovery.can_retry_from_fallback());
+            let generation = recovery
+                .retry_from_fallback()
+                .expect("fallback allows retry");
+            assert_eq!(generation, 5);
+            assert!(!recovery.can_retry_from_fallback());
+            let script = exhaust_manual_retry(&mut recovery, now, timeout);
+            assert_eq!(script, RECOVERY_RETRY_READY_SCRIPT);
+            assert!(recovery.can_retry_from_fallback());
+            assert_eq!(recovery.document_url(), Some(TOKEN_URL));
+            assert!(recovery.retry_from_fallback().is_some());
+        }
+    }
+
+    #[test]
+    fn retry_ready_script_is_only_dispatched_for_retryable_fallback() {
+        assert_eq!(
+            retry_ready_script(true, false),
+            Some(RECOVERY_RETRY_READY_SCRIPT)
+        );
+        assert_eq!(retry_ready_script(false, false), None);
+        assert_eq!(retry_ready_script(true, true), None);
+    }
+
+    #[test]
+    fn failed_hook_registration_rolls_back_and_closes_only_that_window() {
+        let registry = RendererRecoveries::default();
+        let existing = Arc::new(Mutex::new(state()));
+        let failed = Arc::new(Mutex::new(state()));
+        registry.insert("main", existing.clone());
+        registry.insert("settings", failed.clone());
+
+        assert!(!settle_hook_registration(
+            &registry,
+            "settings",
+            Err::<(), &str>("hook unavailable"),
+        ));
+        assert!(registry.get("settings").is_none());
+        assert!(registry.get("main").is_some());
+        assert!(matches!(lock_recovery(&failed).phase, Phase::Closed));
+        assert!(!matches!(lock_recovery(&existing).phase, Phase::Closed));
+
+        assert!(settle_hook_registration(
+            &registry,
+            "main",
+            Ok::<(), &str>(()),
+        ));
+        assert!(registry.get("main").is_some());
+        assert!(!matches!(lock_recovery(&existing).phase, Phase::Closed));
     }
 
     #[test]

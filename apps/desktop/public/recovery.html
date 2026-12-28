@@ -85,6 +85,9 @@
             console.error('[recovery] retry failed', error)
           }
         })
+        globalThis.__DSH_RECOVERY_RETRY_READY__ = () => {
+          retry.disabled = false
+        }
         quit.addEventListener('click', async () => {
           quit.disabled = true
           status.textContent = copy.quitting
