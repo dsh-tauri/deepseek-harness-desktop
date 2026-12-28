@@ -94,6 +94,7 @@ function makeToolchain(overrides: Record<string, unknown> = {}) {
   })
   return {
     mode: 'auto',
+    package_manager: 'auto',
     node: tool('node', 'C:/DSH/node/node.exe', '22.22.0'),
     npm: tool('npm', 'C:/DSH/node/npm-cli.js', '10.9.4'),
     pnpm: tool('pnpm', 'C:/DSH/pnpm/pnpm.cjs', '11.7.0'),
@@ -139,7 +140,7 @@ beforeEach(() => {
       return Promise.resolve({ enabled: false, shim_exists: false, path_registered: false, user_dsh_preserved: false, bin_dir: '', shim_path: '' })
     if (command === 'get_toolchain_status')
       return Promise.resolve(mocks.toolchainStatus)
-    if (command === 'set_tool_takeover' || command === 'set_toolchain_mode' || command === 'set_toolchain_override' || command === 'revoke_toolchain')
+    if (command === 'set_tool_takeover' || command === 'set_toolchain_mode' || command === 'set_package_manager' || command === 'set_toolchain_override' || command === 'revoke_toolchain')
       return Promise.resolve(mocks.toolchainStatus)
     if (command === 'cleanup_toolchain_path')
       return Promise.resolve([])
@@ -606,5 +607,21 @@ describe('环境面板工具接管开关', () => {
     const select = screen.getByTestId('dsh-toolchain-mode').closest('[data-slot="select"]')!.querySelector('select')!
     fireEvent.change(select, { target: { value: 'always_bundled' } })
     await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_toolchain_mode', { mode: 'always_bundled' }))
+  })
+
+  it('包管理器偏好使用选择器并在切换时保存返回状态', async () => {
+    const initial = makeToolchain()
+    const updated = makeToolchain({ package_manager: 'pnpm' })
+    mocks.toolchainStatus = initial
+    const fallback = mocks.invoke.getMockImplementation()!
+    mocks.invoke.mockImplementation((command: string, payload?: unknown) =>
+      command === 'set_package_manager' ? Promise.resolve(updated) : fallback(command, payload))
+    renderEnvironment()
+    await waitFor(() => expect(screen.getByTestId('dsh-package-manager-hint').textContent).toContain('ui.package_manager_hint'))
+    const select = screen.getByTestId('dsh-package-manager').closest('[data-slot="select"]')!.querySelector('select')!
+    expect(select.value).toBe('auto')
+    fireEvent.change(select, { target: { value: 'pnpm' } })
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_package_manager', { packageManager: 'pnpm' }))
+    await waitFor(() => expect(select.value).toBe('pnpm'))
   })
 })

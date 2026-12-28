@@ -389,6 +389,27 @@ pub async fn set_toolchain_mode(
     .map_err(|error| format!("TOOLCHAIN_UPDATE_FAILED: {error}"))?
 }
 
+#[tauri::command]
+pub async fn set_package_manager(
+    app_handle: AppHandle,
+    package_manager: String,
+) -> Result<crate::service::toolchain::ToolchainStatus, String> {
+    let normalized = config::normalize_package_manager(&package_manager);
+    if normalized != package_manager {
+        return Err(format!("PACKAGE_MANAGER_INVALID: {package_manager}"));
+    }
+    let handle = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        cli::with_cli_sync(|| {
+            apply_toolchain_setting_locked(&handle, None, |setting| {
+                setting.package_manager = normalized;
+            })
+        })
+    })
+    .await
+    .map_err(|error| format!("PACKAGE_MANAGER_UPDATE_FAILED: {error}"))?
+}
+
 /// 设置按任务/插件作用域（`default` 或档案/插件标识）的显式工具链覆盖。
 #[tauri::command]
 pub async fn set_toolchain_override(
