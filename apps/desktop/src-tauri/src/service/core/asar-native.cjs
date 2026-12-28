@@ -11,6 +11,154 @@ const workerThreads = require('node:worker_threads')
 
 const CACHE_VERSION = '2'
 const registrations = new Map()
+const NODE_PTY_WRAPPED = Symbol.for('dsh.asarNative.nodePtySpawn')
+const NODE_PTY_MARKER = 'dsh-asar-native-node-pty'
+const nodePtyPatches = new Map()
+const nodePtyCaches = new Map()
+
+function insideRoot(root, filename) {
+  const relative = path.relative(root, filename)
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+}
+
+function insideAnyRoot(roots, filename) {
+  const candidates = [path.resolve(filename)]
+  try {
+    const real = fs.realpathSync(candidates[0])
+    if (real !== candidates[0])
+      candidates.push(real)
+  }
+  catch {}
+  const expanded = []
+  for (const root of roots) {
+    const resolved = path.resolve(root)
+    expanded.push(resolved)
+    try {
+      const real = fs.realpathSync(resolved)
+      if (real !== resolved)
+        expanded.push(real)
+    }
+    catch {}
+  }
+  return candidates.some(candidate => expanded.some(root => insideRoot(root, candidate)))
+}
+
+// Linux systemd-run scope 会把 runner invocation 放在 `--` 之后；必须把预加载插在
+// 可执行文件与 runner 入口之间，而不是 systemd-run 自己的选项前面（issue #1836）。
+function rewriteLinuxScopeArguments(filename, args, inside) {
+  if (!Array.isArray(args) || typeof filename !== 'string' || path.basename(filename) !== 'systemd-run')
+    return null
+  const delimiter = args.indexOf('--')
+  if (delimiter < 0)
+    return null
+  const options = args.slice(0, delimiter)
+  if (!options.includes('--user') || !options.includes('--scope'))
+    return null
+  const program = args[delimiter + 1]
+  if (typeof program !== 'string' || path.resolve(program) !== path.resolve(process.execPath))
+    return null
+  const end = args.indexOf('--', delimiter + 2)
+  const invocation = args.slice(delimiter + 2, end < 0 ? args.length : end)
+  if (invocation.length === 0)
+    return null
+  if (!invocation.some(arg => typeof arg === 'string' && /\.[cm]?js$/.test(arg) && inside(arg)))
+    return null
+  if (invocation.includes(__filename))
+    return args
+  return [...args.slice(0, delimiter + 2), '--require', __filename, ...args.slice(delimiter + 2)]
+}
+
+// 终端 scope 直接走 node-pty 的原生 fork，不经过 child_process 包装；在 node-pty
+// 入口加载后包住它的 spawn/fork/createTerminal，沿用同一份 argv 与环境改写。
+function wrapNodePty(exports, archive, cache) {
+  if (exports === null || (typeof exports !== 'object' && typeof exports !== 'function'))
+    return exports
+  const root = path.resolve(archive)
+  if (activeNodePtyCache(root) === null)
+    activateNodePty(root, cache)
+  let patch = nodePtyPatches.get(exports)
+  if (patch === undefined) {
+    patch = { archive: root, originals: new Map(), wrappers: new Map() }
+    for (const name of ['spawn', 'fork', 'createTerminal']) {
+      const original = exports[name]
+      if (typeof original !== 'function')
+        continue
+      patch.originals.set(name, original)
+      const wrapped = function nodePtyLinuxScopeSpawn(filename, args, options, ...rest) {
+        let environment = options
+        const activeCache = activeNodePtyCache(root)
+        if (activeCache !== null && Array.isArray(args)) {
+          const rewritten = rewriteLinuxScopeArguments(filename, args, candidate => insideAnyRoot([root, activeCache], candidate))
+          if (rewritten !== null) {
+            args = rewritten
+            environment = {
+              ...(options || {}),
+              env: {
+                ...((options && options.env) || process.env),
+                DSH_CORE_ARCHIVE: root,
+                DSH_CORE_NATIVE_CACHE: activeCache,
+              },
+            }
+          }
+        }
+        return Reflect.apply(patch.originals.get(name), this, [filename, args, environment, ...rest])
+      }
+      Object.defineProperty(wrapped, NODE_PTY_WRAPPED, { value: true })
+      patch.wrappers.set(name, wrapped)
+    }
+    nodePtyPatches.set(exports, patch)
+  }
+  for (const [name, wrapped] of patch.wrappers) {
+    if (exports[name] === patch.originals.get(name) || exports[name] === wrapped)
+      exports[name] = wrapped
+  }
+  return exports
+}
+
+function activeNodePtyCache(archive) {
+  const caches = nodePtyCaches.get(archive)
+  return caches && caches.length > 0 ? caches[caches.length - 1] : null
+}
+
+function activateNodePty(archive, cache) {
+  const root = path.resolve(archive)
+  const resolvedCache = path.resolve(cache)
+  const caches = nodePtyCaches.get(root) ?? []
+  if (!caches.includes(resolvedCache))
+    caches.push(resolvedCache)
+  nodePtyCaches.set(root, caches)
+  for (const [exports, patch] of nodePtyPatches) {
+    if (patch.archive !== root)
+      continue
+    for (const [name, wrapped] of patch.wrappers) {
+      if (exports[name] === patch.originals.get(name) || exports[name] === wrapped)
+        exports[name] = wrapped
+    }
+  }
+}
+
+function deactivateNodePty(archive, cache) {
+  const root = path.resolve(archive)
+  const resolvedCache = path.resolve(cache)
+  const caches = nodePtyCaches.get(root)
+  if (caches !== undefined) {
+    const index = caches.lastIndexOf(resolvedCache)
+    if (index >= 0)
+      caches.splice(index, 1)
+    if (caches.length === 0)
+      nodePtyCaches.delete(root)
+  }
+  if (activeNodePtyCache(root) !== null)
+    return
+  for (const [exports, patch] of nodePtyPatches) {
+    if (patch.archive !== root)
+      continue
+    for (const [name, wrapped] of patch.wrappers) {
+      if (exports[name] === wrapped)
+        exports[name] = patch.originals.get(name)
+    }
+  }
+}
 
 // 目录联接和符号链接让同一个归档、缓存、模块同时存在两种写法。按真实路径归一再比较，
 // 否则本机 C:\Users\<user>\AppData\Roaming\dsh-tauri 指向 E:\DSH-Tauri-data 时，
@@ -452,6 +600,27 @@ module.exports = function registerNativePackages(archive, cache) {
       refuseElectronLinuxSharp(root)
       return { ...result, url: pathToFileURL(path.join(materialize(root), path.relative(root, path.join(archive, entry)))).href }
     },
+    load(url, context, nextLoad) {
+      const result = nextLoad(url, context)
+      if (result.format != null && result.format !== 'commonjs')
+        return result
+      if (!url.startsWith('file:'))
+        return result
+      if (typeof result.source !== 'string' && !Buffer.isBuffer(result.source))
+        return result
+      const filename = fileURLToPath(url)
+      const cacheEntry = inCache(filename)
+      const entry = cacheEntry ?? inArchive(filename)
+      if (entry === null || !isNodePtyEntry(cacheEntry === null ? archive : cache, entry))
+        return result
+      const source = typeof result.source === 'string' ? result.source : result.source.toString('utf8')
+      if (source.includes(NODE_PTY_MARKER))
+        return result
+      return {
+        ...result,
+        source: `${source}\n;require(${JSON.stringify(__filename)}).wrapNodePty(module.exports, ${JSON.stringify(archive)}, ${JSON.stringify(cache)}); // ${NODE_PTY_MARKER}\n`,
+      }
+    },
   })
 
   function inside(filename) {
@@ -471,6 +640,35 @@ module.exports = function registerNativePackages(archive, cache) {
 
   function environment(options) {
     return { ...options, env: { ...(options.env || process.env), DSH_CORE_ARCHIVE: archive, DSH_CORE_NATIVE_CACHE: cache } }
+  }
+
+  const nodePtyMains = new Map()
+  function isNodePtyEntry(root, entry) {
+    const parts = entry.split(path.sep)
+    for (let index = parts.length - 2; index >= 0; index--) {
+      if (parts[index] !== 'node_modules' || parts[index + 1] !== 'node-pty')
+        continue
+      const rest = parts.slice(index + 2)
+      if (rest.length === 0)
+        return false
+      const packagePath = path.join(...parts.slice(0, index + 2))
+      const manifestKey = `${root}\0${packagePath}`
+      let main = nodePtyMains.get(manifestKey)
+      if (main === undefined) {
+        main = 'index.js'
+        try {
+          const manifest = JSON.parse(fs.readFileSync(path.join(root, packagePath, 'package.json'), 'utf8'))
+          if (typeof manifest.main === 'string')
+            main = manifest.main
+        }
+        catch {}
+        nodePtyMains.set(manifestKey, main)
+      }
+      const normalized = path.normalize(main).replace(/^[\\/]+/, '').replace(/^\.[\\/]/, '')
+      const relative = rest.join(path.sep)
+      return relative === normalized || relative === `${normalized}.js` || relative === path.join(normalized, 'index.js')
+    }
+    return false
   }
 
   function wrapChildProcess(name, method) {
@@ -496,10 +694,19 @@ module.exports = function registerNativePackages(archive, cache) {
         rest[0] = environment(rest[0] || {})
       }
       else {
-        const entry = inArchive(filename)
-        const root = entry === null ? null : packageRoot(entry)
-        if (root)
-          filename = path.join(materialize(root), path.relative(root, path.join(archive, entry)))
+        const rewritten = Array.isArray(args) ? rewriteLinuxScopeArguments(filename, args, inside) : null
+        if (rewritten !== null) {
+          args = rewritten
+          if (typeof rest[0] === 'function')
+            rest.unshift({})
+          rest[0] = environment(rest[0] || {})
+        }
+        else {
+          const entry = inArchive(filename)
+          const root = entry === null ? null : packageRoot(entry)
+          if (root)
+            filename = path.join(materialize(root), path.relative(root, path.join(archive, entry)))
+        }
       }
       return Reflect.apply(method, this, [filename, args, ...rest])
     }
@@ -576,6 +783,7 @@ module.exports = function registerNativePackages(archive, cache) {
       if (previousCache === undefined)
         delete process.env.DSH_CORE_NATIVE_CACHE
       else process.env.DSH_CORE_NATIVE_CACHE = previousCache
+      deactivateNodePty(archive, cache)
       // 联接可能已经改指向，缓存下来的真实路径不能跨注册沿用。
       realpaths.clear()
       for (const [name, value] of registrations) {
@@ -584,11 +792,13 @@ module.exports = function registerNativePackages(archive, cache) {
       }
     },
   }
+  activateNodePty(archive, cache)
   registrations.set(key, registration)
   registrations.set(requested, registration)
   return registration
 }
 module.exports.guardElectronLinuxSharp = guardElectronLinuxSharp
+module.exports.wrapNodePty = wrapNodePty
 
 if (process.env.DSH_CORE_ARCHIVE && process.env.DSH_CORE_NATIVE_CACHE) {
   module.exports(process.env.DSH_CORE_ARCHIVE, process.env.DSH_CORE_NATIVE_CACHE)
