@@ -1,6 +1,7 @@
 use std::{
     ffi::OsString,
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::LazyLock,
@@ -170,23 +171,86 @@ pub(crate) fn diagnostic_line(
     )
 }
 
-static SENSITIVE_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    vec![
-        Regex::new(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}").unwrap(),
-        Regex::new(
-            r#"(?i)([?&](?:token|access_token|refresh_token|key|api_key|secret|password|passwd|auth|sig|signature)=)[^&\s"'<>]+"#,
-        )
-        .unwrap(),
-        Regex::new(
-            r#"(?i)((?:"|')?(?:token|access_token|refresh_token|secret|password|passwd|api_key|apikey|authorization)(?:"|')?\s*[:=]\s*["']?)[^"',}\s]+"#,
-        )
-        .unwrap(),
-    ]
+static AUTHORIZATION_HEADER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)((?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+").unwrap()
 });
+static BEARER_TOKEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}").unwrap());
+static URL_QUERY_SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)([?&](?:token|access_token|refresh_token|key|api_key|secret|password|passwd|auth|sig|signature)=)[^&\s"'<>]+"#,
+    )
+    .unwrap()
+});
+static URL_USERINFO_SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)([a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+(@)").unwrap()
+});
+static SENSITIVE_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)((?:"|')?(?:access_token|access-token|refresh_token|refresh-token|client_secret|client-secret|private_key|private-key|api_key|api-key|apikey|authorization|x-api-key|x-auth-token|password|passwd|secret|token)(?:"|')?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^&,}\r\n]+)"#,
+    )
+    .unwrap()
+});
+const STDERR_DIAGNOSTIC_HINTS: &[&str] = &[
+    "error",
+    "fatal",
+    "panic",
+    "abort",
+    "crash",
+    "signal",
+    "segv",
+    "segmentation",
+    "exception",
+    "assert",
+    "fail",
+    "cannot",
+    "unable",
+    "missing",
+    "refused",
+    "denied",
+    "timeout",
+    "killed",
+    "terminated",
+    "exited",
+    "exit code",
+    "uncaught",
+    "unhandled",
+    "enoent",
+    "eacces",
+    "eperm",
+    "err_",
+    "warn",
+    "check failed",
+    "illegal instruction",
+    "bus error",
+    "sigkill",
+    "sigterm",
+    "sigsegv",
+    "out of memory",
+    "oom",
+];
+
+fn is_diagnostic_stderr(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    STDERR_DIAGNOSTIC_HINTS
+        .iter()
+        .any(|hint| lower.contains(hint))
+}
 
 pub(crate) fn redact_line(line: &str) -> String {
+    if line.contains("PRIVATE KEY-----") {
+        return "<redacted pem>".into();
+    }
     let mut out = line.to_string();
-    for pattern in SENSITIVE_PATTERNS.iter() {
+    out = URL_USERINFO_SECRET
+        .replace_all(&out, "${1}<redacted>${2}")
+        .into_owned();
+    for pattern in [
+        &*AUTHORIZATION_HEADER,
+        &*BEARER_TOKEN,
+        &*URL_QUERY_SECRET,
+        &*SENSITIVE_ASSIGNMENT,
+    ] {
         out = pattern.replace_all(&out, "${1}<redacted>").into_owned();
     }
     out
@@ -215,6 +279,7 @@ pub(crate) fn sanitize_stderr_tail(lines: &[String]) -> Vec<String> {
         .map(|line| line.trim_end())
         .filter(|line| !line.is_empty() && !is_stderr_noise(line))
         .map(redact_line)
+        .filter(|line| is_diagnostic_stderr(line))
         .map(|line| truncate_chars(&line, STDERR_TAIL_LINE_CHARS))
         .take(STDERR_TAIL_LINES)
         .collect();
@@ -255,6 +320,7 @@ pub(crate) enum RecoverySkip {
     Exiting,
     Unstable,
     BudgetExhausted,
+    StateUnreadable,
 }
 
 impl RecoverySkip {
@@ -266,11 +332,12 @@ impl RecoverySkip {
             Self::Exiting => "exiting",
             Self::Unstable => "unstable",
             Self::BudgetExhausted => "budget-exhausted",
+            Self::StateUnreadable => "state-unreadable",
         }
     }
 }
 
-pub(crate) fn decide_recovery(
+fn plan_recovery(
     installed: bool,
     unexpected: bool,
     exit_requested: bool,
@@ -278,7 +345,7 @@ pub(crate) fn decide_recovery(
     disabled: bool,
     uptime: Duration,
     now_ms: u64,
-    history: &[u64],
+    history: Result<&[u64], &str>,
 ) -> RecoveryAction {
     if disabled {
         return RecoveryAction::Skip(RecoverySkip::Disabled);
@@ -295,6 +362,9 @@ pub(crate) fn decide_recovery(
     if uptime < RECOVERY_MIN_UPTIME {
         return RecoveryAction::Skip(RecoverySkip::Unstable);
     }
+    let Ok(history) = history else {
+        return RecoveryAction::Skip(RecoverySkip::StateUnreadable);
+    };
     let recent = history
         .iter()
         .filter(|stamp| now_ms.saturating_sub(**stamp) <= RECOVERY_WINDOW_MS)
@@ -305,6 +375,28 @@ pub(crate) fn decide_recovery(
     RecoveryAction::Restart {
         attempt: recent + 1,
     }
+}
+
+pub(crate) fn decide_recovery(
+    installed: bool,
+    unexpected: bool,
+    exit_requested: bool,
+    app_exiting: bool,
+    disabled: bool,
+    uptime: Duration,
+    now_ms: u64,
+    history: &[u64],
+) -> RecoveryAction {
+    plan_recovery(
+        installed,
+        unexpected,
+        exit_requested,
+        app_exiting,
+        disabled,
+        uptime,
+        now_ms,
+        Ok(history),
+    )
 }
 
 fn now_ms() -> u64 {
@@ -318,23 +410,26 @@ fn state_path(app: &AppHandle) -> PathBuf {
     crate::config::get_base_dir(app).join(RECOVERY_STATE_FILE)
 }
 
-fn read_history(path: &Path) -> Vec<u64> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return Vec::new();
+fn read_history(path: &Path) -> Result<Vec<u64>, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("UI_RECOVERY_STATE_READ_FAILED: {error}")),
     };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Vec::new();
-    };
-    value
+    let value = serde_json::from_str::<serde_json::Value>(&text)
+        .map_err(|error| format!("UI_RECOVERY_STATE_INVALID: {error}"))?;
+    let restarts = value
         .get("restarts")
         .and_then(|restarts| restarts.as_array())
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_u64())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default()
+        .ok_or_else(|| "UI_RECOVERY_STATE_INVALID: missing restarts array".to_string())?;
+    let mut history = Vec::with_capacity(restarts.len());
+    for item in restarts {
+        let stamp = item
+            .as_u64()
+            .ok_or_else(|| "UI_RECOVERY_STATE_INVALID: non-integer restart timestamp".to_string())?;
+        history.push(stamp);
+    }
+    Ok(history)
 }
 
 fn write_history(path: &Path, history: &[u64]) -> std::io::Result<()> {
@@ -343,19 +438,52 @@ fn write_history(path: &Path, history: &[u64]) -> std::io::Result<()> {
     }
     let body = serde_json::json!({ "restarts": history }).to_string();
     let temp = path.with_extension(format!("tmp-{}", std::process::id()));
-    fs::write(&temp, &body)?;
+    let mut file = fs::File::create(&temp)?;
+    file.write_all(body.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     match fs::rename(&temp, path) {
         Ok(()) => Ok(()),
         Err(_) => {
             let _ = fs::remove_file(&temp);
-            fs::write(path, body)
+            let mut file = fs::File::create(path)?;
+            file.write_all(body.as_bytes())?;
+            file.sync_all()
         }
     }
 }
 
+fn recent_history(history: &[u64], now: u64) -> Vec<u64> {
+    history
+        .iter()
+        .copied()
+        .filter(|stamp| now.saturating_sub(*stamp) <= RECOVERY_WINDOW_MS)
+        .collect()
+}
+
+#[derive(Debug)]
+enum RecoveryStartError {
+    StateWrite(String),
+    Spawn(String),
+}
+
+fn start_recovery(
+    path: &Path,
+    history: &[u64],
+    now: u64,
+    spawn: impl FnOnce() -> Result<u32, String>,
+) -> Result<u32, RecoveryStartError> {
+    let mut updated = recent_history(history, now);
+    updated.push(now);
+    write_history(path, &updated).map_err(|error| {
+        RecoveryStartError::StateWrite(format!("UI_RECOVERY_STATE_WRITE_FAILED: {error}"))
+    })?;
+    spawn().map_err(RecoveryStartError::Spawn)
+}
+
 fn spawn_replacement() -> Result<u32, String> {
     let executable = std::env::current_exe()
-        .map_err(|error| format!("current executable unavailable: {error}"))?;
+        .map_err(|error| format!("UI_RECOVERY_EXECUTABLE_FAILED: {error}"))?;
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let mut command = Command::new(&executable);
     command
@@ -389,7 +517,7 @@ fn spawn_replacement() -> Result<u32, String> {
         );
         let child = match command.spawn() {
             Ok(child) => child,
-            Err(_) => {
+            Err(initial) => {
                 let mut retry = Command::new(&executable);
                 retry
                     .args(&args)
@@ -398,14 +526,18 @@ fn spawn_replacement() -> Result<u32, String> {
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-                retry.spawn().map_err(|error| error.to_string())?
+                retry.spawn().map_err(|error| {
+                    format!("UI_RECOVERY_SPAWN_FAILED: initial={initial}; retry={error}")
+                })?
             }
         };
         return Ok(child.id());
     }
     #[cfg(not(windows))]
     {
-        let child = command.spawn().map_err(|error| error.to_string())?;
+        let child = command
+            .spawn()
+            .map_err(|error| format!("UI_RECOVERY_SPAWN_FAILED: {error}"))?;
         Ok(child.id())
     }
 }
@@ -434,7 +566,8 @@ pub(crate) fn maybe_recover_ui(
         .is_some_and(|value| !value.is_empty() && value != "0");
     let path = state_path(app);
     let history = read_history(&path);
-    let action = decide_recovery(
+    let state_error = history.as_ref().err().cloned();
+    let action = plan_recovery(
         facts.installed,
         !facts.stop_on_exit,
         facts.exit_requested,
@@ -442,33 +575,32 @@ pub(crate) fn maybe_recover_ui(
         disabled,
         facts.uptime,
         now,
-        &history,
+        match &history {
+            Ok(value) => Ok(value.as_slice()),
+            Err(error) => Err(error.as_str()),
+        },
     );
     let classification = classify(facts, diagnostics);
     match action {
         RecoveryAction::Restart { attempt } => {
-            let mut updated: Vec<u64> = history
-                .into_iter()
-                .filter(|stamp| now.saturating_sub(*stamp) <= RECOVERY_WINDOW_MS)
-                .collect();
-            updated.push(now);
-            match spawn_replacement() {
+            let recorded = history.unwrap_or_default();
+            match start_recovery(&path, &recorded, now, spawn_replacement) {
                 Ok(pid) => {
-                    if let Err(error) = write_history(&path, &updated) {
-                        log::warn!(
-                            "UI_EXIT_RECOVERY: action=restart mode={} attempt={attempt} state_write_failed={error} child_pid={pid}",
-                            classification.mode.as_str()
-                        );
-                    } else {
-                        log::warn!(
-                            "UI_EXIT_RECOVERY: action=restart mode={} attempt={attempt} max={RECOVERY_MAX_ATTEMPTS} window_ms={RECOVERY_WINDOW_MS} child_pid={pid}",
-                            classification.mode.as_str()
-                        );
-                    }
-                }
-                Err(error) => {
                     log::warn!(
-                        "UI_EXIT_RECOVERY: action=failed mode={} attempt={attempt} error={error}",
+                        "UI_EXIT_RECOVERY: action=relaunch_requested mode={} attempt={attempt} max={RECOVERY_MAX_ATTEMPTS} window_ms={RECOVERY_WINDOW_MS} budget_persisted=true handoff=unverified child_pid={pid}",
+                        classification.mode.as_str()
+                    );
+                }
+                Err(RecoveryStartError::StateWrite(error)) => {
+                    log::warn!(
+                        "UI_EXIT_RECOVERY: action=failed mode={} attempt={attempt} phase=budget_persist error={error}",
+                        classification.mode.as_str()
+                    );
+                    notify_recovery_failed(app);
+                }
+                Err(RecoveryStartError::Spawn(error)) => {
+                    log::warn!(
+                        "UI_EXIT_RECOVERY: action=failed mode={} attempt={attempt} phase=spawn error={error}",
                         classification.mode.as_str()
                     );
                     notify_recovery_failed(app);
@@ -477,11 +609,12 @@ pub(crate) fn maybe_recover_ui(
         }
         RecoveryAction::Skip(skip) => {
             log::warn!(
-                "UI_EXIT_RECOVERY: action=skipped mode={} reason={}",
+                "UI_EXIT_RECOVERY: action=skipped mode={} reason={} state_error={}",
                 classification.mode.as_str(),
-                skip.as_str()
+                skip.as_str(),
+                state_error.as_deref().unwrap_or("none")
             );
-            if matches!(skip, RecoverySkip::BudgetExhausted) {
+            if matches!(skip, RecoverySkip::BudgetExhausted | RecoverySkip::StateUnreadable) {
                 notify_recovery_failed(app);
             }
         }
@@ -653,31 +786,64 @@ mod tests {
 
     #[test]
     fn stderr_tail_redacts_credentials_filters_noise_and_keeps_newest_lines() {
-        let mut lines: Vec<String> = (0..20).map(|index| format!("tail-line-{index}")).collect();
+        let mut lines: Vec<String> = (0..20)
+            .map(|index| format!("ERROR tail-line-{index}"))
+            .collect();
         lines.extend([
-            "https://host/path?token=super-secret-value&x=1".to_string(),
-            "Authorization: Bearer abcdefghijklmnop123456".to_string(),
-            "{\"api_key\":\"json-secret\",\"other\":\"kept\"}".to_string(),
+            "ERROR request failed https://host/path?token=super-secret-value&x=1".to_string(),
+            "ERROR request failed https://alice:url-password@host/path".to_string(),
+            "ERROR Authorization: Basic dXNlcjpwYXNz".to_string(),
+            "ERROR Authorization: Bearer abcdefghijklmnop123456".to_string(),
+            "ERROR config {\"password\":\"correct horse battery staple\",\"api_key\":\"json-secret\",\"other\":\"kept\"}".to_string(),
+            "ERROR headers X-Api-Key: sk-live-secret123".to_string(),
+            "free text without diagnostics: alice typed her private note here".to_string(),
             "Xlib:  extension \"XFree86-VidModeExtension\" missing on display \":99\".".to_string(),
             "EGL Driver message (Error) eglGetMscRateANGLE: glXGetMscRateOML failed.".to_string(),
-            format!("long-line-{}", "x".repeat(500)),
+            format!("ERROR long-line-{}", "x".repeat(500)),
         ]);
         let sanitized = sanitize_stderr_tail(&lines);
         assert!(sanitized.len() <= STDERR_TAIL_LINES);
         let joined = sanitized.join("\n");
         assert!(!joined.contains("super-secret-value"));
+        assert!(!joined.contains("url-password"));
+        assert!(!joined.contains("dXNlcjpwYXNz"));
         assert!(!joined.contains("abcdefghijklmnop123456"));
+        assert!(!joined.contains("correct horse"));
+        assert!(!joined.contains("battery"));
         assert!(!joined.contains("json-secret"));
+        assert!(!joined.contains("sk-live-secret123"));
+        assert!(!joined.contains("private note"));
         assert!(joined.contains("<redacted>"));
         assert!(!joined.contains("eglGetMscRateANGLE"));
         assert!(!joined.contains("XFree86-VidModeExtension"));
-        assert!(joined.contains("tail-line-19"));
-        assert!(!joined.contains("tail-line-0"));
-        assert!(joined.contains("\"other\":\"kept\"") || joined.contains("kept"));
+        assert!(joined.contains("ERROR tail-line-19"));
+        assert!(!joined.contains("ERROR tail-line-0"));
+        assert!(joined.contains("\"other\":\"kept\""));
+        assert!(joined.contains("ERROR long-line-"));
         assert!(
             sanitized
                 .iter()
                 .all(|line| line.chars().count() <= STDERR_TAIL_LINE_CHARS)
+        );
+        assert_eq!(
+            redact_line("Authorization: Basic dXNlcjpwYXNz"),
+            "Authorization: <redacted>"
+        );
+        assert_eq!(
+            redact_line("{\"password\":\"my secret words\",\"other\":\"kept\"}"),
+            "{\"password\":<redacted>,\"other\":\"kept\"}"
+        );
+        assert_eq!(
+            redact_line("secret=two words here&next=kept"),
+            "secret=<redacted>&next=kept"
+        );
+        assert_eq!(
+            redact_line("https://alice:url-password@host/path"),
+            "https://alice:<redacted>@host/path"
+        );
+        assert_eq!(
+            redact_line("-----BEGIN PRIVATE KEY-----abcdef"),
+            "<redacted pem>"
         );
     }
 
@@ -750,11 +916,96 @@ mod tests {
     fn recovery_history_round_trips_through_the_state_file() {
         let root = tempfile::tempdir().unwrap();
         let path: PathBuf = root.path().join("ui-exit-recovery.json");
-        assert!(read_history(&path).is_empty());
+        assert_eq!(read_history(&path).unwrap(), Vec::<u64>::new());
         write_history(&path, &[111, 222]).unwrap();
-        assert_eq!(read_history(&path), vec![111, 222]);
+        assert_eq!(read_history(&path).unwrap(), vec![111, 222]);
         fs::write(&path, "not-json").unwrap();
-        assert!(read_history(&path).is_empty());
+        assert!(read_history(&path).is_err());
+        fs::write(&path, "{\"restarts\":[111,\"bad\"]}").unwrap();
+        assert!(read_history(&path).is_err());
+        fs::write(&path, "{\"other\":[]}").unwrap();
+        assert!(read_history(&path).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(read_history(&path).is_err());
+    }
+
+    #[test]
+    fn recovery_refuses_unreadable_or_corrupt_state_without_blocking_normal_skips() {
+        let now = 1_000_000_000;
+        let uptime = Duration::from_secs(120);
+        let eligible = |history| {
+            plan_recovery(true, true, false, false, false, uptime, now, history)
+        };
+        assert_eq!(
+            eligible(Err("UI_RECOVERY_STATE_INVALID: broken")),
+            RecoveryAction::Skip(RecoverySkip::StateUnreadable)
+        );
+        assert_eq!(
+            plan_recovery(
+                true,
+                true,
+                true,
+                false,
+                false,
+                uptime,
+                now,
+                Err("UI_RECOVERY_STATE_INVALID: broken")
+            ),
+            RecoveryAction::Skip(RecoverySkip::NotUnexpected)
+        );
+        assert_eq!(
+            plan_recovery(
+                true,
+                true,
+                false,
+                false,
+                false,
+                Duration::from_secs(5),
+                now,
+                Err("UI_RECOVERY_STATE_INVALID: broken")
+            ),
+            RecoveryAction::Skip(RecoverySkip::Unstable)
+        );
+        assert_eq!(
+            plan_recovery(
+                false,
+                true,
+                false,
+                false,
+                false,
+                uptime,
+                now,
+                Err("UI_RECOVERY_STATE_INVALID: broken")
+            ),
+            RecoveryAction::Skip(RecoverySkip::NotInstalled)
+        );
+    }
+
+    #[test]
+    fn recovery_persists_budget_before_spawn_and_never_spawns_when_persistence_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let path: PathBuf = root.path().join("ui-exit-recovery.json");
+        let now = 1_000_000_000;
+        let mut observed_on_disk = Vec::new();
+        let pid = start_recovery(&path, &[now - 60_000, now - RECOVERY_WINDOW_MS - 1], now, || {
+            observed_on_disk = read_history(&path).unwrap();
+            Ok(4242)
+        })
+        .unwrap();
+        assert_eq!(pid, 4242);
+        assert_eq!(observed_on_disk, vec![now - 60_000, now]);
+        assert_eq!(read_history(&path).unwrap(), vec![now - 60_000, now]);
+
+        let blocked = root.path().join("blocked-state");
+        fs::create_dir(&blocked).unwrap();
+        let mut spawned = false;
+        let result = start_recovery(&blocked, &[], now, || {
+            spawned = true;
+            Ok(99)
+        });
+        assert!(matches!(result, Err(RecoveryStartError::StateWrite(_))));
+        assert!(!spawned);
     }
 
     #[test]
