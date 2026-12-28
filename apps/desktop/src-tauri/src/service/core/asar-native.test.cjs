@@ -270,6 +270,33 @@ test('directory core guard stops refusing once deregistered', (t) => {
   assert.equal(f.load('@img/sharp-linux-x64/package.json').name, '@img/sharp-linux-x64')
 })
 
+test('directory core sharp loader falls back to WebAssembly after the guarded native rejection', (t) => {
+  const f = directoryFixture(t)
+  f.write('node_modules/@img/sharp-linux-x64/sharp.node', 'prebuilt binary')
+  f.write('node_modules/@img/sharp-wasm32/package.json', JSON.stringify({
+    name: '@img/sharp-wasm32',
+    version: '0.35.5',
+    exports: { './sharp.node': './index.cjs', './package': './package.json' },
+  }))
+  f.write('node_modules/@img/sharp-wasm32/index.cjs', 'module.exports = () => "wasm decoder"')
+  runtimeVariant(t, 'linux', '44.7.0')
+  const guard = register.guardElectronLinuxSharp()
+  t.after(() => guard.deregister())
+  let sharp
+  const errors = []
+  try {
+    sharp = f.load('@img/sharp-linux-x64/sharp.node')
+  }
+  catch (error) {
+    errors.push(error)
+  }
+  assert.equal(sharp, undefined)
+  assert.equal(errors[0].code, 'ERR_DSH_SHARP_ELECTRON_LINUX')
+  sharp = f.load('@img/sharp-wasm32/sharp.node')
+  assert.equal(sharp(), 'wasm decoder')
+  assert.equal(f.load('@img/sharp-wasm32/package').version, '0.35.5')
+})
+
 test('pure JavaScript parent remains archived when only a nested dependency is native', (t) => {
   const f = fixture(t)
   f.write('node_modules/outer/index.js', 'module.exports = __dirname')

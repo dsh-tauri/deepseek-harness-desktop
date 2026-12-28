@@ -1,7 +1,7 @@
 use crate::AppHandle;
 use crate::config;
 use crate::service::download::{self, npm};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::process::Command;
 
@@ -90,15 +90,7 @@ pub(crate) async fn install_into_with_registry(
             dir.display()
         ));
     }
-    let node = crate::service::workflow::electron_executable(app)?;
-    let bundled_pnpm = config::get_pnpm_binary_path(app);
-    let (program, prefix) = if bundled_pnpm.is_file() {
-        (node.clone(), Some(bundled_pnpm))
-    } else if let Some(user_pnpm) = crate::service::cli::find_user_pnpm(app) {
-        (user_pnpm, None)
-    } else {
-        return Err("PNPM_MISSING: pnpm is required to install the core".to_string());
-    };
+    let pnpm = resolve_pnpm(app)?;
     std::fs::create_dir_all(dir).map_err(|error| format!("CORE_INSTALL_DIR_FAILED: {error}"))?;
     let manifest = dir.join(config::DSH_MANIFEST_RELATIVE);
     if !manifest.is_file() {
@@ -119,23 +111,75 @@ pub(crate) async fn install_into_with_registry(
         format!("pnpm add {spec} in {}", dir.display()),
     );
 
+    let args = vec![
+        spec.clone(),
+        "--config.confirmModulesPurge=false".to_string(),
+        "--reporter=append-only".to_string(),
+    ];
+    run_pnpm_add(app, &pnpm, dir, registry, &args).await?;
+    if let Err(error) = super::sharp::ensure_linux_sharp_fallback(app, dir, registry).await {
+        log::warn!("{error}");
+    }
+
+    tracker.update(90.0, format!("Core {version} installed"), String::new());
+    if !config::core_entry_exists(&config::dsh_binary_at(dir, app)) {
+        return Err(format!(
+            "CORE_INSTALL_INCOMPLETE: {version} installed without a runnable entry"
+        ));
+    }
+    tracker.end_phase();
+    Ok(())
+}
+
+pub(super) struct PnpmRuntime {
+    node: PathBuf,
+    program: PathBuf,
+    prefix: Option<PathBuf>,
+}
+
+pub(super) fn resolve_pnpm(app: &AppHandle) -> Result<PnpmRuntime, String> {
+    let node = crate::service::workflow::electron_executable(app)?;
+    let bundled_pnpm = config::get_pnpm_binary_path(app);
+    if bundled_pnpm.is_file() {
+        Ok(PnpmRuntime {
+            program: node.clone(),
+            node,
+            prefix: Some(bundled_pnpm),
+        })
+    } else if let Some(user_pnpm) = crate::service::cli::find_user_pnpm(app) {
+        Ok(PnpmRuntime {
+            node,
+            program: user_pnpm,
+            prefix: None,
+        })
+    } else {
+        Err("PNPM_MISSING: pnpm is required to install the core".to_string())
+    }
+}
+
+pub(super) async fn run_pnpm_add(
+    app: &AppHandle,
+    pnpm: &PnpmRuntime,
+    dir: &Path,
+    registry: &str,
+    args: &[String],
+) -> Result<(), String> {
     let proxy_setting = config::get_store_dat_setting(app);
     let proxy_env =
         config::proxy::proxy_child_env(&proxy_setting.proxy_url, proxy_setting.service_host());
-    let mut command = Command::new(&program);
-    if let Some(pnpm) = &prefix {
-        command.arg(pnpm);
+    let mut command = Command::new(&pnpm.program);
+    if let Some(prefix) = &pnpm.prefix {
+        command.arg(prefix);
     }
     command
         .arg("add")
-        .arg(&spec)
-        .arg("--config.confirmModulesPurge=false")
-        .arg("--reporter=append-only")
+        .args(args)
         .current_dir(dir)
         .env("ELECTRON_RUN_AS_NODE", "1")
         .env("npm_config_registry", registry)
         .env("pnpm_config_registry", registry)
-        .env_remove("NODE_OPTIONS");
+        .env_remove("NODE_OPTIONS")
+        .kill_on_drop(true);
     for (key, value) in proxy_env {
         command.env(key, value);
     }
@@ -149,7 +193,7 @@ pub(crate) async fn install_into_with_registry(
         .try_clone()
         .map_err(|error| format!("CORE_INSTALL_LOG_FAILED: {error}"))?;
     let shim = if !system_node_available(app) {
-        Some(create_node_shim(&node)?)
+        Some(create_node_shim(&pnpm.node)?)
     } else {
         None
     };
@@ -158,7 +202,7 @@ pub(crate) async fn install_into_with_registry(
         if let Some(shim) = &shim {
             entries.push(shim.path().to_path_buf());
         }
-        if let Some(parent) = program.parent() {
+        if let Some(parent) = pnpm.program.parent() {
             entries.push(parent.to_path_buf());
         }
         entries.extend(std::env::split_paths(&path));
@@ -193,14 +237,6 @@ pub(crate) async fn install_into_with_registry(
             output_tail(&output, b"")
         ));
     }
-
-    tracker.update(90.0, format!("Core {version} installed"), String::new());
-    if !config::core_entry_exists(&config::dsh_binary_at(dir, app)) {
-        return Err(format!(
-            "CORE_INSTALL_INCOMPLETE: {version} installed without a runnable entry"
-        ));
-    }
-    tracker.end_phase();
     Ok(())
 }
 

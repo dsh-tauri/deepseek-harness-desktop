@@ -3,6 +3,7 @@ mod legacy;
 mod local;
 mod native;
 mod runtime;
+mod sharp;
 mod source;
 mod version;
 

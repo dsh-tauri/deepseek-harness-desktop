@@ -47,7 +47,14 @@ pub(crate) async fn prepare_active_runtime(app_handle: &AppHandle) -> Result<(),
         core_root: &core_root,
         core_binary: &core_binary,
         profile: &profile,
-    })
+    })?;
+    let registry = crate::service::download::npm::registry_base(app_handle);
+    if let Err(error) =
+        super::sharp::ensure_linux_sharp_fallback(app_handle, &core_root, &registry).await
+    {
+        log::warn!("{error}");
+    }
+    Ok(())
 }
 
 fn prune_stale_core_packages_at(profile: &Path, core_root: &Path) -> Result<(), String> {
@@ -400,7 +407,7 @@ fn valid_package_component(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-@".contains(&byte))
 }
 
-fn read_package_version(path: &Path) -> Option<String> {
+pub(super) fn read_package_version(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let value = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
     value
