@@ -11,7 +11,7 @@ const { promisify } = require('node:util')
 const workerThreads = require('node:worker_threads')
 
 const CACHE_VERSION = '2'
-const CUA_ANIMATOR_CACHE_VERSION = '1'
+const CUA_ANIMATOR_CACHE_VERSION = '2'
 const registrations = new Map()
 const NODE_PTY_WRAPPED = Symbol.for('dsh.asarNative.nodePtySpawn')
 const NODE_PTY_MARKER = 'dsh-asar-native-node-pty'
@@ -164,6 +164,26 @@ function deactivateNodePty(archive, cache) {
 
 const CUA_ANIMATOR_PACKAGE = '@deepseek-ai/dsh-cua-animations'
 
+function updateAnimatorDigest(hash, directory, prefix = '') {
+  const entries = fs.readdirSync(directory, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+  for (const entry of entries) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name
+    const filename = path.join(directory, entry.name)
+    if (entry.isDirectory()) {
+      updateAnimatorDigest(hash, filename, relative)
+    }
+    else if (entry.isFile()) {
+      hash.update(`file\0${relative}\0`)
+      hash.update(fs.readFileSync(filename))
+      hash.update('\0')
+    }
+    else {
+      throw new Error(`animator resource contains unsupported entry: ${filename}`)
+    }
+  }
+}
+
 function readCuaAnimatorSource() {
   const root = process.env.DSH_CUA_ANIMATOR_DIR
   if (!root)
@@ -173,7 +193,8 @@ function readCuaAnimatorSource() {
   const target = `${process.platform}-${process.arch}`
   const executable = process.platform === 'win32' ? 'dsh-cua-animator.exe' : 'dsh-cua-animator'
   try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'))
+    const manifestRaw = fs.readFileSync(path.join(root, 'manifest.json'), 'utf8')
+    const manifest = JSON.parse(manifestRaw)
     if (manifest.package !== CUA_ANIMATOR_PACKAGE || typeof manifest.version !== 'string' || manifest.version.length === 0)
       throw new Error(`resource manifest does not describe ${CUA_ANIMATOR_PACKAGE}`)
     if (!Array.isArray(manifest.compatiblePluginVersions)
@@ -192,7 +213,10 @@ function readCuaAnimatorSource() {
       throw new Error(`animator executable does not match its build record for ${target}`)
     if (process.platform === 'darwin' && !fs.statSync(path.join(dir, 'WindowBorder.metal')).isFile())
       throw new Error('animator shader WindowBorder.metal is missing')
-    return { status: 'ready', root, dir, target, version: manifest.version, sha256: digest, pluginVersions }
+    const fingerprint = crypto.createHash('sha256')
+    fingerprint.update(`manifest\0${manifestRaw}\0`)
+    updateAnimatorDigest(fingerprint, dir)
+    return { status: 'ready', root, dir, target, version: manifest.version, sha256: digest, digest: fingerprint.digest('hex'), pluginVersions }
   }
   catch (error) {
     return { status: 'invalid', reason: error instanceof Error ? error.message : String(error) }
@@ -601,14 +625,15 @@ module.exports = function registerNativePackages(archive, cache) {
     }
   }
 
-  function materialize(root) {
+  function materialize(root, allowAnimator = true) {
     const entry = path.relative(archive, root)
-    const animator = cuaAnimatorFor(root)
-    const destination = animator ? cuaAnimatorCache(root, animator) : path.join(cache, entry)
-    if (animator)
-      sources.set(destination, root)
-    if (completed.has(root))
+    const animator = allowAnimator ? cuaAnimatorFor(root) : null
+    const destination = animator ? cuaAnimatorCache(entry, animator) : path.join(cache, entry)
+    if (completed.has(root)) {
+      if (animator)
+        sources.set(destination, root)
       return destination
+    }
     if (!complete(destination)) {
       const parts = entry.split(path.sep)
       for (let index = 0; index < parts.length; index++) {
@@ -625,8 +650,14 @@ module.exports = function registerNativePackages(archive, cache) {
         const copies = hoist(root, staging)
         if (animator) {
           const target = path.join(staging, 'native', 'bin', animator.target)
-          fs.mkdirSync(path.dirname(target), { recursive: true })
-          copy(animator.dir, target, false)
+          try {
+            fs.mkdirSync(path.dirname(target), { recursive: true })
+            copy(animator.dir, target, false)
+          }
+          catch (error) {
+            reportOnce(`cua-animator-materialize:${root}`, `CUA_ANIMATOR_MATERIALIZATION_FAILED: cannot install the bundled animator for ${entry}: ${error instanceof Error ? error.message : String(error)}; loading the plugin without the CUA overlay`)
+            return materialize(root, false)
+          }
         }
         fs.writeFileSync(path.join(staging, '.dsh-native-complete'), CACHE_VERSION)
         publish(staging, destination)
@@ -637,16 +668,18 @@ module.exports = function registerNativePackages(archive, cache) {
         fs.rmSync(staging, { recursive: true, force: true })
       }
     }
+    if (animator)
+      sources.set(destination, root)
     completed.add(root)
     return destination
   }
 
-  function cuaAnimatorCache(root, animator) {
+  function cuaAnimatorCache(entry, animator) {
     const stamp = fs.statSync(archive)
     const key = crypto.createHash('sha256')
       .update(JSON.stringify([
         'cua-animations', CUA_ANIMATOR_CACHE_VERSION, archive, stamp.size, stamp.mtimeMs,
-        animator.version, animator.sha256, process.versions.electron ?? '', process.arch,
+        entry, animator.version, animator.sha256, animator.digest, process.versions.electron ?? '', process.arch,
       ]))
       .digest('hex')
       .slice(0, 16)

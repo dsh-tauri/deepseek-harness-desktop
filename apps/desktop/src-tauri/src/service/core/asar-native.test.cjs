@@ -60,7 +60,7 @@ function animatorFixture(t, { platform = 'win32', pluginVersion = '0.3.0-rc.4', 
     fs.writeFileSync(destination, content)
     return destination
   }
-  const f = { archive, cache, hook, write, target, executableName, load: createRequire(path.join(archive, 'entry.cjs')) }
+  const f = { archive, cache, hook, write, target, executableName, resources, load: createRequire(path.join(archive, 'entry.cjs')) }
   t.after(() => {
     f.hook.deregister()
     if (previous === undefined)
@@ -107,6 +107,81 @@ test('ESM animation package resolves its executable relative to the materialized
   assert.match(loaded.directory, /cua-animations-[0-9a-f]{16}\/lib\/index\.js$/)
   const executable = path.resolve(path.dirname(fileURLToPath(loaded.directory)), '../native/bin', f.target, f.executableName)
   assert.equal(fs.existsSync(executable), true)
+})
+
+test('animator copy failure logs a diagnostic and falls back to the plugin without the overlay', (t) => {
+  const errors = []
+  const originalError = console.error
+  console.error = (...args) => { errors.push(args.join(' ')) }
+  const f = animatorFixture(t)
+  writeAnimationPlugin(f, '0.3.0-rc.4')
+  const blocked = path.join(f.resources, f.target, `${f.executableName}.config`)
+  const originalRead = fs.readFileSync
+  let denied = 0
+  fs.readFileSync = function (filename, ...args) {
+    if (typeof filename === 'string' && path.resolve(filename) === blocked) {
+      denied++
+      throw Object.assign(new Error(`simulated EACCES for ${blocked}`), { code: 'EACCES' })
+    }
+    return originalRead.call(this, filename, ...args)
+  }
+  try {
+    const directory = f.load('@deepseek-ai/dsh-cua-animations')
+    assert.equal(denied, 1)
+    assert.equal(directory, path.join(f.cache, 'node_modules/@deepseek-ai/dsh-cua-animations/lib'))
+    assert.equal(fs.existsSync(path.join(f.cache, 'node_modules/@deepseek-ai/dsh-cua-animations/native')), false)
+    assert.equal(errors.filter(line => /CUA_ANIMATOR_MATERIALIZATION_FAILED/.test(line)).length, 1)
+    assert.equal(fs.readdirSync(path.dirname(f.cache)).some(name => name.startsWith('cua-animations-')), false)
+  }
+  finally {
+    fs.readFileSync = originalRead
+    console.error = originalError
+  }
+})
+
+test('animation plugins at different archive paths receive separate animator caches', (t) => {
+  const f = animatorFixture(t)
+  const copies = [
+    ['node_modules/@deepseek-ai/dsh-cua-animations', '0.3.0-rc.4'],
+    ['node_modules/wrapper/node_modules/@deepseek-ai/dsh-cua-animations', '0.3.0-rc.5'],
+  ]
+  for (const [location, version] of copies) {
+    f.write(`${location}/package.json`, JSON.stringify({
+      name: '@deepseek-ai/dsh-cua-animations',
+      version,
+      main: 'lib/index.cjs',
+    }))
+    f.write(`${location}/lib/index.cjs`, 'module.exports = __dirname')
+  }
+  const top = f.load('@deepseek-ai/dsh-cua-animations')
+  const nested = f.load('./node_modules/wrapper/node_modules/@deepseek-ai/dsh-cua-animations')
+  assert.notEqual(path.dirname(top), path.dirname(nested))
+  for (const [directory, version] of [[top, '0.3.0-rc.4'], [nested, '0.3.0-rc.5']]) {
+    const packageRoot = path.dirname(directory)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')).version, version)
+    assert.equal(fs.readFileSync(path.join(packageRoot, 'native/bin', f.target, f.executableName), 'utf8'), 'official animator fixture')
+  }
+})
+
+test('animator cache is invalidated when a companion resource changes without changing the executable', (t) => {
+  const f = animatorFixture(t)
+  writeAnimationPlugin(f, '0.3.0-rc.4')
+  const first = path.dirname(f.load('@deepseek-ai/dsh-cua-animations'))
+  const firstConfig = path.join(first, 'native/bin', f.target, `${f.executableName}.config`)
+  assert.equal(fs.readFileSync(firstConfig, 'utf8'), 'config')
+  fs.writeFileSync(path.join(f.resources, f.target, `${f.executableName}.config`), 'config-v2')
+  f.hook.deregister()
+  const secondHook = register(f.archive, f.cache)
+  t.after(() => secondHook.deregister())
+  const secondRequire = createRequire(path.join(f.archive, 'entry-second.cjs'))
+  for (const filename of Object.keys(secondRequire.cache)) {
+    if (filename.startsWith(first))
+      delete secondRequire.cache[filename]
+  }
+  Module._pathCache = Object.create(null)
+  const second = path.dirname(secondRequire('@deepseek-ai/dsh-cua-animations'))
+  assert.notEqual(second, first)
+  assert.equal(fs.readFileSync(path.join(second, 'native/bin', f.target, `${f.executableName}.config`), 'utf8'), 'config-v2')
 })
 
 test('Linux ignores animator resources and leaves the animation plugin in the archive without overlay injection', (t) => {
