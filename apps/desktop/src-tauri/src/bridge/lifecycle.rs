@@ -37,7 +37,10 @@ fn preserve_installed_version(
     None
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the planner mirrors the inputs already available at the install decision sites; folding them into a struct would only add a mirror type"
+)]
 fn plan_pkg_directory_install(
     dsh_files_ok: bool,
     installed_version: Option<&str>,
@@ -513,6 +516,55 @@ pub async fn check_dsh_update(
         }
     }
 }
+
+/// Linux 目录核心仍是无 provenance 标记的旧 npm/pnpm 安装时，检查是否真有可用的 pkg 目录产物。
+///
+/// 只在确实能修复时返回 true；最新 pkg release 取不到、或已装版本高于最新且无对应 pkg 发布时
+/// 返回 false，避免把会保留的旧槽位反复当作待安装。runtime_ready 自身保持纯本地判定。
+#[tauri::command]
+pub async fn pkg_directory_repair_pending(app_handle: AppHandle) -> bool {
+    if !core::directory_core_uses_pkg()
+        || !download::Dsh.check_installed(&app_handle)
+        || !core::active_is_managed_npm_directory(&app_handle)
+        || core::is_pkg_directory_slot(&config::dependencies::active_root(
+            &app_handle,
+            config::dependencies::DEP_DSH,
+        ))
+    {
+        return false;
+    }
+    let Some(installed) = core::installed_core_version(&app_handle) else {
+        return false;
+    };
+    let latest = download::fetch_latest_dsh_pkg_info(&app_handle).await;
+    let latest_fetched = latest.is_ok();
+    let latest_version = latest
+        .as_ref()
+        .ok()
+        .and_then(|info| download::parse_version_from_tag(&info.tag));
+    let installed_has_pkg_release = if installed.as_str() == latest_version.as_deref().unwrap_or_default() {
+        true
+    } else if latest_fetched {
+        core::pkg_release_tag_for_version(&app_handle, &installed)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    } else {
+        false
+    };
+    let (target, need) = plan_pkg_directory_install(
+        true,
+        Some(installed.as_str()),
+        Some(installed.as_str()),
+        latest_version.as_deref(),
+        latest_fetched,
+        true,
+        false,
+        installed_has_pkg_release,
+    );
+    need && target.is_some()
+}
 /// 更新提示的判定结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UpdatePrompt {
@@ -662,37 +714,17 @@ pub fn get_dsh_status(
 /// 补记 installed 后直接启动，避免自动重开时闪现误导用户的安装界面。
 #[tauri::command]
 pub fn runtime_ready(app_handle: AppHandle) -> bool {
-    let active_managed_npm = core::active_is_managed_npm_directory(&app_handle);
-    let repair_pending = directory_core_needs_pkg_repair(
-        core::directory_core_uses_pkg(),
-        active_managed_npm,
-        active_managed_npm
-            && core::is_pkg_directory_slot(&config::dependencies::active_root(
-                &app_handle,
-                config::dependencies::DEP_DSH,
-            )),
-    );
     download::Dsh.check_installed(&app_handle)
         && download::Npm.check_installed(&app_handle)
         && download::Pnpm.check_installed(&app_handle)
         && config::git_runtime_ready(&app_handle)
-        && !repair_pending
-}
-
-fn directory_core_needs_pkg_repair(
-    uses_pkg_delivery: bool,
-    active_is_managed_npm: bool,
-    active_slot_is_pkg_ready: bool,
-) -> bool {
-    uses_pkg_delivery && active_is_managed_npm && !active_slot_is_pkg_ready
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        directory_core_needs_pkg_repair, install_lock, is_update_suppressed,
-        plan_pkg_directory_install, preserve_installed_version, resolve_installed_update,
-        version_order,
+        install_lock, is_update_suppressed, plan_pkg_directory_install,
+        preserve_installed_version, resolve_installed_update, version_order,
     };
     use std::cmp::Ordering;
 
@@ -953,11 +985,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn runtime_readiness_only_requests_repair_for_legacy_linux_managed_directory_cores() {
-        assert!(directory_core_needs_pkg_repair(true, true, false));
-        assert!(!directory_core_needs_pkg_repair(true, true, true));
-        assert!(!directory_core_needs_pkg_repair(false, true, false));
-        assert!(!directory_core_needs_pkg_repair(true, false, false));
-    }
 }

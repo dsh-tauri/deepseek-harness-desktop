@@ -756,8 +756,11 @@ export const harness = defineStore({
         // 可能新增依赖（如 Windows 空白环境需要的 MinGit），必须进入幂等自愈。
         // 已全部就绪时不调用安装命令，因此不会联网，也不会闪现安装界面。
         const ready = await invoke<boolean>('runtime_ready')
-        if (!ready || !config.installed) {
-          if (!ready) {
+        const pkgRepairPending = ready && config.installed && !config.core_asar
+          ? await invoke<boolean>('pkg_directory_repair_pending')
+          : false
+        if (!ready || !config.installed || pkgRepairPending) {
+          if (!ready || pkgRepairPending) {
             this.status = 'installing'
             this.installer = { ...initialInstaller, title: i18next.t('status.installing') }
           }
