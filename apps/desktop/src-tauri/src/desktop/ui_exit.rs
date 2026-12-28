@@ -183,11 +183,11 @@ static URL_QUERY_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static URL_USERINFO_SECRET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)([a-z][a-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+(@)").unwrap()
+    Regex::new(r"(?i)([a-z][a-z0-9+.-]*://)[^/\s@]+@").unwrap()
 });
 static SENSITIVE_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)((?:"|')?(?:access_token|access-token|refresh_token|refresh-token|client_secret|client-secret|private_key|private-key|api_key|api-key|apikey|authorization|x-api-key|x-auth-token|password|passwd|secret|token)(?:"|')?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^&,}\r\n]+)"#,
+        r#"(?i)((?:"|')?(?:access_token|access-token|refresh_token|refresh-token|client_secret|client-secret|private_key|private-key|api_key|api-key|apikey|authorization|x-api-key|x-auth-token|password|passwd|secret|token)(?:"|')?\s*[:=]\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|["'][^\r\n]*|[^&,}\r\n]+)"#,
     )
     .unwrap()
 });
@@ -243,7 +243,7 @@ pub(crate) fn redact_line(line: &str) -> String {
     }
     let mut out = line.to_string();
     out = URL_USERINFO_SECRET
-        .replace_all(&out, "${1}<redacted>${2}")
+        .replace_all(&out, "${1}<redacted>@")
         .into_owned();
     for pattern in [
         &*AUTHORIZATION_HEADER,
@@ -321,6 +321,7 @@ pub(crate) enum RecoverySkip {
     Unstable,
     BudgetExhausted,
     StateUnreadable,
+    AppImageManual,
 }
 
 impl RecoverySkip {
@@ -333,10 +334,12 @@ impl RecoverySkip {
             Self::Unstable => "unstable",
             Self::BudgetExhausted => "budget-exhausted",
             Self::StateUnreadable => "state-unreadable",
+            Self::AppImageManual => "appimage-manual",
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_recovery(
     installed: bool,
     unexpected: bool,
@@ -345,6 +348,7 @@ fn plan_recovery(
     disabled: bool,
     uptime: Duration,
     now_ms: u64,
+    appimage_entry: bool,
     history: Result<&[u64], &str>,
 ) -> RecoveryAction {
     if disabled {
@@ -361,6 +365,9 @@ fn plan_recovery(
     }
     if uptime < RECOVERY_MIN_UPTIME {
         return RecoveryAction::Skip(RecoverySkip::Unstable);
+    }
+    if appimage_entry {
+        return RecoveryAction::Skip(RecoverySkip::AppImageManual);
     }
     let Ok(history) = history else {
         return RecoveryAction::Skip(RecoverySkip::StateUnreadable);
@@ -395,6 +402,7 @@ pub(crate) fn decide_recovery(
         disabled,
         uptime,
         now_ms,
+        false,
         Ok(history),
     )
 }
@@ -404,6 +412,12 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as u64)
         .unwrap_or(0)
+}
+
+fn is_appimage_entry() -> bool {
+    ["APPIMAGE", "APPDIR"]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
 }
 
 fn state_path(app: &AppHandle) -> PathBuf {
@@ -575,6 +589,7 @@ pub(crate) fn maybe_recover_ui(
         disabled,
         facts.uptime,
         now,
+        is_appimage_entry(),
         match &history {
             Ok(value) => Ok(value.as_slice()),
             Err(error) => Err(error.as_str()),
@@ -614,7 +629,12 @@ pub(crate) fn maybe_recover_ui(
                 skip.as_str(),
                 state_error.as_deref().unwrap_or("none")
             );
-            if matches!(skip, RecoverySkip::BudgetExhausted | RecoverySkip::StateUnreadable) {
+            if matches!(
+                skip,
+                RecoverySkip::BudgetExhausted
+                    | RecoverySkip::StateUnreadable
+                    | RecoverySkip::AppImageManual
+            ) {
                 notify_recovery_failed(app);
             }
         }
@@ -792,9 +812,13 @@ mod tests {
         lines.extend([
             "ERROR request failed https://host/path?token=super-secret-value&x=1".to_string(),
             "ERROR request failed https://alice:url-password@host/path".to_string(),
+            "ERROR request failed https://:demo-pass@host/path".to_string(),
+            "ERROR request failed https://demo-credential:@host/path".to_string(),
+            "ERROR request failed https://api-key-token@host/path".to_string(),
             "ERROR Authorization: Basic dXNlcjpwYXNz".to_string(),
             "ERROR Authorization: Bearer abcdefghijklmnop123456".to_string(),
             "ERROR config {\"password\":\"correct horse battery staple\",\"api_key\":\"json-secret\",\"other\":\"kept\"}".to_string(),
+            "ERROR truncated {\"password\":\"secret,def&ghi}tail".to_string(),
             "ERROR headers X-Api-Key: sk-live-secret123".to_string(),
             "free text without diagnostics: alice typed her private note here".to_string(),
             "Xlib:  extension \"XFree86-VidModeExtension\" missing on display \":99\".".to_string(),
@@ -805,7 +829,13 @@ mod tests {
         assert!(sanitized.len() <= STDERR_TAIL_LINES);
         let joined = sanitized.join("\n");
         assert!(!joined.contains("super-secret-value"));
+        assert!(!joined.contains("alice"));
         assert!(!joined.contains("url-password"));
+        assert!(!joined.contains("demo-pass"));
+        assert!(!joined.contains("demo-credential"));
+        assert!(!joined.contains("api-key-token"));
+        assert!(!joined.contains("secret,def"));
+        assert!(!joined.contains("def&ghi"));
         assert!(!joined.contains("dXNlcjpwYXNz"));
         assert!(!joined.contains("abcdefghijklmnop123456"));
         assert!(!joined.contains("correct horse"));
@@ -839,7 +869,33 @@ mod tests {
         );
         assert_eq!(
             redact_line("https://alice:url-password@host/path"),
-            "https://alice:<redacted>@host/path"
+            "https://<redacted>@host/path"
+        );
+        assert_eq!(
+            redact_line("https://:demo-pass@host/path"),
+            "https://<redacted>@host/path"
+        );
+        assert_eq!(
+            redact_line("https://demo-credential:@host/path"),
+            "https://<redacted>@host/path"
+        );
+        assert_eq!(
+            redact_line("https://api-key-token@host/path"),
+            "https://<redacted>@host/path"
+        );
+        assert_eq!(
+            redact_line("ERROR config {\"password\":\"secret,def&ghi}tail"),
+            "ERROR config {\"password\":<redacted>"
+        );
+        assert_eq!(
+            redact_line(
+                "ERROR config {\"password\":\"a,b&c}d\",\"other\":\"kept\"}"
+            ),
+            "ERROR config {\"password\":<redacted>,\"other\":\"kept\"}"
+        );
+        assert_eq!(
+            redact_line("ERROR config {'token':'x,y&z}tail"),
+            "ERROR config {'token':<redacted>"
         );
         assert_eq!(
             redact_line("-----BEGIN PRIVATE KEY-----abcdef"),
@@ -935,7 +991,7 @@ mod tests {
         let now = 1_000_000_000;
         let uptime = Duration::from_secs(120);
         let eligible = |history| {
-            plan_recovery(true, true, false, false, false, uptime, now, history)
+            plan_recovery(true, true, false, false, false, uptime, now, false, history)
         };
         assert_eq!(
             eligible(Err("UI_RECOVERY_STATE_INVALID: broken")),
@@ -950,6 +1006,7 @@ mod tests {
                 false,
                 uptime,
                 now,
+                false,
                 Err("UI_RECOVERY_STATE_INVALID: broken")
             ),
             RecoveryAction::Skip(RecoverySkip::NotUnexpected)
@@ -963,6 +1020,7 @@ mod tests {
                 false,
                 Duration::from_secs(5),
                 now,
+                false,
                 Err("UI_RECOVERY_STATE_INVALID: broken")
             ),
             RecoveryAction::Skip(RecoverySkip::Unstable)
@@ -976,9 +1034,38 @@ mod tests {
                 false,
                 uptime,
                 now,
+                false,
                 Err("UI_RECOVERY_STATE_INVALID: broken")
             ),
             RecoveryAction::Skip(RecoverySkip::NotInstalled)
+        );
+        assert_eq!(
+            plan_recovery(
+                true,
+                true,
+                false,
+                false,
+                false,
+                uptime,
+                now,
+                true,
+                Ok(&[])
+            ),
+            RecoveryAction::Skip(RecoverySkip::AppImageManual)
+        );
+        assert_eq!(
+            plan_recovery(
+                true,
+                true,
+                true,
+                false,
+                false,
+                uptime,
+                now,
+                true,
+                Ok(&[])
+            ),
+            RecoveryAction::Skip(RecoverySkip::NotUnexpected)
         );
     }
 
