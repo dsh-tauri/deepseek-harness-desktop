@@ -16,8 +16,6 @@ export const queryKeys = {
   cliStatus: ['cli_status'] as const,
   /** 工具链解析与接管状态（环境面板） */
   toolchainStatus: ['toolchain_status'] as const,
-  /** 包管理器偏好与 npm/pnpm 解析状态（核心面板） */
-  packageManager: ['package_manager'] as const,
   /** 服务内存上限的实际生效值与运行时实测上限（debug 面板 / 崩溃提示） */
   heapLimit: ['heap_limit'] as const,
   /** 开机自启开关 */
