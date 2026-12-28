@@ -1229,6 +1229,7 @@ name = "electron-rs"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "libc",
  "log",
  "serde",
  "serde_json",
