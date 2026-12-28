@@ -1218,6 +1218,8 @@ pub fn build_main_window(
     tauri_runtime_electron::on_new_window(webview_window.as_ref(), move |url, features| {
         crate::desktop::window::on_new_window(app_handle.clone(), url, features)
     })?;
+    let main_view: &crate::Webview = webview_window.as_ref();
+    crate::desktop::renderer_recovery::install(app, main_view, MAIN_WINDOW_LABEL)?;
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
@@ -1360,6 +1362,8 @@ pub fn build_shell_window(
     tauri_runtime_electron::on_new_window(window.as_ref(), move |url, features| {
         crate::desktop::window::on_new_window(app_handle.clone(), url, features)
     })?;
+    let view: &crate::Webview = window.as_ref();
+    crate::desktop::renderer_recovery::install(app, view, window.label())?;
     #[cfg(windows)]
     apply_windows_window_icon(&window);
     apply_window_background(app, &window);
@@ -1733,6 +1737,7 @@ mod macos_bundle_tests {
 pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'static {
     let handler: fn(Invoke<ElectronRuntime>) -> bool = tauri::generate_handler![
         crate::desktop::window::host_harness_document,
+        crate::desktop::renderer_recovery::retry_harness_renderer,
         crate::desktop::window::begin_harness_restart,
         crate::desktop::window::get_harness_restart,
         crate::desktop::window::prepare_harness_restart,
@@ -2057,11 +2062,16 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 if window.label() != MAIN_WINDOW_LABEL {
+                    crate::desktop::renderer_recovery::mark_window_closing(
+                        window.app_handle(),
+                        window.label(),
+                    );
                     return;
                 }
                 let close_action =
                     crate::config::get_store_dat_setting(window.app_handle()).close_action;
                 if close_action == crate::config::CLOSE_ACTION_QUIT {
+                    crate::desktop::renderer_recovery::mark_app_exiting();
                     window.app_handle().exit(0);
                     return;
                 }
@@ -2078,6 +2088,7 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
                 let _ = window.hide();
             }
             tauri::WindowEvent::Destroyed => {
+                crate::desktop::renderer_recovery::forget(window.app_handle(), window.label());
                 crate::desktop::window::forget_harness_documents(
                     window.app_handle(),
                     window.label(),

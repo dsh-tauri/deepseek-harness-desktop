@@ -117,6 +117,7 @@ impl ShellInjection {
         let source = format!(
             r#"(() => {{
   if (!['tauri:', 'http:', 'https:'].includes(location.protocol)) return;
+  if (location.pathname.endsWith('/recovery.html')) return;
   globalThis.__DSH_HOSTED__ = true;
   {initial_theme}
   globalThis.__DSH_SHELL_THEME__ = {theme};
