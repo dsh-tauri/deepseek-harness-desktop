@@ -32,7 +32,17 @@ pub(crate) fn dsh_task_outdated<R: tauri::Runtime>(
                     ))
         })
     } else {
-        dsh_version.is_some_and(|target| installed_version.as_deref() != Some(target))
+        dsh_version.is_some_and(|target| {
+            installed_version.as_deref() != Some(target)
+                || (crate::service::core::directory_core_uses_pkg()
+                    && crate::service::core::active_is_managed_npm_directory(app_handle)
+                    && !crate::service::core::is_pkg_directory_slot(
+                        &config::dependencies::active_root(
+                            app_handle,
+                            config::dependencies::DEP_DSH,
+                        ),
+                    ))
+        })
     }
 }
 

@@ -37,6 +37,41 @@ fn preserve_installed_version(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
+fn plan_pkg_directory_install(
+    dsh_files_ok: bool,
+    installed_version: Option<&str>,
+    managed_version: Option<&str>,
+    latest_version: Option<&str>,
+    latest_fetched: bool,
+    active_slot_is_managed_npm: bool,
+    active_slot_is_pkg_ready: bool,
+    installed_version_has_pkg_release: bool,
+) -> (Option<String>, bool) {
+    let Some(latest) = latest_version.filter(|_| latest_fetched) else {
+        return (None, !dsh_files_ok);
+    };
+    if let Some(newer) = preserve_installed_version(installed_version, managed_version, Some(latest)) {
+        let needs_repair = active_slot_is_managed_npm
+            && dsh_files_ok
+            && !active_slot_is_pkg_ready
+            && installed_version_has_pkg_release;
+        return if needs_repair {
+            (Some(newer), true)
+        } else {
+            (None, false)
+        };
+    }
+    let needs_repair =
+        active_slot_is_managed_npm && dsh_files_ok && !active_slot_is_pkg_ready;
+    let needs_update = !dsh_files_ok || installed_version != Some(latest);
+    if needs_update || needs_repair {
+        (Some(latest.to_string()), true)
+    } else {
+        (None, false)
+    }
+}
+
 fn resolve_installed_update(
     local_active: bool,
     record_commit: Option<&str>,
@@ -270,6 +305,66 @@ pub async fn install_dependencies(
             }
         };
         (dsh_latest, None, need)
+    } else if core::directory_core_uses_pkg() {
+        let latest = download::fetch_latest_dsh_pkg_info(&app_handle).await;
+        let latest_fetched = latest.is_ok();
+        if let Err(error) = &latest {
+            log::warn!("Failed to check the latest dsh pkg directory release: {error}");
+        }
+        let latest_version = latest
+            .as_ref()
+            .ok()
+            .and_then(|info| download::parse_version_from_tag(&info.tag));
+        let active_slot_is_managed = core::active_is_managed_npm_directory(&app_handle);
+        let active_slot_is_pkg_ready = active_slot_is_managed
+            && core::is_pkg_directory_slot(&config::dependencies::active_root(
+                &app_handle,
+                config::dependencies::DEP_DSH,
+            ));
+        let installed_has_pkg_release = if active_slot_is_managed
+            && dsh_files_ok
+            && !active_slot_is_pkg_ready
+            && installed_version.is_some()
+            && installed_version.as_deref() != latest_version.as_deref()
+        {
+            match installed_version.as_deref() {
+                Some(version) => core::pkg_release_tag_for_version(&app_handle, version)
+                    .await
+                    .ok()
+                    .flatten()
+                    .is_some(),
+                None => false,
+            }
+        } else {
+            installed_version.is_some()
+                && installed_version.as_deref() == latest_version.as_deref()
+        };
+        if let Some(version) = preserve_installed_version(
+            installed_version.as_deref(),
+            managed_version.as_deref(),
+            latest_version.as_deref(),
+        ) {
+            if active_slot_is_managed && !active_slot_is_pkg_ready && !installed_has_pkg_release {
+                log::warn!(
+                    "Installed directory core {version} has no published deepseek-harness-pkg 0.3 release yet; keeping it until the pkg directory payload is published"
+                );
+            } else {
+                log::info!(
+                    "Keeping installed dsh version above the latest pkg release: {version}"
+                );
+            }
+        }
+        let (target, need) = plan_pkg_directory_install(
+            dsh_files_ok,
+            installed_version.as_deref(),
+            managed_version.as_deref(),
+            latest_version.as_deref(),
+            latest_fetched,
+            active_slot_is_managed,
+            active_slot_is_pkg_ready,
+            installed_has_pkg_release,
+        );
+        (None, target, need)
     } else {
         let latest = npm::fetch_latest(&app_handle).await;
         let latest_version = latest.as_ref().ok().cloned().flatten();
@@ -576,8 +671,8 @@ pub fn runtime_ready(app_handle: AppHandle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        install_lock, is_update_suppressed, preserve_installed_version, resolve_installed_update,
-        version_order,
+        install_lock, is_update_suppressed, plan_pkg_directory_install,
+        preserve_installed_version, resolve_installed_update, version_order,
     };
     use std::cmp::Ordering;
 
@@ -719,6 +814,122 @@ mod tests {
         assert_eq!(
             preserve_installed_version(Some("0.3.1"), Some("0.3.1"), Some("0.3.2")),
             None
+        );
+    }
+
+    #[test]
+    fn pkg_directory_plan_repairs_a_same_version_payload_from_pkg() {
+        assert_eq!(
+            plan_pkg_directory_install(
+                true,
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.5"),
+                true,
+                true,
+                false,
+                true,
+            ),
+            (Some("0.3.0-rc.5".into()), true)
+        );
+        assert_eq!(
+            plan_pkg_directory_install(
+                true,
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.5"),
+                true,
+                true,
+                true,
+                true,
+            ),
+            (None, false)
+        );
+    }
+
+    #[test]
+    fn pkg_directory_plan_never_downgrades_when_installed_version_has_no_pkg_release() {
+        assert_eq!(
+            plan_pkg_directory_install(
+                true,
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.4"),
+                true,
+                true,
+                false,
+                false,
+            ),
+            (None, false)
+        );
+        assert_eq!(
+            plan_pkg_directory_install(
+                true,
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.4"),
+                true,
+                true,
+                false,
+                true,
+            ),
+            (Some("0.3.0-rc.5".into()), true)
+        );
+    }
+
+    #[test]
+    fn pkg_directory_plan_installs_fresh_and_updates_pkg_delivered_slots() {
+        assert_eq!(
+            plan_pkg_directory_install(
+                false,
+                None,
+                None,
+                Some("0.3.0-rc.5"),
+                true,
+                false,
+                false,
+                false,
+            ),
+            (Some("0.3.0-rc.5".into()), true)
+        );
+        assert_eq!(
+            plan_pkg_directory_install(
+                true,
+                Some("0.3.0-rc.4"),
+                Some("0.3.0-rc.4"),
+                Some("0.3.0-rc.5"),
+                true,
+                true,
+                true,
+                true,
+            ),
+            (Some("0.3.0-rc.5".into()), true)
+        );
+        assert_eq!(
+            plan_pkg_directory_install(
+                true,
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.5"),
+                None,
+                false,
+                true,
+                false,
+                false,
+            ),
+            (None, false)
+        );
+        assert_eq!(
+            plan_pkg_directory_install(
+                false,
+                None,
+                None,
+                None,
+                false,
+                false,
+                false,
+                false,
+            ),
+            (None, true)
         );
     }
 }

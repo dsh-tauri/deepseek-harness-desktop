@@ -6,6 +6,86 @@ use std::process::Stdio;
 use tokio::process::Command;
 
 const ALLOW_BUILDS: &str = "packages:\n  - '.'\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: false\n";
+pub(crate) const PKG_DIRECTORY_MARKER: &str = ".dsh-pkg-directory.json";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DirectoryCoreDelivery {
+    PnpmRegistry,
+    PkgRelease,
+}
+
+pub(crate) fn directory_core_delivery_for_os(os: &str) -> DirectoryCoreDelivery {
+    if os == "linux" {
+        DirectoryCoreDelivery::PkgRelease
+    } else {
+        DirectoryCoreDelivery::PnpmRegistry
+    }
+}
+
+pub(crate) fn directory_core_delivery() -> DirectoryCoreDelivery {
+    directory_core_delivery_for_os(std::env::consts::OS)
+}
+
+pub(crate) fn directory_core_uses_pkg() -> bool {
+    directory_core_delivery() == DirectoryCoreDelivery::PkgRelease
+}
+
+pub(crate) fn directory_slot_ready(dir: &Path, delivery: DirectoryCoreDelivery) -> bool {
+    delivery != DirectoryCoreDelivery::PkgRelease || is_pkg_directory_slot(dir)
+}
+
+pub(crate) fn is_pkg_directory_slot(dir: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(dir.join(PKG_DIRECTORY_MARKER)) else {
+        return false;
+    };
+    let Ok(marker) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    let Some(tag) = marker.get("tag").and_then(|value| value.as_str()) else {
+        return false;
+    };
+    let Some(version) = download::parse_version_from_tag(tag) else {
+        return false;
+    };
+    config::dsh_version_at(&config::manifest_in(dir)).as_deref() == Some(version.as_str())
+}
+
+pub(crate) fn release_tag_for_version(
+    metas: &[download::DshPkgReleaseMeta],
+    version: &str,
+) -> Option<String> {
+    metas
+        .iter()
+        .find(|meta| {
+            download::parse_version_from_tag(&meta.tag).as_deref() == Some(version)
+        })
+        .map(|meta| meta.tag.clone())
+}
+
+pub(crate) fn directory_versions_from_releases(
+    metas: &[download::DshPkgReleaseMeta],
+) -> Vec<String> {
+    download::npm::sorted_versions(
+        metas
+            .iter()
+            .filter_map(|meta| download::parse_version_from_tag(&meta.tag)),
+    )
+}
+
+pub(crate) async fn pkg_release_tag_for_version(
+    app: &AppHandle,
+    version: &str,
+) -> Result<Option<String>, String> {
+    let metas = download::fetch_dsh_pkg_releases(app)
+        .await
+        .map_err(|error| format!("CORE_RELEASE_CATALOG_FAILED: {error}"))?;
+    Ok(release_tag_for_version(&metas, version))
+}
+
+pub(crate) fn active_is_managed_npm_directory<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    crate::service::core::active_source(app) == crate::service::core::CoreSource::App
+        && crate::service::core::running_npm_root(app)
+}
 
 fn output_tail(stdout: &[u8], stderr: &[u8]) -> String {
     let mut lines: Vec<String> = stdout
@@ -89,6 +169,9 @@ pub(crate) async fn install_into_with_registry(
             "CORE_INSTALL_CONFLICT: {} already holds an asar core",
             dir.display()
         ));
+    }
+    if directory_core_uses_pkg() {
+        return install_pkg_directory_into(app, dir, version, tracker).await;
     }
     let node = crate::service::workflow::electron_executable(app)?;
     let bundled_pnpm = config::get_pnpm_binary_path(app);
@@ -208,6 +291,12 @@ pub async fn resolve_target(app: &AppHandle, target: Option<&str>) -> Result<Str
     if let Some(version) = target {
         return Ok(version.to_string());
     }
+    if directory_core_uses_pkg() {
+        let info = download::fetch_latest_dsh_pkg_info(app).await?;
+        return download::parse_version_from_tag(&info.tag).ok_or_else(|| {
+            "CORE_VERSION_UNAVAILABLE: latest pkg release tag has no version".to_string()
+        });
+    }
     if let Some(latest) = npm::fetch_latest(app).await? {
         return Ok(latest);
     }
@@ -218,6 +307,99 @@ pub async fn resolve_target(app: &AppHandle, target: Option<&str>) -> Result<Str
         .ok_or_else(|| {
             "CORE_VERSION_UNAVAILABLE: npm registry lists no installable core".to_string()
         })
+}
+
+async fn resolve_pkg_directory_tag(app: &AppHandle, version: &str) -> Result<String, String> {
+    pkg_release_tag_for_version(app, version).await?.ok_or_else(|| {
+        let asset = config::dsh_pkg_asset_name(false)
+            .unwrap_or_else(|_| "deepseek-harness-pkg-<platform>.zip".to_string());
+        format!(
+            "CORE_PKG_RELEASE_MISSING: deepseek-harness-pkg has no published 0.3 directory core for dsh {version}; publish a pkg release built with dsh {version} containing {asset} and a trusted sha256 digest"
+        )
+    })
+}
+
+async fn install_pkg_directory_into(
+    app: &AppHandle,
+    dir: &Path,
+    version: &str,
+    tracker: &mut download::ProgressTracker<'_, tauri_runtime_electron::ElectronRuntime>,
+) -> Result<(), String> {
+    let tag = resolve_pkg_directory_tag(app, version).await?;
+    let info = download::fetch_dsh_pkg_asset(app, &tag, Some(false))
+        .await
+        .map_err(|error| format!("CORE_PACKAGE_METADATA_FAILED: {error}"))?;
+    let digest = info.digest.clone().ok_or_else(|| {
+        format!(
+            "CORE_INTEGRITY_UNAVAILABLE: trusted SHA-256 unavailable for {tag}, cannot download safely"
+        )
+    })?;
+    let asset_name = config::dsh_pkg_asset_name(false)?;
+    let mut urls = vec![info.asset_url.clone()];
+    urls.extend(config::mirror_download_urls(&info.asset_url));
+    tracker.start_phase("install", &format!("Installing Harness core {version}"));
+    tracker.update(
+        10.0,
+        format!("Downloading {asset_name} ({tag})"),
+        format!("Downloading {} for {tag}", info.asset_url),
+    );
+    let buffer = download::download_file_from_sources(tracker, urls)
+        .await
+        .map_err(|error| format!("CORE_DOWNLOAD_FAILED: {error}"))?;
+    tracker.update(
+        70.0,
+        format!("Extracting {asset_name} ({tag})"),
+        format!("Verifying and extracting {tag} into {}", dir.display()),
+    );
+    publish_pkg_directory_payload(
+        dir,
+        &asset_name,
+        buffer,
+        &digest,
+        &tag,
+        version,
+        tracker,
+    )
+    .await?;
+    tracker.update(95.0, format!("Core {version} installed"), String::new());
+    if !config::core_entry_exists(&config::dsh_binary_at(dir, app)) {
+        return Err(format!(
+            "CORE_INSTALL_INCOMPLETE: {version} installed without a runnable entry"
+        ));
+    }
+    tracker.end_phase();
+    Ok(())
+}
+
+pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
+    dir: &Path,
+    asset_name: &str,
+    buffer: Vec<u8>,
+    digest: &str,
+    tag: &str,
+    version: &str,
+    tracker: &'a download::ProgressTracker<'a, R>,
+) -> Result<(), String> {
+    download::verify_sha256(&buffer, digest)
+        .map_err(|error| format!("CORE_INTEGRITY_FAILED: {error}"))?;
+    download::ensure_extract(tracker, asset_name.to_string(), buffer, dir.to_path_buf())
+        .await
+        .map_err(|error| format!("CORE_EXTRACT_FAILED: {error}"))?;
+    let installed = config::dsh_version_at(&config::manifest_in(dir));
+    if installed.as_deref() != Some(version) {
+        return Err(format!(
+            "CORE_INSTALL_VERSION_MISMATCH: expected dsh {version}, payload declares {}",
+            installed.as_deref().unwrap_or("<missing>")
+        ));
+    }
+    let marker = serde_json::json!({
+        "tag": tag,
+        "asset": asset_name,
+        "sha256": digest.strip_prefix("sha256:").unwrap_or(digest),
+    });
+    std::fs::write(dir.join(PKG_DIRECTORY_MARKER), format!("{marker}\n"))
+        .map_err(|error| format!("CORE_INSTALL_PROVENANCE_FAILED: {error}"))?;
+    Ok(())
 }
 
 pub fn format_pending(app: &AppHandle) -> bool {
@@ -269,5 +451,232 @@ mod tests {
         assert!(tail.contains("line-19"));
         assert!(!tail.contains("line-7"));
         assert!(tail.starts_with("line-8"));
+    }
+
+    #[test]
+    fn pkg_directory_delivery_is_linux_only() {
+        assert_eq!(
+            directory_core_delivery_for_os("linux"),
+            DirectoryCoreDelivery::PkgRelease
+        );
+        assert_eq!(
+            directory_core_delivery_for_os("windows"),
+            DirectoryCoreDelivery::PnpmRegistry
+        );
+        assert_eq!(
+            directory_core_delivery_for_os("macos"),
+            DirectoryCoreDelivery::PnpmRegistry
+        );
+    }
+
+    #[test]
+    fn release_catalog_selects_the_pkg_tag_for_an_exact_version() {
+        let metas = vec![
+            download::DshPkgReleaseMeta {
+                tag: "dsh-0.3.0-rc.5-999".into(),
+                prerelease: false,
+            },
+            download::DshPkgReleaseMeta {
+                tag: "dsh-0.3.0-rc.4-777".into(),
+                prerelease: false,
+            },
+            download::DshPkgReleaseMeta {
+                tag: "dsh-0.3.0-rc.5-888".into(),
+                prerelease: false,
+            },
+        ];
+        assert_eq!(
+            release_tag_for_version(&metas, "0.3.0-rc.5").as_deref(),
+            Some("dsh-0.3.0-rc.5-999")
+        );
+        assert_eq!(release_tag_for_version(&metas, "0.3.0-rc.6"), None);
+        assert_eq!(
+            directory_versions_from_releases(&metas),
+            vec!["0.3.0-rc.5".to_string(), "0.3.0-rc.4".to_string()]
+        );
+    }
+
+    #[test]
+    fn pkg_directory_marker_must_match_the_installed_manifest_version() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().join("0.3.0-rc.5");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"name":"deepseek-harness-pkg","private":true,"dependencies":{"@deepseek-ai/dsh":"0.3.0-rc.5"}}"#,
+        )
+        .unwrap();
+        assert!(!is_pkg_directory_slot(&dir));
+        assert!(directory_slot_ready(&dir, DirectoryCoreDelivery::PnpmRegistry));
+        assert!(!directory_slot_ready(&dir, DirectoryCoreDelivery::PkgRelease));
+        std::fs::write(
+            dir.join(PKG_DIRECTORY_MARKER),
+            r#"{"tag":"dsh-0.3.0-rc.5-999","asset":"deepseek-harness-pkg-linux.zip","sha256":"abc"}"#,
+        )
+        .unwrap();
+        assert!(is_pkg_directory_slot(&dir));
+        assert!(directory_slot_ready(&dir, DirectoryCoreDelivery::PkgRelease));
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"name":"deepseek-harness-pkg","private":true,"dependencies":{"@deepseek-ai/dsh":"0.3.0-rc.4"}}"#,
+        )
+        .unwrap();
+        assert!(!is_pkg_directory_slot(&dir));
+    }
+
+    fn pkg_directory_zip(version: &str) -> Vec<u8> {
+        use std::io::{Cursor, Write};
+        use zip::write::FileOptions;
+        use zip::ZipWriter;
+        let sharp = r#"'use strict'
+let sharp
+const errors = []
+if (!sharp && Boolean(process.versions.electron) && process.platform === 'linux') {
+  try { sharp = require("@img/sharp-wasm32/sharp.node") } catch (err) { errors.push(err) }
+}
+if (!sharp) {
+  try { sharp = require("@img/sharp-linux-x64/sharp.node") } catch (err) { errors.push(err) }
+}
+if (!sharp) {
+  const error = new Error('Could not load the "sharp" module using the linux-x64 runtime')
+  error.errors = errors
+  throw error
+}
+module.exports = sharp
+"#;
+        let files = vec![
+            (
+                "package.json",
+                format!(
+                    r#"{{"name":"deepseek-harness-pkg","private":true,"dependencies":{{"@deepseek-ai/dsh":"{version}"}}}}"#
+                ),
+            ),
+            (
+                "node_modules/@deepseek-ai/dsh/package.json".into(),
+                format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}","bin":{{"dsh":"lib/bin.js"}}}}"#),
+            ),
+            (
+                "node_modules/@deepseek-ai/dsh/lib/bin.js".into(),
+                "// dsh cli\n".into(),
+            ),
+            (
+                "node_modules/sharp/package.json".into(),
+                r#"{"name":"sharp","version":"0.35.5","main":"dist/sharp.cjs"}"#.into(),
+            ),
+            ("node_modules/sharp/dist/sharp.cjs".into(), sharp.into()),
+            (
+                "node_modules/@img/sharp-wasm32/package.json".into(),
+                r#"{"name":"@img/sharp-wasm32","version":"0.35.5","main":"index.cjs","exports":{"./sharp.node":"./index.cjs","./package":"./package.json"}}"#.into(),
+            ),
+            (
+                "node_modules/@img/sharp-wasm32/index.cjs".into(),
+                "module.exports = { runtime: \"wasm\", sharpVersion: \"0.35.5\", vips: \"wasm-stub\" }\n".into(),
+            ),
+            (
+                "node_modules/@img/sharp-linux-x64/package.json".into(),
+                r#"{"name":"@img/sharp-linux-x64","version":"0.35.5"}"#.into(),
+            ),
+            (
+                "node_modules/@img/sharp-linux-x64/sharp.node".into(),
+                "native-trap".into(),
+            ),
+            (
+                "node_modules/@emnapi/runtime/package.json".into(),
+                r#"{"name":"@emnapi/runtime","version":"1.11.3","main":"index.js"}"#.into(),
+            ),
+            (
+                "node_modules/@emnapi/runtime/index.js".into(),
+                "module.exports = {}\n".into(),
+            ),
+            (
+                "node_modules/tslib/package.json".into(),
+                r#"{"name":"tslib","version":"2.8.1","main":"tslib.js"}"#.into(),
+            ),
+            ("node_modules/tslib/tslib.js".into(), "module.exports = {}\n".into()),
+        ];
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (path, content) in files {
+            writer
+                .start_file(
+                    format!("deepseek-harness-pkg-linux/{path}"),
+                    FileOptions::default(),
+                )
+                .unwrap();
+            writer.write_all(content.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[tokio::test]
+    async fn pkg_directory_publish_extracts_verified_payload_that_loads_wasm_under_the_guard() {
+        use sha2::{Digest, Sha256};
+        let version = "0.3.0-rc.5";
+        let tag = "dsh-0.3.0-rc.5-999";
+        let asset = "deepseek-harness-pkg-linux.zip";
+        let bytes = pkg_directory_zip(version);
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().join(version);
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(
+            &app,
+            "main",
+            tauri::WebviewUrl::default(),
+        )
+        .build()
+        .unwrap();
+        let window = window.as_ref().window();
+        let tracker = download::ProgressTracker::new(&window, 1);
+        let failed = publish_pkg_directory_payload(
+            &dir,
+            asset,
+            bytes.clone(),
+            &"0".repeat(64),
+            tag,
+            version,
+            &tracker,
+        )
+        .await
+        .unwrap_err();
+        assert!(failed.contains("CORE_INTEGRITY_FAILED"), "{failed}");
+        assert!(!dir.exists());
+        publish_pkg_directory_payload(&dir, asset, bytes, &digest, tag, version, &tracker)
+            .await
+            .unwrap();
+        assert!(dir.join("node_modules/sharp/dist/sharp.cjs").is_file());
+        assert!(dir.join("node_modules/@deepseek-ai/dsh/lib/bin.js").is_file());
+        assert!(is_pkg_directory_slot(&dir));
+        let mismatch = publish_pkg_directory_payload(
+            &scratch.path().join("wrong"),
+            asset,
+            pkg_directory_zip("0.3.0-rc.4"),
+            &format!("{:x}", Sha256::digest(pkg_directory_zip("0.3.0-rc.4"))),
+            tag,
+            version,
+            &tracker,
+        )
+        .await
+        .unwrap_err();
+        assert!(mismatch.contains("CORE_INSTALL_VERSION_MISMATCH"), "{mismatch}");
+        let probe = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/service/core/pkg-directory-core.probe.cjs");
+        let output = std::process::Command::new("node")
+            .arg(&probe)
+            .arg(&dir)
+            .output()
+            .expect("node is required to verify the Electron Linux sharp guard");
+        assert!(
+            output.status.success(),
+            "probe failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["runtime"], "wasm");
+        assert_eq!(report["sharpVersion"], "0.35.5");
+        assert_eq!(report["refusedNativeCode"], "ERR_DSH_SHARP_ELECTRON_LINUX");
+        assert_eq!(report["dlopens"], serde_json::json!([]));
+        assert_eq!(report["loadError"], serde_json::Value::Null);
     }
 }
