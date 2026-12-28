@@ -741,16 +741,11 @@ fn dispatch_document_attempt(
     webview: &Webview,
     state: &Arc<Mutex<RendererRecovery>>,
 ) -> Result<(), String> {
-    let on_recovery_page = webview
-        .url()
-        .ok()
-        .is_some_and(|raw| is_recovery_page_url(app, raw.as_str()));
-    if on_recovery_page {
-        navigate_remembered_document(app, webview, state)
-    } else {
-        webview
+    match webview.url() {
+        Ok(raw) if !is_recovery_page_url(app, raw.as_str()) => webview
             .reload()
-            .map_err(|error| format!("RENDERER_RECOVERY_RELOAD_FAILED: {error}"))
+            .map_err(|error| format!("RENDERER_RECOVERY_RELOAD_FAILED: {error}")),
+        _ => navigate_remembered_document(app, webview, state),
     }
 }
 
@@ -769,14 +764,20 @@ pub(crate) fn reload_main_window(app: &AppHandle) {
         );
         return;
     };
-    let (generation, timeout) = {
+    let (generation, timeout, from_fallback) = {
         let mut recovery = lock_recovery(&state);
+        let from_fallback = recovery.can_retry_from_fallback();
         let Some(generation) = recovery.begin_manual_reload() else {
             return;
         };
-        (generation, recovery.load_timeout())
+        (generation, recovery.load_timeout(), from_fallback)
     };
-    match dispatch_document_attempt(app, webview, &state) {
+    let result = if from_fallback {
+        navigate_remembered_document(app, webview, &state)
+    } else {
+        dispatch_document_attempt(app, webview, &state)
+    };
+    match result {
         Ok(()) => {
             log::warn!(
                 "[renderer-recovery] window={label} action=menu-reload-dispatched origin={}",

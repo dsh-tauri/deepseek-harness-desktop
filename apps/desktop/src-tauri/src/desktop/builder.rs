@@ -245,7 +245,6 @@ fn build_tray(app: &crate::AppHandle) -> tauri::Result<()> {
             TrayAction::Open => show_main_window(app),
             TrayAction::Reload => {
                 crate::desktop::renderer_recovery::reload_main_window(app);
-                show_main_window(app);
             }
             TrayAction::CopyLoginLink => {
                 let app = app.clone();
