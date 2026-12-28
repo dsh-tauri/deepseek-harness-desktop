@@ -14,6 +14,7 @@ const MODE_DSH_ONLY_BUNDLED: &str = "dsh_only_bundled";
 #[derive(Debug, Clone)]
 pub struct ToolchainInputs {
     pub mode: String,
+    pub package_manager: String,
     pub bin_dir: PathBuf,
     pub path_dirs: Vec<PathBuf>,
     pub home_dir: Option<PathBuf>,
@@ -743,9 +744,14 @@ pub fn resolve_with_probe(
         "pnpm_source".to_string(),
         pnpm_info.source.as_str().to_string(),
     );
+    diagnostics.insert(
+        "package_manager".to_string(),
+        inputs.package_manager.as_str().to_string(),
+    );
 
     ToolchainStatus {
         mode: inputs.mode.clone(),
+        package_manager: inputs.package_manager.clone(),
         override_paths: inputs.override_setting.clone(),
         node: node_info,
         npm: npm_info,
@@ -905,6 +911,7 @@ mod tests {
     fn base_inputs(root: &Path) -> ToolchainInputs {
         ToolchainInputs {
             mode: "auto".to_string(),
+            package_manager: "auto".to_string(),
             bin_dir: root.join("dsh-bin"),
             path_dirs: vec![root.join("user-bin")],
             home_dir: Some(root.join("home")),

@@ -3,8 +3,8 @@
 //! 只基于文件系统与 PATH 探测，不派生子进程。核心来源判定见
 //! [`crate::service::core`] 模块头的说明。
 
-use crate::AppHandle;
 use crate::service::cli;
+use crate::{AppHandle, config};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use tauri::Manager;
@@ -17,6 +17,7 @@ pub(super) struct LocalCore {
     pub(super) version: String,
     /// `lib/bin.js` 入口
     pub(super) bin: PathBuf,
+    pub(super) uses_pnpm: bool,
 }
 
 /// 用户 dsh 可执行文件：扫描 PATH 及常见安装目录，仅跳过本应用生成的 shim；
@@ -25,12 +26,13 @@ pub(super) struct LocalCore {
 /// 与 pnpm shim 的"用户优先"策略一致，只排除我们自己生成的 shim，而非整个 bin
 /// 目录——用户可能恰好把 npm/pnpm 全局 dsh 装进 `~/.local/bin`（Unix XDG 约定，
 /// 与本应用 shim 目录相同），若整目录跳过会误判为"无本地 dsh"（issue #54）。
-pub(super) fn find_user_dsh_bin<R: Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
+fn user_dsh_bin_candidates<R: Runtime>(app_handle: &AppHandle<R>) -> Vec<PathBuf> {
     let candidates: &[&str] = if cfg!(windows) {
         &["dsh.cmd", "dsh.exe", "dsh.bat"]
     } else {
         &["dsh"]
     };
+    let mut found = Vec::new();
 
     // 0. 用户显式指定路径（`DSH_CLI_PATH`，发现优先级最高）
     if let Some(cli_path) = std::env::var_os("DSH_CLI_PATH") {
@@ -41,7 +43,7 @@ pub(super) fn find_user_dsh_bin<R: Runtime>(app_handle: &AppHandle<R>) -> Option
             .map(|n| candidates.contains(&n))
             .unwrap_or(false);
         if matches && p.is_file() {
-            return Some(p);
+            found.push(p);
         }
     }
 
@@ -80,10 +82,23 @@ pub(super) fn find_user_dsh_bin<R: Runtime>(app_handle: &AppHandle<R>) -> Option
         dirs
     };
 
-    scan_dirs_for_user_dsh(&dirs, candidates)
+    for dir in &dirs {
+        for name in candidates {
+            let candidate = dir.join(name);
+            if candidate.is_file() && !cli::is_generated_shim(&candidate) {
+                found.push(candidate);
+            }
+        }
+    }
+    found
+}
+
+pub(super) fn find_user_dsh_bin<R: Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
+    user_dsh_bin_candidates(app_handle).into_iter().next()
 }
 
 /// 在给定目录列表中查找用户 dsh（跳过本应用生成的 shim）。
+#[cfg(test)]
 fn scan_dirs_for_user_dsh(dirs: &[PathBuf], candidates: &[&str]) -> Option<PathBuf> {
     for dir in dirs {
         for name in candidates {
@@ -274,13 +289,16 @@ fn probe_package_dir(prefix: &Path) -> Option<PathBuf> {
     p.join("package.json").is_file().then_some(p)
 }
 
-fn probe_pnpm_global(prefix: &Path) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(prefix.join("global")).ok()?;
+fn probe_pnpm_globals(prefix: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(prefix.join("global")) else {
+        return Vec::new();
+    };
     let mut versions: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     versions.sort_by_key(|dir| std::cmp::Reverse(version_key(dir)));
+    let mut found = Vec::new();
     for version in versions {
         if let Some(dir) = probe_package_dir(&version) {
-            return Some(dir);
+            found.push(dir);
         }
         let Ok(entries) = std::fs::read_dir(&version) else {
             continue;
@@ -296,11 +314,15 @@ fn probe_pnpm_global(prefix: &Path) -> Option<PathBuf> {
         children.sort();
         for (_, child) in children {
             if let Some(dir) = probe_package_dir(&child) {
-                return Some(dir);
+                found.push(dir);
             }
         }
     }
-    None
+    found
+}
+
+fn probe_pnpm_global(prefix: &Path) -> Option<PathBuf> {
+    probe_pnpm_globals(prefix).into_iter().next()
 }
 
 /// 由 dsh 可执行文件路径推导候选"安装前缀"（npm/pnpm 全局安装根目录）：
@@ -337,39 +359,28 @@ fn prefix_candidates(bin: &Path) -> Vec<PathBuf> {
     prefixes
 }
 
-/// 解析用户 dsh 的包目录（npm / pnpm 全局布局探测，纯文件系统、不派生子进程）。
-///
-/// 从 bin 路径推导候选前缀，依次探测：
-/// 1. npm 布局 `<prefix>/node_modules/@deepseek-ai/dsh`；
-/// 2. npm 标准全局布局 `<prefix>/lib/node_modules/@deepseek-ai/dsh`
-///    （bin 位于 `<prefix>/bin`，包目录位于 `<prefix>/lib`）；
-/// 3. pnpm 全局布局 `<prefix>/global/<n>/node_modules/@deepseek-ai/dsh`，以及
-///    pnpm 11+ 在 `<n>` 下多一层隔离目录 `<hash>` 的布局。
-fn user_dsh_package_dir<R: Runtime>(app_handle: &AppHandle<R>) -> Option<PathBuf> {
-    let bin = find_user_dsh_bin(app_handle)?;
-    package_dir_from_bin(&bin)
+fn package_dirs_for_bin(bin: &Path, uses_pnpm: bool) -> Vec<PathBuf> {
+    let prefixes = prefix_candidates(bin);
+    if uses_pnpm {
+        return prefixes
+            .iter()
+            .flat_map(|prefix| probe_pnpm_globals(prefix))
+            .collect();
+    }
+    prefixes
+        .iter()
+        .filter_map(|prefix| {
+            probe_package_dir(prefix).or_else(|| probe_package_dir(&prefix.join("lib")))
+        })
+        .collect()
 }
 
 /// 由 dsh bin 路径推导包目录（纯文件系统探测，便于测试）。
 fn package_dir_from_bin(bin: &Path) -> Option<PathBuf> {
-    let prefixes = prefix_candidates(bin);
-    for prefix in &prefixes {
-        // npm 布局：`<prefix>/node_modules/@deepseek-ai/dsh`
-        if let Some(dir) = probe_package_dir(prefix) {
-            return Some(dir);
-        }
-        // npm 标准全局布局：`<prefix>/lib/node_modules/@deepseek-ai/dsh`
-        if let Some(dir) = probe_package_dir(&prefix.join("lib")) {
-            return Some(dir);
-        }
-    }
-    // pnpm 布局：`<prefix>/global/<n>/node_modules` 与 11+ 的 `<hash>/node_modules`
-    for prefix in &prefixes {
-        if let Some(dir) = probe_pnpm_global(prefix) {
-            return Some(dir);
-        }
-    }
-    None
+    package_dirs_for_bin(bin, false)
+        .into_iter()
+        .chain(package_dirs_for_bin(bin, true))
+        .next()
 }
 
 /// 读取包目录 package.json 的 version 字段
@@ -381,9 +392,7 @@ fn read_package_version(dir: &Path) -> Option<String> {
         .map(|s| s.trim_start_matches('v').to_string())
 }
 
-/// 本地核心：包目录 + 版本 + bin.js 入口。任一环节缺失视为不存在。
-pub(super) fn local_core<R: Runtime>(app_handle: &AppHandle<R>) -> Option<LocalCore> {
-    let package_dir = user_dsh_package_dir(app_handle)?;
+fn local_core_at(package_dir: PathBuf, uses_pnpm: bool) -> Option<LocalCore> {
     let version = read_package_version(&package_dir)?;
     let bin = package_dir.join("lib").join("bin.js");
     if !bin.is_file() {
@@ -393,7 +402,39 @@ pub(super) fn local_core<R: Runtime>(app_handle: &AppHandle<R>) -> Option<LocalC
         package_dir,
         version,
         bin,
+        uses_pnpm,
     })
+}
+
+fn selected_local_core(bins: &[PathBuf], preference: &str) -> Option<LocalCore> {
+    if preference == config::PACKAGE_MANAGER_AUTO {
+        let bin = bins.first()?;
+        let package_dir = package_dir_from_bin(bin)?;
+        return local_core_at(package_dir, local_core_uses_pnpm_bin(bin));
+    }
+    let managers = if preference == config::PACKAGE_MANAGER_PNPM {
+        [true, false]
+    } else {
+        [false, true]
+    };
+    for uses_pnpm in managers {
+        for bin in bins {
+            for package_dir in package_dirs_for_bin(bin, uses_pnpm) {
+                if let Some(core) = local_core_at(package_dir, uses_pnpm) {
+                    return Some(core);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 本地核心：包目录 + 版本 + bin.js 入口。任一环节缺失视为不存在。
+pub(super) fn local_core<R: Runtime>(app_handle: &AppHandle<R>) -> Option<LocalCore> {
+    selected_local_core(
+        &user_dsh_bin_candidates(app_handle),
+        &config::package_manager_preference(app_handle),
+    )
 }
 
 /// 本地核心的包目录（「打开目录」入口用）；未检测到本地核心时返回 None。
@@ -403,10 +444,7 @@ pub fn local_core_package_dir(app_handle: &AppHandle) -> Option<PathBuf> {
 
 /// 本地核心是否由 pnpm 全局布局管理（决定更新走 pnpm 还是 npm）。
 fn local_core_uses_pnpm<R: Runtime>(app_handle: &AppHandle<R>) -> bool {
-    let Some(bin) = find_user_dsh_bin(app_handle) else {
-        return false;
-    };
-    local_core_uses_pnpm_bin(&bin)
+    local_core(app_handle).is_some_and(|core| core.uses_pnpm)
 }
 
 fn local_core_uses_pnpm_bin(bin: &Path) -> bool {
@@ -961,5 +999,106 @@ mod tests {
                 "--prefer-online",
             ]
         );
+    }
+
+    fn write_package(package_dir: &Path, complete: bool) {
+        std::fs::create_dir_all(package_dir).unwrap();
+        std::fs::write(
+            package_dir.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.3.1"}"#,
+        )
+        .unwrap();
+        if complete {
+            std::fs::create_dir_all(package_dir.join("lib")).unwrap();
+            std::fs::write(package_dir.join("lib").join("bin.js"), "").unwrap();
+        }
+    }
+
+    fn local_package(prefix: &Path, uses_pnpm: bool, complete: bool) -> PathBuf {
+        let package_dir = if uses_pnpm {
+            prefix.join("global/v11/abc/node_modules/@deepseek-ai/dsh")
+        } else {
+            prefix.join("node_modules/@deepseek-ai/dsh")
+        };
+        write_package(&package_dir, complete);
+        package_dir
+    }
+
+    #[test]
+    fn explicit_package_manager_orders_candidates_but_auto_keeps_first_bin() {
+        let root = temp_dir("manager-order");
+        let npm_prefix = root.join("npm");
+        let pnpm_prefix = root.join("pnpm");
+        let npm_dir = local_package(&npm_prefix, false, true);
+        let pnpm_dir = local_package(&pnpm_prefix, true, true);
+        let npm_bin = npm_prefix.join("dsh.cmd");
+        let pnpm_bin = pnpm_prefix.join("bin").join("dsh");
+        let auto = selected_local_core(
+            &[npm_bin.clone(), pnpm_bin.clone()],
+            config::PACKAGE_MANAGER_AUTO,
+        )
+        .unwrap();
+        assert_eq!(auto.package_dir, npm_dir);
+        assert!(!auto.uses_pnpm);
+        let auto = selected_local_core(
+            &[pnpm_bin.clone(), npm_bin.clone()],
+            config::PACKAGE_MANAGER_AUTO,
+        )
+        .unwrap();
+        assert_eq!(auto.package_dir, pnpm_dir);
+        assert!(auto.uses_pnpm);
+        let npm = selected_local_core(
+            &[pnpm_bin.clone(), npm_bin.clone()],
+            config::PACKAGE_MANAGER_NPM,
+        )
+        .unwrap();
+        assert_eq!(npm.package_dir, npm_dir);
+        assert!(!npm.uses_pnpm);
+        let pnpm = selected_local_core(&[npm_bin, pnpm_bin], config::PACKAGE_MANAGER_PNPM).unwrap();
+        assert_eq!(pnpm.package_dir, pnpm_dir);
+        assert!(pnpm.uses_pnpm);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn explicit_package_manager_falls_back_to_installed_layout() {
+        let root = temp_dir("manager-fallback");
+        let npm_prefix = root.join("npm");
+        let pnpm_prefix = root.join("pnpm");
+        let npm_dir = local_package(&npm_prefix, false, true);
+        let pnpm_dir = local_package(&pnpm_prefix, true, true);
+        let npm = selected_local_core(&[pnpm_prefix.join("bin/dsh")], config::PACKAGE_MANAGER_NPM)
+            .unwrap();
+        assert_eq!(npm.package_dir, pnpm_dir);
+        assert!(npm.uses_pnpm);
+        let pnpm = selected_local_core(&[npm_prefix.join("dsh.cmd")], config::PACKAGE_MANAGER_PNPM)
+            .unwrap();
+        assert_eq!(pnpm.package_dir, npm_dir);
+        assert!(!pnpm.uses_pnpm);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn explicit_package_manager_skips_incomplete_cores() {
+        let root = temp_dir("manager-incomplete");
+        let npm_prefix = root.join("npm");
+        let pnpm_prefix = root.join("pnpm");
+        local_package(&npm_prefix, false, false);
+        let pnpm_dir = local_package(&pnpm_prefix, true, true);
+        let bins = [npm_prefix.join("dsh.cmd"), pnpm_prefix.join("bin/dsh")];
+        assert!(selected_local_core(&bins, config::PACKAGE_MANAGER_AUTO).is_none());
+        let pnpm = selected_local_core(&bins, config::PACKAGE_MANAGER_NPM).unwrap();
+        assert_eq!(pnpm.package_dir, pnpm_dir);
+        assert!(pnpm.uses_pnpm);
+
+        let incomplete = pnpm_prefix.join("global/v11/aaa/node_modules/@deepseek-ai/dsh");
+        write_package(&incomplete, false);
+        let core =
+            selected_local_core(&[pnpm_prefix.join("bin/dsh")], config::PACKAGE_MANAGER_PNPM)
+                .unwrap();
+        assert!(core.uses_pnpm);
+        assert_eq!(core.version, "0.3.1");
+        assert_eq!(core.package_dir, pnpm_dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

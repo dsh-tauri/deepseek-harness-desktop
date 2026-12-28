@@ -50,6 +50,7 @@ export interface ToolchainToolInfo {
 
 export interface ToolchainStatus {
   mode: string
+  package_manager: string
   override_paths?: {
     node?: string | null
     npm?: string | null
