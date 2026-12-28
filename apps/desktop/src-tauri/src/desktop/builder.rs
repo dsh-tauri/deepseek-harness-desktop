@@ -130,7 +130,7 @@ pub fn setup(app_handle: crate::AppHandle) {
     });
 }
 
-pub fn tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
+pub fn tray(app: &crate::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
     if let Err(error) = build_tray(app) {
         log::warn!("[tray] LINUX_TRAY_FAILED: {error}");
@@ -142,7 +142,7 @@ pub fn tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn retry_tray_on_watcher<R: Runtime>(app: crate::AppHandle<R>) {
+fn retry_tray_on_watcher(app: crate::AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("linux-tray-watcher".into())
         .spawn(move || {
@@ -213,7 +213,7 @@ fn retry_tray_on_watcher<R: Runtime>(app: crate::AppHandle<R>) {
     }
 }
 
-fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
+fn build_tray(app: &crate::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/macos-tray.png"))?;
     #[cfg(not(target_os = "macos"))]
@@ -221,6 +221,7 @@ fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
 
     let open_label = crate::config::i18n::t("menu.open_panel");
     let copy_login_link_label = crate::config::i18n::t("menu.copy_login_link");
+    let reload_label = crate::config::i18n::t("menu.reload_page");
     let quit_label = crate::config::i18n::t("menu.quit");
     let menu = Menu::with_items(
         app,
@@ -233,14 +234,18 @@ fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
                 true,
                 None::<&str>,
             )?,
+            &MenuItem::with_id(app, "reload", reload_label, true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?,
         ],
     )?;
 
-    fn handle_menu_event<R: Runtime>(app: &crate::AppHandle<R>, event: &MenuEvent) {
+    fn handle_menu_event(app: &crate::AppHandle, event: &MenuEvent) {
         match tray_action(event.id().as_ref()) {
             TrayAction::Open => show_main_window(app),
+            TrayAction::Reload => {
+                crate::desktop::renderer_recovery::reload_main_window(app);
+            }
             TrayAction::CopyLoginLink => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -303,6 +308,7 @@ fn build_tray<R: Runtime>(app: &crate::AppHandle<R>) -> tauri::Result<()> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrayAction {
     Open,
+    Reload,
     CopyLoginLink,
     Quit,
     Ignore,
@@ -311,6 +317,7 @@ enum TrayAction {
 fn tray_action(id: &str) -> TrayAction {
     match id {
         "open" => TrayAction::Open,
+        "reload" => TrayAction::Reload,
         "copy-login-link" => TrayAction::CopyLoginLink,
         "quit" => TrayAction::Quit,
         _ => TrayAction::Ignore,
@@ -756,6 +763,7 @@ mod tray_tests {
     #[test]
     fn tray_menu_routes_each_item_to_its_action() {
         assert_eq!(tray_action("open"), TrayAction::Open);
+        assert_eq!(tray_action("reload"), TrayAction::Reload);
         assert_eq!(tray_action("copy-login-link"), TrayAction::CopyLoginLink);
         assert_eq!(tray_action("quit"), TrayAction::Quit);
         assert_eq!(tray_action("copy-login-link-extra"), TrayAction::Ignore);
@@ -1169,7 +1177,16 @@ fn shell_injection(
     app: &crate::AppHandle<ElectronRuntime>,
 ) -> tauri::Result<crate::desktop::shell::ShellInjection> {
     let appearance = crate::config::get_store_dat_setting(app).appearance;
-    crate::desktop::shell::ShellInjection::new(main_shell_theme(app), appearance.translucent())
+    let recovery = crate::desktop::renderer_recovery::local_page_url(
+        app,
+        crate::desktop::renderer_recovery::RECOVERY_PAGE,
+    )
+    .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
+    crate::desktop::shell::ShellInjection::new(
+        main_shell_theme(app),
+        appearance.translucent(),
+        recovery.as_str(),
+    )
         .ok_or_else(|| {
         tauri::Error::Io(std::io::Error::new(
             std::io::ErrorKind::NotFound,
@@ -1218,15 +1235,13 @@ pub fn build_main_window(
     tauri_runtime_electron::on_new_window(webview_window.as_ref(), move |url, features| {
         crate::desktop::window::on_new_window(app_handle.clone(), url, features)
     })?;
+    let main_view: &crate::Webview = webview_window.as_ref();
+    crate::desktop::renderer_recovery::install(app, main_view, MAIN_WINDOW_LABEL);
     #[cfg(windows)]
     apply_windows_window_icon(&webview_window);
     apply_window_background(app, &webview_window);
     #[cfg(any(windows, target_os = "macos"))]
     apply_shell_window_material(app, &webview_window);
-    if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &webview_window) {
-        log::warn!("[zoom] document zoom hook was not registered: {error}");
-    }
-
     if let Err(error) = webview_window.restore_state(WINDOW_STATE_FLAGS) {
         log::warn!("[window-state] geometry restore failed: {error}");
     }
@@ -1360,15 +1375,14 @@ pub fn build_shell_window(
     tauri_runtime_electron::on_new_window(window.as_ref(), move |url, features| {
         crate::desktop::window::on_new_window(app_handle.clone(), url, features)
     })?;
+    let view: &crate::Webview = window.as_ref();
+    crate::desktop::renderer_recovery::install(app, view, window.label());
     #[cfg(windows)]
     apply_windows_window_icon(&window);
     apply_window_background(app, &window);
     #[cfg(any(windows, target_os = "macos"))]
     apply_shell_window_material(app, &window);
 
-    if let Err(error) = crate::desktop::zoom::apply_zoom_on_load(app, &window) {
-        log::warn!("[zoom] document zoom hook was not registered: {error}");
-    }
     let _ = window.set_focus();
 
     Ok(window)
@@ -1733,6 +1747,7 @@ mod macos_bundle_tests {
 pub fn handler() -> impl Fn(Invoke<ElectronRuntime>) -> bool + Send + Sync + 'static {
     let handler: fn(Invoke<ElectronRuntime>) -> bool = tauri::generate_handler![
         crate::desktop::window::host_harness_document,
+        crate::desktop::renderer_recovery::retry_harness_renderer,
         crate::desktop::window::begin_harness_restart,
         crate::desktop::window::get_harness_restart,
         crate::desktop::window::prepare_harness_restart,
@@ -2058,11 +2073,16 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 if window.label() != MAIN_WINDOW_LABEL {
+                    crate::desktop::renderer_recovery::mark_window_closing(
+                        window.app_handle(),
+                        window.label(),
+                    );
                     return;
                 }
                 let close_action =
                     crate::config::get_store_dat_setting(window.app_handle()).close_action;
                 if close_action == crate::config::CLOSE_ACTION_QUIT {
+                    crate::desktop::renderer_recovery::mark_app_exiting();
                     window.app_handle().exit(0);
                     return;
                 }
@@ -2079,6 +2099,7 @@ pub fn builder() -> tauri::Builder<ElectronRuntime> {
                 let _ = window.hide();
             }
             tauri::WindowEvent::Destroyed => {
+                crate::desktop::renderer_recovery::forget(window.app_handle(), window.label());
                 crate::desktop::window::forget_harness_documents(
                     window.app_handle(),
                     window.label(),

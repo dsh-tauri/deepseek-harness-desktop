@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DeepSeek Harness Desktop</title>
+    <style>
+      :root { color-scheme: light dark; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: #f5f6f8; color: #1f2328; }
+      @media (prefers-color-scheme: dark) { :root { background: #16171a; color: #f2f3f5; } }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
+      main { width: min(460px, 100%); border: 1px solid rgba(127, 127, 127, .24); border-radius: 14px; padding: 28px; background: color-mix(in srgb, Canvas 92%, CanvasText 8%); box-shadow: 0 12px 40px rgba(0, 0, 0, .08); }
+      .brand { margin: 0 0 18px; font-size: 12px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; opacity: .62; }
+      h1 { margin: 0 0 10px; font-size: 21px; line-height: 1.35; }
+      p { margin: 0 0 10px; font-size: 14px; line-height: 1.65; opacity: .8; }
+      .actions { display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap; }
+      button { appearance: none; border: 1px solid transparent; border-radius: 9px; padding: 9px 16px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; background: #2f6fed; color: #fff; }
+      button.secondary { background: transparent; border-color: rgba(127, 127, 127, .35); color: inherit; }
+      button:disabled { cursor: default; opacity: .55; }
+      button:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
+      #status { min-height: 20px; margin: 14px 0 0; font-size: 13px; color: #b42318; }
+      @media (prefers-color-scheme: dark) { #status { color: #ff8f85; } }
+    </style>
+  </head>
+  <body>
+    <main data-testid="dsh-recovery-page">
+      <p class="brand">DeepSeek Harness Desktop</p>
+      <h1 id="title">界面没有正常显示</h1>
+      <p id="description">系统已尝试重新加载窗口，但界面仍未恢复。你的会话和后台服务仍在运行，也可以先在浏览器中继续使用。</p>
+      <div class="actions">
+        <button id="retry" type="button" data-testid="dsh-recovery-retry">重新加载</button>
+        <button id="quit" type="button" class="secondary" data-testid="dsh-recovery-quit">退出应用</button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+    </main>
+    <script>
+      (() => {
+        const desktopLocale = window.__DSH_DESKTOP_LOCALE__
+        const preferred = []
+        if (desktopLocale && typeof desktopLocale === 'object') {
+          if (typeof desktopLocale.language === 'string') preferred.push(desktopLocale.language)
+          if (Array.isArray(desktopLocale.languages)) preferred.push(...desktopLocale.languages)
+        }
+        if (Array.isArray(navigator.languages)) preferred.push(...navigator.languages)
+        if (typeof navigator.language === 'string') preferred.push(navigator.language)
+        const language = preferred.find(item => typeof item === 'string' && item.length > 0) || 'en'
+        const copy = language.toLowerCase().startsWith('zh')
+          ? {
+              title: '界面没有正常显示',
+              description: '系统已尝试重新加载窗口，但界面仍未恢复。你的会话和后台服务仍在运行，也可以先在浏览器中继续使用。',
+              retry: '重新加载',
+              quit: '退出应用',
+              quitting: '正在退出…',
+              failed: '重新加载失败，请稍后再试。',
+            }
+          : {
+              title: 'The window did not recover',
+              description: 'The desktop tried to reload the window, but the interface still did not come back. Your sessions and the background service are still running, and you can keep working in your browser.',
+              retry: 'Reload window',
+              quit: 'Quit app',
+              quitting: 'Quitting…',
+              failed: 'Reload failed. Please try again.',
+            }
+        const title = document.getElementById('title')
+        const description = document.getElementById('description')
+        const retry = document.getElementById('retry')
+        const quit = document.getElementById('quit')
+        const status = document.getElementById('status')
+        title.textContent = copy.title
+        description.textContent = copy.description
+        retry.textContent = copy.retry
+        quit.textContent = copy.quit
+        const invoke = (command) => {
+          const internals = window.__TAURI_INTERNALS__
+          if (!internals || typeof internals.invoke !== 'function') return Promise.reject(new Error('unavailable'))
+          return internals.invoke(command, {})
+        }
+        retry.addEventListener('click', async () => {
+          retry.disabled = true
+          status.textContent = ''
+          try {
+            await invoke('retry_harness_renderer')
+          } catch (error) {
+            retry.disabled = false
+            status.textContent = copy.failed
+            console.error('[recovery] retry failed', error)
+          }
+        })
+        globalThis.__DSH_RECOVERY_RETRY_READY__ = () => {
+          retry.disabled = false
+        }
+        quit.addEventListener('click', async () => {
+          quit.disabled = true
+          status.textContent = copy.quitting
+          try {
+            await invoke('quit_app')
+          } catch (error) {
+            quit.disabled = false
+            status.textContent = ''
+            console.error('[recovery] quit failed', error)
+          }
+        })
+      })()
+    </script>
+  </body>
+</html>

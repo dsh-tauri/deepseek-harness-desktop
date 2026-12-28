@@ -3,6 +3,7 @@ identifier = "allow-shell-commands"
 description = "Desktop shell commands."
 commands.allow = [
   "host_harness_document",
+  "retry_harness_renderer",
   "begin_harness_restart",
   "get_harness_restart",
   "prepare_harness_restart",

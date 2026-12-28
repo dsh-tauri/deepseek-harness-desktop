@@ -5,6 +5,8 @@ pub type Window<R = tauri_runtime_electron::ElectronRuntime> = tauri::Window<R>;
 
 pub(crate) static EXIT_REQUESTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+pub(crate) static APP_EXITING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 mod bridge;
 mod config;
@@ -113,6 +115,7 @@ pub fn run() -> Result<(), String> {
             // 正常退出请求发生在窗口销毁之前；此时把内存里的窗口几何落盘一次，
             // 避免 Windows 最后一个移动/缩放事件尚未写入就退出而丢失尺寸。
             tauri::RunEvent::ExitRequested { code, .. } => {
+                APP_EXITING.store(true, std::sync::atomic::Ordering::SeqCst);
                 if code.is_some() {
                     EXIT_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
                 }

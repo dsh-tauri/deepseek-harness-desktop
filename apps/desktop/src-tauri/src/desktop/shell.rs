@@ -112,11 +112,13 @@ else document.addEventListener('DOMContentLoaded', mountSplash, { once: true });
 }
 
 impl ShellInjection {
-    pub fn new(theme: Theme, translucent: bool) -> Option<Self> {
+    pub fn new(theme: Theme, translucent: bool, recovery_url: &str) -> Option<Self> {
         let js = shell_module()?;
         let source = format!(
             r#"(() => {{
   if (!['tauri:', 'http:', 'https:'].includes(location.protocol)) return;
+  const recovery = new URL({recovery});
+  if (location.protocol === recovery.protocol && location.host === recovery.host && location.pathname === recovery.pathname) return;
   globalThis.__DSH_HOSTED__ = true;
   {initial_theme}
   globalThis.__DSH_SHELL_THEME__ = {theme};
@@ -131,6 +133,7 @@ impl ShellInjection {
             initial_theme = initial_theme_script(theme, translucent),
             splash = startup_splash_script(),
             js = json!(js),
+            recovery = json!(recovery_url),
         );
         Some(Self { source })
     }
