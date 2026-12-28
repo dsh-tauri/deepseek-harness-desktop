@@ -662,17 +662,37 @@ pub fn get_dsh_status(
 /// 补记 installed 后直接启动，避免自动重开时闪现误导用户的安装界面。
 #[tauri::command]
 pub fn runtime_ready(app_handle: AppHandle) -> bool {
+    let active_managed_npm = core::active_is_managed_npm_directory(&app_handle);
+    let repair_pending = directory_core_needs_pkg_repair(
+        core::directory_core_uses_pkg(),
+        active_managed_npm,
+        active_managed_npm
+            && core::is_pkg_directory_slot(&config::dependencies::active_root(
+                &app_handle,
+                config::dependencies::DEP_DSH,
+            )),
+    );
     download::Dsh.check_installed(&app_handle)
         && download::Npm.check_installed(&app_handle)
         && download::Pnpm.check_installed(&app_handle)
         && config::git_runtime_ready(&app_handle)
+        && !repair_pending
+}
+
+fn directory_core_needs_pkg_repair(
+    uses_pkg_delivery: bool,
+    active_is_managed_npm: bool,
+    active_slot_is_pkg_ready: bool,
+) -> bool {
+    uses_pkg_delivery && active_is_managed_npm && !active_slot_is_pkg_ready
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        install_lock, is_update_suppressed, plan_pkg_directory_install,
-        preserve_installed_version, resolve_installed_update, version_order,
+        directory_core_needs_pkg_repair, install_lock, is_update_suppressed,
+        plan_pkg_directory_install, preserve_installed_version, resolve_installed_update,
+        version_order,
     };
     use std::cmp::Ordering;
 
@@ -931,5 +951,13 @@ mod tests {
             ),
             (None, true)
         );
+    }
+
+    #[test]
+    fn runtime_readiness_only_requests_repair_for_legacy_linux_managed_directory_cores() {
+        assert!(directory_core_needs_pkg_repair(true, true, false));
+        assert!(!directory_core_needs_pkg_repair(true, true, true));
+        assert!(!directory_core_needs_pkg_repair(false, true, false));
+        assert!(!directory_core_needs_pkg_repair(true, false, false));
     }
 }
