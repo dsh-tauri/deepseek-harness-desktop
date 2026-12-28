@@ -306,9 +306,12 @@ fn package_resolvable(profile_dir: &Path, install_anchor: Option<&Path>, name: &
 /// 按 Node 的 `node_modules` 查找顺序（逐级向上的父目录）判定包是否存在。
 ///
 /// 与 dsh-app-boot 的 `packageDirFromAnchor` 同一判定（探测目录里的 `package.json`，
-/// 不要求包导出 `./package.json`），因此结果与 loader 的 import 一致。
+/// 不要求包导出 `./package.json`），因此结果与 loader 的 import 一致：先解析锚点
+/// 经过的目录链接（issue #1833），否则会跳过 pnpm 虚拟 store 里实际存放依赖的
+/// `node_modules`。asar 归档内的虚拟路径无法 canonicalize，保留原路径判定。
 fn resolvable_from(anchor: &Path, name: &str) -> bool {
-    anchor.ancestors().any(|dir| {
+    let resolved = dunce::canonicalize(anchor).unwrap_or_else(|_| anchor.to_path_buf());
+    resolved.ancestors().any(|dir| {
         let manifest = dir.join("node_modules").join(name).join("package.json");
         // asar 核心的包在归档内部（issue #1377）：std::fs 看不到，必须经归档判定。
         manifest.is_file() || crate::config::asar::contains(&manifest)
@@ -626,6 +629,165 @@ mod tests {
         let _ = std::fs::remove_dir_all(&install);
         let _ = std::fs::remove_dir_all(&profile);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn create_dir_link(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let status = std::process::Command::new("cmd")
+                .arg("/C")
+                .raw_arg(format!(
+                    "mklink /J \"{}\" \"{}\"",
+                    link.display(),
+                    target.display()
+                ))
+                .creation_flags(0x08000000)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "mklink /J failed");
+        }
+    }
+
+    fn pnpm_package_dir(store: &Path, name: &str) -> PathBuf {
+        store
+            .join(format!("{}@0.3.0-rc.5", name.replace('/', "+")))
+            .join("node_modules")
+            .join(name)
+    }
+
+    fn install_pnpm_core(slot: &Path, dependency: &str) -> PathBuf {
+        let store = slot.join("node_modules").join(".pnpm");
+        let package = pnpm_package_dir(&store, "@deepseek-ai/dsh");
+        std::fs::create_dir_all(package.join("lib")).unwrap();
+        std::fs::write(package.join("package.json"), "{}\n").unwrap();
+        std::fs::write(package.join("lib").join("bin.js"), "// bin\n").unwrap();
+
+        let dependency_dir = pnpm_package_dir(&store, dependency);
+        std::fs::create_dir_all(&dependency_dir).unwrap();
+        std::fs::write(dependency_dir.join("package.json"), "{}\n").unwrap();
+        let dependency_link = package.parent().unwrap().parent().unwrap().join(dependency);
+        create_dir_link(&dependency_dir, &dependency_link);
+
+        let scope = slot.join("node_modules").join("@deepseek-ai");
+        std::fs::create_dir_all(&scope).unwrap();
+        create_dir_link(&package, &scope.join("dsh"));
+        scope.join("dsh").join("lib").join("bin.js")
+    }
+
+    fn write_asar_fixture(path: &Path, files: &[(&str, &str)]) {
+        let mut data = Vec::new();
+        let mut tree = serde_json::Map::new();
+        for (name, content) in files {
+            let segments: Vec<&str> = name.split('/').collect();
+            let (last, parents) = segments.split_last().unwrap();
+            let mut node = &mut tree;
+            for segment in parents {
+                node = node
+                    .entry(*segment)
+                    .or_insert_with(|| serde_json::json!({ "files": {} }))
+                    .get_mut("files")
+                    .and_then(serde_json::Value::as_object_mut)
+                    .unwrap();
+            }
+            let offset = data.len();
+            data.extend_from_slice(content.as_bytes());
+            node.insert(
+                (*last).to_string(),
+                serde_json::json!({ "size": content.len(), "offset": offset.to_string() }),
+            );
+        }
+        let json = serde_json::to_vec(&serde_json::json!({ "files": tree })).unwrap();
+        let header_size = json.len() + 8 + (4 - json.len() % 4) % 4;
+        let mut archive = Vec::new();
+        archive.extend_from_slice(&4u32.to_le_bytes());
+        archive.extend_from_slice(&(header_size as u32).to_le_bytes());
+        archive.extend_from_slice(&((header_size - 4) as u32).to_le_bytes());
+        archive.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        archive.extend_from_slice(&json);
+        archive.resize(8 + header_size, 0);
+        archive.extend_from_slice(&data);
+        std::fs::write(path, archive).unwrap();
+    }
+
+    #[test]
+    fn pnpm_linked_core_entry_resolves_dependency_from_virtual_store() {
+        let root = tempfile::tempdir().unwrap();
+        let slot = root.path().join("dependencies.npm").join("0.3.0-rc.5");
+        let profile = root.path().join("profiles").join("web");
+        let home = root.path().join("home");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let anchor = install_pnpm_core(&slot, "@deepseek-ai/dsh-mcp-client");
+        std::fs::write(
+            profile.join("cordis.patch.yml"),
+            "- insert:\n    - id: magpie-mcp-magpie\n      name: '@deepseek-ai/dsh-mcp-client'\n",
+        )
+        .unwrap();
+
+        assert_eq!(scan_unresolved_entries_in(&profile, &home, None).len(), 1);
+        assert!(scan_unresolved_entries_in(&profile, &home, Some(&anchor)).is_empty());
+    }
+
+    #[test]
+    fn pnpm_linked_core_still_reports_missing_dependency() {
+        let root = tempfile::tempdir().unwrap();
+        let slot = root.path().join("dependencies.npm").join("0.3.0-rc.5");
+        let profile = root.path().join("profiles").join("web");
+        let home = root.path().join("home");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let anchor = install_pnpm_core(&slot, "@deepseek-ai/dsh-mcp-client");
+        std::fs::write(
+            profile.join("cordis.patch.yml"),
+            "- insert:\n    - id: magpie-mcp-magpie\n      name: '@deepseek-ai/dsh-mcp-client'\n    - id: missing\n      name: '@deepseek-ai/dsh-missing'\n",
+        )
+        .unwrap();
+
+        let entries = scan_unresolved_entries_in(&profile, &home, Some(&anchor));
+
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].name, "@deepseek-ai/dsh-missing");
+        assert_eq!(entries[0].id.as_deref(), Some("missing"));
+        assert_eq!(entries[0].line, 5);
+        let message = unresolved_entries_message(&entries);
+        let prefix = format!("{PATCH_ENTRY_UNRESOLVED}: ");
+        assert!(message.starts_with(&prefix), "{message}");
+        let payload: serde_json::Value =
+            serde_json::from_str(message.strip_prefix(&prefix).unwrap()).unwrap();
+        assert_eq!(payload["entries"][0]["name"], "@deepseek-ai/dsh-missing");
+    }
+
+    #[test]
+    fn asar_core_anchor_still_resolves_packaged_dependency() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profiles").join("web");
+        let home = root.path().join("home");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let archive = root.path().join("core.asar");
+        write_asar_fixture(
+            &archive,
+            &[
+                ("node_modules/@deepseek-ai/dsh/lib/bin.js", "// bin\n"),
+                ("node_modules/@deepseek-ai/dsh-base/package.json", "{}\n"),
+            ],
+        );
+        let anchor = archive.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
+        std::fs::write(
+            profile.join("cordis.patch.yml"),
+            "- insert:\n    - id: dsh-base\n      name: '@deepseek-ai/dsh-base'\n    - id: missing\n      name: '@deepseek-ai/dsh-missing'\n",
+        )
+        .unwrap();
+
+        let entries = scan_unresolved_entries_in(&profile, &home, Some(&anchor));
+
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].name, "@deepseek-ai/dsh-missing");
     }
 
     /// 只剥离悬空的 insert 项：同一条目里的其它 insert、其它条目与其它字段都保留。
