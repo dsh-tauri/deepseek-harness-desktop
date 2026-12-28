@@ -76,6 +76,57 @@ impl PkgSlotService<tauri_runtime_electron::ElectronRuntime> for SystemPkgSlotSe
     }
 }
 
+#[async_trait]
+pub(crate) trait PkgPayloadValidator<R: tauri::Runtime>: Send + Sync {
+    async fn validate_runnable(
+        &self,
+        app: &AppHandle<R>,
+        entry: &Path,
+        version: &str,
+    ) -> Result<(), String>;
+}
+
+pub(crate) struct SystemPkgPayloadValidator;
+
+#[async_trait]
+impl PkgPayloadValidator<tauri_runtime_electron::ElectronRuntime> for SystemPkgPayloadValidator {
+    async fn validate_runnable(
+        &self,
+        app: &AppHandle<tauri_runtime_electron::ElectronRuntime>,
+        entry: &Path,
+        version: &str,
+    ) -> Result<(), String> {
+        let mut command = tokio::process::Command::from(workflow::node_command(app)?);
+        command
+            .arg(entry)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let output = tokio::time::timeout(std::time::Duration::from_secs(20), command.output())
+            .await
+            .map_err(|_| {
+                format!("CORE_PAYLOAD_PROBE_TIMEOUT: dsh {version} --version did not finish")
+            })?
+            .map_err(|error| format!("CORE_PAYLOAD_PROBE_FAILED: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "CORE_PAYLOAD_UNRUNNABLE: dsh {version} --version failed: {}",
+                output_tail(&output.stdout, &output.stderr)
+            ));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !stdout.lines().any(|line| line.trim() == version) {
+            return Err(format!(
+                "CORE_PAYLOAD_VERSION_UNVERIFIED: expected dsh {version} from --version, got {}",
+                stdout.trim()
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn directory_core_delivery_for_os(os: &str) -> DirectoryCoreDelivery {
     if os == "linux" {
         DirectoryCoreDelivery::PkgRelease
@@ -481,6 +532,7 @@ async fn install_pkg_directory_into(
                 PkgCommitProtection::Standalone(&SystemPkgSlotService)
             }
         },
+        &SystemPkgPayloadValidator,
     )
     .await?;
     tracker.update(95.0, format!("Core {version} installed"), String::new());
@@ -503,6 +555,7 @@ pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
     version: &str,
     tracker: &'a download::ProgressTracker<'a, R>,
     protection: PkgCommitProtection<'_, R>,
+    validator: &dyn PkgPayloadValidator<R>,
 ) -> Result<(), String> {
     download::verify_sha256(&buffer, digest)
         .map_err(|error| format!("CORE_INTEGRITY_FAILED: {error}"))?;
@@ -542,6 +595,9 @@ pub(crate) async fn publish_pkg_directory_payload<'a, R: tauri::Runtime>(
     });
     std::fs::write(staged.join(PKG_DIRECTORY_MARKER), format!("{marker}\n"))
         .map_err(|error| format!("CORE_INSTALL_PROVENANCE_FAILED: {error}"))?;
+    validator
+        .validate_runnable(app, &config::dsh_binary_at(&staged, app), version)
+        .await?;
     match protection {
         PkgCommitProtection::CallerSerialized => {
             let lock = download::slot_lock(dir);
@@ -748,6 +804,7 @@ mod tests {
     #[derive(Clone, Copy)]
     enum TestEntry {
         File,
+        BrokenImports,
         Missing,
         Directory,
     }
@@ -840,7 +897,20 @@ module.exports = sharp
                         FileOptions::default(),
                     )
                     .unwrap();
-                writer.write_all(b"// dsh cli\n").unwrap();
+                writer
+                    .write_all(format!("console.log('{version}')\n").as_bytes())
+                    .unwrap();
+            }
+            TestEntry::BrokenImports => {
+                writer
+                    .start_file(
+                        "deepseek-harness-pkg-linux/node_modules/@deepseek-ai/dsh/lib/bin.js",
+                        FileOptions::default(),
+                    )
+                    .unwrap();
+                writer
+                    .write_all(b"require('@deepseek-ai/dsh-missing-runtime-dependency')\n")
+                    .unwrap();
             }
             TestEntry::Directory => {
                 writer
@@ -853,6 +923,38 @@ module.exports = sharp
             TestEntry::Missing => {}
         }
         writer.finish().unwrap().into_inner()
+    }
+
+    struct TestPkgValidator;
+
+    #[async_trait]
+    impl<R: tauri::Runtime> PkgPayloadValidator<R> for TestPkgValidator {
+        async fn validate_runnable(
+            &self,
+            _app: &AppHandle<R>,
+            entry: &Path,
+            version: &str,
+        ) -> Result<(), String> {
+            let output = std::process::Command::new("node")
+                .arg(entry)
+                .arg("--version")
+                .output()
+                .map_err(|error| format!("CORE_PAYLOAD_PROBE_FAILED: {error}"))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "CORE_PAYLOAD_UNRUNNABLE: dsh {version} --version failed: {}",
+                    output_tail(&output.stdout, &output.stderr)
+                ));
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            if !stdout.lines().any(|line| line.trim() == version) {
+                return Err(format!(
+                    "CORE_PAYLOAD_VERSION_UNVERIFIED: expected dsh {version} from --version, got {}",
+                    stdout.trim()
+                ));
+            }
+            Ok(())
+        }
     }
 
     #[tokio::test]
@@ -887,6 +989,7 @@ module.exports = sharp
             version,
             &tracker,
             PkgCommitProtection::CallerSerialized,
+            &TestPkgValidator,
         )
         .await
         .unwrap_err();
@@ -902,6 +1005,7 @@ module.exports = sharp
             version,
             &tracker,
             PkgCommitProtection::CallerSerialized,
+            &TestPkgValidator,
         )
         .await
         .unwrap();
@@ -922,6 +1026,7 @@ module.exports = sharp
             version,
             &tracker,
             PkgCommitProtection::CallerSerialized,
+            &TestPkgValidator,
         )
         .await
         .unwrap_err();
@@ -943,6 +1048,7 @@ module.exports = sharp
             version,
             &tracker,
             PkgCommitProtection::CallerSerialized,
+            &TestPkgValidator,
         )
         .await
         .unwrap_err();
@@ -962,6 +1068,7 @@ module.exports = sharp
             version,
             &tracker,
             PkgCommitProtection::CallerSerialized,
+            &TestPkgValidator,
         )
         .await
         .unwrap_err();
@@ -974,6 +1081,28 @@ module.exports = sharp
             "old runnable core"
         );
         assert!(!existing.join("package.json").exists());
+        let broken_entry = pkg_directory_zip(version, TestEntry::BrokenImports);
+        let unrunnable = publish_pkg_directory_payload(
+            app.handle(),
+            &existing,
+            asset,
+            broken_entry.clone(),
+            &format!("{:x}", Sha256::digest(&broken_entry)),
+            tag,
+            version,
+            &tracker,
+            PkgCommitProtection::CallerSerialized,
+            &TestPkgValidator,
+        )
+        .await
+        .unwrap_err();
+        assert!(unrunnable.contains("CORE_PAYLOAD_UNRUNNABLE"), "{unrunnable}");
+        assert_eq!(
+            std::fs::read_to_string(existing.join("old-core.txt")).unwrap(),
+            "old runnable core"
+        );
+        assert!(!existing.join("package.json").exists());
+        assert!(!existing.join(PKG_DIRECTORY_MARKER).exists());
         let probe = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/service/core/pkg-directory-core.probe.cjs");
         let output = std::process::Command::new("node")

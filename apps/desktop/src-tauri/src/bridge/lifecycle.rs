@@ -51,7 +51,26 @@ fn plan_pkg_directory_install(
     active_slot_is_pkg_ready: bool,
     installed_version_has_pkg_release: bool,
 ) -> (Option<String>, bool) {
-    let Some(latest) = latest_version.filter(|_| latest_fetched) else {
+    let latest = latest_version.filter(|_| latest_fetched);
+    if !dsh_files_ok {
+        let Some(latest) = latest else {
+            return match managed_version {
+                Some(managed) if installed_version_has_pkg_release => {
+                    (Some(managed.to_string()), true)
+                }
+                _ => (None, true),
+            };
+        };
+        if let Some(newer) = preserve_installed_version(installed_version, managed_version, Some(latest)) {
+            return if installed_version_has_pkg_release {
+                (Some(newer), true)
+            } else {
+                (None, true)
+            };
+        }
+        return (Some(latest.to_string()), true);
+    }
+    let Some(latest) = latest else {
         return (None, !dsh_files_ok);
     };
     if let Some(newer) = preserve_installed_version(installed_version, managed_version, Some(latest)) {
@@ -85,6 +104,15 @@ fn can_defer_failed_pkg_repair(
     old_slot_committed_pkg: bool,
 ) -> bool {
     optional_pkg_repair && old_core_runnable && !old_slot_committed_pkg
+}
+
+fn should_restore_failed_install(
+    was_running: bool,
+    still_owned: bool,
+    old_core_runnable: bool,
+    pkg_commit_happened: bool,
+) -> bool {
+    was_running && !still_owned && old_core_runnable && !pkg_commit_happened
 }
 
 fn resolve_installed_update(
@@ -337,29 +365,38 @@ pub async fn install_dependencies(
                 &app_handle,
                 config::dependencies::DEP_DSH,
             ));
-        let installed_has_pkg_release = if active_slot_is_managed
-            && dsh_files_ok
-            && !active_slot_is_pkg_ready
-            && installed_version.is_some()
-            && installed_version.as_deref() != latest_version.as_deref()
-        {
-            match installed_version.as_deref() {
-                Some(version) => core::pkg_release_tag_for_version(&app_handle, version)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some(),
-                None => false,
-            }
+        let high_version = preserve_installed_version(
+            installed_version.as_deref(),
+            managed_version.as_deref(),
+            latest_version.as_deref(),
+        );
+        let repair_release_version = if !dsh_files_ok {
+            high_version
+                .clone()
+                .or_else(|| latest_version.is_none().then(|| managed_version.clone()).flatten())
+        } else {
+            None
+        };
+        let release_lookup = repair_release_version.as_deref().or_else(|| {
+            (active_slot_is_managed
+                && dsh_files_ok
+                && !active_slot_is_pkg_ready
+                && installed_version.is_some()
+                && installed_version.as_deref() != latest_version.as_deref())
+            .then(|| installed_version.as_deref())
+            .flatten()
+        });
+        let installed_has_pkg_release = if let Some(version) = release_lookup {
+            core::pkg_release_tag_for_version(&app_handle, version)
+                .await
+                .ok()
+                .flatten()
+                .is_some()
         } else {
             installed_version.is_some()
                 && installed_version.as_deref() == latest_version.as_deref()
         };
-        if let Some(version) = preserve_installed_version(
-            installed_version.as_deref(),
-            managed_version.as_deref(),
-            latest_version.as_deref(),
-        ) {
+        if let Some(version) = &high_version {
             if active_slot_is_managed && !active_slot_is_pkg_ready && !installed_has_pkg_release {
                 log::warn!(
                     "Installed directory core {version} has no published deepseek-harness-pkg 0.3 release yet; keeping it until the pkg directory payload is published"
@@ -380,6 +417,15 @@ pub async fn install_dependencies(
             active_slot_is_pkg_ready,
             installed_has_pkg_release,
         );
+        if need && target.is_none() {
+            let version = high_version
+                .as_deref()
+                .or(managed_version.as_deref())
+                .unwrap_or("<unknown>");
+            return Err(format!(
+                "CORE_REPAIR_UNAVAILABLE: installed directory core {version} is damaged or incomplete and no published deepseek-harness-pkg 0.3 release can repair it; refusing to mark installed or downgrade automatically"
+            ));
+        }
         (None, target, need)
     } else {
         let latest = npm::fetch_latest(&app_handle).await;
@@ -453,6 +499,7 @@ pub async fn install_dependencies(
         && active_managed_npm
         && !active_slot_is_pkg;
     let install_target = dsh_latest.and_then(Result::ok);
+    let was_running_before_install = workflow::has_owned_process();
     let updated = match workflow::install(&app_handle, install_target, dsh_version).await {
         Ok(updated) => updated,
         Err(e) => {
@@ -464,9 +511,34 @@ pub async fn install_dependencies(
                     &app_handle,
                     config::dependencies::DEP_DSH,
                 ));
+            let old_core_runnable = download::Dsh.check_installed(&app_handle);
+            let pkg_commit_happened = !active_slot_is_pkg && old_slot_is_pkg;
+            if should_restore_failed_install(
+                was_running_before_install,
+                workflow::has_owned_process(),
+                old_core_runnable,
+                pkg_commit_happened,
+            ) {
+                return match workflow::start(app_handle.clone()).await {
+                    Ok(()) => {
+                        log::warn!(
+                            "CORE_INSTALL_DEFERRED: installation failed before replacing the previous core; restored the running service: {e}"
+                        );
+                        Ok(false)
+                    }
+                    Err(restart) => {
+                        log::error!(
+                            "Installation failed: {e}; restoring the previous service failed: {restart}"
+                        );
+                        Err(format!(
+                            "{e}; restoring the previous service failed: {restart}"
+                        ))
+                    }
+                };
+            }
             if can_defer_failed_pkg_repair(
                 optional_pkg_repair,
-                download::Dsh.check_installed(&app_handle),
+                old_core_runnable,
                 old_slot_is_pkg,
             ) {
                 log::warn!(
@@ -478,6 +550,18 @@ pub async fn install_dependencies(
             return Err(e);
         }
     };
+    if !updated
+        && was_running_before_install
+        && !workflow::has_owned_process()
+        && download::Dsh.check_installed(&app_handle)
+    {
+        if let Err(restart) = workflow::start(app_handle.clone()).await {
+            reset_install_status(&app_handle);
+            return Err(format!(
+                "CORE_INSTALL_RESTART_FAILED: previous core was kept but its service did not restart: {restart}"
+            ));
+        }
+    }
     log::debug!("Installation completed, marked as installed");
     let mut setting = config::get_store_dat_setting(&app_handle);
     setting.installed = true;
@@ -771,7 +855,7 @@ mod tests {
     use super::{
         can_defer_failed_pkg_repair, install_lock, is_update_suppressed,
         plan_pkg_directory_install, preserve_installed_version, resolve_installed_update,
-        update_check_uses_pkg, version_order,
+        should_restore_failed_install, update_check_uses_pkg, version_order,
     };
     use std::cmp::Ordering;
 
@@ -1045,6 +1129,84 @@ mod tests {
         assert!(!can_defer_failed_pkg_repair(false, true, false));
         assert!(!can_defer_failed_pkg_repair(true, false, false));
         assert!(!can_defer_failed_pkg_repair(true, true, true));
+    }
+
+    #[test]
+    fn damaged_pkg_directory_core_needs_a_matching_release_instead_of_fake_success() {
+        assert_eq!(
+            plan_pkg_directory_install(
+                false,
+                None,
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.4"),
+                true,
+                true,
+                false,
+                false,
+            ),
+            (None, true)
+        );
+        assert_eq!(
+            plan_pkg_directory_install(
+                false,
+                None,
+                Some("0.3.0-rc.5"),
+                Some("0.3.0-rc.4"),
+                true,
+                true,
+                false,
+                true,
+            ),
+            (Some("0.3.0-rc.5".into()), true)
+        );
+        assert_eq!(
+            plan_pkg_directory_install(
+                false,
+                None,
+                Some("0.3.0-rc.4"),
+                Some("0.3.0-rc.5"),
+                true,
+                true,
+                false,
+                false,
+            ),
+            (Some("0.3.0-rc.5".into()), true)
+        );
+        assert_eq!(
+            plan_pkg_directory_install(
+                false,
+                None,
+                Some("0.3.0-rc.5"),
+                None,
+                false,
+                true,
+                false,
+                true,
+            ),
+            (Some("0.3.0-rc.5".into()), true)
+        );
+        assert_eq!(
+            plan_pkg_directory_install(
+                false,
+                None,
+                Some("0.3.0-rc.5"),
+                None,
+                false,
+                true,
+                false,
+                false,
+            ),
+            (None, true)
+        );
+    }
+
+    #[test]
+    fn failed_install_restores_only_the_previously_running_intact_core() {
+        assert!(should_restore_failed_install(true, false, true, false));
+        assert!(!should_restore_failed_install(false, false, true, false));
+        assert!(!should_restore_failed_install(true, true, true, false));
+        assert!(!should_restore_failed_install(true, false, false, false));
+        assert!(!should_restore_failed_install(true, false, true, true));
     }
 
 }
