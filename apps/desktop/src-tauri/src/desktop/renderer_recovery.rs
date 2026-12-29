@@ -875,7 +875,7 @@ pub(crate) fn reload_main_window(app: &AppHandle) {
                         tauri_runtime_electron::terminate_renderer(
                             &view_async,
                             raw_url.as_str(),
-                            std::time::SystemTime::now() + Duration::from_secs(5),
+                            Duration::from_secs(5),
                         ),
                     )
                     .await
