@@ -501,6 +501,27 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[test]
+    fn parse_plugins_keeps_installed_package_removed_from_presets() {
+        let dir = build_profile(
+            "preset-removed",
+            &[(
+                "billion-context",
+                r#"{"name":"billion-context","version":"1.0.0","description":"context compression","repository":{"type":"git","url":"git+https://github.com/ranxianglei/billion-context.git"},"dsh":{"bundle":{}}}"#,
+            )],
+        );
+        let plugins = parse_plugins(&dir, &presets_for_test());
+        let installed = plugins.iter().find(|p| p.id == "billion-context").unwrap();
+        assert!(installed.bundled);
+        assert!(!installed.disabled);
+        assert!(!installed.recommended);
+        assert_eq!(installed.version, "1.0.0");
+        assert_eq!(installed.name, "billion-context");
+        assert_eq!(installed.repo_url, "https://github.com/ranxianglei/billion-context");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// 验证解析插件清单时能正确标记内置预设插件。
     #[test]
     fn parse_plugins_marks_internal_presets() {

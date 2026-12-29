@@ -88,7 +88,7 @@ The first-run wizard offers these community presets, and they can be reopened fr
 | [DSH Market](https://github.com/dsh-market/dsh-market) | Community plugin market | Optional |
 | [DSH GenUI](https://github.com/omdsh-dev/dsh-genui) | Render interactive layouts, charts, forms, and more in replies | Optional |
 | [DSH Context](https://github.com/bowenliang123/dsh-context) | Context visualization and management | Optional |
-| [Billion Context](https://github.com/ranxianglei/billion-context) | Context compression and history restoration | Optional |
+| [DSH Free Search](https://github.com/DDDMUC/dsh-free-search) | Free web search for DeepSeek Harness with 39 built-in engines (21 keyless + 18 keyed), auto routing & fallback, image/scholar search, web settings UI, and standalone MCP server. | Recommended, not pre-selected |
 
 Presets do not count as built-in plugins; available versions follow the core compatibility ranges declared in the manifest. The default profile enables the official plugin market with its default index. Request new or updated presets via [Issues](https://github.com/dsh-tauri/deepseek-harness-desktop/issues).
 

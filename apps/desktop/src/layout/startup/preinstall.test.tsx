@@ -120,7 +120,7 @@ afterEach(() => {
 })
 
 describe('preinstall 推荐卡片', () => {
-  it.each(['ds-bot', 'ds-harness-remote'])('随包预设 %s 首次引导仍标推荐，但不预选', (id) => {
+  it.each(['ds-bot', 'ds-harness-remote', 'dsh-free-search'])('随包预设 %s 首次引导仍标推荐，但不预选', (id) => {
     const { preset } = readManifest().plugins as { preset: { id: string, recommended: boolean, checked: boolean }[] }
     preinstall.plugins = preset.filter(p => p.id === id).map(p => plugin({
       id: p.id,
@@ -192,6 +192,66 @@ describe('preinstall 推荐卡片', () => {
     renderSetup()
     expect(screen.getByRole('switch', { name: market.name }).getAttribute('aria-checked')).toBe('false')
     expect(screen.queryByText('preinstall.recommend')).toBeNull()
+  })
+
+  it('dsh-free-search 位于预设数组尾部、标推荐且默认不勾选，Billion Context 已移除', () => {
+    const { preset } = readManifest().plugins as {
+      preset: {
+        id: string
+        spec: string
+        name: string
+        description: { en: string, cn: string }
+        repo: string
+        recommended: boolean
+        checked: boolean
+        version?: string
+      }[]
+    }
+    const ids = preset.map(entry => entry.id)
+    expect(ids.at(-1)).toBe('dsh-free-search')
+    expect(ids.at(-2)).toBe('dsh-context')
+    expect(ids).not.toContain('billion-context')
+
+    const freeSearch = preset.at(-1)!
+    expect(freeSearch).toMatchObject({
+      id: 'dsh-free-search',
+      spec: 'dsh-free-search',
+      name: 'DSH Free Search',
+      repo: 'https://github.com/DDDMUC/dsh-free-search',
+      recommended: true,
+      checked: false,
+      version: 'latest',
+    })
+    expect(freeSearch.description).toEqual({
+      en: 'Free web search for DeepSeek Harness with 39 built-in engines (21 keyless + 18 keyed), auto routing & fallback, image/scholar search, web settings UI, and standalone MCP server.',
+      cn: '免 API Key 即可使用的联网搜索插件：内置 39 个引擎（21 个免 Key + 18 个 Key 扩展）、自动路由与失败回退、图片/学术检索、可视化设置页与独立 MCP 服务。',
+    })
+  })
+
+  it('其余预设的推荐、默认勾选与平台限制保持不变', () => {
+    const { preset } = readManifest().plugins as {
+      preset: { id: string, recommended: boolean, checked: boolean, winOnly?: boolean }[]
+    }
+    expect(preset.filter(entry => entry.id !== 'dsh-free-search').map(({ id, recommended, checked, winOnly }) => ({
+      id,
+      recommended,
+      checked,
+      winOnly: winOnly ?? false,
+    }))).toEqual([
+      { id: 'dsh-neartoken', recommended: true, checked: true, winOnly: false },
+      { id: 'dsh-better-sidebar', recommended: true, checked: true, winOnly: false },
+      { id: 'dsh-office-kit', recommended: true, checked: false, winOnly: false },
+      { id: 'ds-harness-remote', recommended: true, checked: false, winOnly: false },
+      { id: 'dsh-rewind-plugin', recommended: true, checked: true, winOnly: false },
+      { id: 'ds-bot', recommended: true, checked: false, winOnly: false },
+      { id: 'dsh-third-kernel', recommended: false, checked: false, winOnly: false },
+      { id: 'dsh-niub', recommended: true, checked: true, winOnly: true },
+      { id: '@xmanrui/dsh-im', recommended: false, checked: false, winOnly: false },
+      { id: 'dsh-pet-lite', recommended: false, checked: false, winOnly: false },
+      { id: 'dshmarket', recommended: false, checked: false, winOnly: false },
+      { id: '@changfenhuang/dsh-genui', recommended: false, checked: false, winOnly: false },
+      { id: 'dsh-context', recommended: false, checked: false, winOnly: false },
+    ])
   })
 
   it('预设描述均为 en/cn 对象，仅 ds-bot 与 dsh-niub 标记为新增', () => {
