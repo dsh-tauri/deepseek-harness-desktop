@@ -101,6 +101,9 @@ enum Phase {
         target: RecoveryTarget,
         attempt: u32,
     },
+    Terminating {
+        generation: u64,
+    },
     Fallback,
     Closed,
 }
@@ -197,7 +200,7 @@ impl RendererRecovery {
                 self.settled_at = is_recovery_page.then_some(now);
                 RecoveryDecision::Noop
             }
-            Phase::Scheduled { .. } | Phase::Closed => RecoveryDecision::Noop,
+            Phase::Scheduled { .. } | Phase::Terminating { .. } | Phase::Closed => RecoveryDecision::Noop,
         }
     }
 
@@ -221,10 +224,11 @@ impl RendererRecovery {
             Phase::Closed => return RecoveryDecision::Ignore(RecoverySkip::WindowClosed),
             Phase::Scheduled { .. } => return RecoveryDecision::Ignore(RecoverySkip::Duplicate),
             Phase::Idle | Phase::Fallback => self.reset_if_stable(now),
-            Phase::Loading { .. } => {}
+            Phase::Loading { .. } | Phase::Terminating { .. } => {}
         }
         let target = match &self.phase {
             Phase::Idle
+            | Phase::Terminating { .. }
             | Phase::Loading {
                 target: RecoveryTarget::Document,
                 ..
@@ -300,6 +304,32 @@ impl RendererRecovery {
             attempt: 0,
         };
         Some(generation)
+    }
+
+    fn begin_termination(&mut self, generation: u64) -> bool {
+        if !matches!(
+            self.phase,
+            Phase::Loading { generation: current, .. } if current == generation
+        ) {
+            return false;
+        }
+        self.phase = Phase::Terminating { generation };
+        true
+    }
+
+    fn complete_termination(&mut self, generation: u64) -> bool {
+        if !matches!(
+            self.phase,
+            Phase::Terminating { generation: current } if current == generation
+        ) {
+            return false;
+        }
+        self.phase = Phase::Loading {
+            generation,
+            target: RecoveryTarget::Document,
+            attempt: 0,
+        };
+        true
     }
 
     pub(crate) fn load_timeout(&self) -> Duration {
@@ -832,6 +862,9 @@ pub(crate) fn reload_main_window(app: &AppHandle) {
     if !from_fallback {
         if let Ok(raw_url) = webview.url() {
             if !is_recovery_page_url(app, raw_url.as_str()) {
+                if !lock_recovery(&state).begin_termination(generation) {
+                    return;
+                }
                 let app_async = app.clone();
                 let view_async = webview.clone();
                 let state_async = state.clone();
@@ -839,7 +872,11 @@ pub(crate) fn reload_main_window(app: &AppHandle) {
                 tauri::async_runtime::spawn(async move {
                     let kill_result = match tokio::time::timeout(
                         Duration::from_secs(5),
-                        tauri_runtime_electron::terminate_renderer(&view_async, raw_url.as_str()),
+                        tauri_runtime_electron::terminate_renderer(
+                            &view_async,
+                            raw_url.as_str(),
+                            std::time::SystemTime::now() + Duration::from_secs(5),
+                        ),
                     )
                     .await
                     {
@@ -863,10 +900,7 @@ pub(crate) fn reload_main_window(app: &AppHandle) {
                     let app_main = app_async.clone();
                     let log_label = label_async.clone();
                     let result = app_async.run_on_main_thread(move || {
-                        if !matches!(
-                            lock_recovery(&state_async).phase,
-                            Phase::Loading { generation: current, .. } if current == generation
-                        ) {
+                        if !lock_recovery(&state_async).complete_termination(generation) {
                             return;
                         }
                         if let Some(pid) = kill_result {
@@ -1670,6 +1704,27 @@ mod tests {
     }
 
     #[test]
+    fn manual_termination_ignores_previous_document_events_until_fallback_dispatch() {
+        let mut recovery = state();
+        let now = Instant::now();
+        let generation = recovery
+            .begin_manual_reload()
+            .expect("idle recovery accepts manual reload");
+        assert!(recovery.begin_termination(generation));
+        assert_eq!(recovery.on_load_finished(now, false), RecoveryDecision::Noop);
+        assert_eq!(recovery.on_load_failed(now), RecoveryDecision::Noop);
+        assert!(recovery.complete_termination(generation));
+        assert_eq!(
+            recovery.on_load_finished(now, false),
+            RecoveryDecision::Recovered {
+                target: RecoveryTarget::Document,
+                attempt: 0,
+            }
+        );
+        assert!(!recovery.complete_termination(generation));
+    }
+
+    #[test]
     fn manual_reload_kill_process_gone_schedules_reload_and_invalidates_safety_timeout() {
         let mut recovery = state();
         let now = Instant::now();
@@ -1677,6 +1732,7 @@ mod tests {
             .begin_manual_reload()
             .expect("idle recovery accepts manual reload");
         assert_eq!(manual_generation, 1);
+        assert!(recovery.begin_termination(manual_generation));
 
         assert_eq!(
             recovery.on_process_gone(now, false),
@@ -1714,6 +1770,8 @@ mod tests {
             .begin_manual_reload()
             .expect("idle recovery accepts manual reload");
         assert_eq!(manual_generation, 1);
+        assert!(recovery.begin_termination(manual_generation));
+        assert!(recovery.complete_termination(manual_generation));
 
         assert_eq!(
             recovery.on_timeout(manual_generation, now + Duration::from_secs(30)),
@@ -1736,6 +1794,8 @@ mod tests {
         let manual_generation = recovery
             .begin_manual_reload()
             .expect("idle recovery accepts manual reload");
+        assert!(recovery.begin_termination(manual_generation));
+        assert!(recovery.complete_termination(manual_generation));
         assert_eq!(
             recovery.on_dispatch_failed(manual_generation),
             RecoveryDecision::Reload {
