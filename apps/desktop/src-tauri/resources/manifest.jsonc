@@ -305,15 +305,15 @@
         "version": "latest"
       },
       {
-        "id": "billion-context",
-        "spec": "billion-context",
-        "name": "Billion Context",
+        "id": "dsh-free-search",
+        "spec": "dsh-free-search",
+        "name": "DSH Free Search",
         "description": {
-          "en": "A context-compression plugin for small context windows (a 100K context is enough), token savings (5x fewer tokens), and month-long single sessions (billions of tokens). billion-context is all you need",
-          "cn": "基本稳定可用。上下文压缩插件，兼顾小窗口（100K 上下文足矣）、节省 Token（用量减少至约五分之一）和超长会话（数月级别、几十亿 Token 单会话）。"
+          "en": "Free web search for DeepSeek Harness with 39 built-in engines (21 keyless + 18 keyed), auto routing & fallback, image/scholar search, web settings UI, and standalone MCP server.",
+          "cn": "免 API Key 即可使用的联网搜索插件：内置 39 个引擎（21 个免 Key + 18 个 Key 扩展）、自动路由与失败回退、图片/学术检索、可视化设置页与独立 MCP 服务。"
         },
-        "repo": "https://github.com/ranxianglei/billion-context",
-        "recommended": false,
+        "repo": "https://github.com/DDDMUC/dsh-free-search",
+        "recommended": true,
         "checked": false,
         "version": "latest"
       }

@@ -87,7 +87,7 @@
 | [DSH Market](https://github.com/dsh-market/dsh-market) | 社区插件市场 |
 | [DSH GenUI](https://github.com/omdsh-dev/dsh-genui) | 在回复中渲染布局、图表、表单等交互界面 |
 | [DSH Context](https://github.com/bowenliang123/dsh-context) | 上下文可视化与管理 |
-| [Billion Context](https://github.com/ranxianglei/billion-context) | 上下文压缩与历史恢复 |
+| [DSH Free Search](https://github.com/DDDMUC/dsh-free-search) | 免 API Key 即可使用的联网搜索插件：内置 39 个引擎（21 个免 Key + 18 个 Key 扩展）、自动路由与失败回退、图片/学术检索、可视化设置页与独立 MCP 服务。 |
 
 ## 快速开始
 

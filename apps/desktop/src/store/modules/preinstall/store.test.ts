@@ -20,6 +20,7 @@ it('按清单顺序把未默认勾选的预设排在后面，NearToken 例外', 
     { id: 'ds-harness-remote', defaultUnchecked: true },
     { id: 'dsh-rewind-plugin', defaultUnchecked: false },
     { id: 'dsh-office-kit', defaultUnchecked: true },
+    { id: 'dsh-free-search', defaultUnchecked: true },
   ])
   const plugins = await preinstall.load()
   expect(plugins.map(p => p.id)).toEqual([
@@ -29,5 +30,6 @@ it('按清单顺序把未默认勾选的预设排在后面，NearToken 例外', 
     'ds-bot',
     'ds-harness-remote',
     'dsh-office-kit',
+    'dsh-free-search',
   ])
 })

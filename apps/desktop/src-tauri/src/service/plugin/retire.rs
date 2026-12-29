@@ -277,4 +277,29 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn bundled_manifest_drops_billion_context_preset_without_retiring_installed_copies() {
+        let manifest = crate::config::manifest::parse(crate::config::manifest::BUNDLED_MANIFEST)
+            .expect("bundled manifest should parse");
+        assert!(!manifest.plugins.preset.iter().any(|p| p.id == "billion-context"));
+        assert!(!manifest.plugins.deprecated.iter().any(|id| id == "billion-context"));
+
+        let presets = super::super::preset::presets_from_manifest(&manifest, None);
+        let deprecated: HashSet<String> = manifest.plugins.deprecated.iter().cloned().collect();
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        std::fs::create_dir_all(profile.join("node_modules/billion-context")).unwrap();
+        std::fs::write(
+            profile.join("package.json"),
+            serde_json::json!({
+                "dependencies": {"billion-context": "1.0.0"},
+                "dsh": {"profile": {"bundles": ["billion-context"]}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        assert!(installed_names_at(&profile, &presets, &deprecated).is_empty());
+    }
 }
