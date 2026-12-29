@@ -177,7 +177,7 @@ export function bundleTargets(platform, { withGit = false } = {}) {
 
 export function bundleAssets({ platform, arch, constants, dshTag, withGit = false }) {
   if (!isSupportedDshVersion(parseVersionFromTag(dshTag)))
-    throw bundleError(`unsupported core tag ${dshTag}; expected a supported 0.3 core (>= ${readManifest().engines.dsh.minimum})`)
+    throw bundleError(`unsupported core tag ${dshTag}; expected a supported ${coreSeries()} core (>= ${readManifest().engines.dsh.minimum})`)
   const dshName = dshAssetName(platform, arch)
   const npmName = npmAssetName(constants.npmVersion)
   const assets = {
@@ -260,16 +260,45 @@ function promotedVersions() {
   return promotedPreviewVersions
 }
 
+function coreSeries(minimum = readManifest().engines?.dsh?.minimum) {
+  const floor = parseDshVersion(minimum)
+  if (floor === null)
+    throw bundleError(`invalid manifest engines.dsh.minimum: ${String(minimum)}`)
+  return `${floor.major}.${floor.minor}`
+}
+
+function validPrereleaseIdentifier(identifier) {
+  if (!/^[0-9a-z-]+$/i.test(identifier))
+    return false
+  if (!/^\d+$/.test(identifier))
+    return true
+  return identifier === '0' || !identifier.startsWith('0')
+}
+
 function parseDshVersion(version) {
   if (typeof version !== 'string')
     return null
-  const match = /^0\.3\.(\d+)(?:-([0-9a-z.-]+))?(?:\+[0-9a-z.-]+)?$/i.exec(version)
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9a-z.-]+))?(?:\+([0-9a-z.-]+))?$/i.exec(version)
   if (!match)
     return null
-  return { patch: Number(match[1]), prerelease: match[2] === undefined ? [] : match[2].split('.') }
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  const patch = Number(match[3])
+  if (![major, minor, patch].every(Number.isSafeInteger))
+    return null
+  const prerelease = match[4] === undefined ? [] : match[4].split('.')
+  if (!prerelease.every(validPrereleaseIdentifier))
+    return null
+  if (match[5] !== undefined && !match[5].split('.').every(identifier => /^[0-9a-z-]+$/i.test(identifier)))
+    return null
+  return { major, minor, patch, prerelease }
 }
 
 function compareDshVersions(left, right) {
+  if (left.major !== right.major)
+    return left.major < right.major ? -1 : 1
+  if (left.minor !== right.minor)
+    return left.minor < right.minor ? -1 : 1
   if (left.patch !== right.patch)
     return left.patch < right.patch ? -1 : 1
   if (left.prerelease.length === 0 || right.prerelease.length === 0) {
@@ -287,9 +316,10 @@ function compareDshVersions(left, right) {
     const leftNumeric = /^\d+$/.test(leftId)
     const rightNumeric = /^\d+$/.test(rightId)
     if (leftNumeric && rightNumeric) {
-      const difference = Number(leftId) - Number(rightId)
-      if (difference !== 0)
-        return difference < 0 ? -1 : 1
+      if (leftId.length !== rightId.length)
+        return leftId.length < rightId.length ? -1 : 1
+      if (leftId !== rightId)
+        return leftId < rightId ? -1 : 1
       continue
     }
     if (leftNumeric !== rightNumeric)
@@ -304,14 +334,16 @@ export function isSupportedDshVersion(version, minimum = readManifest().engines?
   const parsed = parseDshVersion(version)
   if (parsed === null)
     return false
+  const floor = parseDshVersion(minimum)
+  if (floor === null)
+    throw bundleError(`invalid manifest engines.dsh.minimum: ${String(minimum)}`)
+  if (parsed.major !== floor.major || parsed.minor !== floor.minor)
+    return false
   if (parsed.prerelease.length > 0
     && !promotedVersions().has(version)
     && parsed.prerelease.some(id => /^(?:preview|beta|alpha|canary|next)/.test(id))) {
     return false
   }
-  const floor = parseDshVersion(minimum)
-  if (floor === null)
-    throw bundleError(`invalid manifest engines.dsh.minimum: ${String(minimum)}`)
   return compareDshVersions(parsed, floor) >= 0
 }
 
@@ -332,7 +364,7 @@ export async function resolveLatestStableDshTag(fetchJson = githubJson) {
         && asset.state === 'uploaded' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)))
   })
   if (!release)
-    throw bundleError(`no supported 0.3 core ${DSH_PKG_REPO} release with verified asar assets found`)
+    throw bundleError(`no supported ${coreSeries()} core ${DSH_PKG_REPO} release with verified asar assets found`)
   return requireString(release.tag_name, 'release tag_name')
 }
 

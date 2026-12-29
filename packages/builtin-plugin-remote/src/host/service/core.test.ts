@@ -222,26 +222,27 @@ describe('remote core contract', () => {
     listGithubReleases.mockResolvedValue([
       { tag: 'dsh-0.2.9-1', prerelease: false },
       { tag: 'dsh-0.3.0-alpha.0-43078653398', prerelease: true },
-      { tag: 'dsh-0.3.0-alpha.1-47535103983', prerelease: false },
-      { tag: 'dsh-0.3.0-rc.1-47535103983', prerelease: false },
-      { tag: 'v0.3.0-1', prerelease: false },
       { tag: 'dsh-0.3.1-beta.1-42', prerelease: false },
+      { tag: 'dsh-0.4.0-rc.1-47535103983', prerelease: false },
+      { tag: 'dsh-0.4.0-alpha.0-47535103984', prerelease: true },
+      { tag: 'dsh-0.4.1-beta.1-43', prerelease: false },
+      { tag: 'v0.3.0-1', prerelease: false },
     ])
 
     await expect(core.listVersions()).resolves.toEqual([
-      { version: '0.3.1-beta.1', tag: 'dsh-0.3.1-beta.1-42', preview: true },
-      { version: '0.3.0-rc.1', tag: 'dsh-0.3.0-rc.1-47535103983', preview: false },
+      { version: '0.4.1-beta.1', tag: 'dsh-0.4.1-beta.1-43', preview: true },
+      { version: '0.4.0-rc.1', tag: 'dsh-0.4.0-rc.1-47535103983', preview: false },
     ])
   })
 
   it('keeps one row per version when several tags share it', async () => {
     listGithubReleases.mockResolvedValue([
-      { tag: 'dsh-0.3.0-rc.1-47535103983', prerelease: false },
-      { tag: 'dsh-0.3.0-rc.1-47532824545', prerelease: false },
+      { tag: 'dsh-0.4.0-rc.1-47535103983', prerelease: false },
+      { tag: 'dsh-0.4.0-rc.1-47532824545', prerelease: false },
     ])
 
     await expect(core.listVersions()).resolves.toEqual([
-      { version: '0.3.0-rc.1', tag: 'dsh-0.3.0-rc.1-47532824545', preview: false },
+      { version: '0.4.0-rc.1', tag: 'dsh-0.4.0-rc.1-47532824545', preview: false },
     ])
   })
 
@@ -250,7 +251,7 @@ describe('remote core contract', () => {
       name: 'dsh',
       dir: '/home/remote/.dsh-desktop/dependencies/dsh',
       entry: entryPath,
-      pkg: JSON.stringify({ version: '0.3.1-alpha.1' }),
+      pkg: JSON.stringify({ version: '0.4.1-alpha.1' }),
     }])
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
@@ -265,7 +266,7 @@ describe('remote core contract', () => {
       slots: [{
         kind: 'installed',
         slotKey: 'dsh',
-        version: '0.3.1-alpha.1',
+        version: '0.4.1-alpha.1',
         path: entryPath,
         dir: '/home/remote/.dsh-desktop/dependencies/dsh',
         active: true,
@@ -282,13 +283,13 @@ describe('remote core contract', () => {
         name: 'dsh',
         dir: '/home/remote/.dsh-desktop/dependencies/dsh',
         entry: entryPath,
-        pkg: JSON.stringify({ version: '0.3.1-alpha.1' }),
+        pkg: JSON.stringify({ version: '0.4.0-rc.1' }),
       },
       {
-        name: 'dsh-0.3.0-43000000000',
-        dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.3.0-43000000000',
-        entry: '/home/remote/.dsh-desktop/dependencies/dsh-0.3.0-43000000000/node_modules/@deepseek-ai/dsh/lib/bin.js',
-        pkg: JSON.stringify({ version: '0.3.0' }),
+        name: 'dsh-0.4.0-rc.2-43000000000',
+        dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.4.0-rc.2-43000000000',
+        entry: '/home/remote/.dsh-desktop/dependencies/dsh-0.4.0-rc.2-43000000000/node_modules/@deepseek-ai/dsh/lib/bin.js',
+        pkg: JSON.stringify({ version: '0.4.0-rc.2' }),
       },
     ])
     vi.mocked(machine.openSession).mockResolvedValue(session)
@@ -296,16 +297,16 @@ describe('remote core contract', () => {
     await expect(core.resolve(machineId)).resolves.toMatchObject({
       availability: 'present',
       slots: [
-        { kind: 'installed', slotKey: 'dsh', version: '0.3.1-alpha.1', active: true, removable: false },
+        { kind: 'installed', slotKey: 'dsh', version: '0.4.0-rc.1', active: true, removable: false, preview: true },
         {
           kind: 'installed',
-          slotKey: 'dsh-0.3.0-43000000000',
-          tag: 'dsh-0.3.0-43000000000',
-          version: '0.3.0',
-          dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.3.0-43000000000',
+          slotKey: 'dsh-0.4.0-rc.2-43000000000',
+          tag: 'dsh-0.4.0-rc.2-43000000000',
+          version: '0.4.0-rc.2',
+          dir: '/home/remote/.dsh-desktop/dependencies/dsh-0.4.0-rc.2-43000000000',
           active: false,
           removable: true,
-          preview: false,
+          preview: true,
         },
       ],
     })
@@ -316,7 +317,7 @@ describe('remote core contract', () => {
       name: 'dsh',
       dir: '/home/remote/.dsh-desktop/dependencies/dsh',
       entry: entryPath,
-      pkg: JSON.stringify({ version: '0.2.1' }),
+      pkg: JSON.stringify({ version: '0.3.0-rc.1' }),
     }])
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
@@ -325,8 +326,8 @@ describe('remote core contract', () => {
       slots: [{
         kind: 'unsupported',
         slotKey: 'dsh',
-        version: '0.2.1',
-        error: `REMOTE_DSH_VERSION_UNSUPPORTED: DSH 0.2.1 不受支持，最低版本 ${MINIMUM_DSH_VERSION}；请先升级远端内核`,
+        version: '0.3.0-rc.1',
+        error: `REMOTE_DSH_VERSION_UNSUPPORTED: DSH 0.3.0-rc.1 不受支持，最低版本 ${MINIMUM_DSH_VERSION}；请先升级远端内核`,
       }],
     })
   })
@@ -383,20 +384,20 @@ describe('remote core contract', () => {
       if (command === 'uname -srm')
         return { code: 0, stdout: 'Linux 6.1.0 x86_64', stderr: '' }
       scripts.push(command)
-      return { code: 0, stdout: '::dsh install dsh 安装完成 (dsh-0.3.0-43000000000)\n', stderr: '' }
+      return { code: 0, stdout: '::dsh install dsh 安装完成 (dsh-0.4.0-rc.1-43000000000)\n', stderr: '' }
     })
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
-    const accepted = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+    const accepted = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
     expect(accepted.taskId).toBeTypeOf('string')
 
     await vi.waitFor(() => {
       expect(tasks.since(accepted.taskId!).events.some(event => event.terminal === 'success')).toBe(true)
     })
     const events = tasks.since(accepted.taskId!).events
-    expect(events.at(-1)?.line).toContain('已下载核心版本 dsh-0.3.0-43000000000')
+    expect(events.at(-1)?.line).toContain('已下载核心版本 dsh-0.4.0-rc.1-43000000000')
     const script = scripts.at(-1) ?? ''
-    expect(script).toContain('SLOT="$ROOT/dependencies/dsh-0.3.0-43000000000"')
+    expect(script).toContain('SLOT="$ROOT/dependencies/dsh-0.4.0-rc.1-43000000000"')
     expect(script).toContain('https://example.test/dsh.zip')
   })
 
@@ -429,8 +430,8 @@ describe('remote core contract', () => {
     }
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
-    const first = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
-    const second = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+    const first = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
+    const second = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
     await vi.waitFor(() => expect(scripts).toBe(1))
     finishInstall()
     await vi.waitFor(() => {
@@ -464,7 +465,7 @@ describe('remote core contract', () => {
     }
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
-    const accepted = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+    const accepted = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
     await vi.waitFor(() => expect(rejectInstall).toBeTypeOf('function'))
     resetCoreInstallRuntime()
 
@@ -486,7 +487,7 @@ describe('remote core contract', () => {
     })
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
-    const accepted = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+    const accepted = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
     await vi.waitFor(() => {
       expect(tasks.since(accepted.taskId!).events.some(event => event.terminal === 'failed')).toBe(true)
     })
@@ -518,7 +519,7 @@ describe('remote core contract', () => {
     }
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
-    const first = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+    const first = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
     await vi.waitFor(() => expect(rejectInstall).toBeTypeOf('function'))
     resetCoreInstallRuntime()
     await vi.waitFor(() => {
@@ -526,7 +527,7 @@ describe('remote core contract', () => {
     })
 
     // 重置后立即重试：去重登记已清空，同一 tag 的重试应当被接受成独立任务。
-    const second = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+    const second = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
     expect(second.taskId).not.toBe(first.taskId)
   })
 
@@ -543,7 +544,7 @@ describe('remote core contract', () => {
     })
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
-    const accepted = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+    const accepted = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
     await vi.waitFor(() => {
       expect(tasks.since(accepted.taskId!).events.some(event => event.terminal === 'failed')).toBe(true)
     })
@@ -564,7 +565,7 @@ describe('remote core contract', () => {
     })
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
-    const accepted = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+    const accepted = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
     await vi.waitFor(() => {
       expect(tasks.since(accepted.taskId!).events.some(event => event.terminal === 'failed')).toBe(true)
     })
@@ -624,8 +625,8 @@ describe('remote core contract', () => {
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
     try {
-      const first = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
-      const lockDir = join(home, '.dsh-desktop', 'tmp', 'slot-dsh-0.3.0-43000000000.lock')
+      const first = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
+      const lockDir = join(home, '.dsh-desktop', 'tmp', 'slot-dsh-0.4.0-rc.1-43000000000.lock')
       await vi.waitFor(() => {
         expect(readdirSync(lockDir).some(name => name.startsWith('claim-'))).toBe(true)
       }, { timeout: 5000 })
@@ -636,7 +637,7 @@ describe('remote core contract', () => {
         expect(tasks.since(first.taskId!).events.some(event => event.terminal === 'failed')).toBe(true)
       })
 
-      const second = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+      const second = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
       await vi.waitFor(() => {
         expect(tasks.since(second.taskId!).events.some(event => event.terminal === 'failed')).toBe(true)
       }, { timeout: 10000 })
@@ -663,7 +664,7 @@ describe('remote core contract', () => {
     })
     vi.mocked(machine.openSession).mockResolvedValue(session)
 
-    const accepted = await core.installVersion(machineId, 'dsh-0.3.0-43000000000')
+    const accepted = await core.installVersion(machineId, 'dsh-0.4.0-rc.1-43000000000')
     await vi.waitFor(() => {
       expect(tasks.since(accepted.taskId!).events.some(event => event.terminal === 'failed')).toBe(true)
     })

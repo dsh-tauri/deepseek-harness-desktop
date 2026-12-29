@@ -1,19 +1,14 @@
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { Context } from '@deepseek-ai/cordis'
-import { applyEntryPatches, entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { applyEntryPatches, parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { expect, it, onTestFinished } from 'vitest'
 
-const yaml = createRequire(import.meta.resolve('@deepseek-ai/cordis-plugin-include'))('js-yaml') as {
-  load: (content: string, options: { schema: typeof entryListSchema }) => PatchOptions[]
-}
-
 it.each([undefined, true, false])('desktop bundle activates Browser under a web profile while respecting user override %s', async (override) => {
-  const patches = yaml.load(readFileSync(new URL('../packages/builtin-plugin-tauri/cordis.patch.yml', import.meta.url), 'utf8'), { schema: entryListSchema })
+  const patches = parseEntryYaml(readFileSync(new URL('../packages/builtin-plugin-tauri/cordis.patch.yml', import.meta.url), 'utf8')) as PatchOptions[]
   const userPatch = override === undefined ? [] : [{ id: 'ui-sidebar-browser', disabled: override }]
-  const entries = applyEntryPatches([{
+  const { data: entries } = applyEntryPatches([{
     id: 'ui-sidebar-browser',
     name: 'cordis:browser',
     disabled: true,

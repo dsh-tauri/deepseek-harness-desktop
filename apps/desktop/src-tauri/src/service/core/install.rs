@@ -745,37 +745,37 @@ mod tests {
     fn release_catalog_selects_the_pkg_tag_for_an_exact_version() {
         let metas = vec![
             download::DshPkgReleaseMeta {
-                tag: "dsh-0.3.0-rc.5-999".into(),
+                tag: "dsh-0.4.0-rc.2-999".into(),
                 prerelease: false,
             },
             download::DshPkgReleaseMeta {
-                tag: "dsh-0.3.0-rc.4-777".into(),
+                tag: "dsh-0.4.0-rc.1-777".into(),
                 prerelease: false,
             },
             download::DshPkgReleaseMeta {
-                tag: "dsh-0.3.0-rc.5-888".into(),
+                tag: "dsh-0.4.0-rc.2-888".into(),
                 prerelease: false,
             },
         ];
         assert_eq!(
-            release_tag_for_version(&metas, "0.3.0-rc.5").as_deref(),
-            Some("dsh-0.3.0-rc.5-999")
+            release_tag_for_version(&metas, "0.4.0-rc.2").as_deref(),
+            Some("dsh-0.4.0-rc.2-999")
         );
-        assert_eq!(release_tag_for_version(&metas, "0.3.0-rc.6"), None);
+        assert_eq!(release_tag_for_version(&metas, "0.4.0-rc.3"), None);
         assert_eq!(
             directory_versions_from_releases(&metas),
-            vec!["0.3.0-rc.5".to_string(), "0.3.0-rc.4".to_string()]
+            vec!["0.4.0-rc.2".to_string(), "0.4.0-rc.1".to_string()]
         );
     }
 
     #[test]
     fn pkg_directory_marker_must_match_the_installed_manifest_version() {
         let scratch = tempfile::tempdir().unwrap();
-        let dir = scratch.path().join("0.3.0-rc.5");
+        let dir = scratch.path().join("0.4.0-rc.2");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("package.json"),
-            r#"{"name":"deepseek-harness-pkg","private":true,"dependencies":{"@deepseek-ai/dsh":"0.3.0-rc.5"}}"#,
+            r#"{"name":"deepseek-harness-pkg","private":true,"dependencies":{"@deepseek-ai/dsh":"0.4.0-rc.2"}}"#,
         )
         .unwrap();
         assert!(!is_pkg_directory_slot(&dir));
@@ -783,14 +783,14 @@ mod tests {
         assert!(!directory_slot_ready(&dir, DirectoryCoreDelivery::PkgRelease));
         std::fs::write(
             dir.join(PKG_DIRECTORY_MARKER),
-            r#"{"tag":"dsh-0.3.0-rc.5-999","asset":"deepseek-harness-pkg-linux.zip","sha256":"abc"}"#,
+            r#"{"tag":"dsh-0.4.0-rc.2-999","asset":"deepseek-harness-pkg-linux.zip","sha256":"abc"}"#,
         )
         .unwrap();
         assert!(is_pkg_directory_slot(&dir));
         assert!(directory_slot_ready(&dir, DirectoryCoreDelivery::PkgRelease));
         std::fs::write(
             dir.join("package.json"),
-            r#"{"name":"deepseek-harness-pkg","private":true,"dependencies":{"@deepseek-ai/dsh":"0.3.0-rc.4"}}"#,
+            r#"{"name":"deepseek-harness-pkg","private":true,"dependencies":{"@deepseek-ai/dsh":"0.4.0-rc.1"}}"#,
         )
         .unwrap();
         assert!(!is_pkg_directory_slot(&dir));
@@ -955,8 +955,8 @@ module.exports = sharp
     #[tokio::test]
     async fn pkg_directory_publish_extracts_verified_payload_that_loads_wasm_under_the_guard() {
         use sha2::{Digest, Sha256};
-        let version = "0.3.0-rc.5";
-        let tag = "dsh-0.3.0-rc.5-999";
+        let version = "0.4.0-rc.2";
+        let tag = "dsh-0.4.0-rc.2-999";
         let asset = "deepseek-harness-pkg-linux.zip";
         let bytes = pkg_directory_zip(version, TestEntry::File);
         let digest = format!("{:x}", Sha256::digest(&bytes));
@@ -1010,7 +1010,7 @@ module.exports = sharp
         let existing = scratch.path().join("existing");
         std::fs::create_dir_all(&existing).unwrap();
         std::fs::write(existing.join("old-core.txt"), "old runnable core").unwrap();
-        let wrong_bytes = pkg_directory_zip("0.3.0-rc.4", TestEntry::File);
+        let wrong_bytes = pkg_directory_zip("0.4.0-rc.1", TestEntry::File);
         let mismatch = publish_pkg_directory_payload(
             app.handle(),
             &existing,
@@ -1203,7 +1203,7 @@ module.exports = sharp
         tauri::App<tauri::test::MockRuntime>,
     ) {
         let scratch = tempfile::tempdir().unwrap();
-        let dir = scratch.path().join("0.3.0-rc.5");
+        let dir = scratch.path().join("0.4.0-rc.2");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("old-core.txt"), "old working core").unwrap();
         std::fs::write(dir.join("entry.js"), "// old entry\n").unwrap();

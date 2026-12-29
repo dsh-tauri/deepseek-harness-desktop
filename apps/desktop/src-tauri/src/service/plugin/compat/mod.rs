@@ -207,25 +207,25 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn official_plugin_manifest_is_compatible_with_rc4_core() {
+    fn official_plugin_manifest_is_compatible_with_newer_04_core() {
         let manifest = json!({
             "name": "dsh-unified-provider",
             "version": "0.1.1",
-            "engines": { "dsh": "^0.3.0-rc.3", "node": "^24.22.3 || >=26.13.1" },
-            "peerDependencies": { "@deepseek-ai/dsh": "^0.3.0-rc.3" },
-            "dependencies": { "@deepseek-ai/dsh-experimental-speech-to-text": "0.3.0-rc.3" }
+            "engines": { "dsh": "^0.4.0-rc.2", "node": "^24.22.3 || >=26.13.1" },
+            "peerDependencies": { "@deepseek-ai/dsh": "^0.4.0-rc.2" },
+            "dependencies": { "@deepseek-ai/dsh-experimental-speech-to-text": "0.4.0-rc.1" }
         });
         assert_eq!(
-            evaluate_manifest(&manifest, "0.3.0-rc.4"),
+            evaluate_manifest(&manifest, "0.4.0-rc.3"),
             Verdict::Compatible
         );
 
-        match evaluate_manifest(&manifest, "0.3.0-rc.2") {
+        match evaluate_manifest(&manifest, "0.4.0-rc.1") {
             Verdict::Incompatible(unmet) => {
                 assert_eq!(unmet.len(), 1);
                 assert_eq!(
                     unmet.get("engines.dsh").map(String::as_str),
-                    Some("^0.3.0-rc.3")
+                    Some("^0.4.0-rc.2")
                 );
             }
             other => panic!("expected engines.dsh mismatch, got {other:?}"),
@@ -235,22 +235,22 @@ mod tests {
     #[test]
     fn engines_dsh_decides_alone_and_ignores_peers() {
         let manifest = json!({
-            "engines": { "dsh": "^0.3.0-rc.3" },
-            "peerDependencies": { "@deepseek-ai/dsh": "^0.4.0", "@deepseek-ai/dsh-tools": "0.4.0" }
+            "engines": { "dsh": "^0.4.0-rc.2" },
+            "peerDependencies": { "@deepseek-ai/dsh": "^0.5.0", "@deepseek-ai/dsh-tools": "0.5.0" }
         });
         assert_eq!(
-            evaluate_manifest(&manifest, "0.3.0-rc.4"),
+            evaluate_manifest(&manifest, "0.4.0-rc.3"),
             Verdict::Compatible
         );
 
         let blocked = json!({
-            "engines": { "dsh": "^0.4.0" },
-            "peerDependencies": { "@deepseek-ai/dsh": "^0.3.0-rc.3" }
+            "engines": { "dsh": "^0.5.0" },
+            "peerDependencies": { "@deepseek-ai/dsh": "^0.5.0-rc.1" }
         });
-        match evaluate_manifest(&blocked, "0.3.0-rc.4") {
+        match evaluate_manifest(&blocked, "0.4.0-rc.1") {
             Verdict::Incompatible(unmet) => {
                 assert_eq!(unmet.len(), 1);
-                assert_eq!(unmet.get("engines.dsh").map(String::as_str), Some("^0.4.0"));
+                assert_eq!(unmet.get("engines.dsh").map(String::as_str), Some("^0.5.0"));
             }
             other => panic!("expected engines.dsh refusal, got {other:?}"),
         }
@@ -260,18 +260,18 @@ mod tests {
     fn dsh_peers_decide_without_engines_and_dependencies_never_count() {
         let manifest = json!({
             "peerDependencies": {
-                "@deepseek-ai/dsh": "^0.3.0-rc.3",
-                "@deepseek-ai/dsh-tools": "^0.4.0",
+                "@deepseek-ai/dsh": "^0.4.0-rc.2",
+                "@deepseek-ai/dsh-tools": "^0.5.0",
                 "@deepseek-ai/cordis": "^9.0.0"
             },
-            "dependencies": { "@deepseek-ai/dsh-experimental-speech-to-text": "0.3.0-rc.3" }
+            "dependencies": { "@deepseek-ai/dsh-experimental-speech-to-text": "0.4.0-rc.1" }
         });
-        match evaluate_manifest(&manifest, "0.3.0-rc.4") {
+        match evaluate_manifest(&manifest, "0.4.0-rc.3") {
             Verdict::Incompatible(unmet) => {
                 assert_eq!(unmet.len(), 1);
                 assert_eq!(
                     unmet.get("@deepseek-ai/dsh-tools").map(String::as_str),
-                    Some("^0.4.0")
+                    Some("^0.5.0")
                 );
             }
             other => panic!("expected peer mismatch, got {other:?}"),
@@ -284,7 +284,7 @@ mod tests {
             }
         });
         assert_eq!(
-            evaluate_manifest(&dependency_only, "0.3.0-rc.4"),
+            evaluate_manifest(&dependency_only, "0.4.0-rc.1"),
             Verdict::Unconstrained
         );
     }
@@ -294,19 +294,19 @@ mod tests {
         for wildcard in ["workspace:^", "workspace:~", "workspace:*"] {
             let manifest = json!({ "peerDependencies": { "@deepseek-ai/dsh": wildcard } });
             assert_eq!(
-                evaluate_manifest(&manifest, "0.3.0-rc.4"),
+                evaluate_manifest(&manifest, "0.4.0-rc.1"),
                 Verdict::Compatible,
                 "{wildcard}"
             );
         }
-        let pinned = json!({ "peerDependencies": { "@deepseek-ai/dsh": "workspace:^0.3.0" } });
+        let pinned = json!({ "peerDependencies": { "@deepseek-ai/dsh": "workspace:^0.4.0" } });
         assert!(matches!(
-            evaluate_manifest(&pinned, "0.3.0-rc.4"),
+            evaluate_manifest(&pinned, "0.4.0-rc.3"),
             Verdict::Incompatible(_)
         ));
         let engines = json!({ "engines": { "dsh": "workspace:*" } });
         assert!(matches!(
-            evaluate_manifest(&engines, "0.3.0-rc.4"),
+            evaluate_manifest(&engines, "0.4.0-rc.3"),
             Verdict::Incompatible(_)
         ));
     }
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn invalid_ranges_and_malformed_requirement_fields_do_not_fail_open() {
         let bad_range = json!({ "engines": { "dsh": "not a range" } });
-        match evaluate_manifest(&bad_range, "0.3.0-rc.4") {
+        match evaluate_manifest(&bad_range, "0.4.0-rc.1") {
             Verdict::Incompatible(unmet) => {
                 assert_eq!(
                     unmet.get("engines.dsh").map(String::as_str),
@@ -325,7 +325,7 @@ mod tests {
         }
         let bad_peer = json!({ "peerDependencies": { "@deepseek-ai/dsh": "garbage" } });
         assert!(matches!(
-            evaluate_manifest(&bad_peer, "0.3.0-rc.4"),
+            evaluate_manifest(&bad_peer, "0.4.0-rc.1"),
             Verdict::Incompatible(_)
         ));
 
@@ -339,24 +339,24 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    evaluate_manifest(&manifest, "0.3.0-rc.4"),
+                    evaluate_manifest(&manifest, "0.4.0-rc.1"),
                     Verdict::Invalid(_)
                 ),
                 "{manifest}"
             );
         }
-        let engines_without_dsh = json!({ "engines": { "node": ">=24" }, "peerDependencies": { "@deepseek-ai/dsh": "^0.3.0-rc.3" } });
+        let engines_without_dsh = json!({ "engines": { "node": ">=24" }, "peerDependencies": { "@deepseek-ai/dsh": "^0.4.0-rc.2" } });
         assert_eq!(
-            evaluate_manifest(&engines_without_dsh, "0.3.0-rc.4"),
+            evaluate_manifest(&engines_without_dsh, "0.4.0-rc.3"),
             Verdict::Compatible
         );
         let unconstrained = json!({ "peerDependencies": { "@deepseek-ai/cordis": "^9.0.0" } });
         assert_eq!(
-            evaluate_manifest(&unconstrained, "0.3.0-rc.4"),
+            evaluate_manifest(&unconstrained, "0.4.0-rc.1"),
             Verdict::Unconstrained
         );
         assert_eq!(
-            evaluate_manifest(&json!({}), "0.3.0-rc.4"),
+            evaluate_manifest(&json!({}), "0.4.0-rc.1"),
             Verdict::Unconstrained
         );
     }
@@ -369,75 +369,75 @@ mod tests {
             Verdict::UnknownRuntime
         );
         assert_eq!(
-            evaluate_manifest(&manifest, "^0.3.0"),
+            evaluate_manifest(&manifest, "^0.4.0"),
             Verdict::UnknownRuntime
         );
-        assert_eq!(range_matches("^0.3.0", "not-a-version"), None);
-        assert_eq!(range_matches("garbage", "0.3.0-rc.4"), None);
+        assert_eq!(range_matches("^0.4.0", "not-a-version"), None);
+        assert_eq!(range_matches("garbage", "0.4.0-rc.1"), None);
     }
 
     #[test]
     fn recovery_selects_highest_officially_compatible_upgrade_not_latest_tag() {
         let registry = json!({"versions": {
-            "1.1.0": {"peerDependencies": {"@deepseek-ai/dsh": "^0.3.0-rc.1"}},
-            "1.2.0": {"engines": {"dsh": ">=0.3.0-rc.1 <0.4.0"}},
-            "1.3.0": {"engines": {"dsh": "^0.4.0"}, "peerDependencies": {"@deepseek-ai/dsh": "*"}},
-            "1.4.0": {"engines": {"dsh": "*"}, "peerDependencies": {"@deepseek-ai/dsh-base": "^0.4.0"}},
+            "1.1.0": {"peerDependencies": {"@deepseek-ai/dsh": "^0.4.0-rc.1"}},
+            "1.2.0": {"engines": {"dsh": ">=0.4.0-rc.1 <0.4.0"}},
+            "1.3.0": {"engines": {"dsh": "^0.5.0"}, "peerDependencies": {"@deepseek-ai/dsh": "*"}},
+            "1.4.0": {"engines": {"dsh": "*"}, "peerDependencies": {"@deepseek-ai/dsh-base": "^0.5.0"}},
             "1.5.0": {"engines": {"dsh": "broken"}},
             "1.6.0": {"peerDependencies": {"@deepseek-ai/dsh": "broken"}},
             "1.7.0": {"engines": {"dsh": "*"}, "deprecated": "removed"},
-            "1.8.0": {"dependencies": {"@deepseek-ai/dsh": "^0.4.0"}, "peerDependencies": {"@deepseek-ai/dsh": "*"}},
+            "1.8.0": {"dependencies": {"@deepseek-ai/dsh": "^0.5.0"}, "peerDependencies": {"@deepseek-ai/dsh": "*"}},
             "1.9.0": {"engines": {"dsh": "*"}, "dependencies": {"@deepseek-ai/dsh": null}},
             "2.0.0": {}
         }});
         let current = Version::parse("1.0.0").unwrap();
-        let target = recovery_upgrade(&registry, "0.3.0-rc.2", &current).unwrap();
+        let target = recovery_upgrade(&registry, "0.4.0-alpha.1", &current).unwrap();
         assert_eq!(target.to_string(), "1.9.0");
-        assert_eq!(recovery_upgrade(&registry, "0.3.0-rc.2", &target), None);
+        assert_eq!(recovery_upgrade(&registry, "0.4.0-alpha.1", &target), None);
         assert_eq!(recovery_upgrade(&registry, "unknown", &current), None);
     }
 
     #[test]
     fn install_version_picks_highest_compatible_version_not_latest_tag() {
         let registry = json!({
-            "dist-tags": {"latest": "0.2.1-alpha.2", "next": "0.3.0-rc.2"},
+            "dist-tags": {"latest": "0.2.1-alpha.2", "next": "0.4.0-alpha.1"},
             "versions": {
                 "0.2.1-alpha.2": {"peerDependencies": {
                     "@deepseek-ai/dsh-tools": "0.2.1-alpha.2",
                     "@deepseek-ai/dsh-experimental-worktree": "0.2.1-alpha.2"
                 }},
-                "0.3.0-rc.1": {"peerDependencies": {
-                    "@deepseek-ai/dsh-tools": "0.3.0-rc.1",
-                    "@deepseek-ai/dsh-experimental-worktree": "0.3.0-rc.1",
+                "0.4.0-rc.1": {"peerDependencies": {
+                    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+                    "@deepseek-ai/dsh-experimental-worktree": "0.4.0-rc.1",
                     "@deepseek-ai/cordis": "~9.0.0"
                 }},
-                "0.3.0-rc.2": {"peerDependencies": {
-                    "@deepseek-ai/dsh-tools": "0.3.0-rc.2",
-                    "@deepseek-ai/dsh-experimental-worktree": "0.3.0-rc.2"
+                "0.4.0-alpha.1": {"peerDependencies": {
+                    "@deepseek-ai/dsh-tools": "0.4.0-alpha.1",
+                    "@deepseek-ai/dsh-experimental-worktree": "0.4.0-alpha.1"
                 }}
             }
         });
 
         assert_eq!(
-            install_version(&registry, "0.3.0-rc.1").as_deref(),
-            Some("0.3.0-rc.1")
+            install_version(&registry, "0.4.0-rc.1").as_deref(),
+            Some("0.4.0-rc.1")
         );
     }
 
     #[test]
     fn install_version_uses_engines_first_and_ignores_dependencies() {
         let registry = json!({"versions": {
-            "1.0.0": {"engines": {"dsh": "^0.3.0-rc.1"}},
-            "1.1.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0"}},
-            "1.2.0": {"engines": {"dsh": "^0.4.0"}, "peerDependencies": {"@deepseek-ai/dsh": "^0.3.0-rc.1"}},
+            "1.0.0": {"engines": {"dsh": "^0.4.0-rc.1"}},
+            "1.1.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.5.0"}},
+            "1.2.0": {"engines": {"dsh": "^0.5.0"}, "peerDependencies": {"@deepseek-ai/dsh": "^0.4.0-rc.1"}},
             "1.3.0": {"peerDependencies": {"@deepseek-ai/dsh-fs": "0.4.0-rc.1"}}
         }});
         assert_eq!(
-            install_version(&registry, "0.3.0-rc.2").as_deref(),
+            install_version(&registry, "0.4.0-alpha.1").as_deref(),
             Some("1.1.0")
         );
         assert_eq!(
-            install_version(&registry, "0.4.0").as_deref(),
+            install_version(&registry, "0.5.0").as_deref(),
             Some("1.2.0")
         );
     }
@@ -451,7 +451,7 @@ mod tests {
         }});
 
         assert_eq!(
-            install_version(&registry, "0.3.0-rc.1").as_deref(),
+            install_version(&registry, "0.4.0-rc.1").as_deref(),
             Some("2.0.0")
         );
     }
@@ -460,15 +460,15 @@ mod tests {
     fn install_version_returns_none_when_no_version_is_compatible() {
         let registry = json!({"versions": {
             "1.0.0": {"engines": {"dsh": "^0.2.0"}},
-            "2.0.0": {"peerDependencies": {"@deepseek-ai/dsh": "^0.4.0"}}
+            "2.0.0": {"peerDependencies": {"@deepseek-ai/dsh": "^0.5.0"}}
         }});
 
-        assert_eq!(install_version(&registry, "0.3.0-rc.1"), None);
+        assert_eq!(install_version(&registry, "0.4.0-rc.1"), None);
         assert_eq!(
-            install_version(&json!({"versions": {}}), "0.3.0-rc.1"),
+            install_version(&json!({"versions": {}}), "0.4.0-rc.1"),
             None
         );
-        assert_eq!(install_version(&json!({}), "0.3.0-rc.1"), None);
+        assert_eq!(install_version(&json!({}), "0.4.0-rc.1"), None);
         assert_eq!(install_version(&registry, "unknown"), None);
     }
 
@@ -477,11 +477,11 @@ mod tests {
         let registry = json!({"versions": {
             "1.0.0": {"engines": {"dsh": "not-a-range"}},
             "1.1.0": {"peerDependencies": {"@deepseek-ai/dsh-tools": "not-a-range"}},
-            "1.2.0": {"engines": {"dsh": "^0.3.0-rc.1"}, "peerDependencies": {"@deepseek-ai/dsh-tools": "not-a-range"}}
+            "1.2.0": {"engines": {"dsh": "^0.4.0-rc.1"}, "peerDependencies": {"@deepseek-ai/dsh-tools": "not-a-range"}}
         }});
 
         assert_eq!(
-            install_version(&registry, "0.3.0-rc.1").as_deref(),
+            install_version(&registry, "0.4.0-rc.1").as_deref(),
             Some("1.2.0")
         );
     }
@@ -491,27 +491,27 @@ mod tests {
         for range in [
             "1.2.3+",
             "0.3-beta",
-            "0.3.0 - 0.4.0 <0.5.0",
+            "0.4.0 - 0.4.0 <0.5.0",
             ">",
-            "==0.3.0-rc.4",
-            "v=0.3.0-rc.4",
+            "==0.4.0-rc.1",
+            "v=0.4.0-rc.1",
         ] {
             let registry = json!({"versions": {
-                "0.9.0": {"engines": {"dsh": "^0.3.0-rc.1"}},
+                "0.9.0": {"engines": {"dsh": "^0.4.0-rc.1"}},
                 "1.0.0": {"engines": {"dsh": range}}
             }});
             assert_eq!(
-                install_version(&registry, "0.3.0-rc.4").as_deref(),
+                install_version(&registry, "0.4.0-rc.1").as_deref(),
                 Some("0.9.0"),
                 "{range:?} must not be selected over a valid version"
             );
         }
         let registry = json!({"versions": {
             "0.9.0": {"engines": {"dsh": "0.3.x-rc.1"}},
-            "1.0.0": {"engines": {"dsh": "0.3.0-rc.4+build.1"}}
+            "1.0.0": {"engines": {"dsh": "0.4.0-rc.1+build.1"}}
         }});
         assert_eq!(
-            install_version(&registry, "0.3.0-rc.4").as_deref(),
+            install_version(&registry, "0.4.0-rc.1").as_deref(),
             Some("1.0.0")
         );
     }
@@ -520,40 +520,40 @@ mod tests {
     fn upgrade_paths_keep_dependency_only_evidence_without_accepting_empty_manifests() {
         let matching = json!({
             "dependencies": {
-                "@deepseek-ai/dsh-llm": "^0.3.0-rc.1",
+                "@deepseek-ai/dsh-llm": "^0.4.0-rc.1",
                 "zod": "^4.0.0"
             }
         });
         assert_eq!(
-            evaluate_manifest(&matching, "0.3.0-rc.4"),
+            evaluate_manifest(&matching, "0.4.0-rc.1"),
             Verdict::Unconstrained
         );
-        assert!(compatible_for_upgrade(&matching, "0.3.0-rc.4"));
+        assert!(compatible_for_upgrade(&matching, "0.4.0-rc.1"));
         assert!(!compatible_for_upgrade(
-            &json!({"dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0"}}),
-            "0.3.0-rc.4"
+            &json!({"dependencies": {"@deepseek-ai/dsh-llm": "^0.5.0"}}),
+            "0.4.0-rc.1"
         ));
-        assert!(!compatible_for_upgrade(&json!({}), "0.3.0-rc.4"));
+        assert!(!compatible_for_upgrade(&json!({}), "0.4.0-rc.1"));
         assert!(!compatible_for_upgrade(
             &json!({"dependencies": {"zod": "^4.0.0"}}),
-            "0.3.0-rc.4"
+            "0.4.0-rc.1"
         ));
         assert!(compatible_for_upgrade(
             &json!({
-                "engines": {"dsh": "^0.3.0-rc.1"},
-                "dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0"}
+                "engines": {"dsh": "^0.4.0-rc.1"},
+                "dependencies": {"@deepseek-ai/dsh-llm": "^0.5.0"}
             }),
-            "0.3.0-rc.4"
+            "0.4.0-rc.1"
         ));
 
         let registry = json!({"versions": {
-            "1.0.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.3.0-rc.1"}},
-            "1.1.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0"}},
-            "1.2.0": {"deprecated": "removed", "dependencies": {"@deepseek-ai/dsh-llm": "^0.3.0-rc.1"}}
+            "1.0.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0-rc.1"}},
+            "1.1.0": {"dependencies": {"@deepseek-ai/dsh-llm": "^0.5.0"}},
+            "1.2.0": {"deprecated": "removed", "dependencies": {"@deepseek-ai/dsh-llm": "^0.4.0-rc.1"}}
         }});
         let current = Version::parse("0.9.0").unwrap();
         assert_eq!(
-            recovery_upgrade(&registry, "0.3.0-rc.4", &current).map(|v| v.to_string()),
+            recovery_upgrade(&registry, "0.4.0-rc.1", &current).map(|v| v.to_string()),
             Some("1.0.0".to_string())
         );
     }
@@ -584,7 +584,7 @@ mod tests {
             format!("~{max}"),
         ] {
             assert!(
-                range_matches(&range, "0.3.0-rc.4").is_none(),
+                range_matches(&range, "0.4.0-rc.1").is_none(),
                 "{range:?} must be rejected"
             );
         }
@@ -601,16 +601,16 @@ mod tests {
         assert!(!is_deprecated(&json!({})));
         assert!(is_deprecated(&json!({"deprecated": "removed"})));
         let registry = json!({"versions": {
-            "1.0.0": {"engines": {"dsh": "^0.3.0-rc.1"}, "deprecated": ""},
-            "1.1.0": {"engines": {"dsh": "^0.3.0-rc.1"}, "deprecated": "removed"}
+            "1.0.0": {"engines": {"dsh": "^0.4.0-rc.1"}, "deprecated": ""},
+            "1.1.0": {"engines": {"dsh": "^0.4.0-rc.1"}, "deprecated": "removed"}
         }});
         assert_eq!(
-            install_version(&registry, "0.3.0-rc.4").as_deref(),
+            install_version(&registry, "0.4.0-rc.1").as_deref(),
             Some("1.0.0")
         );
         let current = Version::parse("0.9.0").unwrap();
         assert_eq!(
-            recovery_upgrade(&registry, "0.3.0-rc.4", &current).map(|v| v.to_string()),
+            recovery_upgrade(&registry, "0.4.0-rc.1", &current).map(|v| v.to_string()),
             Some("1.0.0".to_string())
         );
     }
@@ -622,8 +622,8 @@ mod tests {
         assert_eq!(range_matches("^0.2.0-rc.1", "0.2.1-rc.1"), Some(true));
         assert_eq!(range_matches("^0.1.7", "0.1.7-rc.1"), Some(false));
         assert_eq!(range_matches("^1.0.0 || ^0.2.0", "0.2.3"), Some(true));
-        assert_eq!(range_matches("^1.0.0 || ^0.3.0", "0.2.3"), Some(false));
-        assert_eq!(range_matches(">=0.1.0 <0.3.0", "0.2.0"), Some(true));
+        assert_eq!(range_matches("^1.0.0 || ^0.4.0", "0.2.3"), Some(false));
+        assert_eq!(range_matches(">=0.1.0 <0.4.0", "0.2.0"), Some(true));
         assert_eq!(range_matches("0.2.0", "0.2.0"), Some(true));
         assert_eq!(range_matches("0.2.0", "0.2.5"), Some(false));
         assert_eq!(range_matches("=0.2.0", "0.2.5"), Some(false));
@@ -645,17 +645,17 @@ mod tests {
             name: Some("dsh-a".to_string()),
             version: Some("1.0.0".to_string()),
             compatible: Some(false),
-            runtime_version: Some("0.3.0-rc.4".to_string()),
+            runtime_version: Some("0.4.0-rc.1".to_string()),
             requirements: Some(BTreeMap::from([(
                 "engines.dsh".to_string(),
-                "^0.4.0".to_string(),
+                "^0.5.0".to_string(),
             )])),
             problem: None,
         };
         let json = serde_json::to_value(&inspect).unwrap();
         assert_eq!(json["compatible"], false);
-        assert_eq!(json["runtimeVersion"], "0.3.0-rc.4");
-        assert_eq!(json["requirements"]["engines.dsh"], "^0.4.0");
+        assert_eq!(json["runtimeVersion"], "0.4.0-rc.1");
+        assert_eq!(json["requirements"]["engines.dsh"], "^0.5.0");
         assert!(json.get("runtime_version").is_none());
         assert!(json.get("problem").is_none());
     }

@@ -891,7 +891,7 @@ mod tests {
     #[test]
     fn local_core_update_check_ignores_managed_record() {
         let latest_same = crate::service::download::LatestDshPkg {
-            tag: "dsh-0.3.1-49897955952".into(),
+            tag: "dsh-0.4.1-49897955952".into(),
             commit: "49897955952".into(),
             asset_url: "https://example.invalid/core.asar.zip".into(),
             digest: Some("digest".into()),
@@ -900,8 +900,8 @@ mod tests {
             resolve_installed_update(
                 true,
                 Some("old-commit"),
-                Some("dsh-0.3.1-49897955951"),
-                Some("0.3.1"),
+                Some("dsh-0.4.1-49897955951"),
+                Some("0.4.1"),
                 &latest_same,
                 &[],
             ),
@@ -911,15 +911,15 @@ mod tests {
             resolve_installed_update(
                 false,
                 Some("old-commit"),
-                Some("dsh-0.3.1-49897955951"),
-                Some("0.3.1"),
+                Some("dsh-0.4.1-49897955951"),
+                Some("0.4.1"),
                 &latest_same,
                 &[],
             ),
             crate::service::download::UpdateCheck::UpdateAvailable
         );
         let latest_newer = crate::service::download::LatestDshPkg {
-            tag: "dsh-0.3.2-49897955953".into(),
+            tag: "dsh-0.4.2-49897955953".into(),
             commit: "49897955953".into(),
             asset_url: "https://example.invalid/core.asar.zip".into(),
             digest: Some("digest".into()),
@@ -929,7 +929,7 @@ mod tests {
                 true,
                 None,
                 None,
-                Some("0.3.1"),
+                Some("0.4.1"),
                 &latest_newer,
                 &[],
             ),
@@ -940,15 +940,15 @@ mod tests {
     #[test]
     fn higher_managed_preview_still_blocks_stable_downgrade_when_local_is_active() {
         assert_eq!(
-            preserve_installed_version(Some("0.3.1"), Some("0.4.0"), Some("0.3.2")).as_deref(),
-            Some("0.4.0")
+            preserve_installed_version(Some("0.4.1"), Some("0.5.0"), Some("0.4.2")).as_deref(),
+            Some("0.5.0")
         );
         assert_eq!(
-            preserve_installed_version(Some("0.4.0"), Some("0.3.1"), Some("0.3.2")).as_deref(),
-            Some("0.4.0")
+            preserve_installed_version(Some("0.5.0"), Some("0.4.1"), Some("0.4.2")).as_deref(),
+            Some("0.5.0")
         );
         assert_eq!(
-            preserve_installed_version(Some("0.3.1"), Some("0.3.1"), Some("0.3.2")),
+            preserve_installed_version(Some("0.4.1"), Some("0.4.1"), Some("0.4.2")),
             None
         );
     }
@@ -958,22 +958,22 @@ mod tests {
         assert_eq!(
             plan_pkg_directory_install(
                 true,
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.5"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.2"),
                 true,
                 true,
                 false,
                 true,
             ),
-            (Some("0.3.0-rc.5".into()), true)
+            (Some("0.4.0-rc.2".into()), true)
         );
         assert_eq!(
             plan_pkg_directory_install(
                 true,
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.5"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.2"),
                 true,
                 true,
                 true,
@@ -988,9 +988,9 @@ mod tests {
         assert_eq!(
             plan_pkg_directory_install(
                 true,
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.4"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.1"),
                 true,
                 true,
                 false,
@@ -1001,15 +1001,15 @@ mod tests {
         assert_eq!(
             plan_pkg_directory_install(
                 true,
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.4"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.1"),
                 true,
                 true,
                 false,
                 true,
             ),
-            (Some("0.3.0-rc.5".into()), true)
+            (Some("0.4.0-rc.2".into()), true)
         );
     }
 
@@ -1020,32 +1020,32 @@ mod tests {
                 false,
                 None,
                 None,
-                Some("0.3.0-rc.5"),
+                Some("0.4.0-rc.2"),
                 true,
                 false,
                 false,
                 false,
             ),
-            (Some("0.3.0-rc.5".into()), true)
+            (Some("0.4.0-rc.2".into()), true)
         );
         assert_eq!(
             plan_pkg_directory_install(
                 true,
-                Some("0.3.0-rc.4"),
-                Some("0.3.0-rc.4"),
-                Some("0.3.0-rc.5"),
+                Some("0.4.0-rc.1"),
+                Some("0.4.0-rc.1"),
+                Some("0.4.0-rc.2"),
                 true,
                 true,
                 true,
                 true,
             ),
-            (Some("0.3.0-rc.5".into()), true)
+            (Some("0.4.0-rc.2".into()), true)
         );
         assert_eq!(
             plan_pkg_directory_install(
                 true,
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.5"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.2"),
                 None,
                 false,
                 true,
@@ -1119,8 +1119,8 @@ mod tests {
             plan_pkg_directory_install(
                 false,
                 None,
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.4"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.1"),
                 true,
                 true,
                 false,
@@ -1132,46 +1132,46 @@ mod tests {
             plan_pkg_directory_install(
                 false,
                 None,
-                Some("0.3.0-rc.5"),
-                Some("0.3.0-rc.4"),
+                Some("0.4.0-rc.2"),
+                Some("0.4.0-rc.1"),
                 true,
                 true,
                 false,
                 true,
             ),
-            (Some("0.3.0-rc.5".into()), true)
+            (Some("0.4.0-rc.2".into()), true)
         );
         assert_eq!(
             plan_pkg_directory_install(
                 false,
                 None,
-                Some("0.3.0-rc.4"),
-                Some("0.3.0-rc.5"),
+                Some("0.4.0-rc.1"),
+                Some("0.4.0-rc.2"),
                 true,
                 true,
                 false,
                 false,
             ),
-            (Some("0.3.0-rc.5".into()), true)
+            (Some("0.4.0-rc.2".into()), true)
         );
         assert_eq!(
             plan_pkg_directory_install(
                 false,
                 None,
-                Some("0.3.0-rc.5"),
+                Some("0.4.0-rc.2"),
                 None,
                 false,
                 true,
                 false,
                 true,
             ),
-            (Some("0.3.0-rc.5".into()), true)
+            (Some("0.4.0-rc.2".into()), true)
         );
         assert_eq!(
             plan_pkg_directory_install(
                 false,
                 None,
-                Some("0.3.0-rc.5"),
+                Some("0.4.0-rc.2"),
                 None,
                 false,
                 true,

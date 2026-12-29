@@ -8,7 +8,7 @@ export const inject = ['webServer', 'connection', 'workspaceRegistry']
 /**
  * 宿主半边只负责回答一个问题：这个会话的回合为什么结束。
  *
- * 客户端能看到的状态只有 `running: boolean`（`sessions.list` 与 `uiSession.sessionStatus`
+ * 客户端能看到的状态只有 `running: boolean`（`sessions.list` 与 `uiSession:sessionStatus`
  * 都只有这一个维度），分不出「正常跑完」和「用户手动中断」；`turn/end` 的 `reason.kind`
  * 只出现在宿主事件里。因此宿主订阅 `session/event`、把最近一次结束原因按会话记在内存里，
  * 再用 `GET /api/tauri/notification/turn-end` 暴露给客户端。

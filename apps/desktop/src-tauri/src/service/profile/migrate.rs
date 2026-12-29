@@ -489,15 +489,15 @@ mod tests {
     fn pick_nearest_skips_deprecated_and_keeps_dependency_only_evidence() {
         let packument = json!({
             "versions": {
-                "1.0.0": { "dependencies": { "@deepseek-ai/dsh-llm": "^0.3.0-rc.1" } },
-                "1.1.0": { "dependencies": { "@deepseek-ai/dsh-llm": "^0.4.0" } },
+                "1.0.0": { "dependencies": { "@deepseek-ai/dsh-llm": "^0.4.0-rc.1" } },
+                "1.1.0": { "dependencies": { "@deepseek-ai/dsh-llm": "^0.5.0" } },
                 "1.2.0": { "engines": { "dsh": "1.2.3+" } },
-                "1.3.0": { "deprecated": "removed", "engines": { "dsh": "^0.3.0-rc.1" } }
+                "1.3.0": { "deprecated": "removed", "engines": { "dsh": "^0.4.0-rc.1" } }
             }
         });
 
         assert_eq!(
-            pick_nearest(&packument, "0.3.0-rc.4").as_deref(),
+            pick_nearest(&packument, "0.4.0-rc.1").as_deref(),
             Some("1.0.0")
         );
     }
@@ -506,14 +506,14 @@ mod tests {
     fn pick_nearest_treats_only_non_empty_deprecated_as_deprecated() {
         let packument = json!({
             "versions": {
-                "1.0.0": { "engines": { "dsh": "^0.3.0-rc.1" } },
-                "1.1.0": { "engines": { "dsh": "^0.3.0-rc.1" }, "deprecated": "" },
-                "1.2.0": { "engines": { "dsh": "^0.3.0-rc.1" }, "deprecated": "removed" }
+                "1.0.0": { "engines": { "dsh": "^0.4.0-rc.1" } },
+                "1.1.0": { "engines": { "dsh": "^0.4.0-rc.1" }, "deprecated": "" },
+                "1.2.0": { "engines": { "dsh": "^0.4.0-rc.1" }, "deprecated": "removed" }
             }
         });
 
         assert_eq!(
-            pick_nearest(&packument, "0.3.0-rc.4").as_deref(),
+            pick_nearest(&packument, "0.4.0-rc.1").as_deref(),
             Some("1.1.0")
         );
     }

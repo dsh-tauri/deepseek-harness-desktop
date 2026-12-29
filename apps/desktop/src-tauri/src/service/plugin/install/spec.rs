@@ -360,7 +360,7 @@ mod tests {
         // 调用，一个坏 spec 就让整批预设都装不上（应用卡在加载中，见 issue #716）。
         for core in [
             "0.2.1-rc.1",
-            "0.3.0",
+            "0.4.0",
         ] {
             let spec = preset_spec_for_install(&p, None, Some(core)).unwrap();
             assert!(!spec.contains("^^"), "core={core}: {spec}");

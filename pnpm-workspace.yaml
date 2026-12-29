@@ -5,104 +5,103 @@ inject-workspace-packages: true
 minimumReleaseAgeExclude:
   - dsh-taiwind
   - dsh-detach@0.1.0
-  - dsh-h3@0.3.0
-  - '@deepseek-ai/cordis-plugin-group@1.1.0'
-  - '@deepseek-ai/cordis-plugin-include@1.1.0'
-  - '@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.4'
-  - '@deepseek-ai/cordis@4.1.0'
-  - '@deepseek-ai/cosmokit@1.10.0-alpha.4'
-  - '@deepseek-ai/dsh-agent-default-model@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-agent-loop@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-agent-preset-registry@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-agent-preset@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-agent@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-api-gateway@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-api-session-controller@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-api-workspace-controller@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-app-boot@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-atomic-write@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-attachment@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-brand@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-chunked-list@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-connection@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-file-upload@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-locale@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-store@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-context-menu@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-conversation@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-layout@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-renderer@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-session@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-settings@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-slots@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-theme@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-client-ui-workspace@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-commands@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-compaction-image-offload@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-compaction@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-config-editor@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-credentials@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-deque@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-fs-patch@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-fs@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-home-paths@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-host-directory-picker@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-host-webserver@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-http-proxy@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-launch-environment@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-llm@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-native-command@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-official-bundles@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-package-manifest@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-permission-presets@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-sandbox-policy@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-sandbox@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-scope@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-data@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-format-catalog@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-format-v0-to-v1@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-format-v1-to-v2@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-format-v2-to-v3@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-format-v3-to-v4@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-format@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-persistence@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-projection@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-query@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-store@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session-title@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-session@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-settings@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-shell@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-skill-filesystem@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-skill@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-storage-domain@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-storage@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-subagent@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-subprocess@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-system-prompt@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-timeout@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-tool-todo@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-tools@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-typert-protocol@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-typert-registry@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-user-approval@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-user-questions@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-util-code-language@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-util-crypto@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-util-file-operations@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-util-text-search@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-util-time@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-util-values@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-util-workspace-path@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-working-directory@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-workspace@0.3.0-rc.1'
+  - dsh-h3@0.5.0
+  - '@deepseek-ai/cordis-plugin-group@1.3.0'
+  - '@deepseek-ai/cordis-plugin-include@1.3.0'
+  - '@deepseek-ai/cordis-plugin-loader@1.3.0'
+  - '@deepseek-ai/cordis@4.3.0'
+  - '@deepseek-ai/dsh-agent-default-model@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-agent-loop@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-agent-preset-registry@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-agent-preset@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-agent@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-api-gateway@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-api-session-controller@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-api-workspace-controller@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-app-boot@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-atomic-write@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-attachment@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-brand@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-chunked-list@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-connection@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-file-upload@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-locale@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-store@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-context-menu@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-conversation@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-layout@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-primitives@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-renderer@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-session@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-settings@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-slots@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-theme@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-workspace@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-commands@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-compaction-image-offload@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-compaction@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-config-editor@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-credentials@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-deque@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-fs-patch@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-fs@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-home-paths@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-host-directory-picker@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-host-webserver@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-http-proxy@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-launch-environment@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-llm@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-native-command@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-official-bundles@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-package-manifest@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-permission-presets@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-sandbox-policy@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-sandbox@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-scope@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-data@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-format-catalog@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-format-v0-to-v1@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-format-v1-to-v2@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-format-v2-to-v3@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-format-v3-to-v4@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-format@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-persistence@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-projection@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-query@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-store@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-title@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-settings@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-shell@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-skill-filesystem@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-skill@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-storage-domain@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-storage@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-subagent@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-subprocess@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-system-prompt@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-timeout@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-tool-todo@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-tools@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-typert-protocol@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-typert-registry@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-user-approval@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-user-questions@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-code-language@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-crypto@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-file-operations@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-text-search@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-time@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-values@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-workspace-path@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-working-directory@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-workspace@0.4.0-rc.1'
   - '@deepseek-ai/schemastery@3.20.0-alpha.4'
   - '@overlastic/core@0.9.1'
   - '@overlastic/react@0.9.1'
-  - '@deepseek-ai/dsh-error@0.3.0-rc.1'
-  - '@deepseek-ai/dsh-fs-exec-host@0.3.0-rc.1'
-  - dsh-unified-provider@0.1.6
+  - '@deepseek-ai/dsh-error@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-fs-exec-host@0.4.0-rc.1'
+  - dsh-unified-provider@0.2.0
 
 trustPolicy: no-downgrade
 trustPolicyIgnoreAfter: 525600
@@ -115,7 +114,7 @@ packages:
 patchedDependencies:
   '@tauri-apps/plugin-http@2.6.0': patches/@tauri-apps__plugin-http@2.6.0.patch
   bumpp: patches/bumpp.patch
-  dsh-h3@0.3.0: patches/dsh-h3@0.3.0.patch
+  dsh-h3@0.5.0: patches/dsh-h3@0.5.0.patch
   react-aria@3.53.1: patches/react-aria@3.53.1.patch
 
 allowBuilds:
@@ -136,11 +135,11 @@ catalog:
   '@modelcontextprotocol/client': 2.2.0
   '@tauri-apps/plugin-os': ^2.3.2
   '@tauri-apps/plugin-store': ^2.4.4
-  dsh-h3: 0.3.0
-  dsh-taiwind: ^0.4.2
-  dsh-unified-provider: ^0.1.6
+  dsh-h3: 0.5.0
+  dsh-taiwind: ^0.5.0
+  dsh-unified-provider: ^0.2.0
   fake-indexeddb: ^6.2.6
-  h3: 2.0.1
+  h3: 2.1.2
   tauri-runtime-electron: ^0.0.0
   valtio: ^2.3.2
 
@@ -160,45 +159,45 @@ catalogs:
     tsdown: ^0.17.3
     typescript: ~5.8.3
   dsh:
-    '@deepseek-ai/cordis': 4.1.0
-    '@deepseek-ai/cordis-plugin-group': 1.1.0
-    '@deepseek-ai/cordis-plugin-include': 1.1.0
-    '@deepseek-ai/cordis-plugin-loader': 1.1.0
-    '@deepseek-ai/dsh-agent': 0.3.0-rc.1
-    '@deepseek-ai/dsh-agent-default-model': 0.3.0-rc.1
-    '@deepseek-ai/dsh-agent-loop': 0.3.0-rc.1
-    '@deepseek-ai/dsh-agent-preset': 0.3.0-rc.1
-    '@deepseek-ai/dsh-agent-preset-registry': 0.3.0-rc.1
-    '@deepseek-ai/dsh-api-session-controller': 0.3.0-rc.1
-    '@deepseek-ai/dsh-api-workspace-controller': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-connection': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-locale': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-store': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-context-menu': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-conversation': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-layout': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-primitives': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-renderer': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-session': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-settings': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-slots': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-theme': 0.3.0-rc.1
-    '@deepseek-ai/dsh-client-ui-workspace': 0.3.0-rc.1
-    '@deepseek-ai/dsh-credentials': 0.3.0-rc.1
-    '@deepseek-ai/dsh-host-webserver': 0.3.0-rc.1
-    '@deepseek-ai/dsh-llm': 0.3.0-rc.1
-    '@deepseek-ai/dsh-permission-presets': 0.3.0-rc.1
-    '@deepseek-ai/dsh-session': 0.3.0-rc.1
-    '@deepseek-ai/dsh-session-persistence': 0.3.0-rc.1
-    '@deepseek-ai/dsh-session-projection': 0.3.0-rc.1
-    '@deepseek-ai/dsh-skill-filesystem': 0.3.0-rc.1
-    '@deepseek-ai/dsh-tools': 0.3.0-rc.1
-    '@deepseek-ai/dsh-user-approval': 0.3.0-rc.1
-    '@deepseek-ai/dsh-user-questions': 0.3.0-rc.1
-    '@deepseek-ai/dsh-util-code-language': 0.3.0-rc.1
-    '@deepseek-ai/dsh-util-text-search': 0.3.0-rc.1
-    '@deepseek-ai/dsh-util-values': 0.3.0-rc.1
-    '@deepseek-ai/dsh-workspace': 0.3.0-rc.1
+    '@deepseek-ai/cordis': 4.3.0
+    '@deepseek-ai/cordis-plugin-group': 1.3.0
+    '@deepseek-ai/cordis-plugin-include': 1.3.0
+    '@deepseek-ai/cordis-plugin-loader': 1.3.0
+    '@deepseek-ai/dsh-agent': 0.4.0-rc.1
+    '@deepseek-ai/dsh-agent-default-model': 0.4.0-rc.1
+    '@deepseek-ai/dsh-agent-loop': 0.4.0-rc.1
+    '@deepseek-ai/dsh-agent-preset': 0.4.0-rc.1
+    '@deepseek-ai/dsh-agent-preset-registry': 0.4.0-rc.1
+    '@deepseek-ai/dsh-api-session-controller': 0.4.0-rc.1
+    '@deepseek-ai/dsh-api-workspace-controller': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-connection': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-locale': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-store': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-context-menu': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-conversation': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-layout': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-primitives': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-renderer': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-session': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-settings': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-slots': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-theme': 0.4.0-rc.1
+    '@deepseek-ai/dsh-client-ui-workspace': 0.4.0-rc.1
+    '@deepseek-ai/dsh-credentials': 0.4.0-rc.1
+    '@deepseek-ai/dsh-host-webserver': 0.4.0-rc.1
+    '@deepseek-ai/dsh-llm': 0.4.0-rc.1
+    '@deepseek-ai/dsh-permission-presets': 0.4.0-rc.1
+    '@deepseek-ai/dsh-session': 0.4.0-rc.1
+    '@deepseek-ai/dsh-session-persistence': 0.4.0-rc.1
+    '@deepseek-ai/dsh-session-projection': 0.4.0-rc.1
+    '@deepseek-ai/dsh-skill-filesystem': 0.4.0-rc.1
+    '@deepseek-ai/dsh-tools': 0.4.0-rc.1
+    '@deepseek-ai/dsh-user-approval': 0.4.0-rc.1
+    '@deepseek-ai/dsh-user-questions': 0.4.0-rc.1
+    '@deepseek-ai/dsh-util-code-language': 0.4.0-rc.1
+    '@deepseek-ai/dsh-util-text-search': 0.4.0-rc.1
+    '@deepseek-ai/dsh-util-values': 0.4.0-rc.1
+    '@deepseek-ai/dsh-workspace': 0.4.0-rc.1
   lint:
     '@antfu/eslint-config': ^9.3.0
     '@eslint-react/eslint-plugin': ^5.18.6

@@ -21,11 +21,11 @@ const MAX_BODY_CHARS = 400
 /** 会话尚未出现在列表里时，聚焦重试次数与间隔。 */
 const FOCUS_RETRY_LIMIT = 6
 const FOCUS_RETRY_MS = 200
-/** 等待 `uiSession.sessionStatus` 服务注册的上限（20 × 250ms = 5s）。 */
+/** 等待 `uiSession:sessionStatus` 服务注册的上限（20 × 250ms = 5s）。 */
 const UI_SESSION_WAIT_LIMIT = 20
 const UI_SESSION_WAIT_MS = 250
 
-/** 单次观察到的会话状态（`uiSession.sessionStatus` 缺席时退化为列表里的 running）。 */
+/** 单次观察到的会话状态（`uiSession:sessionStatus` 缺席时退化为列表里的 running）。 */
 interface SessionObservation {
   readonly running: boolean | undefined
   readonly pending: PendingInteractionFace | undefined
@@ -35,7 +35,7 @@ interface SessionObservation {
  * 通知运行时：把客户端状态变化翻译成原生通知。
  *
  * 数据全部来自客户端服务——`sessions.list`（会话标题、当前会话、running 兜底）与
- * `uiSession.sessionStatus`（运行态与待处理交互）。两者都用最小结构面读取，
+ * `uiSession:sessionStatus`（运行态与待处理交互）。两者都用最小结构面读取，
  * 服务缺席时降级而不是报错。
  */
 export const notifyFeature = defineRegister<ClientContext>((controller, ctx, adapter) => {
@@ -62,7 +62,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   // 0.2.3-alpha.3 起，未 inject 的服务经 ctx.get 读取可能直接抛错；探测失败时按「没有状态表」降级。
   const readSessionStatusSource = (): SessionStatusSource | undefined => {
     try {
-      return ctx.get('uiSession.sessionStatus') as SessionStatusSource | undefined
+      return ctx.get('uiSession:sessionStatus') as SessionStatusSource | undefined
     }
     catch {
       return undefined
@@ -432,7 +432,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
     observe()
   }
 
-  // `uiSession.sessionStatus` 的注册时机不由本插件决定，最多等 5 秒；等到了就订阅，等不到则维持列表兜底。
+  // `uiSession:sessionStatus` 的注册时机不由本插件决定，最多等 5 秒；等到了就订阅，等不到则维持列表兜底。
   let statusAttempts = 0
   const attachStatus = (): void => {
     const source = readSessionStatusSource()

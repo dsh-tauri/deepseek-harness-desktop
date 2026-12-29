@@ -47,7 +47,7 @@ export const accountSignInFeature = defineRegister((controller, ctx) => {
   let opened: string | undefined
   let wasSignedIn = false
 
-  ctx.inject(['remote', 'remote.account', 'remote.models'], (scoped) => {
+  ctx.inject(['remote', 'remote:account', 'remote:models'], (scoped) => {
     const remote = (scoped as unknown as InjectedScope).remote
     const account = remote?.account
     const watch = account?.watch

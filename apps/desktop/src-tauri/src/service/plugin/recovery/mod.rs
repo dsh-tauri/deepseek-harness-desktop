@@ -250,7 +250,7 @@ mod tests {
             "one", "@scope/two", "one", "leaf", "missing", "@deepseek-ai/core",
         ]
         .map(|name| {
-            serde_json::json!({"name": name, "version": "1.2.3", "runtime_version": "0.3.0-rc.1"})
+            serde_json::json!({"name": name, "version": "1.2.3", "runtime_version": "0.4.0-rc.1"})
         });
         let payload = serde_json::to_string(&versions).unwrap();
         for depth in 0..=2 {
@@ -260,14 +260,14 @@ mod tests {
             assert_eq!(info.reason, "version_incompatible");
             assert_eq!(info.plugins, ["one", "@scope/two"]);
             assert!(info.raw_error.contains("@scope/two@1.2.3"));
-            assert!(info.raw_error.contains("0.3.0-rc.1"));
+            assert!(info.raw_error.contains("0.4.0-rc.1"));
         }
     }
 
     #[test]
     fn version_refusal_recognizes_cli_and_profile_diagnostics() {
         let profile = version_profile();
-        let message = "Plugin one@1.2.3 is incompatible with dsh 0.3.0-rc.1: requirements {}.";
+        let message = "Plugin one@1.2.3 is incompatible with dsh 0.4.0-rc.1: requirements {}.";
         for prefix in [
             "",
             "[stderr] dsh: installation rejected: ",
@@ -286,15 +286,15 @@ mod tests {
     fn version_refusal_rejects_unsafe_or_unrelated_targets() {
         let profile = version_profile();
         for log in [
-            "warning about Plugin one@1.2.3 is incompatible with dsh 0.3.0: requirements {}.",
-            "Plugin one@9.9.9 is incompatible with dsh 0.3.0: requirements {}.",
-            "Plugin one@1.2.3 is incompatible with dsh 0.3.0\nPlugin one@9.9.9 is incompatible with dsh 0.3.0",
-            "Plugin one@1.2.3 is incompatible with dsh 0.3.0: Exact-version exemption: active.",
-            "Plugin leaf@1.2.3 is incompatible with dsh 0.3.0: peerDependencies {}.",
-            "dsh: skipping profile bundle \"other\": Error: Plugin one@1.2.3 is incompatible with dsh 0.3.0: requirements {}.",
+            "warning about Plugin one@1.2.3 is incompatible with dsh 0.4.0: requirements {}.",
+            "Plugin one@9.9.9 is incompatible with dsh 0.4.0: requirements {}.",
+            "Plugin one@1.2.3 is incompatible with dsh 0.4.0\nPlugin one@9.9.9 is incompatible with dsh 0.4.0",
+            "Plugin one@1.2.3 is incompatible with dsh 0.4.0: Exact-version exemption: active.",
+            "Plugin leaf@1.2.3 is incompatible with dsh 0.4.0: peerDependencies {}.",
+            "dsh: skipping profile bundle \"other\": Error: Plugin one@1.2.3 is incompatible with dsh 0.4.0: requirements {}.",
             r#"PLUGIN_VERSION_INCOMPATIBLE: [{"name":"one","version":"1.2.3"}]"#,
             r#"PLUGIN_VERSION_INCOMPATIBLE: [{"name":"one","version":"1.2.3","runtime_version":"unknown"}]"#,
-            r#"example PLUGIN_VERSION_INCOMPATIBLE: [{"name":"one","version":"1.2.3","runtime_version":"0.3.0"}]"#,
+            r#"example PLUGIN_VERSION_INCOMPATIBLE: [{"name":"one","version":"1.2.3","runtime_version":"0.4.0"}]"#,
         ] {
             assert!(detect_at(profile.path(), log).plugins.is_empty(), "{log}");
         }

@@ -1474,16 +1474,16 @@ mod tests {
     #[test]
     fn core_version_normalization_accepts_versions_and_release_tags() {
         assert_eq!(
-            super::normalize_core_version("0.3.0-rc.4").as_deref(),
-            Some("0.3.0-rc.4")
+            super::normalize_core_version("0.4.0-rc.1").as_deref(),
+            Some("0.4.0-rc.1")
         );
         assert_eq!(
-            super::normalize_core_version("dsh-0.3.0-rc.4-123").as_deref(),
-            Some("0.3.0-rc.4")
+            super::normalize_core_version("dsh-0.4.0-rc.1-123").as_deref(),
+            Some("0.4.0-rc.1")
         );
         assert_eq!(
-            super::normalize_core_version("src-0.3.0-rc.1").as_deref(),
-            Some("0.3.0-rc.1")
+            super::normalize_core_version("src-0.4.0-rc.1").as_deref(),
+            Some("0.4.0-rc.1")
         );
         assert_eq!(super::normalize_core_version("not-a-version"), None);
     }

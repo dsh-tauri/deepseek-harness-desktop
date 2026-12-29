@@ -33,19 +33,19 @@ function release(tag_name, overrides = {}) {
   }
 }
 
-it('selects a supported 0.3 release with every supported asar asset instead of newer incompatible releases', async () => {
+it('selects a supported 0.4 release with every supported asar asset instead of newer incompatible releases', async () => {
   const tag = await resolveLatestStableDshTag(async () => [
-    release('dsh-0.4.0-110'),
-    release('dsh-0.3.3-alpha.1-109'),
-    release('dsh-0.3.2-alpha.1-108'),
-    release('dsh-0.3.0-rc.2-107', { draft: true }),
-    release('dsh-0.3.0-rc.1-106', { prerelease: true }),
-    release('dsh-0.3.0-105', { assets: [] }),
-    release('dsh-0.3.0-104'),
-    release('dsh-0.2.3-alpha.4-103'),
-    release('dsh-0.2.2-rc.5-102'),
+    release('dsh-0.5.0-110'),
+    release('dsh-0.4.1-alpha.1-109'),
+    release('dsh-0.4.0-beta.1-108'),
+    release('dsh-0.4.0-rc.2-107', { draft: true }),
+    release('dsh-0.4.0-rc.1-106', { prerelease: true }),
+    release('dsh-0.4.0-105', { assets: [] }),
+    release('dsh-0.4.0-104'),
+    release('dsh-0.3.0-rc.4-103'),
+    release('dsh-0.3.0-102'),
   ])
-  expect(tag).toBe('dsh-0.3.0-104')
+  expect(tag).toBe('dsh-0.4.0-104')
 })
 
 it('accepts the promoted packaged release', async () => {
@@ -54,11 +54,11 @@ it('accepts the promoted packaged release', async () => {
 })
 
 it.each(assetNames)('skips a release missing the %s asset', async (missing) => {
-  const incomplete = release('dsh-0.3.0-rc.2-102')
+  const incomplete = release('dsh-0.4.0-rc.2-102')
   incomplete.assets = incomplete.assets.filter(asset => asset.name !== missing)
-  await expect(resolveLatestStableDshTag(async () => [incomplete, release('dsh-0.3.0-101')]))
+  await expect(resolveLatestStableDshTag(async () => [incomplete, release('dsh-0.4.0-101')]))
     .resolves
-    .toBe('dsh-0.3.0-101')
+    .toBe('dsh-0.4.0-101')
 })
 
 it.each([
@@ -66,33 +66,52 @@ it.each([
   { digest: null },
   { digest: 'sha256:invalid' },
 ])('skips releases whose asar cannot be verified: %j', async (override) => {
-  const incomplete = release('dsh-0.3.0-rc.2-102')
+  const incomplete = release('dsh-0.4.0-rc.2-102')
   Object.assign(incomplete.assets[0], override)
-  await expect(resolveLatestStableDshTag(async () => [incomplete, release('dsh-0.3.0-101')]))
+  await expect(resolveLatestStableDshTag(async () => [incomplete, release('dsh-0.4.0-101')]))
     .resolves
-    .toBe('dsh-0.3.0-101')
+    .toBe('dsh-0.4.0-101')
 })
 
-it.each(['dsh-0.3.0-100', 'dsh-0.3.0-rc.1-100', 'dsh-0.3.0-rc.2-100', 'dsh-0.3.0-rc.10-100', `dsh-${CORE_BASELINE}-100`, 'dsh-0.3.1-100'])('accepts supported stable tag %s', async (tag) => {
+it.each(['dsh-0.4.0-100', 'dsh-0.4.0-rc.1-100', 'dsh-0.4.0-rc.2-100', 'dsh-0.4.0-rc.10-100', `dsh-${CORE_BASELINE}-100`, 'dsh-0.4.1-100'])('accepts supported stable tag %s', async (tag) => {
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).resolves.toBe(tag)
 })
 
-it.each(['dsh-0.3.0-rc.0-100', 'dsh-0.3.0-preview.1-100', 'dsh-0.3.0-alpha.0-100', 'dsh-0.3.0-beta.1-100', 'dsh-0.3.0-rc.1.preview-100', 'dsh-0.2.3-alpha.4-100', 'dsh-0.2.2-rc.5-100', 'dsh-0.4.0-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
-  await expect(resolveLatestStableDshTag(async () => [release(tag)])).rejects.toThrow(/no supported 0\.3 core.*asar/)
+it.each(['dsh-0.4.0-rc.0-100', 'dsh-0.4.0-preview.1-100', 'dsh-0.4.0-alpha.0-100', 'dsh-0.4.0-beta.1-100', 'dsh-0.4.0-rc.1.preview-100', 'dsh-0.3.0-rc.4-100', 'dsh-0.3.0-alpha.1-100', 'dsh-0.3.0-100', 'dsh-0.5.0-100'])('rejects a release list containing only unsupported tag %s', async (tag) => {
+  await expect(resolveLatestStableDshTag(async () => [release(tag)])).rejects.toThrow(/no supported 0\.4 core.*asar/)
+})
+
+it('skips leading-zero core and prerelease tags instead of normalizing them into newer versions', async () => {
+  await expect(resolveLatestStableDshTag(async () => [
+    release('dsh-0.04.0-100'),
+    release('dsh-0.4.0-rc.01-101'),
+    release('dsh-0.4.0-99'),
+  ])).resolves.toBe('dsh-0.4.0-99')
+  for (const version of ['0.04.0', '0.4.00', '0.4.0-rc.01', '0.4.0-rc..1', '0.4.0-rc.', '0.4.0-']) {
+    expect(isSupportedDshVersion(version, '0.4.0-rc.1'), version).toBe(false)
+  }
+  expect(isSupportedDshVersion('0.4.0-rc.1+001', '0.4.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.4.0-0.rc.1', '0.4.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.4.0-rc.1.0', '0.4.0-rc.1')).toBe(true)
+  expect(() => bundleAssets({ platform: 'linux', arch: 'x64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.04.0-100' }))
+    .toThrow(/unsupported.*0\.4 core/)
 })
 
 it('rejects versions below the manifest engines.dsh.minimum while keeping promoted and stable releases', () => {
-  expect(isSupportedDshVersion('0.3.0-rc.0', '0.3.0-rc.1')).toBe(false)
-  expect(isSupportedDshVersion('0.2.9-rc.1', '0.3.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.4.0-rc.0', '0.4.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.4.0-alpha.3', '0.4.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.3.0-rc.5', '0.4.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.3.0', '0.4.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.4.0-rc.1', '0.4.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.4.0-rc.2', '0.4.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.4.0-rc.10', '0.4.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.4.0', '0.4.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.4.1-alpha.1', '0.4.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.4.1', '0.4.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.5.0', '0.4.0-rc.1')).toBe(false)
   expect(isSupportedDshVersion('0.3.0-rc.1', '0.3.0-rc.1')).toBe(true)
-  expect(isSupportedDshVersion('0.3.0-rc.2', '0.3.0-rc.1')).toBe(true)
-  expect(isSupportedDshVersion('0.3.0-rc.10', '0.3.0-rc.1')).toBe(true)
-  expect(isSupportedDshVersion('0.3.0', '0.3.0-rc.1')).toBe(true)
-  expect(isSupportedDshVersion('0.3.1-alpha.1', '0.3.0-rc.1')).toBe(false)
-  expect(isSupportedDshVersion('0.3.1', '0.3.0-rc.1')).toBe(true)
-  expect(isSupportedDshVersion('0.4.0', '0.3.0-rc.1')).toBe(false)
-  expect(() => bundleAssets({ platform: 'linux', arch: 'x64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.3.0-rc.0-100' }))
-    .toThrow(/unsupported.*0\.3 core/)
+  expect(() => bundleAssets({ platform: 'linux', arch: 'x64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.4.0-rc.0-100' }))
+    .toThrow(/unsupported.*0\.4 core/)
 })
 
 it('rejects malformed GitHub release responses', async () => {
@@ -125,8 +144,8 @@ it('names the npm CLI bundle asset', () => {
 })
 
 it('rejects unsupported explicitly selected bundle tags', () => {
-  expect(() => bundleAssets({ platform: 'linux', arch: 'x64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.2.3-alpha.4-100' }))
-    .toThrow(/unsupported.*0\.3 core/)
+  expect(() => bundleAssets({ platform: 'linux', arch: 'x64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.3.0-rc.4-100' }))
+    .toThrow(/unsupported.*0\.4 core/)
 })
 
 it('preserves the empty core digest field in the action asset table', () => {

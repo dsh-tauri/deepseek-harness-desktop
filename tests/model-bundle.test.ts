@@ -1,14 +1,9 @@
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { Context } from '@deepseek-ai/cordis'
-import { applyEntryPatches, entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { applyEntryPatches, parseEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { expect, it, onTestFinished } from 'vitest'
-
-const yaml = createRequire(import.meta.resolve('@deepseek-ai/cordis-plugin-include'))('js-yaml') as {
-  load: (content: string, options: { schema: typeof entryListSchema }) => PatchOptions[]
-}
 
 const IDS = ['ui-settings-models', 'dsh-tauri-model']
 const OFFICIAL = [{ id: 'ui-settings-models', name: 'cordis:ui-settings-models' }]
@@ -36,9 +31,9 @@ async function createModelLoader(provideProfile = false) {
   }
   ctx.loader.builtins['dsh-taiwind'] = { apply() {} }
   const applyPatch = async (patch: PatchOptions[]) => {
-    const entries = applyEntryPatches(
+    const { data: entries } = applyEntryPatches(
       OFFICIAL,
-      [...yaml.load(BUNDLE_PATCH, { schema: entryListSchema }), ...patch],
+      [...parseEntryYaml(BUNDLE_PATCH) as PatchOptions[], ...patch],
       (message) => { throw new Error(message) },
     )
     await ctx.loader.root.update(entries.map(entry => ({ ...entry, name: `cordis:${entry.id}` })))
@@ -56,13 +51,13 @@ it.each([
   { state: 'both are explicitly disabled', patch: '- id: dsh-tauri-model\n  disabled: true\n- id: ui-settings-models\n  disabled: true', expected: [0, 0] },
 ])('model bundle restores the official settings page while the desktop editor is off when $state', async ({ patch, expected }) => {
   const { ctx, active, applyPatch } = await createModelLoader(true)
-  await applyPatch(yaml.load(patch, { schema: entryListSchema }))
+  await applyPatch(parseEntryYaml(patch) as PatchOptions[])
   expect(IDS.map(id => ctx.loader.resolve(id).disabled === true)).toEqual(expected.map(count => count === 0))
   expect(active).toEqual(expected)
 })
 
 it('model bundle restores the default stack after an override is removed', async () => {
-  const userPatch = yaml.load('- id: dsh-tauri-model\n  disabled: true', { schema: entryListSchema })
+  const userPatch = parseEntryYaml('- id: dsh-tauri-model\n  disabled: true') as PatchOptions[]
   const { ctx, active, applyPatch } = await createModelLoader()
 
   for (const [patch, expected] of [[userPatch, [1, 0]], [[] as PatchOptions[], [0, 1]], [userPatch, [1, 0]]] as const) {
