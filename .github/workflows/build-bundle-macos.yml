@@ -133,6 +133,7 @@ jobs:
       # 校验步骤便找不到目标。普通安装包不带 --bundles、走 targets: all，两者都产出。
       - name: Build offline package
         if: steps.check.outputs.should_run == 'true'
+        shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -141,22 +142,15 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        # 公证（notarize）走 appstoreconnect.apple.com，runner 偶发 NSURLErrorDomain
-        # -1009 "offline" 直接让整次打包失败。代码签名与产物就绪都不是原因，重试即可
-        # 规避；只有非网络类失败才立刻放弃，避免把真实错误耗成多次重试。
+          TARGET: ${{ matrix.target }}
+        # 公证网络抖动与 codesign 时间戳服务瞬态失败由脚本有限重试并保留每次日志；
+        # 其它失败原样非零退出，绝不把被 tee 管道掩蔽的失败当成成功。
         run: |
-          for attempt in 1 2 3; do
-            log="tauri-build-$attempt.log"
-            if pnpm tauri build --target ${{ matrix.target }} --bundles app,dmg --config src-tauri/tauri.macos-bundle.conf.json 2>&1 | tee "$log"; then
-              exit 0
-            fi
-            if [ "$attempt" -eq 3 ] || ! grep -Eq 'Notariz|notarize|NSURLError|Internet connection appears to be offline|codesign' "$log"; then
-              exit 1
-            fi
-            echo "::warning::notarization/reachability failure on attempt $attempt; retrying"
-            sleep 30
-          done
-          exit 1
+          bash scripts/macos-build-retry.sh -- \
+            pnpm tauri build \
+            --target "$TARGET" \
+            --bundles app,dmg \
+            --config src-tauri/tauri.macos-bundle.conf.json
 
       - name: Verify signature and notarization
         if: steps.check.outputs.should_run == 'true'
