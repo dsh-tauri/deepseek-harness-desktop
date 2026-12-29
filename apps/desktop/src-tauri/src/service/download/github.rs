@@ -797,8 +797,8 @@ pub async fn fetch_dsh_pkg_releases(
 ///
 /// 仅在更新判定需要反查“无 tag 的老记录”时调用，失败时由调用方回退到
 /// “以实际文件为准”的保守分支。
-pub async fn fetch_dsh_pkg_tags(
-    app_handle: &crate::AppHandle,
+pub async fn fetch_dsh_pkg_tags<R: tauri::Runtime>(
+    app_handle: &crate::AppHandle<R>,
 ) -> Result<Vec<(String, String)>, String> {
     let client = github_client(app_handle)?;
     let tags: serde_json::Value = github_api_get(

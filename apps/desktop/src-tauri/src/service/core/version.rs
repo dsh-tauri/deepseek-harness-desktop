@@ -19,7 +19,7 @@ use super::legacy::preserve_directory_core;
 use super::local::{find_user_dsh_bin, local_core};
 use super::source::{
     CoreSource, HarnessCore, active_is_bundled, active_source, core_supports_bundled_plugins,
-    ensure_app_core_supported,
+    ensure_app_core_supported, supported_core_series,
 };
 
 /// 随包内核的行 id：面板据此置顶并标记「本地」，[`set_active`] 据此切回随包内核。
@@ -176,7 +176,7 @@ async fn fetch_release_catalog(app_handle: &AppHandle) -> (Vec<download::DshPkgR
 ///
 /// 核心切换是纯本地操作，回包不该等一轮 GitHub 往返（`fetch_dsh_pkg_releases`
 /// 数秒级，离线更久）；切换后的「新激活行」与离线列表都走这条路。
-fn list_local(app_handle: &AppHandle) -> Vec<HarnessCore> {
+fn list_local<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Vec<HarnessCore> {
     if config::get_store_dat_setting(app_handle).core_asar {
         rows_with_release_catalog(app_handle, Vec::new(), false)
     } else {
@@ -669,7 +669,9 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
 }
 
 /// 停止并清扫旧核心进程，确保核心来源变更时不会继续使用旧入口。
-async fn stop_harness_for_core_switch(app_handle: &AppHandle) -> Result<(), String> {
+async fn stop_harness_for_core_switch<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+) -> Result<(), String> {
     workflow::instances::require_exclusive_profile()?;
     if workflow::has_owned_process() {
         workflow::stop(app_handle.clone()).await?;
@@ -689,7 +691,10 @@ async fn stop_harness_for_core_switch(app_handle: &AppHandle) -> Result<(), Stri
 /// 切换活动核心（持久化 + 预打包版本目录互换；服务重启由前端负责）。
 ///
 /// `id` 取值：`local` | `app`（无 tag 记录的旧激活行）| `app-bundled`（随包内核）| `app-<tag>`。
-pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore, String> {
+pub async fn set_active<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    id: &str,
+) -> Result<HarnessCore, String> {
     let transition_guard = if id == "app" || id == BUNDLED_CORE_ID || id == "local" {
         Some(workflow::acquire_core_transition().await?)
     } else {
@@ -703,9 +708,14 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
         // 拒绝并给出可操作提示，而不是让用户切过去再撞一次启动失败。
         let baseline = config::manifest::minimum_dsh_version(app_handle);
         if !core_supports_bundled_plugins(&core.version, baseline.as_deref()) {
+            let minimum = baseline
+                .or_else(config::manifest::minimum_dsh_version_bundled)
+                .unwrap_or_else(|| "<unset>".to_string());
             return Err(format!(
-                "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported 0.3 series; install a supported version with npm or select an asar core in Settings > Core",
+                "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported {} core series (minimum {}); install a supported version with npm or select an asar core in Settings > Core",
                 core.version,
+                supported_core_series(),
+                minimum,
             ));
         }
         stop_harness_for_core_switch(app_handle).await?;
@@ -775,8 +785,8 @@ pub async fn set_active(app_handle: &AppHandle, id: &str) -> Result<HarnessCore,
         .ok_or_else(|| "CORE_NOT_FOUND: active core disappeared after switch".to_string())
 }
 
-async fn rename_active_with_resweep(
-    app_handle: &AppHandle,
+async fn rename_active_with_resweep<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
     active_dir: &Path,
     backup_dir: &Path,
 ) -> Result<(), std::io::Error> {
@@ -808,7 +818,10 @@ fn active_asar_in_place<R: tauri::Runtime>(app_handle: &AppHandle<R>, slot: &str
             .is_some()
 }
 
-async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), String> {
+async fn switch_app_version<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    slot: &str,
+) -> Result<(), String> {
     let _transition_guard = workflow::acquire_core_transition().await?;
     workflow::instances::require_exclusive_profile()?;
     fs_guard::validate_id(slot)?;
@@ -865,8 +878,8 @@ async fn switch_app_version(app_handle: &AppHandle, slot: &str) -> Result<(), St
     Ok(())
 }
 
-async fn switch_asar_version(
-    app_handle: &AppHandle,
+async fn switch_asar_version<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
     slot: &str,
     target_dir: &Path,
 ) -> Result<(), String> {
@@ -998,7 +1011,7 @@ async fn switch_asar_version(
     Ok(())
 }
 
-fn asar_backup_slot(app_handle: &AppHandle, active_dir: &Path) -> String {
+fn asar_backup_slot<R: tauri::Runtime>(app_handle: &AppHandle<R>, active_dir: &Path) -> String {
     config::get_dsh_pkg_tag(app_handle).unwrap_or_else(|| {
         format!(
             "dsh-{}",
@@ -1007,7 +1020,11 @@ fn asar_backup_slot(app_handle: &AppHandle, active_dir: &Path) -> String {
     })
 }
 
-async fn resolve_tag_commit(app_handle: &AppHandle, tag: &str, asar: bool) -> Option<String> {
+async fn resolve_tag_commit<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    tag: &str,
+    asar: bool,
+) -> Option<String> {
     if !asar {
         return None;
     }
@@ -1020,8 +1037,8 @@ async fn resolve_tag_commit(app_handle: &AppHandle, tag: &str, asar: bool) -> Op
     }
 }
 
-fn record_switch_identity(
-    app_handle: &AppHandle,
+fn record_switch_identity<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
     slot: &str,
     version: &str,
     asar: bool,
@@ -1463,6 +1480,110 @@ mod tests {
             format!(r#"{{"dependencies":{{"@deepseek-ai/dsh":"{version}"}}}}"#),
         )
         .unwrap();
+    }
+
+    fn test_core_series() -> String {
+        let parsed = semver::Version::parse(&test_core_version()).unwrap();
+        format!("{}.{}", parsed.major, parsed.minor)
+    }
+
+    #[test]
+    fn local_core_rejection_by_set_active_reports_the_current_supported_series() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let bin = scratch.path().join("bin");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let local_bin = bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+        std::fs::write(&local_bin, "local dsh fixture").unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "service::core::version::tests::local_core_rejection_by_set_active_child",
+                "--nocapture",
+            ])
+            .env("DSH_TEST_LOCAL_REJECTION_ROOT", scratch.path())
+            .env("DSH_CLI_PATH", &local_bin)
+            .env("PATH", &bin)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("APPDATA", home.join("AppData/Roaming"))
+            .env("LOCALAPPDATA", home.join("AppData/Local"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("DSH_HOME", home.join(".dsh"))
+            .env("DSH_E2E_HOME", &home)
+            .env("TAURI_WEBDRIVER_PORT", "4446")
+            .env(
+                "DSH_DOWNLOAD_CACHE_DIR",
+                scratch.path().join("dependencies"),
+            );
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "local core rejection fixture failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+
+    #[test]
+    fn local_core_rejection_by_set_active_child() {
+        let Some(root) = std::env::var_os("DSH_TEST_LOCAL_REJECTION_ROOT") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(root.join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let app = app.handle();
+        let package = root.join("node_modules/@deepseek-ai/dsh");
+        std::fs::create_dir_all(package.join("lib")).unwrap();
+        std::fs::write(package.join("lib/bin.js"), "local entry").unwrap();
+        let write_version = |version: &str| {
+            std::fs::write(
+                package.join("package.json"),
+                format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}"}}"#),
+            )
+            .unwrap();
+        };
+
+        write_version("0.3.0-rc.4");
+        let error = tauri::async_runtime::block_on(set_active(app, "local"))
+            .expect_err("set_active must reject a local core below the baseline");
+        let baseline = test_core_version();
+        let series = test_core_series();
+        assert_eq!(baseline, "0.4.0-rc.1");
+        assert_eq!(series, "0.4");
+        assert!(error.starts_with("CORE_LOCAL_UNSUPPORTED:"), "{error}");
+        assert!(error.contains("local dsh 0.3.0-rc.4"), "{error}");
+        assert!(
+            error.contains("is outside the supported 0.4 core series"),
+            "{error}"
+        );
+        assert!(error.contains("(minimum 0.4.0-rc.1)"), "{error}");
+        assert!(!error.contains("0.3 series"), "{error}");
+        assert_eq!(config::get_store_dat_setting(app).active_core, None);
+
+        write_version(&baseline);
+        let active = tauri::async_runtime::block_on(set_active(app, "local"))
+            .expect("set_active must accept a local core at the baseline");
+        assert_eq!(active.id, "local");
+        assert!(active.active);
+        assert_eq!(
+            config::get_store_dat_setting(app).active_core.as_deref(),
+            Some("local")
+        );
     }
 
     #[test]
