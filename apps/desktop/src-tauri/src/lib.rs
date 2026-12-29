@@ -62,6 +62,8 @@ pub fn run() -> Result<(), String> {
     config::proxy::prepare_inherited_proxy();
     // 初始化日志系统
     logger::init();
+    #[cfg(unix)]
+    raise_nofile_soft_limit();
     #[cfg(windows)]
     desktop::hidden_console::ensure();
     config::apply_process_time_zone();
@@ -189,4 +191,85 @@ pub fn run() -> Result<(), String> {
 #[cfg(target_os = "linux")]
 pub(crate) fn shell_window_opaque() -> bool {
     std::env::var_os("DSH_OPAQUE_WINDOW").is_some()
+}
+
+#[cfg(unix)]
+const NOFILE_SOFT_CAP: libc::rlim_t = 1_048_576;
+
+#[cfg(unix)]
+fn target_nofile_soft(cur: libc::rlim_t, max: libc::rlim_t) -> Option<libc::rlim_t> {
+    let target = max.min(NOFILE_SOFT_CAP);
+    (target > cur).then_some(target)
+}
+
+// Why: Chromium browser 进程自行提高 FD 软上限之前，zygote/renderer 已继承桌面启动器的
+// 软限制（常见为 1024）；少量未消费的响应体即可占满共享内存管道 FD 并引发 Mojo 通道
+// 永久阻塞。这里只提高 soft、绝不修改 hard，且必须在 Electron 子进程拉起之前完成。
+#[cfg(unix)]
+fn raise_nofile_soft_limit() {
+    // keep:effect 进程级资源限制通过 getrlimit/setrlimit 作用于随后 fork 的全部子进程
+    unsafe {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+            log::warn!(
+                "NOFILE_LIMIT_FAILED: action=getrlimit error={}",
+                std::io::Error::last_os_error()
+            );
+            return;
+        }
+        let Some(target) = target_nofile_soft(limit.rlim_cur, limit.rlim_max) else {
+            log::info!(
+                "NOFILE_LIMIT: action=keep soft={} hard={}",
+                limit.rlim_cur,
+                limit.rlim_max
+            );
+            return;
+        };
+        let previous = limit.rlim_cur;
+        limit.rlim_cur = target;
+        if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+            log::warn!(
+                "NOFILE_LIMIT_FAILED: action=setrlimit soft={previous} target={target} error={}",
+                std::io::Error::last_os_error()
+            );
+            return;
+        }
+        log::info!(
+            "NOFILE_LIMIT: action=raised soft={previous} target={target} hard={}",
+            limit.rlim_max
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod nofile_tests {
+    use super::target_nofile_soft;
+
+    #[test]
+    fn raises_low_soft_limit_up_to_hard_limit() {
+        assert_eq!(target_nofile_soft(1024, 524_288), Some(524_288));
+        assert_eq!(target_nofile_soft(1024, 1_048_576), Some(1_048_576));
+    }
+
+    #[test]
+    fn caps_target_at_soft_cap_ceiling() {
+        assert_eq!(target_nofile_soft(1024, 2_097_152), Some(1_048_576));
+        assert_eq!(target_nofile_soft(1024, libc::RLIM_INFINITY), Some(1_048_576));
+    }
+
+    #[test]
+    fn keeps_existing_soft_limit_at_or_above_target() {
+        assert_eq!(target_nofile_soft(524_288, 524_288), None);
+        assert_eq!(target_nofile_soft(1_048_576, libc::RLIM_INFINITY), None);
+        assert_eq!(target_nofile_soft(2_097_152, 2_097_152), None);
+    }
+
+    #[test]
+    fn never_lowers_or_exceeds_inconsistent_limits() {
+        assert_eq!(target_nofile_soft(4096, 2048), None);
+        assert_eq!(target_nofile_soft(0, 0), None);
+    }
 }
