@@ -832,41 +832,27 @@ pub(crate) fn reload_main_window(app: &AppHandle) {
     if !from_fallback {
         if let Ok(raw_url) = webview.url() {
             if !is_recovery_page_url(app, raw_url.as_str()) {
-                let script = renderer_kill_script(raw_url.as_str());
                 let app_async = app.clone();
                 let view_async = webview.clone();
                 let state_async = state.clone();
                 let label_async = label.clone();
                 tauri::async_runtime::spawn(async move {
-                    let kill_result = match app_async
-                        .try_state::<tauri_runtime_electron::ElectronClient>()
-                        .map(|client_state| client_state.inner().clone())
+                    let kill_result = match tokio::time::timeout(
+                        Duration::from_secs(5),
+                        tauri_runtime_electron::terminate_renderer(&view_async, raw_url.as_str()),
+                    )
+                    .await
                     {
-                        Some(client) => match client
-                            .run(&script)
-                            .timeout(Duration::from_secs(5))
-                            .await
-                        {
-                            Ok(output) if output.status.success() => {
-                                killed_renderer_pid(&output.stdout)
-                            }
-                            Ok(output) => {
-                                log::warn!(
-                                    "[renderer-recovery] window={label_async} action=kill-renderer-command-failed status={:?}",
-                                    output.status.code()
-                                );
-                                None
-                            }
-                            Err(error) => {
-                                log::warn!(
-                                    "[renderer-recovery] window={label_async} action=kill-renderer-command-failed error={error}"
-                                );
-                                None
-                            }
-                        },
-                        None => {
+                        Ok(Ok(pid)) => pid,
+                        Ok(Err(error)) => {
                             log::warn!(
-                                "[renderer-recovery] window={label_async} action=kill-renderer-command-failed reason=client-missing"
+                                "[renderer-recovery] window={label_async} action=kill-renderer-failed error={error}"
+                            );
+                            None
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "[renderer-recovery] window={label_async} action=kill-renderer-timeout error={error}"
                             );
                             None
                         }
@@ -1019,49 +1005,6 @@ fn same_page(expected: &tauri::Url, raw: &str) -> bool {
 
 fn is_recovery_page_url(app: &AppHandle, raw: &str) -> bool {
     local_page_url(app, RECOVERY_PAGE).is_ok_and(|page| same_page(&page, raw))
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn renderer_kill_script(raw_url: &str) -> String {
-    let target_url = serde_json::to_string(raw_url).unwrap_or_default();
-    format!(
-        r#"const {{ webContents }} = require('electron');
-const targetUrl = {target_url};
-const matches = webContents.getAllWebContents().filter((wc) => {{
-  try {{
-    return !wc.isDestroyed() && wc.getType() === 'window' && wc.getURL() === targetUrl;
-  }} catch {{
-    return false;
-  }}
-}});
-if (matches.length !== 1) {{
-  console.log(JSON.stringify({{ ok: false, reason: 'match-count', count: matches.length }}));
-}} else {{
-  const pid = matches[0].getOSProcessId();
-  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) {{
-    console.log(JSON.stringify({{ ok: false, reason: 'invalid-pid', pid }}));
-  }} else {{
-    try {{
-      process.kill(pid, 'SIGKILL');
-      console.log(JSON.stringify({{ ok: true, pid }}));
-    }} catch {{
-      console.log(JSON.stringify({{ ok: false, reason: 'kill-failed', pid }}));
-    }}
-  }}
-}}"#
-    )
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn killed_renderer_pid(stdout: &[u8]) -> Option<u32> {
-    let text = std::str::from_utf8(stdout).ok()?;
-    let line = text.lines().rev().find(|line| !line.trim().is_empty())?;
-    let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    if value.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
-        return None;
-    }
-    let pid = u32::try_from(value.get("pid")?.as_u64()?).ok()?;
-    (pid != 0).then_some(pid)
 }
 
 fn is_restorable_document(raw: &str) -> bool {
@@ -1724,54 +1667,6 @@ mod tests {
         );
         assert_eq!(redact_endpoint("file:///home/user/secret"), "file");
         assert_eq!(redact_endpoint("not a url token=secret"), "unknown");
-    }
-
-    #[test]
-    fn renderer_kill_script_embeds_exact_url_literal() {
-        let raw = "http://127.0.0.1:3080/?t=\"q\"\\p\nline'${process.pid}`中文";
-        let script = renderer_kill_script(raw);
-        let literal_line = script
-            .lines()
-            .find_map(|line| line.strip_prefix("const targetUrl = ").and_then(|rest| rest.strip_suffix(';')))
-            .expect("targetUrl assignment line exists");
-        let decoded: String =
-            serde_json::from_str(literal_line).expect("targetUrl literal is valid JSON string");
-        assert_eq!(decoded, raw);
-        assert!(script.contains("matches.length !== 1"));
-        assert!(script.contains("pid === process.pid"));
-        assert!(script.contains("process.kill(pid, 'SIGKILL')"));
-    }
-
-    #[test]
-    fn killed_renderer_pid_parses_only_last_success_line() {
-        assert_eq!(
-            killed_renderer_pid(b"{\"ok\":true,\"pid\":4321}\n"),
-            Some(4321)
-        );
-        assert_eq!(
-            killed_renderer_pid(b"noise\n{\"ok\":true,\"pid\":42}\n\n"),
-            Some(42)
-        );
-        assert_eq!(
-            killed_renderer_pid(
-                b"{\"ok\":true,\"pid\":123}\n{\"ok\":false,\"reason\":\"match-count\",\"count\":0}\n"
-            ),
-            None
-        );
-        for invalid in [
-            &b""[..],
-            b"   \n",
-            b"not json\n",
-            b"{\"ok\":true,\"pid\":0}",
-            b"{\"ok\":true,\"pid\":-1}",
-            b"{\"ok\":true,\"pid\":4294967296}",
-            b"{\"ok\":true,\"pid\":\"123\"}",
-            b"{\"ok\":true}",
-            b"{\"ok\":1,\"pid\":123}",
-            b"{\"ok\":false,\"pid\":123}\n{\"ok\":true,\"pid\":456}\nTRAILING",
-        ] {
-            assert_eq!(killed_renderer_pid(invalid), None, "input: {invalid:?}");
-        }
     }
 
     #[test]
