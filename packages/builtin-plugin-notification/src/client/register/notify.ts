@@ -62,7 +62,7 @@ export const notifyFeature = defineRegister<ClientContext>((controller, ctx, ada
   // 0.2.3-alpha.3 起，未 inject 的服务经 ctx.get 读取可能直接抛错；探测失败时按「没有状态表」降级。
   const readSessionStatusSource = (): SessionStatusSource | undefined => {
     try {
-      return ctx.get('uiSession.sessionStatus') as SessionStatusSource | undefined
+      return ctx.get('uiSession:sessionStatus') as SessionStatusSource | undefined
     }
     catch {
       return undefined

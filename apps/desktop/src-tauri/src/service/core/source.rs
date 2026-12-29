@@ -77,7 +77,7 @@ pub struct HarnessCore {
 /// 基线告警只发一次：`active_source` 在启动、核心列表与插件操作中反复调用。
 static UNSUPPORTED_LOCAL_WARNED: OnceLock<()> = OnceLock::new();
 
-/// 随包插件支持的核心系列：0.3.x，下限跟随随包清单的 engines.dsh.minimum。
+/// 随包插件支持的核心系列：major.minor 与下限均跟随随包清单的 engines.dsh.minimum。
 ///
 /// 只认系列（major.minor）与下限，不钉 patch：原先的 `patch == 2` 会在 0.2.3
 /// 发布后把最新正式版整段挡在核心列表之外（issue #1611）。
@@ -85,14 +85,25 @@ pub(crate) fn core_supports_bundled_plugins(version: &str, baseline: Option<&str
     let Ok(actual) = semver::Version::parse(version) else {
         return false;
     };
-    let series_floor = config::manifest::minimum_dsh_version_bundled()
-        .and_then(|minimum| semver::Version::parse(&minimum).ok());
-    actual.major == 0
-        && actual.minor == 3
-        && series_floor.is_some_and(|minimum| actual >= minimum)
+    let Some(series_floor) = config::manifest::minimum_dsh_version_bundled()
+        .and_then(|minimum| semver::Version::parse(&minimum).ok())
+    else {
+        return false;
+    };
+    actual.major == series_floor.major
+        && actual.minor == series_floor.minor
+        && actual >= series_floor
         && baseline
             .and_then(|baseline| semver::Version::parse(baseline).ok())
             .is_none_or(|baseline| actual >= baseline)
+}
+
+/// 随包插件支持的核心系列标签（如 `0.4`），取自随包清单基线。
+pub(crate) fn supported_core_series() -> String {
+    config::manifest::minimum_dsh_version_bundled()
+        .and_then(|minimum| semver::Version::parse(&minimum).ok())
+        .map(|minimum| format!("{}.{}", minimum.major, minimum.minor))
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 /// 预打包核心目录里**实际安装**的引擎版本（不含 `v` 前缀）。
@@ -115,8 +126,9 @@ pub(crate) fn ensure_app_core_supported(
     let version = app_core_version(core_dir, tag);
     if !core_supports_bundled_plugins(version.as_deref().unwrap_or_default(), baseline) {
         return Err(format!(
-            "CORE_APP_UNSUPPORTED: app dsh {} is outside the supported 0.3 core series (minimum {}); {}",
+            "CORE_APP_UNSUPPORTED: app dsh {} is outside the supported {} core series (minimum {}); {}",
             version.as_deref().unwrap_or_default(),
+            supported_core_series(),
             baseline.unwrap_or_default(),
             repair_hint(core_dir, version.as_deref(), baseline),
         ));
@@ -143,8 +155,9 @@ fn warn_unsupported_local_core(version: &str, baseline: Option<&str>) {
         return;
     }
     log::warn!(
-        "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported 0.3 core series (minimum {}); using the bundled core instead (issue #596)",
+        "CORE_LOCAL_UNSUPPORTED: local dsh {} is outside the supported {} core series (minimum {}); using the bundled core instead (issue #596)",
         version,
+        supported_core_series(),
         baseline.unwrap_or("<unset>"),
     );
 }
@@ -322,12 +335,15 @@ mod tests {
             String::new(),
             "unknown".to_string(),
             "0.3.0-alpha.1".to_string(),
+            "0.3.0-rc.5".to_string(),
+            "0.3.0".to_string(),
             format!("{}.{}.0", parsed.major, parsed.minor.saturating_sub(1)),
             format!("{}.{}.0", parsed.major + 1, parsed.minor),
             "1.0.0".to_string(),
         ] {
             assert!(!core_supports_bundled_plugins(&version, None), "{version}");
         }
+        assert!(supported_core_series().starts_with(&format!("{}.{}", parsed.major, parsed.minor)));
         assert!(!core_supports_bundled_plugins(&minimum, Some(&next)));
         assert!(core_supports_bundled_plugins(&stable, Some(&minimum)));
     }
@@ -359,6 +375,8 @@ mod tests {
                 .unwrap_err()
                 .starts_with("CORE_APP_UNSUPPORTED:")
         );
+        let error = ensure_app_core_supported(root.path(), None, None).unwrap_err();
+        assert!(error.contains(&format!("supported {} core series", supported_core_series())), "{error}");
     }
 
     #[test]

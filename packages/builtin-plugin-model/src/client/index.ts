@@ -18,11 +18,11 @@ export const inject = [
   'slots',
   'locale',
   'remote',
-  'remote.credentials',
-  'remote.llm',
-  'remote.models',
-  'remote.desktopFiles',
-  'remote.settings',
+  'remote:credentials',
+  'remote:llm',
+  'remote:models',
+  'remote:desktopFiles',
+  'remote:settings',
   'settingsSchema',
 ]
 

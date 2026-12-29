@@ -199,7 +199,7 @@ mod tests {
         std::fs::create_dir_all(package.join("lib")).unwrap();
         std::fs::write(
             package.join("package.json"),
-            r#"{"name":"@deepseek-ai/dsh","version":"0.3.1"}"#,
+            r#"{"name":"@deepseek-ai/dsh","version":"0.4.1"}"#,
         )
         .unwrap();
         std::fs::write(package.join("lib/bin.js"), "local entry").unwrap();
@@ -230,11 +230,11 @@ mod tests {
         );
         assert_eq!(
             crate::service::core::active_version(app).as_deref(),
-            Some("0.3.1")
+            Some("0.4.1")
         );
         assert_eq!(
             crate::service::core::installed_core_version(app).as_deref(),
-            Some("0.3.1")
+            Some("0.4.1")
         );
         assert_eq!(
             crate::service::core::active_dsh_binary(app),
@@ -243,7 +243,7 @@ mod tests {
         assert!(dsh_core_installed(app));
         assert!(super::pnpm_installed(app));
         let same_version = crate::service::download::LatestDshPkg {
-            tag: "dsh-0.3.1-49897955952".into(),
+            tag: "dsh-0.4.1-49897955952".into(),
             commit: "49897955952".into(),
             asset_url: "https://example.invalid/core.asar.zip".into(),
             digest: Some("digest".into()),
@@ -255,7 +255,7 @@ mod tests {
             None
         ));
         let newer_version = crate::service::download::LatestDshPkg {
-            tag: "dsh-0.3.2-49897955953".into(),
+            tag: "dsh-0.4.2-49897955953".into(),
             commit: "49897955953".into(),
             asset_url: "https://example.invalid/core.asar.zip".into(),
             digest: Some("digest".into()),

@@ -81,7 +81,7 @@ it('uiSession 读取被内核拒绝时退回 sessions.list 的运行态', async 
   const get = (name: string) => {
     if (name === 'sessions')
       return sessions
-    throw new Error('cannot get property "uiSession.sessionStatus" without inject')
+    throw new Error('cannot get property "uiSession:sessionStatus" without inject')
   }
   try {
     expect(() => setup(controller, { get }, { has: () => false, sessionList: () => ({ ids: ['session-1'], current: 'session-other' }) })).not.toThrow()

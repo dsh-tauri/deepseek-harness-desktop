@@ -6,10 +6,10 @@
 
 ## 当前状态
 
-- 当前兼容与推荐基线：`dsh-v0.3.0-rc.1`（`bb6cdc38265d7e445b9ae6e18ff025cc918a9b87`）。
-- 最低支持内核：`dsh-v0.3.0-rc.1`（`bb6cdc38265d7e445b9ae6e18ff025cc918a9b87`）；更早内核不再支持。
-- 打包发行现状：pkg 仓库已发布正式 asar 发行 `dsh-0.3.0-rc.1-48976353676`（release 未标 Pre-release，六平台资产齐备）；远端回退 tag 与离线包解析均指向它。上游源码 tag 与打包 tag 分开登记，不由版本号推算 build ID。
-- 当前核对范围与验证边界：[0.3.0-rc.1 兼容记录](<./compatibility-0.3.0-rc.1.md>)。开发依赖与配套 peers 以 [workspace 配置](<../../../pnpm-workspace.yaml>)、[lockfile](<../../../pnpm-lock.yaml>) 为准。
+- 当前兼容与推荐基线：`dsh-v0.4.0-rc.1`（`a27af8b2726eccfcbdbffc1c79b5100248bb81bc`）。
+- 最低支持内核：`dsh-v0.4.0-rc.1`（`a27af8b2726eccfcbdbffc1c79b5100248bb81bc`）；`0.3.x` 及更早内核不再支持。
+- 打包发行现状：pkg 仓库已发布正式 asar 发行 `dsh-0.4.0-rc.1-52424313973`（release 未标 Pre-release，六平台各提供 asar 与 zip 资产）；远端回退 tag 与离线包解析均指向它。上游源码 tag 与打包 tag 分开登记，不由版本号推算 build ID。
+- 当前核对范围与验证边界：[0.4.0-rc.1 兼容记录](<./compatibility-0.4.0-rc.1.md>)。开发依赖与配套 peers 以 [workspace 配置](<../../../pnpm-workspace.yaml>)、[lockfile](<../../../pnpm-lock.yaml>) 为准。
 - 下列内容及其他旧兼容日志不扩展当前支持范围；历史「逐字节相同」与通过数量只对各自已记录区间成立。
 
 ## 0.2.1-alpha.1 历史记录

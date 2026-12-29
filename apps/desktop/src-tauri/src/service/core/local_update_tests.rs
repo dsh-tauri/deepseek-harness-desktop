@@ -55,7 +55,7 @@ fn local_update_isolation_checks_real_state_before_running_the_package_manager()
                     ""
                 };
                 format!(
-                    "@echo off\r\nif \"%1\"==\"view\" goto query\r\necho %* > \"%DSH_TEST_LOCAL_UPDATE_MARKER%\"\r\n\"%DSH_TEST_LOCAL_UPDATE_EXE%\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\r\nexit /b %errorlevel%\r\n:query\r\n{reject_prefer_online}echo %* > \"%DSH_TEST_LOCAL_UPDATE_SCRATCH%/pm-query\"\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-failure\" exit /b 1\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-invalid\" goto invalid\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-array\" goto array\r\necho \"0.3.1\"\r\nexit /b 0\r\n:array\r\necho [\"0.3.1\"]\r\nexit /b 0\r\n:invalid\r\necho invalid\r\nexit /b 0\r\n"
+                    "@echo off\r\nif \"%1\"==\"view\" goto query\r\necho %* > \"%DSH_TEST_LOCAL_UPDATE_MARKER%\"\r\n\"%DSH_TEST_LOCAL_UPDATE_EXE%\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\r\nexit /b %errorlevel%\r\n:query\r\n{reject_prefer_online}echo %* > \"%DSH_TEST_LOCAL_UPDATE_SCRATCH%/pm-query\"\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-failure\" exit /b 1\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-invalid\" goto invalid\r\nif \"%DSH_TEST_LOCAL_UPDATE_CASE%\"==\"query-array\" goto array\r\necho \"0.4.1\"\r\nexit /b 0\r\n:array\r\necho [\"0.4.1\"]\r\nexit /b 0\r\n:invalid\r\necho invalid\r\nexit /b 0\r\n"
                 )
             } else {
                 let reject_prefer_online = if pm == "pnpm" {
@@ -64,7 +64,7 @@ fn local_update_isolation_checks_real_state_before_running_the_package_manager()
                     ""
                 };
                 format!(
-                    "#!/bin/sh\nif [ \"$1\" = view ]; then\n{reject_prefer_online} printf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_SCRATCH/pm-query\"\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-failure ]; then exit 1; fi\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-invalid ]; then printf 'invalid\\n'; elif [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-array ]; then printf '[\"0.3.1\"]\\n'; else printf '\"0.3.1\"\\n'; fi\n exit 0\nfi\nprintf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_MARKER\"\nexec \"$DSH_TEST_LOCAL_UPDATE_EXE\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\n"
+                    "#!/bin/sh\nif [ \"$1\" = view ]; then\n{reject_prefer_online} printf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_SCRATCH/pm-query\"\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-failure ]; then exit 1; fi\n if [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-invalid ]; then printf 'invalid\\n'; elif [ \"$DSH_TEST_LOCAL_UPDATE_CASE\" = query-array ]; then printf '[\"0.4.1\"]\\n'; else printf '\"0.4.1\"\\n'; fi\n exit 0\nfi\nprintf '%s\\n' \"$*\" > \"$DSH_TEST_LOCAL_UPDATE_MARKER\"\nexec \"$DSH_TEST_LOCAL_UPDATE_EXE\" --exact service::core::local::local_update_tests::local_update_package_manager_child --nocapture --test-threads=1\n"
                 )
             }
         };
@@ -182,7 +182,7 @@ fn local_update_package_manager_child() {
     }
     std::fs::write(
         package.join("package.json"),
-        br#"{"name":"@deepseek-ai/dsh","version":"0.3.1"}"#,
+        br#"{"name":"@deepseek-ai/dsh","version":"0.4.1"}"#,
     )
     .unwrap();
 }
@@ -209,14 +209,14 @@ fn local_update_isolation_child() {
         case.as_str(),
         "active-local" | "automatic-local" | "managed-success"
     ) {
-        "0.3.1"
+        "0.4.1"
     } else if matches!(
         case.as_str(),
         "unchanged-version" | "missing-version" | "pnpm-success" | "pnpm-v11-success"
     ) {
-        "0.3.0"
+        "0.4.0"
     } else if case == "newer-local" {
-        "0.3.2"
+        "0.4.2"
     } else {
         "0.1.6"
     };
@@ -232,14 +232,14 @@ fn local_update_isolation_child() {
     } else if case == "unreadable-app" {
         b"not json".as_slice()
     } else {
-        br#"{"dependencies":{"@deepseek-ai/dsh":"0.3.1"}}"#.as_slice()
+        br#"{"dependencies":{"@deepseek-ai/dsh":"0.4.1"}}"#.as_slice()
     };
     let managed_package = if case == "unsupported-app" {
         br#"{"name":"@deepseek-ai/dsh","version":"0.1.6"}"#.as_slice()
     } else if case == "unreadable-app" {
         b"not json".as_slice()
     } else {
-        br#"{"name":"@deepseek-ai/dsh","version":"0.3.1"}"#.as_slice()
+        br#"{"name":"@deepseek-ai/dsh","version":"0.4.1"}"#.as_slice()
     };
     let mut lib_files = serde_json::json!({});
     if case != "missing-app" {
@@ -281,7 +281,7 @@ fn local_update_isolation_child() {
         match case.as_str() {
             "unsupported-app" => Some("0.1.6"),
             "unreadable-app" => None,
-            _ => Some("0.3.1"),
+            _ => Some("0.4.1"),
         }
     );
     let profile = config::get_dsh_data_path(app.handle()).join("profiles/keep-profile");
@@ -319,7 +319,7 @@ fn local_update_isolation_child() {
             );
             std::fs::write(
                 package.join("package.json"),
-                br#"{"name":"@deepseek-ai/dsh","version":"0.3.1"}"#,
+                br#"{"name":"@deepseek-ai/dsh","version":"0.4.1"}"#,
             )
             .unwrap();
             config::update_store_dat_setting(app.handle(), |setting| {
@@ -366,7 +366,7 @@ fn local_update_isolation_child() {
                 .is_err()
             );
             std::fs::write(scratch.join("pm-release"), "release").unwrap();
-            assert_eq!(task.await.unwrap().unwrap(), "0.3.1");
+            assert_eq!(task.await.unwrap().unwrap(), "0.4.1");
             let _guard =
                 tokio::time::timeout(Duration::from_secs(1), workflow::acquire_core_transition())
                     .await
@@ -416,7 +416,7 @@ fn local_update_isolation_child() {
                     error.starts_with("CORE_UPDATE_TARGET_OLDER:"),
                     "{case}: {error}"
                 );
-                assert!(error.contains("0.3.1"), "{error}");
+                assert!(error.contains("0.4.1"), "{error}");
                 assert!(
                     !marker.exists(),
                     "refused downgrades must not execute the package manager"
@@ -428,9 +428,9 @@ fn local_update_isolation_child() {
                     error.starts_with("CORE_UPDATE_VERSION_MISMATCH:"),
                     "{case}: {error}"
                 );
-                assert!(error.contains("0.3.1"), "{error}");
+                assert!(error.contains("0.4.1"), "{error}");
             } else {
-                assert_eq!(result.unwrap(), "0.3.1");
+                assert_eq!(result.unwrap(), "0.4.1");
             }
         }
     });
@@ -448,9 +448,9 @@ fn local_update_isolation_child() {
         assert_eq!(
             std::fs::read_to_string(&marker).unwrap().trim(),
             if matches!(case.as_str(), "pnpm-success" | "pnpm-v11-success") {
-                "add -g @deepseek-ai/dsh@0.3.1"
+                "add -g @deepseek-ai/dsh@0.4.1"
             } else {
-                "install -g @deepseek-ai/dsh@0.3.1"
+                "install -g @deepseek-ai/dsh@0.4.1"
             }
         );
         assert_eq!(
@@ -465,7 +465,7 @@ fn local_update_isolation_child() {
         } else if case == "missing-version" {
             assert!(local_core(app.handle()).is_none());
         } else {
-            assert_eq!(local_core(app.handle()).unwrap().version, "0.3.1");
+            assert_eq!(local_core(app.handle()).unwrap().version, "0.4.1");
         }
     }
     assert_eq!(

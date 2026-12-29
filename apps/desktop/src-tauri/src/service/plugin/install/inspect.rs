@@ -354,17 +354,17 @@ mod tests {
                 r#"{
                     "name": "dsh-unified-provider",
                     "version": "0.1.1",
-                    "engines": { "dsh": "^0.3.0-rc.3", "node": "^24.22.3 || >=26.13.1" },
-                    "peerDependencies": { "@deepseek-ai/dsh": "^0.3.0-rc.3" },
-                    "dependencies": { "@deepseek-ai/dsh-experimental-speech-to-text": "0.3.0-rc.3" }
+                    "engines": { "dsh": "^0.4.0-rc.1", "node": "^24.22.3 || >=26.13.1" },
+                    "peerDependencies": { "@deepseek-ai/dsh": "^0.4.0-rc.1" },
+                    "dependencies": { "@deepseek-ai/dsh-experimental-speech-to-text": "0.4.0-rc.1" }
                 }"#,
             ),
         );
 
-        let result = inspect_local("./plugin", &base, Some("0.3.0-rc.4"));
+        let result = inspect_local("./plugin", &base, Some("0.4.0-rc.1"));
         assert_eq!(result.compatible, Some(true), "{result:?}");
         assert!(result.requirements.is_none());
-        assert_eq!(result.runtime_version.as_deref(), Some("0.3.0-rc.4"));
+        assert_eq!(result.runtime_version.as_deref(), Some("0.4.0-rc.1"));
         assert_eq!(result.name.as_deref(), Some("dsh-unified-provider"));
         assert_eq!(result.version.as_deref(), Some("0.1.1"));
 
@@ -379,18 +379,18 @@ mod tests {
                 r#"{
                     "name": "dsh-future-plugin",
                     "version": "2.0.0",
-                    "engines": { "dsh": "^0.4.0" },
-                    "peerDependencies": { "@deepseek-ai/dsh": "^0.3.0" }
+                    "engines": { "dsh": "^0.5.0" },
+                    "peerDependencies": { "@deepseek-ai/dsh": "^0.4.0" }
                 }"#,
             ),
         );
 
-        let result = inspect_local("./plugin", &base, Some("0.3.0-rc.4"));
+        let result = inspect_local("./plugin", &base, Some("0.4.0-rc.1"));
         assert_eq!(result.compatible, Some(false));
-        assert_eq!(result.runtime_version.as_deref(), Some("0.3.0-rc.4"));
+        assert_eq!(result.runtime_version.as_deref(), Some("0.4.0-rc.1"));
         assert_eq!(
             result.requirements.as_ref().and_then(|map| map.get("engines.dsh")).map(String::as_str),
-            Some("^0.4.0")
+            Some("^0.5.0")
         );
         assert_eq!(result.requirements.as_ref().map(BTreeMap::len), Some(1));
 
@@ -404,9 +404,9 @@ mod tests {
             Some(r#"{"name":"dsh-broken","version":"1.0.0","engines":{"dsh":true}}"#),
         );
 
-        let result = inspect_local("./plugin", &base, Some("0.3.0-rc.4"));
+        let result = inspect_local("./plugin", &base, Some("0.4.0-rc.1"));
         assert_eq!(result.compatible, Some(false));
-        assert_eq!(result.runtime_version.as_deref(), Some("0.3.0-rc.4"));
+        assert_eq!(result.runtime_version.as_deref(), Some("0.4.0-rc.1"));
         assert!(result.requirements.is_none());
 
         let _ = std::fs::remove_dir_all(&base);
@@ -470,23 +470,23 @@ mod tests {
     #[test]
     fn inspection_target_for_bare_spec_uses_install_version_selection() {
         let packument = serde_json::json!({"versions": {
-            "1.0.0": {"engines": {"dsh": "^0.3.0-rc.1"}},
-            "2.0.0": {"engines": {"dsh": "^0.4.0"}}
+            "1.0.0": {"engines": {"dsh": "^0.4.0-rc.1"}},
+            "2.0.0": {"engines": {"dsh": "^0.5.0-rc.1"}}
         }});
         assert_eq!(
-            inspection_target("dsh-demo", None, None, Some(&packument), Some("0.3.0-rc.4")),
+            inspection_target("dsh-demo", None, None, Some(&packument), Some("0.4.0-rc.3")),
             "1.0.0"
         );
         assert_eq!(
-            inspection_target("dsh-demo@latest", Some("latest"), None, Some(&packument), Some("0.3.0-rc.4")),
+            inspection_target("dsh-demo@latest", Some("latest"), None, Some(&packument), Some("0.4.0-rc.3")),
             "latest"
         );
         assert_eq!(
-            inspection_target("dsh-demo@2.0.0", Some("2.0.0"), Some("2.0.0"), Some(&packument), Some("0.3.0-rc.4")),
+            inspection_target("dsh-demo@2.0.0", Some("2.0.0"), Some("2.0.0"), Some(&packument), Some("0.4.0-rc.3")),
             "2.0.0"
         );
         assert_eq!(
-            inspection_target("dsh-demo", None, None, None, Some("0.3.0-rc.4")),
+            inspection_target("dsh-demo", None, None, None, Some("0.4.0-rc.3")),
             "latest"
         );
         assert_eq!(
@@ -494,10 +494,10 @@ mod tests {
             "latest"
         );
         let only_incompatible = serde_json::json!({"versions": {
-            "2.0.0": {"engines": {"dsh": "^0.4.0"}}
+            "2.0.0": {"engines": {"dsh": "^0.5.0"}}
         }});
         assert_eq!(
-            inspection_target("dsh-demo", None, None, Some(&only_incompatible), Some("0.3.0-rc.4")),
+            inspection_target("dsh-demo", None, None, Some(&only_incompatible), Some("0.4.0-rc.3")),
             "latest"
         );
     }
