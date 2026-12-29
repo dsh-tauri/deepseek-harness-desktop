@@ -267,18 +267,32 @@ function coreSeries(minimum = readManifest().engines?.dsh?.minimum) {
   return `${floor.major}.${floor.minor}`
 }
 
+function validPrereleaseIdentifier(identifier) {
+  if (!/^[0-9a-z-]+$/i.test(identifier))
+    return false
+  if (!/^\d+$/.test(identifier))
+    return true
+  return (identifier === '0' || !identifier.startsWith('0'))
+    && Number.isSafeInteger(Number(identifier))
+}
+
 function parseDshVersion(version) {
   if (typeof version !== 'string')
     return null
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9a-z.-]+))?(?:\+[0-9a-z.-]+)?$/i.exec(version)
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9a-z.-]+))?(?:\+([0-9a-z.-]+))?$/i.exec(version)
   if (!match)
     return null
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-    prerelease: match[4] === undefined ? [] : match[4].split('.'),
-  }
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  const patch = Number(match[3])
+  if (![major, minor, patch].every(Number.isSafeInteger))
+    return null
+  const prerelease = match[4] === undefined ? [] : match[4].split('.')
+  if (!prerelease.every(validPrereleaseIdentifier))
+    return null
+  if (match[5] !== undefined && !match[5].split('.').every(identifier => /^[0-9a-z-]+$/i.test(identifier)))
+    return null
+  return { major, minor, patch, prerelease }
 }
 
 function compareDshVersions(left, right) {

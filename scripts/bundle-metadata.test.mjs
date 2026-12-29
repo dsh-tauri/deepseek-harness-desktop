@@ -81,6 +81,22 @@ it.each(['dsh-0.4.0-rc.0-100', 'dsh-0.4.0-preview.1-100', 'dsh-0.4.0-alpha.0-100
   await expect(resolveLatestStableDshTag(async () => [release(tag)])).rejects.toThrow(/no supported 0\.4 core.*asar/)
 })
 
+it('skips leading-zero core and prerelease tags instead of normalizing them into newer versions', async () => {
+  await expect(resolveLatestStableDshTag(async () => [
+    release('dsh-0.04.0-100'),
+    release('dsh-0.4.0-rc.01-101'),
+    release('dsh-0.4.0-99'),
+  ])).resolves.toBe('dsh-0.4.0-99')
+  for (const version of ['0.04.0', '0.4.00', '0.4.0-rc.01', '0.4.0-rc..1', '0.4.0-rc.', '0.4.0-']) {
+    expect(isSupportedDshVersion(version, '0.4.0-rc.1'), version).toBe(false)
+  }
+  expect(isSupportedDshVersion('0.4.0-rc.1+001', '0.4.0-rc.1')).toBe(true)
+  expect(isSupportedDshVersion('0.4.0-0.rc.1', '0.4.0-rc.1')).toBe(false)
+  expect(isSupportedDshVersion('0.4.0-rc.1.0', '0.4.0-rc.1')).toBe(true)
+  expect(() => bundleAssets({ platform: 'linux', arch: 'x64', constants: readBuildConstants(repoRoot), dshTag: 'dsh-0.04.0-100' }))
+    .toThrow(/unsupported.*0\.4 core/)
+})
+
 it('rejects versions below the manifest engines.dsh.minimum while keeping promoted and stable releases', () => {
   expect(isSupportedDshVersion('0.4.0-rc.0', '0.4.0-rc.1')).toBe(false)
   expect(isSupportedDshVersion('0.4.0-alpha.3', '0.4.0-rc.1')).toBe(false)
