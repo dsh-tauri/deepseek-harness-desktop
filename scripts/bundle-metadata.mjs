@@ -272,8 +272,7 @@ function validPrereleaseIdentifier(identifier) {
     return false
   if (!/^\d+$/.test(identifier))
     return true
-  return (identifier === '0' || !identifier.startsWith('0'))
-    && Number.isSafeInteger(Number(identifier))
+  return identifier === '0' || !identifier.startsWith('0')
 }
 
 function parseDshVersion(version) {
@@ -317,9 +316,10 @@ function compareDshVersions(left, right) {
     const leftNumeric = /^\d+$/.test(leftId)
     const rightNumeric = /^\d+$/.test(rightId)
     if (leftNumeric && rightNumeric) {
-      const difference = Number(leftId) - Number(rightId)
-      if (difference !== 0)
-        return difference < 0 ? -1 : 1
+      if (leftId.length !== rightId.length)
+        return leftId.length < rightId.length ? -1 : 1
+      if (leftId !== rightId)
+        return leftId < rightId ? -1 : 1
       continue
     }
     if (leftNumeric !== rightNumeric)
