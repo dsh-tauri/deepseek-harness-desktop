@@ -824,6 +824,121 @@ pub(crate) fn reload_main_window(app: &AppHandle) {
         };
         (generation, recovery.load_timeout(), from_fallback)
     };
+    // Why: renderer 若因 FD 耗尽触发 Mojo MSG_CTRUNC 而永久队头阻塞，进程仍存活，
+    // 既不会发 ProcessGone，也不会响应 webContents.reload()（forcefullyCrashRenderer
+    // 同样依赖渲染进程消息循环）。Linux 手动刷新时先精确终止该 renderer，让既有
+    // ProcessGone 状态机以新 generation 完成 reload；失败则回退原 reload 路径。
+    #[cfg(target_os = "linux")]
+    if !from_fallback {
+        if let Ok(raw_url) = webview.url() {
+            if !is_recovery_page_url(app, raw_url.as_str()) {
+                let script = renderer_kill_script(raw_url.as_str());
+                let app_async = app.clone();
+                let view_async = webview.clone();
+                let state_async = state.clone();
+                let label_async = label.clone();
+                tauri::async_runtime::spawn(async move {
+                    let kill_result = match app_async
+                        .try_state::<tauri_runtime_electron::ElectronClient>()
+                        .map(|client_state| client_state.inner().clone())
+                    {
+                        Some(client) => match client
+                            .run(&script)
+                            .timeout(Duration::from_secs(5))
+                            .await
+                        {
+                            Ok(output) if output.status.success() => {
+                                killed_renderer_pid(&output.stdout)
+                            }
+                            Ok(output) => {
+                                log::warn!(
+                                    "[renderer-recovery] window={label_async} action=kill-renderer-command-failed status={:?}",
+                                    output.status.code()
+                                );
+                                None
+                            }
+                            Err(error) => {
+                                log::warn!(
+                                    "[renderer-recovery] window={label_async} action=kill-renderer-command-failed error={error}"
+                                );
+                                None
+                            }
+                        },
+                        None => {
+                            log::warn!(
+                                "[renderer-recovery] window={label_async} action=kill-renderer-command-failed reason=client-missing"
+                            );
+                            None
+                        }
+                    };
+                    if crate::APP_EXITING.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let app_main = app_async.clone();
+                    let log_label = label_async.clone();
+                    let result = app_async.run_on_main_thread(move || {
+                        if !matches!(
+                            lock_recovery(&state_async).phase,
+                            Phase::Loading { generation: current, .. } if current == generation
+                        ) {
+                            return;
+                        }
+                        if let Some(pid) = kill_result {
+                            log::warn!(
+                                "[renderer-recovery] window={label_async} action=renderer-killed pid={pid} origin={}",
+                                redact_endpoint(raw_url.as_str())
+                            );
+                            arm_load_timeout_with(
+                                &app_main,
+                                &view_async,
+                                &label_async,
+                                &state_async,
+                                generation,
+                                timeout,
+                            );
+                            return;
+                        }
+                        match dispatch_document_attempt(&app_main, &view_async, &state_async) {
+                            Ok(()) => {
+                                log::warn!(
+                                    "[renderer-recovery] window={label_async} action=menu-reload-fallback-dispatched origin={}",
+                                    current_origin(&view_async)
+                                );
+                                arm_load_timeout_with(
+                                    &app_main,
+                                    &view_async,
+                                    &label_async,
+                                    &state_async,
+                                    generation,
+                                    timeout,
+                                );
+                            }
+                            Err(error) => {
+                                log::warn!(
+                                    "[renderer-recovery] window={label_async} action=menu-reload-failed error={error}"
+                                );
+                                let decision =
+                                    lock_recovery(&state_async).on_dispatch_failed(generation);
+                                execute_decision(
+                                    &app_main,
+                                    &view_async,
+                                    &label_async,
+                                    &state_async,
+                                    decision,
+                                );
+                            }
+                        }
+                    });
+                    if let Err(error) = result {
+                        log::warn!(
+                            "[renderer-recovery] window={log_label} action=menu-reload-main-dispatch-failed error={error}"
+                        );
+                    }
+                });
+                return;
+            }
+        }
+    }
     let result = if from_fallback {
         navigate_remembered_document(app, webview, &state)
     } else {
@@ -904,6 +1019,49 @@ fn same_page(expected: &tauri::Url, raw: &str) -> bool {
 
 fn is_recovery_page_url(app: &AppHandle, raw: &str) -> bool {
     local_page_url(app, RECOVERY_PAGE).is_ok_and(|page| same_page(&page, raw))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn renderer_kill_script(raw_url: &str) -> String {
+    let target_url = serde_json::to_string(raw_url).unwrap_or_default();
+    format!(
+        r#"const {{ webContents }} = require('electron');
+const targetUrl = {target_url};
+const matches = webContents.getAllWebContents().filter((wc) => {{
+  try {{
+    return !wc.isDestroyed() && wc.getType() === 'window' && wc.getURL() === targetUrl;
+  }} catch {{
+    return false;
+  }}
+}});
+if (matches.length !== 1) {{
+  console.log(JSON.stringify({{ ok: false, reason: 'match-count', count: matches.length }}));
+}} else {{
+  const pid = matches[0].getOSProcessId();
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) {{
+    console.log(JSON.stringify({{ ok: false, reason: 'invalid-pid', pid }}));
+  }} else {{
+    try {{
+      process.kill(pid, 'SIGKILL');
+      console.log(JSON.stringify({{ ok: true, pid }}));
+    }} catch {{
+      console.log(JSON.stringify({{ ok: false, reason: 'kill-failed', pid }}));
+    }}
+  }}
+}}"#
+    )
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn killed_renderer_pid(stdout: &[u8]) -> Option<u32> {
+    let text = std::str::from_utf8(stdout).ok()?;
+    let line = text.lines().rev().find(|line| !line.trim().is_empty())?;
+    let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+    if value.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        return None;
+    }
+    let pid = u32::try_from(value.get("pid")?.as_u64()?).ok()?;
+    (pid != 0).then_some(pid)
 }
 
 fn is_restorable_document(raw: &str) -> bool {
@@ -1566,5 +1724,131 @@ mod tests {
         );
         assert_eq!(redact_endpoint("file:///home/user/secret"), "file");
         assert_eq!(redact_endpoint("not a url token=secret"), "unknown");
+    }
+
+    #[test]
+    fn renderer_kill_script_embeds_exact_url_literal() {
+        let raw = "http://127.0.0.1:3080/?t=\"q\"\\p\nline'${process.pid}`中文";
+        let script = renderer_kill_script(raw);
+        let literal_line = script
+            .lines()
+            .find_map(|line| line.strip_prefix("const targetUrl = ").and_then(|rest| rest.strip_suffix(';')))
+            .expect("targetUrl assignment line exists");
+        let decoded: String =
+            serde_json::from_str(literal_line).expect("targetUrl literal is valid JSON string");
+        assert_eq!(decoded, raw);
+        assert!(script.contains("matches.length !== 1"));
+        assert!(script.contains("pid === process.pid"));
+        assert!(script.contains("process.kill(pid, 'SIGKILL')"));
+    }
+
+    #[test]
+    fn killed_renderer_pid_parses_only_last_success_line() {
+        assert_eq!(
+            killed_renderer_pid(b"{\"ok\":true,\"pid\":4321}\n"),
+            Some(4321)
+        );
+        assert_eq!(
+            killed_renderer_pid(b"noise\n{\"ok\":true,\"pid\":42}\n\n"),
+            Some(42)
+        );
+        assert_eq!(
+            killed_renderer_pid(
+                b"{\"ok\":true,\"pid\":123}\n{\"ok\":false,\"reason\":\"match-count\",\"count\":0}\n"
+            ),
+            None
+        );
+        for invalid in [
+            &b""[..],
+            b"   \n",
+            b"not json\n",
+            b"{\"ok\":true,\"pid\":0}",
+            b"{\"ok\":true,\"pid\":-1}",
+            b"{\"ok\":true,\"pid\":4294967296}",
+            b"{\"ok\":true,\"pid\":\"123\"}",
+            b"{\"ok\":true}",
+            b"{\"ok\":1,\"pid\":123}",
+            b"{\"ok\":false,\"pid\":123}\n{\"ok\":true,\"pid\":456}\nTRAILING",
+        ] {
+            assert_eq!(killed_renderer_pid(invalid), None, "input: {invalid:?}");
+        }
+    }
+
+    #[test]
+    fn manual_reload_kill_process_gone_schedules_reload_and_invalidates_safety_timeout() {
+        let mut recovery = state();
+        let now = Instant::now();
+        let manual_generation = recovery
+            .begin_manual_reload()
+            .expect("idle recovery accepts manual reload");
+        assert_eq!(manual_generation, 1);
+
+        assert_eq!(
+            recovery.on_process_gone(now, false),
+            RecoveryDecision::Reload {
+                generation: 2,
+                target: RecoveryTarget::Document,
+                attempt: 1,
+                delay: Duration::ZERO,
+            }
+        );
+        assert_eq!(
+            recovery.on_timeout(manual_generation, now + Duration::from_secs(30)),
+            RecoveryDecision::Noop
+        );
+        assert!(recovery.begin_scheduled(2).is_some());
+        assert_eq!(
+            recovery.on_timeout(manual_generation, now + Duration::from_secs(60)),
+            RecoveryDecision::Noop
+        );
+        assert!(recovery.begin_manual_reload().is_none());
+        assert_eq!(
+            recovery.on_load_finished(now + Duration::from_secs(2), false),
+            RecoveryDecision::Recovered {
+                target: RecoveryTarget::Document,
+                attempt: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn manual_reload_missing_process_gone_falls_back_via_safety_timeout() {
+        let mut recovery = state();
+        let now = Instant::now();
+        let manual_generation = recovery
+            .begin_manual_reload()
+            .expect("idle recovery accepts manual reload");
+        assert_eq!(manual_generation, 1);
+
+        assert_eq!(
+            recovery.on_timeout(manual_generation, now + Duration::from_secs(30)),
+            RecoveryDecision::Reload {
+                generation: 2,
+                target: RecoveryTarget::Document,
+                attempt: 1,
+                delay: Duration::ZERO,
+            }
+        );
+        assert_eq!(
+            recovery.on_process_gone(now + Duration::from_secs(31), false),
+            RecoveryDecision::Ignore(RecoverySkip::Duplicate)
+        );
+    }
+
+    #[test]
+    fn manual_reload_failed_kill_fallback_dispatch_failure_uses_existing_budget() {
+        let mut recovery = state();
+        let manual_generation = recovery
+            .begin_manual_reload()
+            .expect("idle recovery accepts manual reload");
+        assert_eq!(
+            recovery.on_dispatch_failed(manual_generation),
+            RecoveryDecision::Reload {
+                generation: 2,
+                target: RecoveryTarget::Document,
+                attempt: 1,
+                delay: Duration::ZERO,
+            }
+        );
     }
 }
