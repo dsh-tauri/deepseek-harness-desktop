@@ -1,18 +1,10 @@
 import { spawn } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
 import process from 'node:process'
 
 const TRANSIENT_TIMESTAMP_FAILURE = /A timestamp was expected but was not found|The timestamp service is not available|unable to communicate with the timestamp service|The timestamp service returned an invalid response/i
 
-function writeSigningResult(resultFile, result, stderr) {
-  if (!resultFile)
-    return
-  try {
-    writeFileSync(resultFile, `${JSON.stringify(result)}\n`)
-  }
-  catch (error) {
-    stderr.write(`[macos-sign] warning: failed to write result file ${resultFile}: ${error.message}\n`)
-  }
+function emitSigningResult(result, stdout) {
+  stdout.write(`\n[macos-sign-result] ${JSON.stringify(result)}\n`)
 }
 
 export function isTransientTimestampFailure(output) {
@@ -27,9 +19,7 @@ export function runSigningCommand({
   stdout = process.stdout,
   stderr = process.stderr,
   sleep = delay => new Promise(resolve => setTimeout(resolve, delay)),
-  resultFile = process.env.MACOS_SIGN_RESULT_FILE,
 }) {
-  writeSigningResult(resultFile, { status: 'running', maxAttempts: attempts }, stderr)
   const runAttempt = attempt => new Promise((resolve) => {
     stdout.write(`[macos-sign] attempt ${attempt}/${attempts}: ${command} ${args.join(' ')}\n`)
     const child = spawn(command, args, { stdio: ['inherit', 'pipe', 'pipe'] })
@@ -50,7 +40,7 @@ export function runSigningCommand({
     child.stderr.on('data', forward(stderr))
     child.on('error', (error) => {
       stderr.write(`[macos-sign] failed to start ${command}: ${error.message}\n`)
-      writeSigningResult(resultFile, { status: 'failed', failureClass: 'spawn-error', attempt, maxAttempts: attempts, exitCode: 1 }, stderr)
+      emitSigningResult({ status: 'failed', failureClass: 'spawn-error', attempt, maxAttempts: attempts, exitCode: 1 }, stdout)
       finish({ status: 1 })
     })
     child.on('close', (code) => {
@@ -59,7 +49,7 @@ export function runSigningCommand({
       const status = code ?? 1
       if (status === 0) {
         stdout.write(`[macos-sign] attempt ${attempt}/${attempts} succeeded\n`)
-        writeSigningResult(resultFile, { status: 'success', attempt, maxAttempts: attempts, exitCode: 0 }, stderr)
+        emitSigningResult({ status: 'success', attempt, maxAttempts: attempts, exitCode: 0 }, stdout)
         finish({ status: 0 })
         return
       }
@@ -75,13 +65,13 @@ export function runSigningCommand({
         stderr.write(`::error::[macos-sign] codesign timestamp failure persisted after ${attempts} attempts (exit code ${status})\n`)
       else
         stderr.write(`::error::[macos-sign] non-transient signing failure (exit code ${status}); not retrying\n`)
-      writeSigningResult(resultFile, {
+      emitSigningResult({
         status: 'failed',
         failureClass: transient ? 'transient-timestamp' : 'non-transient',
         attempt,
         maxAttempts: attempts,
         exitCode: status,
-      }, stderr)
+      }, stdout)
       finish({ status })
     })
   })
