@@ -23,6 +23,17 @@ fn active_dsh_version(app_handle: &AppHandle) -> Option<String> {
     core::active_version(app_handle).or_else(|| config::get_dsh_version(app_handle))
 }
 
+/// npm 目录模式下是否可跳过托管核心下载：本地核心已激活且版本与目标一致，
+/// 再下载托管副本只是冗余（issue #1869）。两个版本必须都存在才判等，
+/// 任一缺失都继续安装流程，避免把核心缺失误标成已安装。
+fn skip_download_for_matching_local(
+    local_active: bool,
+    local_version: Option<&str>,
+    target: Option<&str>,
+) -> bool {
+    local_active && local_version.is_some() && local_version == target
+}
+
 fn preserve_installed_version(
     installed_version: Option<&str>,
     managed_version: Option<&str>,
@@ -423,6 +434,12 @@ pub async fn install_dependencies(
     } else {
         let latest = npm::fetch_latest(&app_handle).await;
         let latest_version = latest.as_ref().ok().cloned().flatten();
+        let local_active = core::active_source(&app_handle) == core::CoreSource::Local;
+        let local_version = if local_active {
+            core::active_version(&app_handle)
+        } else {
+            None
+        };
         let preserve_installed = preserve_installed_version(
             installed_version.as_deref(),
             managed_version.as_deref(),
@@ -439,6 +456,16 @@ pub async fn install_dependencies(
             .then(|| latest_version.clone())
             .flatten();
         let need = if preserve_installed.is_some() {
+            false
+        } else if skip_download_for_matching_local(
+            local_active,
+            local_version.as_deref(),
+            target.as_deref(),
+        ) {
+            log::info!(
+                "Matching local core version available, skipping download: {}",
+                local_version.as_deref().unwrap_or_default()
+            );
             false
         } else {
             match (&latest, &target) {
@@ -808,9 +835,34 @@ mod tests {
     use super::{
         can_defer_pkg_repair_failure, install_lock, is_update_suppressed,
         plan_pkg_directory_install, preserve_installed_version, resolve_installed_update,
-        update_check_uses_pkg, version_order,
+        skip_download_for_matching_local, update_check_uses_pkg, version_order,
     };
     use std::cmp::Ordering;
+
+    #[test]
+    fn download_skipped_only_when_local_matches_target_version() {
+        assert!(skip_download_for_matching_local(
+            true,
+            Some("0.4.0-rc.1"),
+            Some("0.4.0-rc.1")
+        ));
+        assert!(!skip_download_for_matching_local(
+            true,
+            Some("0.4.0-rc.1"),
+            Some("0.4.0-rc.2")
+        ));
+        assert!(!skip_download_for_matching_local(true, None, None));
+        assert!(!skip_download_for_matching_local(
+            true,
+            Some("0.4.0-rc.1"),
+            None
+        ));
+        assert!(!skip_download_for_matching_local(
+            false,
+            Some("0.4.0-rc.1"),
+            Some("0.4.0-rc.1")
+        ));
+    }
 
     #[test]
     fn older_latest_release_does_not_outrank_active_core() {
