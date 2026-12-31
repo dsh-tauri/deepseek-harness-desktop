@@ -15,6 +15,7 @@ pub(crate) use install::{
 };
 pub(crate) use legacy::is_directory_core;
 pub use legacy::retire_directory_core;
+pub(crate) use local::local_core_native_node_paths;
 pub use local::{local_core_package_dir, update_local_core};
 pub(crate) use native::prepare_native_bridge;
 pub(crate) use runtime::prepare_active_runtime;

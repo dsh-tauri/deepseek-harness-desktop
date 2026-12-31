@@ -3,7 +3,7 @@
 
 use crate::config;
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
@@ -35,6 +35,8 @@ pub(super) struct LaunchPlan {
     pub(super) profile: String,
     pub(super) dsh_binary: PathBuf,
     pub(super) core_dir: PathBuf,
+    /// 仅本地核心生效时的包目录，用于补齐 pnpm 隔离布局的 native binding 解析路径。
+    pub(super) local_core_dir: Option<PathBuf>,
     pub(super) profile_root: PathBuf,
     pub(super) dsh_home: PathBuf,
     pub(super) base: PathBuf,
@@ -144,6 +146,26 @@ fn build_harness_args(
 }
 
 const SYSTEM_CA_FLAG: &str = "--use-system-ca";
+
+fn append_node_path(existing: Option<&OsStr>, additions: &[PathBuf]) -> Option<OsString> {
+    if additions.is_empty() {
+        return None;
+    }
+    let mut entries: Vec<PathBuf> = existing
+        .map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect();
+    let mut added = false;
+    for path in additions {
+        if !entries.contains(path) {
+            entries.push(path.clone());
+            added = true;
+        }
+    }
+    added.then(|| std::env::join_paths(entries).ok()).flatten()
+}
 
 /// issue #1530：核心 Node 自带 CA bundle，不认系统/代理信任库，TLS 中间人代理下
 /// `fetch` / undici 一律 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`，远程插件查 release、
@@ -876,12 +898,17 @@ async fn launch_with_optional_transition(
     }
     mark_phase("prepare_active_runtime", &mut phase_started);
     let profile = crate::service::profile::active_profile(&app_handle);
+    let core_source = crate::service::core::active_source(&app_handle);
+    let core_dir = crate::service::core::active_core_dir(&app_handle);
+    let local_core_dir =
+        (core_source == crate::service::core::CoreSource::Local).then(|| core_dir.clone());
     let plan = LaunchPlan {
         setting,
         profile_root: crate::service::profile::profile_dir_of(&app_handle, &profile),
         profile,
         dsh_binary: dsh_binary_path,
-        core_dir: crate::service::core::active_core_dir(&app_handle),
+        core_dir,
+        local_core_dir,
         dsh_home,
         base: config::get_base_dir(&app_handle),
         bin_dir: crate::service::cli::get_bin_dir(&app_handle),
@@ -927,6 +954,7 @@ pub(super) async fn launch_prepared(
         profile: active_profile,
         dsh_binary: dsh_binary_path,
         core_dir,
+        local_core_dir,
         profile_root,
         dsh_home,
         base,
@@ -1080,6 +1108,24 @@ pub(super) async fn launch_prepared(
 
     envs.insert("DSH_TAURI_EMBEDDED".to_string(), "0".to_string());
     envs.insert("DSH_TAURI_DESKTOP".to_string(), "1".to_string());
+    if let Some(local_core_dir) = local_core_dir.as_deref() {
+        let additions = crate::service::core::local_core_native_node_paths(local_core_dir);
+        if let Some(value) = append_node_path(std::env::var_os("NODE_PATH").as_deref(), &additions)
+        {
+            log::info!(
+                "Added local core native package directories to NODE_PATH: {}",
+                additions
+                    .iter()
+                    .map(|path| path.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            envs.insert(
+                "NODE_PATH".to_string(),
+                value.to_string_lossy().into_owned(),
+            );
+        }
+    }
     if let Some(version) = core_version.as_deref() {
         envs.insert("DSH_TAURI_CORE_VERSION".to_string(), version.to_string());
     }
@@ -2241,5 +2287,30 @@ mod tests {
         // 当前端口即回落目标（已是最优）→ 不变
         assert_eq!(resolve_heal_port(3080, 3080, true), 3080);
         assert_eq!(resolve_heal_port(3080, 3080, false), 3080);
+    }
+
+    #[test]
+    fn node_path_append_keeps_existing_entries_and_skips_duplicates() {
+        let existing =
+            std::env::join_paths([PathBuf::from("existing-a"), PathBuf::from("existing-b")])
+                .unwrap();
+        let merged = append_node_path(
+            Some(existing.as_os_str()),
+            &[PathBuf::from("existing-b"), PathBuf::from("added-c")],
+        )
+        .unwrap();
+        let entries: Vec<PathBuf> = std::env::split_paths(&merged).collect();
+        assert_eq!(
+            entries,
+            vec![
+                PathBuf::from("existing-a"),
+                PathBuf::from("existing-b"),
+                PathBuf::from("added-c"),
+            ]
+        );
+        assert!(append_node_path(None, &[]).is_none());
+        assert!(
+            append_node_path(Some(existing.as_os_str()), &[PathBuf::from("existing-a")]).is_none()
+        );
     }
 }
