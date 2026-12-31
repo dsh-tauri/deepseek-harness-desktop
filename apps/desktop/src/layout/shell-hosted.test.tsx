@@ -71,6 +71,9 @@ beforeEach(() => {
     inotifyLimitHint: '',
     patchLayerHint: '',
     heapOomHint: '',
+    startupDiagnostics: null,
+    startupRecoveryError: '',
+    launching: false,
     busyAction: null,
   })
 })
@@ -84,17 +87,42 @@ afterEach(() => {
 
 it('shows a recoverable error when hosting a ready service fails in the bootstrap document', async () => {
   const failure = 'HARNESS_AUTH_UNAVAILABLE: authentication request failed'
-  vi.mocked(invoke).mockRejectedValueOnce(failure)
+  const diagnostics = {
+    activeCore: { id: 'local', source: 'local', version: '0.4.0-rc.1' },
+    fallbackCore: { id: 'app-bundled', source: 'app', version: '0.4.0-rc.2' },
+    lastExit: { pid: 4321, exitCode: 1 },
+    serviceLogPath: '/tmp/dsh/logs/tauri/dsh-web.log',
+    desktopLogPath: '/tmp/dsh/logs/desktop.log',
+  }
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'host_harness_document')
+      throw new Error(failure)
+    if (command === 'get_startup_diagnostics')
+      return diagnostics
+    throw new Error(`Unexpected command: ${command}`)
+  })
   vi.spyOn(console, 'error').mockImplementation(() => {})
   const view = render(<Shell />)
   await act(async () => {})
-  expect(invoke).toHaveBeenCalledExactlyOnceWith('host_harness_document', { url: 'http://127.0.0.1:3081?t=1&dshDesktop=1' })
+  await act(async () => {})
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'host_harness_document')).toEqual([
+    ['host_harness_document', { url: 'http://127.0.0.1:3081?t=1&dshDesktop=1' }],
+  ])
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'get_startup_diagnostics')).toHaveLength(1)
   expect(view.getByTestId('dsh-setup-error').textContent).toContain(failure)
-  expect(view.getByRole('button', { name: 'app.retry' }).hasAttribute('disabled')).toBe(false)
+  expect(view.getByTestId('dsh-setup-diagnostics').textContent).toContain('0.4.0-rc.1')
+  expect(view.getByTestId('dsh-setup-exit-code').textContent).toContain('1')
+  expect(view.getByTestId('dsh-setup-service-log').textContent).toContain('/tmp/dsh/logs/tauri/dsh-web.log')
+  expect(view.getByTestId('dsh-setup-desktop-log').textContent).toContain('/tmp/dsh/logs/desktop.log')
+  expect(view.getByTestId('dsh-setup-fallback')).toBeTruthy()
+  const retry = view.getByTestId('dsh-setup-retry') as HTMLButtonElement
+  expect(retry.hasAttribute('disabled')).toBe(false)
+  expect(retry.textContent).toContain('setup.retry_start')
   expect(harness.serviceRunning).toBe(true)
   vi.mocked(invoke).mockImplementation(async (command) => {
     switch (command) {
       case 'get_runtime_info': return { service_url: 'http://127.0.0.1:3081' }
+      case 'get_startup_diagnostics': return diagnostics
       case 'runtime_ready': return true
       case 'get_profiles': return [{ id: 'test', active: true }]
       case 'get_preinstall_pending': return false
@@ -107,7 +135,7 @@ it('shows a recoverable error when hosting a ready service fails in the bootstra
     }
   })
   await act(async () => {
-    fireEvent.click(view.getByRole('button', { name: 'app.retry' }))
+    fireEvent.click(view.getByTestId('dsh-setup-retry'))
   })
   expect(invoke).toHaveBeenCalledWith('proxy_health_check')
   expect(invoke).toHaveBeenCalledWith('harness_ownership')
