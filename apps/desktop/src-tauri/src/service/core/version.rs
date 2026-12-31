@@ -332,7 +332,13 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
             active_rendered = true;
         }
         let removable = !in_place && !slot_active && slot.is_some();
-        let (present, path, dir) = if in_place {
+        let (present, path, dir) = if slot_active {
+            let s = slot
+                .as_ref()
+                .map(|slot| slot.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (true, s.clone(), s)
+        } else if in_place {
             let s = active_dir.to_string_lossy().into_owned();
             (active_present, s.clone(), s)
         } else if let Some(slot) = slot {
@@ -2063,7 +2069,8 @@ mod tests {
         let bin = scratch.path().join("bin");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
             .args([
                 "--exact",
                 "service::core::version::tests::preserved_asar_slot_offline_child",
@@ -2086,9 +2093,13 @@ mod tests {
             .env("DSH_HOME", home.join(".dsh"))
             .env("PNPM_HOME", &bin)
             .env("NPM_CONFIG_PREFIX", &bin)
-            .env("npm_config_prefix", &bin)
-            .output()
-            .unwrap();
+            .env("npm_config_prefix", &bin);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let output = command.output().unwrap();
         assert!(
             output.status.success(),
             "stdout: {}\nstderr: {}",
@@ -2198,6 +2209,7 @@ mod tests {
             .collect();
         assert_eq!(online_rows.len(), 1);
         assert!(online_rows[0].active && !online_rows[0].removable && online_rows[0].present);
+        assert_eq!(online_rows[0].dir, slot.to_string_lossy());
 
         let active_dir = deps.join("dsh");
         config::dependencies::record(app, config::dependencies::DEP_DSH, None);
