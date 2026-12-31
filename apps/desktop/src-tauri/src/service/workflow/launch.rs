@@ -350,7 +350,20 @@ async fn start_with_optional_transition(
     log::info!("Starting Harness service");
     status::set_status(status::Status::Starting);
     status::emit_status(&app_handle);
-    launch_with_optional_transition(app_handle, transition).await?;
+    if let Err(e) = launch_with_optional_transition(app_handle.clone(), transition).await {
+        if crate::service::core::active_source(&app_handle) == crate::service::core::CoreSource::Local {
+            log::error!(
+                "Harness startup failed with local core active; \
+                 attempting fallback to app-bundled core: {e}"
+            );
+            crate::service::core::set_active(&app_handle, "app-bundled")
+                .await
+                .ok();
+            crate::service::workflow::status::set_status(crate::service::workflow::status::Status::Stopped);
+            crate::service::workflow::status::emit_status(&app_handle);
+        }
+        return Err(e);
+    }
     // 之后由 scheduler/task/tick_check_dsh_process/mod.rs 检测状态
 
     Ok(())
