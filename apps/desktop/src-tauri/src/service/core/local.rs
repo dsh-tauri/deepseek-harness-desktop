@@ -5,6 +5,7 @@
 
 use crate::service::cli;
 use crate::{AppHandle, config};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 #[cfg(unix)]
@@ -575,7 +576,83 @@ pub(crate) fn local_core_native_node_paths(core_dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-fn native_binding_check(core_dir: &Path, platform_suffix: Option<&str>) -> Result<(), String> {
+fn node_path_resolves(package: &str, node_path: Option<&OsStr>) -> bool {
+    let Some(node_path) = node_path else {
+        return false;
+    };
+    std::env::split_paths(node_path)
+        .any(|dir| !dir.as_os_str().is_empty() && dir.join(package).join("package.json").is_file())
+}
+
+fn local_build_binding_available(
+    package_dirs: &[PathBuf],
+    platform_suffix: &str,
+    disabled: bool,
+    backend: &str,
+) -> bool {
+    if disabled || !matches!(backend, "" | "auto" | "napi" | "nodeabi") {
+        return false;
+    }
+    let nodeabi_allowed = backend != "napi";
+    let napi_allowed = backend != "nodeabi";
+    let suffix = format!("-{platform_suffix}");
+    package_dirs.iter().any(|package_dir| {
+        let build = package_dir.join("build");
+        let napi = napi_allowed
+            && build
+                .join("napi")
+                .join(format!("napi-v9-{platform_suffix}"))
+                .join("require_builtin.node")
+                .is_file();
+        let nodeabi = nodeabi_allowed
+            && std::fs::read_dir(build.join("nodeabi"))
+                .map(|entries| {
+                    entries.flatten().any(|entry| {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        let Some(abi) = name.strip_suffix(&suffix) else {
+                            return false;
+                        };
+                        let Some(module_version) = abi.strip_prefix("node-v") else {
+                            return false;
+                        };
+                        !module_version.is_empty()
+                            && module_version.chars().all(|value| value.is_ascii_digit())
+                            && entry.path().join("require_builtin.node").is_file()
+                    })
+                })
+                .unwrap_or(false);
+        napi || nodeabi
+    })
+}
+
+fn native_binding_check(
+    core_dir: &Path,
+    platform_suffix: Option<&str>,
+    node_path: Option<&OsStr>,
+) -> Result<(), String> {
+    let optional_allowed =
+        !std::env::var("NARB_DISABLE_OPTIONAL_PACKAGE").is_ok_and(|value| value == "1");
+    let local_build_disabled =
+        std::env::var("NARB_DISABLE_LOCAL_BUILD").is_ok_and(|value| value == "1");
+    let backend = std::env::var("NARB_BACKEND").unwrap_or_default();
+    native_binding_check_with_policy(
+        core_dir,
+        platform_suffix,
+        node_path,
+        optional_allowed,
+        local_build_disabled,
+        &backend,
+    )
+}
+
+fn native_binding_check_with_policy(
+    core_dir: &Path,
+    platform_suffix: Option<&str>,
+    node_path: Option<&OsStr>,
+    optional_allowed: bool,
+    local_build_disabled: bool,
+    backend: &str,
+) -> Result<(), String> {
     let (loader, wrappers) = native_binding_discovery(core_dir);
     let mut required_entries = Vec::new();
     for entry in NATIVE_ENTRY_PACKAGES {
@@ -591,7 +668,7 @@ fn native_binding_check(core_dir: &Path, platform_suffix: Option<&str>) -> Resul
     }
     let Some(loader) = loader else {
         return Err(format!(
-            "native loader package node-addon-native-custom-loader is missing (required by {})",
+            "CORE_LOCAL_NATIVE_BINDING_LOADER_MISSING: native loader package node-addon-native-custom-loader is missing (required by {})",
             required_entries.join(", ")
         ));
     };
@@ -604,7 +681,18 @@ fn native_binding_check(core_dir: &Path, platform_suffix: Option<&str>) -> Resul
         let in_wrapper = wrappers
             .iter()
             .any(|wrapper| package_dir_in(wrapper, &package).is_some());
-        if !in_wrapper && !cjs_resolves_from(&loader, &package) {
+        let entry_dirs: Vec<PathBuf> = wrappers
+            .iter()
+            .filter_map(|wrapper| package_dir_in(wrapper, entry))
+            .map(|package| resolved_package_dir(&package))
+            .collect();
+        let optional_available = optional_allowed
+            && (in_wrapper
+                || cjs_resolves_from(&loader, &package)
+                || node_path_resolves(&package, node_path));
+        let local_build =
+            local_build_binding_available(&entry_dirs, suffix, local_build_disabled, backend);
+        if !optional_available && !local_build {
             missing.push(package);
         }
     }
@@ -612,7 +700,7 @@ fn native_binding_check(core_dir: &Path, platform_suffix: Option<&str>) -> Resul
         Ok(())
     } else {
         Err(format!(
-            "native binding package missing for this platform: {}",
+            "CORE_LOCAL_NATIVE_BINDING_MISSING: native binding package missing for this platform: {}",
             missing.join(", ")
         ))
     }
@@ -635,7 +723,10 @@ fn local_core_at(package_dir: PathBuf, uses_pnpm: bool) -> Option<LocalCore> {
     }
     if uses_pnpm {
         let suffix = native_platform_suffix();
-        if let Err(reason) = native_binding_check(&package_dir, suffix.as_deref()) {
+        let node_path = std::env::var_os("NODE_PATH");
+        if let Err(reason) =
+            native_binding_check(&package_dir, suffix.as_deref(), node_path.as_deref())
+        {
             static WARNED: OnceLock<()> = OnceLock::new();
             if WARNED.set(()).is_ok() {
                 log::warn!(
@@ -1485,7 +1576,7 @@ mod tests {
 
         let paths = local_core_native_node_paths(&slot_package);
         assert_eq!(paths, vec![dunce::canonicalize(&rb_wrapper).unwrap()]);
-        assert!(native_binding_check(&slot_package, Some("linux-x64-gnu")).is_ok());
+        assert!(native_binding_check(&slot_package, Some("linux-x64-gnu"), None).is_ok());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1496,8 +1587,8 @@ mod tests {
         let (dsh_package, _) = write_links_core(&store, "linux-arm64-gnu", true);
         let slot_package = link_slot_package(&root, &dsh_package);
 
-        assert!(native_binding_check(&slot_package, Some("linux-arm64-gnu")).is_ok());
-        let error = native_binding_check(&slot_package, Some("linux-x64-gnu")).unwrap_err();
+        assert!(native_binding_check(&slot_package, Some("linux-arm64-gnu"), None).is_ok());
+        let error = native_binding_check(&slot_package, Some("linux-x64-gnu"), None).unwrap_err();
         assert!(
             error.contains("node-addon-require-builtin-linux-x64-gnu"),
             "{error}"
@@ -1505,11 +1596,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn pnpm_core_without_platform_binding_is_skipped_until_repaired() {
-        let root = temp_dir("native-missing");
-        let prefix = root.join("pnpm");
-        let package_dir = prefix
+    fn minimal_pnpm_core(root: &Path) -> (PathBuf, PathBuf) {
+        let package_dir = root
+            .join("pnpm")
             .join("global")
             .join("v11")
             .join("abc")
@@ -1523,13 +1612,24 @@ mod tests {
         )
         .unwrap();
         std::fs::write(package_dir.join("lib").join("bin.js"), "// dsh\n").unwrap();
-        let bin = write_foreign_dsh(&prefix.join("bin"));
         let wrapper = package_wrapper_node_modules(&package_dir).unwrap();
         write_test_native_entries(&wrapper);
+        (package_dir, wrapper)
+    }
+
+    #[test]
+    fn pnpm_core_without_platform_binding_is_skipped_until_repaired() {
+        let root = temp_dir("native-missing");
+        let (package_dir, wrapper) = minimal_pnpm_core(&root);
+        let bin = write_foreign_dsh(&root.join("pnpm").join("bin"));
 
         assert!(selected_local_core(&[bin.clone()], config::PACKAGE_MANAGER_PNPM).is_none());
-        let error = native_binding_check(&package_dir, native_platform_suffix().as_deref())
+        let error = native_binding_check(&package_dir, native_platform_suffix().as_deref(), None)
             .expect_err("missing platform package must be rejected");
+        assert!(
+            error.starts_with("CORE_LOCAL_NATIVE_BINDING_MISSING:"),
+            "{error}"
+        );
         assert!(error.contains("node-addon-require-builtin-"), "{error}");
         assert!(
             error.contains(&native_platform_suffix().unwrap()),
@@ -1540,6 +1640,159 @@ mod tests {
         let selected = selected_local_core(&[bin], config::PACKAGE_MANAGER_PNPM).unwrap();
         assert_eq!(selected.version, "0.4.0-rc.1");
         assert!(selected.uses_pnpm);
+        std::fs::remove_dir_all(wrapper.join("node-addon-native-custom-loader")).unwrap();
+        let error = native_binding_check(&package_dir, native_platform_suffix().as_deref(), None)
+            .expect_err("missing loader must be rejected");
+        assert!(
+            error.starts_with("CORE_LOCAL_NATIVE_BINDING_LOADER_MISSING:"),
+            "{error}"
+        );
+        assert!(error.contains("node-addon-native-custom-loader"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_binding_check_accepts_local_build_fallback() {
+        let root = temp_dir("native-local-build");
+        let (package_dir, wrapper) = minimal_pnpm_core(&root);
+        let entry_dir = resolved_package_dir(&wrapper.join("node-addon-require-builtin"));
+        let entry_dirs = [entry_dir];
+        assert!(native_binding_check(&package_dir, Some("linux-x64-gnu"), None).is_err());
+
+        let napi_dir = wrapper
+            .join("node-addon-require-builtin")
+            .join("build")
+            .join("napi")
+            .join("napi-v9-linux-x64-gnu");
+        std::fs::create_dir_all(&napi_dir).unwrap();
+        std::fs::write(napi_dir.join("require_builtin.node"), b"local build").unwrap();
+        assert!(native_binding_check(&package_dir, Some("linux-x64-gnu"), None).is_ok());
+        assert!(native_binding_check(&package_dir, Some("linux-arm64-gnu"), None).is_err());
+        assert!(local_build_binding_available(
+            &entry_dirs,
+            "linux-x64-gnu",
+            false,
+            "auto"
+        ));
+        assert!(local_build_binding_available(
+            &entry_dirs,
+            "linux-x64-gnu",
+            false,
+            "napi"
+        ));
+        assert!(!local_build_binding_available(
+            &entry_dirs,
+            "linux-x64-gnu",
+            false,
+            "nodeabi"
+        ));
+        assert!(!local_build_binding_available(
+            &entry_dirs,
+            "linux-x64-gnu",
+            true,
+            "auto"
+        ));
+        assert!(!local_build_binding_available(
+            &entry_dirs,
+            "linux-x64-gnu",
+            false,
+            "bogus"
+        ));
+
+        let nodeabi_dir = wrapper
+            .join("node-addon-require-builtin")
+            .join("build")
+            .join("nodeabi")
+            .join("node-v149-linux-arm64-gnu");
+        std::fs::create_dir_all(&nodeabi_dir).unwrap();
+        std::fs::write(nodeabi_dir.join("require_builtin.node"), b"local build").unwrap();
+        assert!(native_binding_check(&package_dir, Some("linux-arm64-gnu"), None).is_ok());
+        assert!(local_build_binding_available(
+            &entry_dirs,
+            "linux-arm64-gnu",
+            false,
+            "auto"
+        ));
+        assert!(local_build_binding_available(
+            &entry_dirs,
+            "linux-arm64-gnu",
+            false,
+            "nodeabi"
+        ));
+        assert!(!local_build_binding_available(
+            &entry_dirs,
+            "linux-arm64-gnu",
+            false,
+            "napi"
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_binding_check_respects_optional_package_policy() {
+        let root = temp_dir("native-optional-policy");
+        let store = root.join("store").join("v11").join("links");
+        let (dsh_package, _) = write_links_core(&store, "linux-x64-gnu", true);
+        let slot_package = link_slot_package(&root, &dsh_package);
+
+        assert!(
+            native_binding_check_with_policy(
+                &slot_package,
+                Some("linux-x64-gnu"),
+                None,
+                true,
+                false,
+                "auto",
+            )
+            .is_ok()
+        );
+        let error = native_binding_check_with_policy(
+            &slot_package,
+            Some("linux-x64-gnu"),
+            None,
+            false,
+            false,
+            "auto",
+        )
+        .expect_err("disabled optional package without local build must be rejected");
+        assert!(
+            error.starts_with("CORE_LOCAL_NATIVE_BINDING_MISSING:"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_binding_check_honors_inherited_node_path() {
+        let root = temp_dir("native-node-path-env");
+        let (package_dir, _) = minimal_pnpm_core(&root);
+        let external = root.join("external_modules");
+        let platform_name = "node-addon-require-builtin-linux-x64-gnu";
+        let platform_dir = external.join(platform_name);
+        std::fs::create_dir_all(&platform_dir).unwrap();
+        std::fs::write(
+            platform_dir.join("package.json"),
+            format!(r#"{{"name":"{platform_name}","version":"0.1.10"}}"#),
+        )
+        .unwrap();
+        let node_path = std::env::join_paths([root.join("missing_modules"), external]).unwrap();
+        assert!(native_binding_check(&package_dir, Some("linux-x64-gnu"), None).is_err());
+        assert!(
+            native_binding_check(
+                &package_dir,
+                Some("linux-x64-gnu"),
+                Some(node_path.as_os_str())
+            )
+            .is_ok()
+        );
+        assert!(
+            native_binding_check(
+                &package_dir,
+                Some("linux-arm64-gnu"),
+                Some(node_path.as_os_str())
+            )
+            .is_err()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
