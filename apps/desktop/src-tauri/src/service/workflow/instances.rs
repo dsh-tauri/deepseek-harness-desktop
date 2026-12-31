@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use serde::Serialize;
+
 use super::status::Status;
 
 tokio::task_local! {
@@ -16,6 +18,13 @@ struct Registry {
 
 pub(super) type LaunchUrl = Arc<Mutex<Option<(u16, String)>>>;
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProcessExit {
+    pub(crate) pid: u32,
+    pub(crate) exit_code: Option<i64>,
+}
+
 pub(super) struct Instance {
     pub process: Mutex<Option<super::process::OwnedProcess>>,
     pub launch_url: Mutex<LaunchUrl>,
@@ -26,6 +35,7 @@ pub(super) struct Instance {
     pub port: Mutex<Option<u16>>,
     /// 本代进程的监听地址；外层 `None` = 尚未启动（回落到已保存设置）。
     pub host: Mutex<Option<Option<std::net::IpAddr>>>,
+    pub last_exit: Mutex<Option<ProcessExit>>,
 }
 
 impl Instance {
@@ -50,8 +60,31 @@ impl Default for Instance {
             status: Mutex::new(Status::Initial),
             port: Mutex::new(None),
             host: Mutex::new(None),
+            last_exit: Mutex::new(None),
         }
     }
+}
+
+pub(crate) fn record_process_exit(exit: ProcessExit) {
+    *instance()
+        .last_exit
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(exit);
+}
+
+pub(crate) fn clear_process_exit() {
+    *instance()
+        .last_exit
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = None;
+}
+
+pub(crate) fn last_process_exit() -> Option<ProcessExit> {
+    instance()
+        .last_exit
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
 }
 
 fn registry() -> &'static Mutex<Registry> {

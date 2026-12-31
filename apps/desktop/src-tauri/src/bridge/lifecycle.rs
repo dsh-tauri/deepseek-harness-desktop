@@ -735,6 +735,15 @@ pub async fn launch_harness(
     .await
 }
 
+#[tauri::command]
+pub fn get_startup_diagnostics(
+    window: crate::Window,
+    app_handle: AppHandle,
+) -> workflow::StartupDiagnostics {
+    let profile = workflow::instances::window_profile(&app_handle, window.label());
+    workflow::instances::scope_sync(profile, || workflow::startup_diagnostics(&app_handle))
+}
+
 /// 停止 Harness 服务
 #[tauri::command]
 pub async fn shutdown_harness(

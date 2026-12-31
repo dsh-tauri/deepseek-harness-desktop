@@ -23,9 +23,9 @@ pub use source::{
     CoreSource, HarnessCore, active_core_dir, active_dsh_binary, active_source, active_version,
 };
 pub(crate) use source::{
-    app_core_meets_baseline, app_core_version, core_supports_bundled_plugins,
-    ensure_app_core_supported, installed_core_version, recorded_core_identity,
-    running_npm_root, supported_core_series,
+    CoreRef, active_core_ref, app_core_meets_baseline, app_core_version,
+    core_supports_bundled_plugins, ensure_app_core_supported, fallback_core_ref,
+    installed_core_version, recorded_core_identity, running_npm_root, supported_core_series,
 };
 pub(crate) use version::switch_format_to;
 pub use version::{download_version, install_version, list, remove_version, set_active};

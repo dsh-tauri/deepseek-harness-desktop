@@ -19,6 +19,20 @@ export interface HarnessProcessExitedPayload {
   exitCode: number | null
 }
 
+export interface StartupCoreInfo {
+  id: string
+  source: 'local' | 'app'
+  version: string
+}
+
+export interface StartupDiagnostics {
+  activeCore: StartupCoreInfo | null
+  fallbackCore: StartupCoreInfo | null
+  lastExit: HarnessProcessExitedPayload | null
+  serviceLogPath: string
+  desktopLogPath: string
+}
+
 /** Rust 侧 internal-plugins-phase 事件载荷（内置插件核对/安装进度与 heartbeat） */
 export const INTERNAL_PLUGIN_PHASE_DETAILS = [
   'waiting',

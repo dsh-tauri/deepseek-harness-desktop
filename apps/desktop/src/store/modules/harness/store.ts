@@ -9,6 +9,7 @@ import type {
   PatchRepairAction,
   SetupStatus,
   SidebarBusyAction,
+  StartupDiagnostics,
   StartupError,
 } from './types'
 import type { PatchEntryStripReport, PatchQuarantineReport } from '@/types/plugin'
@@ -77,6 +78,7 @@ const initialInstaller: InstallerState = {
 
 /** 启动流程令牌：boot 并发/重复调用时只采纳最后一次的结果 */
 let bootToken = 0
+let launchAttempt = 0
 /** 最终健康复核到 ready 提交之间的启动代；退出事件可使该提交失效。 */
 let readinessCommitToken: number | null = null
 /** 首次自动启动去重（React StrictMode 会重复挂载 effect） */
@@ -131,6 +133,9 @@ export const harness = defineStore({
     /** 识别到补丁层 YAML 语法错误时的针对性提示（含文件与行列号，Loadable children 展示） */
     patchLayerHint: '',
     heapOomHint: '',
+    startupDiagnostics: null as StartupDiagnostics | null,
+    startupRecoveryError: '',
+    launching: false,
     serviceUrl: 'http://127.0.0.1:3080',
     /** 带时间戳的 webview 地址（boot 时生成一次，避免缓存） */
     webviewSrc: '',
@@ -318,6 +323,7 @@ export const harness = defineStore({
       if (!shouldAcceptRuntimeExit({
         serviceHealthy: this.serviceHealthy,
         serviceRunning: this.serviceRunning,
+        launching: this.launching,
         readinessCommitPending: readinessCommitToken === observedToken,
         busyAction: this.busyAction,
         observedToken,
@@ -334,6 +340,7 @@ export const harness = defineStore({
       if (!shouldAcceptRuntimeExit({
         serviceHealthy: this.serviceHealthy,
         serviceRunning: this.serviceRunning,
+        launching: this.launching,
         readinessCommitPending: readinessCommitToken === observedToken,
         busyAction: this.busyAction,
         observedToken,
@@ -367,6 +374,9 @@ export const harness = defineStore({
       this.webviewAliveKey = null
 
       const error = await attachStartupDiagnostics(new Error(message), true)
+      if (exitToken !== bootToken)
+        return
+      await this.refreshStartupDiagnostics()
       if (exitToken !== bootToken)
         return
       // 端口被占用而崩：重启换一个端口即可自愈，不该停在错误页等用户点重试。
@@ -643,7 +653,15 @@ export const harness = defineStore({
       this.startupPhase = 'process-boot'
       this.startupReason = i18next.t('status.loading_process')
       try {
-        await invoke('launch_harness')
+        const attempt = ++launchAttempt
+        this.launching = true
+        try {
+          await invoke('launch_harness')
+        }
+        finally {
+          if (attempt === launchAttempt)
+            this.launching = false
+        }
         if (launchToken !== bootToken)
           return
         this.serviceRunning = true
@@ -727,6 +745,9 @@ export const harness = defineStore({
       this.inotifyLimitHint = ''
       this.patchLayerHint = ''
       this.heapOomHint = ''
+      this.startupDiagnostics = null
+      this.startupRecoveryError = ''
+      this.launching = false
       recovery.clear()
       this.status = 'ready'
       let unlistenInstall: UnlistenFn | null = null
@@ -943,7 +964,47 @@ export const harness = defineStore({
       const lines = [...message.split('\n'), ...(error.logLines ?? error.logs ?? [])]
       await recovery.reviewStartupRecovery(lines, current)
       if (current())
+        await this.refreshStartupDiagnostics()
+      if (current())
         this.fail(error.message, error.logs, error.pluginConflictHint, error.inotifyLimitHint, this.serviceRunning, error.patchLayerHint, error.heapOomHint)
+    },
+
+    async refreshStartupDiagnostics() {
+      const token = bootToken
+      try {
+        const diagnostics = await invoke<StartupDiagnostics>('get_startup_diagnostics')
+        if (token === bootToken)
+          this.startupDiagnostics = diagnostics
+      }
+      catch (err) {
+        console.error('[Harness] failed to read startup diagnostics:', err)
+        if (token === bootToken)
+          this.startupDiagnostics = null
+      }
+    },
+
+    async recoverWithFallbackCore() {
+      if (this.busyAction)
+        return
+      const fallback = this.startupDiagnostics?.fallbackCore
+      if (!fallback)
+        return
+      this.busyAction = 'start'
+      this.startupRecoveryError = ''
+      try {
+        await invoke('set_active_core', { id: fallback.id })
+      }
+      catch (err) {
+        this.startupRecoveryError = err instanceof Error ? err.message : String(err)
+        this.busyAction = null
+        return
+      }
+      try {
+        await this.boot()
+      }
+      finally {
+        this.busyAction = null
+      }
     },
 
     /** 进入错误态（供本模块与 harness-updater 模块共用） */
@@ -957,6 +1018,8 @@ export const harness = defineStore({
       this.heapOomHint = heapOomHint ?? ''
       this.status = 'error'
       this.serviceRunning = keepServiceRunning
+      if (this.startupDiagnostics === null)
+        void this.refreshStartupDiagnostics()
       if (restartOperationId !== undefined)
         void this.finishRestartOperation('error')
     },
@@ -1130,6 +1193,9 @@ export const harness = defineStore({
       this.inotifyLimitHint = ''
       this.patchLayerHint = ''
       this.heapOomHint = ''
+      this.startupDiagnostics = null
+      this.startupRecoveryError = ''
+      this.launching = false
       recovery.reset()
     },
 

@@ -281,6 +281,10 @@ pub(super) fn on_owned_process_exit_at(
     };
 
     let (exit_code, signal) = split_exit_code(exit_code);
+    super::instances::record_process_exit(super::instances::ProcessExit {
+        pid: owned.pid,
+        exit_code,
+    });
     if let Some(code) = exit_code {
         log::warn!(
             "Owned Harness process {} exited with code {code}; resetting status to Stopped",
@@ -2203,6 +2207,13 @@ mod tests {
             );
             assert_eq!(status::get_status(), status::Status::Stopped);
             assert_eq!(owned_process_pid(), None);
+            assert_eq!(
+                super::super::instances::last_process_exit(),
+                Some(super::super::instances::ProcessExit {
+                    pid: 52,
+                    exit_code: None
+                })
+            );
         });
     }
 
