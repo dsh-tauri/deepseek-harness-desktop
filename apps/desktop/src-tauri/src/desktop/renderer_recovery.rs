@@ -101,6 +101,9 @@ enum Phase {
         target: RecoveryTarget,
         attempt: u32,
     },
+    Terminating {
+        generation: u64,
+    },
     Fallback,
     Closed,
 }
@@ -197,7 +200,7 @@ impl RendererRecovery {
                 self.settled_at = is_recovery_page.then_some(now);
                 RecoveryDecision::Noop
             }
-            Phase::Scheduled { .. } | Phase::Closed => RecoveryDecision::Noop,
+            Phase::Scheduled { .. } | Phase::Terminating { .. } | Phase::Closed => RecoveryDecision::Noop,
         }
     }
 
@@ -221,10 +224,11 @@ impl RendererRecovery {
             Phase::Closed => return RecoveryDecision::Ignore(RecoverySkip::WindowClosed),
             Phase::Scheduled { .. } => return RecoveryDecision::Ignore(RecoverySkip::Duplicate),
             Phase::Idle | Phase::Fallback => self.reset_if_stable(now),
-            Phase::Loading { .. } => {}
+            Phase::Loading { .. } | Phase::Terminating { .. } => {}
         }
         let target = match &self.phase {
             Phase::Idle
+            | Phase::Terminating { .. }
             | Phase::Loading {
                 target: RecoveryTarget::Document,
                 ..
@@ -300,6 +304,32 @@ impl RendererRecovery {
             attempt: 0,
         };
         Some(generation)
+    }
+
+    fn begin_termination(&mut self, generation: u64) -> bool {
+        if !matches!(
+            self.phase,
+            Phase::Loading { generation: current, .. } if current == generation
+        ) {
+            return false;
+        }
+        self.phase = Phase::Terminating { generation };
+        true
+    }
+
+    fn complete_termination(&mut self, generation: u64) -> bool {
+        if !matches!(
+            self.phase,
+            Phase::Terminating { generation: current } if current == generation
+        ) {
+            return false;
+        }
+        self.phase = Phase::Loading {
+            generation,
+            target: RecoveryTarget::Document,
+            attempt: 0,
+        };
+        true
     }
 
     pub(crate) fn load_timeout(&self) -> Duration {
@@ -824,6 +854,111 @@ pub(crate) fn reload_main_window(app: &AppHandle) {
         };
         (generation, recovery.load_timeout(), from_fallback)
     };
+    // Why: renderer 若因 FD 耗尽触发 Mojo MSG_CTRUNC 而永久队头阻塞，进程仍存活，
+    // 既不会发 ProcessGone，也不会响应 webContents.reload()（forcefullyCrashRenderer
+    // 同样依赖渲染进程消息循环）。Linux 手动刷新时先精确终止该 renderer，让既有
+    // ProcessGone 状态机以新 generation 完成 reload；失败则回退原 reload 路径。
+    #[cfg(target_os = "linux")]
+    if !from_fallback {
+        if let Ok(raw_url) = webview.url() {
+            if !is_recovery_page_url(app, raw_url.as_str()) {
+                if !lock_recovery(&state).begin_termination(generation) {
+                    return;
+                }
+                let app_async = app.clone();
+                let view_async = webview.clone();
+                let state_async = state.clone();
+                let label_async = label.clone();
+                tauri::async_runtime::spawn(async move {
+                    let kill_result = match tokio::time::timeout(
+                        Duration::from_secs(5),
+                        tauri_runtime_electron::terminate_renderer(
+                            &view_async,
+                            raw_url.as_str(),
+                            Duration::from_secs(5),
+                        ),
+                    )
+                    .await
+                    {
+                        Ok(Ok(pid)) => pid,
+                        Ok(Err(error)) => {
+                            log::warn!(
+                                "[renderer-recovery] window={label_async} action=kill-renderer-failed error={error}"
+                            );
+                            None
+                        }
+                        Err(error) => {
+                            log::warn!(
+                                "[renderer-recovery] window={label_async} action=kill-renderer-timeout error={error}"
+                            );
+                            None
+                        }
+                    };
+                    if crate::APP_EXITING.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let app_main = app_async.clone();
+                    let log_label = label_async.clone();
+                    let result = app_async.run_on_main_thread(move || {
+                        if !lock_recovery(&state_async).complete_termination(generation) {
+                            return;
+                        }
+                        if let Some(pid) = kill_result {
+                            log::warn!(
+                                "[renderer-recovery] window={label_async} action=renderer-killed pid={pid} origin={}",
+                                redact_endpoint(raw_url.as_str())
+                            );
+                            arm_load_timeout_with(
+                                &app_main,
+                                &view_async,
+                                &label_async,
+                                &state_async,
+                                generation,
+                                timeout,
+                            );
+                            return;
+                        }
+                        match dispatch_document_attempt(&app_main, &view_async, &state_async) {
+                            Ok(()) => {
+                                log::warn!(
+                                    "[renderer-recovery] window={label_async} action=menu-reload-fallback-dispatched origin={}",
+                                    current_origin(&view_async)
+                                );
+                                arm_load_timeout_with(
+                                    &app_main,
+                                    &view_async,
+                                    &label_async,
+                                    &state_async,
+                                    generation,
+                                    timeout,
+                                );
+                            }
+                            Err(error) => {
+                                log::warn!(
+                                    "[renderer-recovery] window={label_async} action=menu-reload-failed error={error}"
+                                );
+                                let decision =
+                                    lock_recovery(&state_async).on_dispatch_failed(generation);
+                                execute_decision(
+                                    &app_main,
+                                    &view_async,
+                                    &label_async,
+                                    &state_async,
+                                    decision,
+                                );
+                            }
+                        }
+                    });
+                    if let Err(error) = result {
+                        log::warn!(
+                            "[renderer-recovery] window={log_label} action=menu-reload-main-dispatch-failed error={error}"
+                        );
+                    }
+                });
+                return;
+            }
+        }
+    }
     let result = if from_fallback {
         navigate_remembered_document(app, webview, &state)
     } else {
@@ -1566,5 +1701,109 @@ mod tests {
         );
         assert_eq!(redact_endpoint("file:///home/user/secret"), "file");
         assert_eq!(redact_endpoint("not a url token=secret"), "unknown");
+    }
+
+    #[test]
+    fn manual_termination_ignores_previous_document_events_until_fallback_dispatch() {
+        let mut recovery = state();
+        let now = Instant::now();
+        let generation = recovery
+            .begin_manual_reload()
+            .expect("idle recovery accepts manual reload");
+        assert!(recovery.begin_termination(generation));
+        assert_eq!(recovery.on_load_finished(now, false), RecoveryDecision::Noop);
+        assert_eq!(recovery.on_load_failed(now), RecoveryDecision::Noop);
+        assert!(recovery.complete_termination(generation));
+        assert_eq!(
+            recovery.on_load_finished(now, false),
+            RecoveryDecision::Recovered {
+                target: RecoveryTarget::Document,
+                attempt: 0,
+            }
+        );
+        assert!(!recovery.complete_termination(generation));
+    }
+
+    #[test]
+    fn manual_reload_kill_process_gone_schedules_reload_and_invalidates_safety_timeout() {
+        let mut recovery = state();
+        let now = Instant::now();
+        let manual_generation = recovery
+            .begin_manual_reload()
+            .expect("idle recovery accepts manual reload");
+        assert_eq!(manual_generation, 1);
+        assert!(recovery.begin_termination(manual_generation));
+
+        assert_eq!(
+            recovery.on_process_gone(now, false),
+            RecoveryDecision::Reload {
+                generation: 2,
+                target: RecoveryTarget::Document,
+                attempt: 1,
+                delay: Duration::ZERO,
+            }
+        );
+        assert_eq!(
+            recovery.on_timeout(manual_generation, now + Duration::from_secs(30)),
+            RecoveryDecision::Noop
+        );
+        assert!(recovery.begin_scheduled(2).is_some());
+        assert_eq!(
+            recovery.on_timeout(manual_generation, now + Duration::from_secs(60)),
+            RecoveryDecision::Noop
+        );
+        assert!(recovery.begin_manual_reload().is_none());
+        assert_eq!(
+            recovery.on_load_finished(now + Duration::from_secs(2), false),
+            RecoveryDecision::Recovered {
+                target: RecoveryTarget::Document,
+                attempt: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn manual_reload_missing_process_gone_falls_back_via_safety_timeout() {
+        let mut recovery = state();
+        let now = Instant::now();
+        let manual_generation = recovery
+            .begin_manual_reload()
+            .expect("idle recovery accepts manual reload");
+        assert_eq!(manual_generation, 1);
+        assert!(recovery.begin_termination(manual_generation));
+        assert!(recovery.complete_termination(manual_generation));
+
+        assert_eq!(
+            recovery.on_timeout(manual_generation, now + Duration::from_secs(30)),
+            RecoveryDecision::Reload {
+                generation: 2,
+                target: RecoveryTarget::Document,
+                attempt: 1,
+                delay: Duration::ZERO,
+            }
+        );
+        assert_eq!(
+            recovery.on_process_gone(now + Duration::from_secs(31), false),
+            RecoveryDecision::Ignore(RecoverySkip::Duplicate)
+        );
+    }
+
+    #[test]
+    fn manual_reload_failed_kill_fallback_dispatch_failure_uses_existing_budget() {
+        let mut recovery = state();
+        let manual_generation = recovery
+            .begin_manual_reload()
+            .expect("idle recovery accepts manual reload");
+        assert!(recovery.begin_termination(manual_generation));
+        assert!(recovery.complete_termination(manual_generation));
+        assert_eq!(
+            recovery.on_dispatch_failed(manual_generation),
+            RecoveryDecision::Reload {
+                generation: 2,
+                target: RecoveryTarget::Document,
+                attempt: 1,
+                delay: Duration::ZERO,
+            }
+        );
     }
 }
