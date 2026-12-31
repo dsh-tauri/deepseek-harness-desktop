@@ -39,10 +39,6 @@
   <a href="https://trendshift.io/repositories/151676?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-151676" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/151676/daily?language=Rust" alt="dsh-tauri%2Fdeepseek-harness-desktop | Trendshift" width="250" height="55"/></a>
 </p>
 
-<p align="center">
-  <img src="./docs/images/hero-en.png" width="100%" alt="Banner de DSH Desktop" />
-</p>
-
 ## Características
 
 - 🪶 **Escritorio nativo** — Rust con comandos y ACL de Tauri 2; las ventanas y la interfaz se renderizan con el runtime Electron / Chromium integrado (`tauri-runtime-electron`), con React 19 + HeroUI 3 en el frontend.
