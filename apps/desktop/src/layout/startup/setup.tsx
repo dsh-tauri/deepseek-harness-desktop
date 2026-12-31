@@ -56,9 +56,14 @@ export function Setup() {
     inotifyLimitHint,
     patchLayerHint,
     heapOomHint,
+    startupDiagnostics,
+    startupRecoveryError,
+    busyAction,
   } = useStore(store.harness)
   const error = status === 'error'
   const installing = status === 'installing'
+  const busy = busyAction != null
+  const switchingCore = busyAction === 'start'
   const heading = error ? t('status.error') : (installer.title || t('status.installing'))
   const StatusIcon = STATUS_ICONS[status]
   // 安装中展示安装日志；错误态展示启动失败时从 dsh 服务日志读取的真实错误行。
@@ -68,6 +73,16 @@ export function Setup() {
   // 剥离解析不到的条目。两者的提示共用 patchLayerHint，入口按错误特征二选一。
   const patchEntriesUnresolved = error && containsPatchEntryUnresolved(errorMsg)
   const patchLayerBroken = error && patchLayerHint !== '' && !patchEntriesUnresolved
+  const diagnostics = error ? startupDiagnostics : null
+  const activeCore = diagnostics?.activeCore ?? null
+  const lastExit = diagnostics?.lastExit ?? null
+  const fallbackCore = diagnostics?.fallbackCore ?? null
+  const fallbackVersion = fallbackCore?.version ?? ''
+  const fallbackLabel = fallbackVersion
+    ? t('setup.use_fallback_core', { version: fallbackVersion })
+    : t('setup.use_fallback_core_generic')
+  const coreLabel = activeCore?.source === 'local' ? t('setup.core_local') : t('setup.core_app')
+  const activeCoreText = activeCore ? `${coreLabel} ${activeCore.version}`.trim() : undefined
 
   const { core_npm_registry: npmRegistry, core_asar: coreAsar } = useStore(store.setting)
   const [savingSource, setSavingSource] = useState(false)
@@ -132,22 +147,87 @@ export function Setup() {
       </If>
       <If cond={error}>
         <Then>
+          <If cond={diagnostics != null}>
+            <div
+              className="w-full rounded-md border border-line/40 bg-panel2/40 p-3 text-left text-xs text-load-muted"
+              data-testid="dsh-setup-diagnostics"
+            >
+              <p className="m-0 mb-2 text-xs font-medium text-load-ink">{t('setup.diagnostics_title')}</p>
+              <div className="flex flex-col gap-1.5">
+                <If cond={activeCoreText != null}>
+                  <div className="flex items-start justify-between gap-3" data-testid="dsh-setup-active-core">
+                    <span className="shrink-0">{t('setup.active_core')}</span>
+                    <span className="min-w-0 break-all text-right font-mono text-load-ink">{activeCoreText}</span>
+                  </div>
+                </If>
+                <If cond={lastExit != null}>
+                  <div className="flex items-start justify-between gap-3" data-testid="dsh-setup-exit-code">
+                    <span className="shrink-0">{t('setup.exit_code')}</span>
+                    <span className="min-w-0 break-all text-right font-mono text-load-ink">
+                      {lastExit?.exitCode ?? t('setup.exit_code_unknown')}
+                    </span>
+                  </div>
+                </If>
+                <If cond={lastExit != null}>
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="shrink-0">{t('setup.process_id')}</span>
+                    <span className="min-w-0 break-all text-right font-mono text-load-ink">{lastExit?.pid}</span>
+                  </div>
+                </If>
+                <If cond={(diagnostics?.serviceLogPath ?? '') !== ''}>
+                  <div className="flex flex-col gap-0.5" data-testid="dsh-setup-service-log">
+                    <span>{t('setup.service_log')}</span>
+                    <code className="break-all font-mono text-[11px] text-load-ink">{diagnostics?.serviceLogPath}</code>
+                  </div>
+                </If>
+                <If cond={(diagnostics?.desktopLogPath ?? '') !== ''}>
+                  <div className="flex flex-col gap-0.5" data-testid="dsh-setup-desktop-log">
+                    <span>{t('setup.desktop_log')}</span>
+                    <code className="break-all font-mono text-[11px] text-load-ink">{diagnostics?.desktopLogPath}</code>
+                  </div>
+                </If>
+              </div>
+            </div>
+          </If>
+          <If cond={fallbackCore != null}>
+            <p className="m-0 max-w-full text-xs leading-[18px] break-all text-load-muted">{t('setup.fallback_hint')}</p>
+          </If>
+          <If cond={startupRecoveryError !== ''}>
+            <p role="alert" className="m-0 max-w-full text-xs leading-[18px] break-all text-danger" data-testid="dsh-setup-recovery-error">
+              {t('setup.fallback_failed', { detail: startupRecoveryError })}
+            </p>
+          </If>
           {/* 错误态操作区：复制日志 / 重试 / 补丁层恢复入口放同一行，避免叠罗汉 */}
           <div className="flex flex-wrap items-center justify-center gap-2">
+            <If cond={fallbackCore != null}>
+              <button
+                className={button({ tone: 'primary', size: 'sm' })}
+                disabled={busy}
+                data-testid="dsh-setup-fallback"
+                onClick={() => {
+                  void store.harness.recoverWithFallbackCore()
+                }}
+              >
+                {switchingCore ? t('setup.switching_core') : fallbackLabel}
+              </button>
+            </If>
             <button
               className={button({ tone: 'ghost', size: 'sm' })}
+              disabled={busy}
               onClick={() => copyLogsHandler(t)}
             >
               <Copy className="size-4" />
               {t('buttons.copy_logs')}
             </button>
             <button
-              className={button({ tone: 'primary', size: 'sm' })}
+              className={button({ tone: fallbackCore != null ? 'ghost' : 'primary', size: 'sm' })}
+              disabled={busy}
+              data-testid="dsh-setup-retry"
               onClick={() => {
                 void store.harness.boot()
               }}
             >
-              {t('app.retry')}
+              {t('setup.retry_start')}
             </button>
             <If cond={patchLayerBroken}>
               <button

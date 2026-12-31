@@ -82,6 +82,7 @@ commands.allow = [
   "proxy_health_check",
   "harness_ownership",
   "get_runtime_info",
+  "get_startup_diagnostics",
   "runtime_ready",
   "pkg_directory_repair_pending",
   "get_app_config",

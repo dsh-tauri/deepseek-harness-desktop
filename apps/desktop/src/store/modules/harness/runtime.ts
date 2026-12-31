@@ -3,6 +3,7 @@ import type { SidebarBusyAction } from '@/store/modules/harness'
 export interface RuntimeExitAcceptance {
   serviceHealthy: boolean
   serviceRunning: boolean
+  launching: boolean
   readinessCommitPending: boolean
   busyAction: SidebarBusyAction
   observedToken: number
@@ -14,21 +15,20 @@ export interface RuntimeExitAcceptance {
 export function shouldAcceptRuntimeExit({
   serviceHealthy,
   serviceRunning,
+  launching,
   readinessCommitPending,
   busyAction,
   observedToken,
   currentToken,
   notOwned,
 }: RuntimeExitAcceptance): boolean {
-  if (!serviceHealthy && !readinessCommitPending)
-    return false
-  if (!serviceRunning)
+  if (observedToken !== currentToken)
     return false
   if (busyAction === 'shutdown')
     return false
-  if (observedToken !== currentToken)
+  if (!notOwned)
     return false
-  return notOwned
+  return serviceHealthy || serviceRunning || launching || readinessCommitPending
 }
 
 /** 退出码 0 仍是已知退出码；只有 null/undefined 才使用“未知退出码”文案。 */

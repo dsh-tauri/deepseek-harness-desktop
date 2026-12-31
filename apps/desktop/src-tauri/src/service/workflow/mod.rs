@@ -20,6 +20,7 @@ pub(crate) mod win_inspector;
 pub(crate) mod win_spawn;
 
 pub(crate) mod auth;
+mod diagnostics;
 mod daemon;
 mod health;
 mod heap;
@@ -30,6 +31,7 @@ mod runtime;
 mod sweep;
 
 pub use health::{proxy_health_check, recheck_ownership, HealthCheck};
+pub use diagnostics::{startup_diagnostics, StartupDiagnostics};
 pub(crate) use heap::{heap_limit_info, HeapLimitInfo};
 pub use install::install;
 pub(crate) use install::{dsh_task_outdated, InstallFailure};

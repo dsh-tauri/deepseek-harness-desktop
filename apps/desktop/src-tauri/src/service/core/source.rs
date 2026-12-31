@@ -22,6 +22,13 @@ pub enum CoreSource {
     App,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CoreRef {
+    pub(crate) id: String,
+    pub(crate) source: CoreSource,
+    pub(crate) version: String,
+}
+
 impl CoreSource {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -208,6 +215,77 @@ pub fn active_dsh_binary<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBu
             .map(|c| c.bin)
             .unwrap_or_else(|| config::get_dsh_binary_path(app_handle)),
         CoreSource::App => config::get_dsh_binary_path(app_handle),
+    }
+}
+
+pub(crate) fn active_core_ref<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> CoreRef {
+    let source = active_source(app_handle);
+    let id = match source {
+        CoreSource::Local => "local".to_string(),
+        CoreSource::App if active_is_bundled(app_handle) => "app-bundled".to_string(),
+        CoreSource::App => "app".to_string(),
+    };
+    CoreRef {
+        id,
+        source,
+        version: active_version(app_handle).unwrap_or_default(),
+    }
+}
+
+fn supported_app_core_ref<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    dir: &std::path::Path,
+    id: &str,
+) -> Option<CoreRef> {
+    if !config::core_entry_exists(&config::dsh_binary_at(dir, app_handle)) {
+        return None;
+    }
+    let baseline = config::manifest::minimum_dsh_version(app_handle);
+    ensure_app_core_supported(dir, None, baseline.as_deref()).ok()?;
+    let version = app_core_version(dir, None)?;
+    Some(CoreRef {
+        id: id.to_string(),
+        source: CoreSource::App,
+        version,
+    })
+}
+
+/// 当前核心失败时可切换到的另一份可用核心。只在文件与版本基线均可用时返回；
+/// 随包核心优先，其次当前托管的 app 核心。
+pub(crate) fn fallback_core_ref(app_handle: &AppHandle) -> Option<CoreRef> {
+    let active = active_core_ref(app_handle);
+    let active_dir = active_core_dir(app_handle);
+    let bundled = config::dependencies::bundled_core_dir(app_handle)
+        .filter(|dir| !(active.source == CoreSource::App && same_dir(dir, &active_dir)))
+        .and_then(|dir| supported_app_core_ref(app_handle, &dir, "app-bundled"));
+    let managed = (active.source == CoreSource::Local).then(|| {
+        let managed = config::dependencies::managed_root(
+            app_handle,
+            config::dependencies::DEP_DSH,
+        );
+        supported_app_core_ref(app_handle, &managed, "app")
+    }).flatten();
+    select_fallback(&active, bundled, managed)
+}
+
+fn select_fallback(
+    active: &CoreRef,
+    bundled: Option<CoreRef>,
+    managed: Option<CoreRef>,
+) -> Option<CoreRef> {
+    if let Some(core) = bundled {
+        return Some(core);
+    }
+    if active.source == CoreSource::Local {
+        return managed;
+    }
+    None
+}
+
+fn same_dir(left: &std::path::Path, right: &std::path::Path) -> bool {
+    match (dunce::canonicalize(left), dunce::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => dunce::simplified(left) == dunce::simplified(right),
     }
 }
 
@@ -400,5 +478,30 @@ mod tests {
             app_core_version(root.path(), Some(&tag)).as_deref(),
             Some(next.as_str())
         );
+    }
+
+    fn core(id: &str, source: CoreSource, version: &str) -> CoreRef {
+        CoreRef {
+            id: id.into(),
+            source,
+            version: version.into(),
+        }
+    }
+
+    #[test]
+    fn fallback_prefers_bundled_core_and_only_offers_app_cores_for_local_failures() {
+        let local = core("local", CoreSource::Local, "0.4.0-rc.1");
+        let bundled = core("app-bundled", CoreSource::App, "0.4.0-rc.2");
+        let managed = core("app", CoreSource::App, "0.4.0-rc.2");
+        assert_eq!(
+            select_fallback(&local, Some(bundled.clone()), Some(managed.clone())),
+            Some(bundled.clone())
+        );
+        assert_eq!(
+            select_fallback(&local, None, Some(managed.clone())),
+            Some(managed.clone())
+        );
+        let app = core("app", CoreSource::App, "0.4.0-rc.2");
+        assert_eq!(select_fallback(&app, None, Some(managed)), None);
     }
 }
