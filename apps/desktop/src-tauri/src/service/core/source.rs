@@ -162,6 +162,37 @@ fn warn_unsupported_local_core(version: &str, baseline: Option<&str>) {
     );
 }
 
+fn app_core_matches_baseline<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
+    let baseline = config::manifest::minimum_dsh_version(app_handle);
+    core_supports_bundled_plugins(
+        app_core_version(
+            &config::get_dsh_install_path(app_handle),
+            recorded_core_identity(app_handle).as_deref(),
+        )
+        .as_deref()
+        .unwrap_or_default(),
+        baseline.as_deref(),
+    )
+}
+
+fn app_core_usable<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> bool {
+    config::core_entry_exists(&config::get_dsh_binary_path(app_handle))
+        && app_core_matches_baseline(app_handle)
+}
+
+fn resolve_active_source(
+    active_core: Option<&str>,
+    local_usable: bool,
+    app_usable: bool,
+) -> CoreSource {
+    match active_core.and_then(CoreSource::parse) {
+        Some(CoreSource::App) if app_usable => CoreSource::App,
+        Some(CoreSource::Local) if local_usable => CoreSource::Local,
+        _ if local_usable => CoreSource::Local,
+        _ => CoreSource::App,
+    }
+}
+
 /// 当前活动核心来源（需求 3：本地核心存在时优先，除非用户显式选择预打包）。
 ///
 /// 本地核心低于最低支持版本时不参与优先，一律回退预打包核心：内置插件是桌面壳的
@@ -183,19 +214,11 @@ pub fn active_source<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> CoreSource
             baseline.as_deref(),
         );
     }
-    match setting.active_core.as_deref().and_then(CoreSource::parse) {
-        Some(CoreSource::App) => CoreSource::App,
-        // 显式选择本地但本地已失效/低于基线 → 回退预打包
-        Some(CoreSource::Local) if local_usable => CoreSource::Local,
-        // 未设置（自动）或显式本地不可用：本地可用时优先
-        _ => {
-            if local_usable {
-                CoreSource::Local
-            } else {
-                CoreSource::App
-            }
-        }
-    }
+    resolve_active_source(
+        setting.active_core.as_deref(),
+        local_usable,
+        app_core_usable(app_handle),
+    )
 }
 
 /// 当前活动核心的 dsh 入口（bin.js 绝对路径）。
@@ -277,16 +300,7 @@ pub fn app_core_meets_baseline<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> 
     if active_source(app_handle) != CoreSource::App {
         return true;
     }
-    let baseline = config::manifest::minimum_dsh_version(app_handle);
-    core_supports_bundled_plugins(
-        app_core_version(
-            &config::get_dsh_install_path(app_handle),
-            recorded_core_identity(app_handle).as_deref(),
-        )
-        .as_deref()
-        .unwrap_or_default(),
-        baseline.as_deref(),
-    )
+    app_core_matches_baseline(app_handle)
 }
 
 pub(crate) fn installed_core_version<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> Option<String> {
@@ -400,5 +414,17 @@ mod tests {
             app_core_version(root.path(), Some(&tag)).as_deref(),
             Some(next.as_str())
         );
+    }
+
+    #[test]
+    fn active_source_reuses_local_when_managed_choice_is_unusable() {
+        assert_eq!(resolve_active_source(None, true, false), CoreSource::Local);
+        assert_eq!(resolve_active_source(None, true, true), CoreSource::Local);
+        assert_eq!(resolve_active_source(Some("local"), true, true), CoreSource::Local);
+        assert_eq!(resolve_active_source(Some("app"), true, false), CoreSource::Local);
+        assert_eq!(resolve_active_source(Some("app"), true, true), CoreSource::App);
+        assert_eq!(resolve_active_source(Some("app"), false, true), CoreSource::App);
+        assert_eq!(resolve_active_source(Some("local"), false, true), CoreSource::App);
+        assert_eq!(resolve_active_source(None, false, true), CoreSource::App);
     }
 }

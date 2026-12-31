@@ -114,6 +114,7 @@ pub fn record_mappings(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{tasks, InstallKind};
+    use crate::config;
 
     fn dsh_core_installed<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> bool {
         let dsh = super::Dsh;
@@ -242,6 +243,18 @@ mod tests {
         );
         assert!(dsh_core_installed(app));
         assert!(super::pnpm_installed(app));
+        config::update_store_dat_setting(app, |setting| {
+            setting.active_core = Some("app".to_string());
+        });
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::Local
+        );
+        super::record_dsh_mapping(app);
+        assert_eq!(
+            config::dependencies::read_mapping(app).get("dsh"),
+            Some(None)
+        );
         let same_version = crate::service::download::LatestDshPkg {
             tag: "dsh-0.4.1-49897955952".into(),
             commit: "49897955952".into(),
@@ -253,6 +266,12 @@ mod tests {
             true,
             Some(&same_version),
             None
+        ));
+        assert!(!crate::service::workflow::dsh_task_outdated(
+            app,
+            false,
+            None,
+            Some("0.4.1")
         ));
         let newer_version = crate::service::download::LatestDshPkg {
             tag: "dsh-0.4.2-49897955953".into(),
@@ -321,15 +340,20 @@ impl Installable for Dsh {
             && !self.format_mismatch(app)
     }
     fn record_mapping(&self, app: &AppHandle) {
-        // 记录**当前生效的根**而不是清单托管根：随包资源构建（离线包）里用户可以把内核
-        // 切到 AppData 的槽位，写回托管根会把这次切换悄悄改回随包内核。
-        let active = config::dependencies::active_root(app, config::dependencies::DEP_DSH);
-        if config::core_entry_exists(&config::get_dsh_binary_path(app)) {
-            config::dependencies::record(app, InstallKind::Dsh.dependency_key(), Some(active));
-        } else if crate::service::core::active_version(app).is_some() {
-            // 只有系统（本地）核心可用：该依赖由系统环境满足。
-            config::dependencies::record(app, InstallKind::Dsh.dependency_key(), None);
-        }
+        record_dsh_mapping(app);
+    }
+}
+
+pub(crate) fn record_dsh_mapping<R: Runtime>(app: &AppHandle<R>) {
+    if crate::service::core::active_source(app) == CoreSource::Local {
+        config::dependencies::record(app, InstallKind::Dsh.dependency_key(), None);
+        return;
+    }
+    let active = config::dependencies::active_root(app, config::dependencies::DEP_DSH);
+    if config::core_entry_exists(&config::get_dsh_binary_path(app)) {
+        config::dependencies::record(app, InstallKind::Dsh.dependency_key(), Some(active));
+    } else if crate::service::core::active_version(app).is_some() {
+        config::dependencies::record(app, InstallKind::Dsh.dependency_key(), None);
     }
 }
 

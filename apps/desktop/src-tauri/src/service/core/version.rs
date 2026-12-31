@@ -196,6 +196,8 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
         .as_ref()
         .map(|c| c.bin.to_string_lossy().into_owned())
         .or_else(|| find_user_dsh_bin(app_handle).map(|b| b.to_string_lossy().into_owned()));
+    let local_error = (local.is_none() && local_bin.is_some())
+        .then(|| "CORE_LOCAL_UNAVAILABLE: local core was found but is not runnable".to_string());
 
     let mut rows: Vec<HarnessCore> = vec![HarnessCore {
         id: "local".to_string(),
@@ -216,7 +218,7 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
         preview: false,
         orphaned: false,
         bundled: false,
-        error: None,
+        error: local_error,
     }];
 
     // 当前要求的核心形态：asar 归档与展开后的目录树是并列的两条正路，只有与设置不符的
@@ -481,6 +483,8 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
         .map(|core| core.bin.to_string_lossy().into_owned())
         .or_else(|| find_user_dsh_bin(app_handle).map(|bin| bin.to_string_lossy().into_owned()));
     let local_version = local.as_ref().map(|core| core.version.as_str());
+    let local_error = (local.is_none() && local_bin.is_some())
+        .then(|| "CORE_LOCAL_UNAVAILABLE: local core was found but is not runnable".to_string());
 
     let mut rows: Vec<HarnessCore> = vec![HarnessCore {
         id: "local".to_string(),
@@ -501,7 +505,7 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
         preview: false,
         orphaned: false,
         bundled: false,
-        error: None,
+        error: local_error,
     }];
 
     let bundled_dir = config::dependencies::bundled_core_dir(app_handle);
@@ -706,7 +710,10 @@ pub async fn set_active<R: tauri::Runtime>(
     };
     if id == "local" {
         let Some(core) = local_core(app_handle) else {
-            return Err("CORE_LOCAL_NOT_FOUND: no local core detected".to_string());
+            return Err(
+                "CORE_LOCAL_NOT_FOUND: no usable local core detected; install @deepseek-ai/dsh globally with npm or pnpm, then refresh the core list"
+                    .to_string(),
+            );
         };
         // 低于最低支持版本的本地核心无法加载随包插件（issue #596）：显式切换同样
         // 拒绝并给出可操作提示，而不是让用户切过去再撞一次启动失败。
@@ -1930,6 +1937,12 @@ mod tests {
     fn npm_catalog_marks_the_recorded_npm_core_active() {
         let scratch = tempfile::tempdir().unwrap();
         let home = scratch.path().join("home");
+        let broken_bin = scratch
+            .path()
+            .join("broken-bin")
+            .join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+        std::fs::create_dir_all(broken_bin.parent().unwrap()).unwrap();
+        std::fs::write(&broken_bin, "broken local dsh").unwrap();
         std::fs::create_dir_all(&home).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -1938,6 +1951,7 @@ mod tests {
                 "--nocapture",
             ])
             .env("DSH_TEST_NPM_CATALOG_ROOT", scratch.path())
+            .env("DSH_CLI_PATH", &broken_bin)
             .env("DSH_DOWNLOAD_CACHE_DIR", scratch.path().join("cache"))
             .env("DSH_E2E_HOME", &home)
             .env("TAURI_WEBDRIVER_PORT", "4445")
@@ -1982,6 +1996,17 @@ mod tests {
             setting.core_asar = false;
         });
         let rows = rows_with_npm_catalog(app, vec![version.clone()], true);
+        let local = rows
+            .iter()
+            .find(|row| row.id == "local")
+            .expect("local row");
+        assert!(!local.present);
+        assert!(
+            local
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("CORE_LOCAL_UNAVAILABLE:"))
+        );
         let row = rows
             .iter()
             .find(|row| row.id == format!("app-{version}"))
