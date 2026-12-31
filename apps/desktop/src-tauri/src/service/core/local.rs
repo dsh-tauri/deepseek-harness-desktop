@@ -398,6 +398,23 @@ fn local_core_at(package_dir: PathBuf, uses_pnpm: bool) -> Option<LocalCore> {
     if !bin.is_file() {
         return None;
     }
+    
+    if uses_pnpm && cfg!(target_os = "linux") {
+        let node_modules = package_dir.parent()?.parent()?.join("node_modules");
+        if !node_modules.is_dir() {
+            return None;
+        }
+        let platform_pkg = node_modules.join("node-addon-require-builtin-linux-x64-gnu");
+        if !platform_pkg.is_dir() {
+            log::warn!(
+                "Local pnpm core at {} cannot resolve platform binding package, skipping: {}",
+                package_dir.display(),
+                platform_pkg.display()
+            );
+            return None;
+        }
+    }
+    
     Some(LocalCore {
         package_dir,
         version,
