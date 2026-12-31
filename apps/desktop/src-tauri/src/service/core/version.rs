@@ -480,6 +480,7 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
         .as_ref()
         .map(|core| core.bin.to_string_lossy().into_owned())
         .or_else(|| find_user_dsh_bin(app_handle).map(|bin| bin.to_string_lossy().into_owned()));
+    let local_version = local.as_ref().map(|core| core.version.as_str());
 
     let mut rows: Vec<HarnessCore> = vec![HarnessCore {
         id: "local".to_string(),
@@ -540,6 +541,9 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
     let mut active_rendered = false;
     let delivery = super::directory_core_delivery();
     for version in &versions {
+        if local_version == Some(version.as_str()) {
+            continue;
+        }
         let installed = existing_slot_dir_in(&npm_root, version)
             .filter(|dir| installed_npm_slot(dir, app_handle));
         let slot = installed

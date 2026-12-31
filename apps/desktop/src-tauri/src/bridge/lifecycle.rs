@@ -423,6 +423,12 @@ pub async fn install_dependencies(
     } else {
         let latest = npm::fetch_latest(&app_handle).await;
         let latest_version = latest.as_ref().ok().cloned().flatten();
+        let local_active = core::active_source(&app_handle) == core::CoreSource::Local;
+        let local_version = if local_active {
+            core::active_version(&app_handle)
+        } else {
+            None
+        };
         let preserve_installed = preserve_installed_version(
             installed_version.as_deref(),
             managed_version.as_deref(),
@@ -439,6 +445,12 @@ pub async fn install_dependencies(
             .then(|| latest_version.clone())
             .flatten();
         let need = if preserve_installed.is_some() {
+            false
+        } else if local_active && local_version.as_deref() == target.as_deref() {
+            log::info!(
+                "Matching local core version available, skipping download: {}",
+                target.as_ref().map(|s| s.as_str()).unwrap_or("<unknown>")
+            );
             false
         } else {
             match (&latest, &target) {
