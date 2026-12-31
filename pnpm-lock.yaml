@@ -607,6 +607,9 @@ importers:
       react-dom:
         specifier: catalog:runtime
         version: 19.3.1(react@19.3.1)
+      semver:
+        specifier: catalog:runtime
+        version: 7.8.5
       shiki:
         specifier: catalog:testing
         version: 4.3.1

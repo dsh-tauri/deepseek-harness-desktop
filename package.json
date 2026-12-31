@@ -98,6 +98,7 @@
     "publint": "catalog:cli",
     "react": "catalog:runtime",
     "react-dom": "catalog:runtime",
+    "semver": "catalog:runtime",
     "shiki": "catalog:testing",
     "simple-icons": "catalog:testing",
     "ssh2": "catalog:utils",
