@@ -576,12 +576,21 @@ pub(crate) fn local_core_native_node_paths(core_dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
-fn node_path_resolves(package: &str, node_path: Option<&OsStr>) -> bool {
+fn node_path_resolves(package: &str, node_path: Option<&OsStr>, base_dir: &Path) -> bool {
     let Some(node_path) = node_path else {
         return false;
     };
-    std::env::split_paths(node_path)
-        .any(|dir| !dir.as_os_str().is_empty() && dir.join(package).join("package.json").is_file())
+    std::env::split_paths(node_path).any(|entry| {
+        if entry.as_os_str().is_empty() {
+            return false;
+        }
+        let dir = if entry.is_absolute() {
+            entry
+        } else {
+            base_dir.join(entry)
+        };
+        dir.join(package).join("package.json").is_file()
+    })
 }
 
 fn local_build_binding_available(
@@ -590,38 +599,18 @@ fn local_build_binding_available(
     disabled: bool,
     backend: &str,
 ) -> bool {
-    if disabled || !matches!(backend, "" | "auto" | "napi" | "nodeabi") {
+    // nodeabi 目录带运行时 process.versions.modules，静态探测无法确认 Electron 实际 ABI，
+    // 保守只认与 ABI 无关的 napi-v9，实际导出与 ABI 仍由 loader 校验。
+    if disabled || !matches!(backend, "" | "auto" | "napi") {
         return false;
     }
-    let nodeabi_allowed = backend != "napi";
-    let napi_allowed = backend != "nodeabi";
-    let suffix = format!("-{platform_suffix}");
     package_dirs.iter().any(|package_dir| {
-        let build = package_dir.join("build");
-        let napi = napi_allowed
-            && build
-                .join("napi")
-                .join(format!("napi-v9-{platform_suffix}"))
-                .join("require_builtin.node")
-                .is_file();
-        let nodeabi = nodeabi_allowed
-            && std::fs::read_dir(build.join("nodeabi"))
-                .map(|entries| {
-                    entries.flatten().any(|entry| {
-                        let name = entry.file_name().to_string_lossy().into_owned();
-                        let Some(abi) = name.strip_suffix(&suffix) else {
-                            return false;
-                        };
-                        let Some(module_version) = abi.strip_prefix("node-v") else {
-                            return false;
-                        };
-                        !module_version.is_empty()
-                            && module_version.chars().all(|value| value.is_ascii_digit())
-                            && entry.path().join("require_builtin.node").is_file()
-                    })
-                })
-                .unwrap_or(false);
-        napi || nodeabi
+        package_dir
+            .join("build")
+            .join("napi")
+            .join(format!("napi-v9-{platform_suffix}"))
+            .join("require_builtin.node")
+            .is_file()
     })
 }
 
@@ -689,7 +678,7 @@ fn native_binding_check_with_policy(
         let optional_available = optional_allowed
             && (in_wrapper
                 || cjs_resolves_from(&loader, &package)
-                || node_path_resolves(&package, node_path));
+                || node_path_resolves(&package, node_path, core_dir));
         let local_build =
             local_build_binding_available(&entry_dirs, suffix, local_build_disabled, backend);
         if !optional_available && !local_build {
@@ -1706,14 +1695,14 @@ mod tests {
             .join("node-v149-linux-arm64-gnu");
         std::fs::create_dir_all(&nodeabi_dir).unwrap();
         std::fs::write(nodeabi_dir.join("require_builtin.node"), b"local build").unwrap();
-        assert!(native_binding_check(&package_dir, Some("linux-arm64-gnu"), None).is_ok());
-        assert!(local_build_binding_available(
+        assert!(native_binding_check(&package_dir, Some("linux-arm64-gnu"), None).is_err());
+        assert!(!local_build_binding_available(
             &entry_dirs,
             "linux-arm64-gnu",
             false,
             "auto"
         ));
-        assert!(local_build_binding_available(
+        assert!(!local_build_binding_available(
             &entry_dirs,
             "linux-arm64-gnu",
             false,
@@ -1792,6 +1781,93 @@ mod tests {
                 Some(node_path.as_os_str())
             )
             .is_err()
+        );
+        let relative_platform = package_dir.join("relative_modules").join(platform_name);
+        std::fs::create_dir_all(&relative_platform).unwrap();
+        std::fs::write(
+            relative_platform.join("package.json"),
+            format!(r#"{{"name":"{platform_name}","version":"0.1.10"}}"#),
+        )
+        .unwrap();
+        assert!(
+            native_binding_check(
+                &package_dir,
+                Some("linux-x64-gnu"),
+                Some(std::ffi::OsStr::new("relative_modules")),
+            )
+            .is_ok()
+        );
+        assert!(
+            native_binding_check(
+                &package_dir,
+                Some("linux-arm64-gnu"),
+                Some(std::ffi::OsStr::new("relative_modules")),
+            )
+            .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn relative_node_path_uses_core_working_directory() {
+        #[cfg(windows)]
+        use std::os::windows::process::CommandExt;
+
+        let root = temp_dir("native-relative-cwd");
+        let (package_dir, _) = minimal_pnpm_core(&root);
+        let platform_name = "node-addon-require-builtin-linux-x64-gnu";
+        let relative_platform = package_dir.join("relative_modules").join(platform_name);
+        std::fs::create_dir_all(&relative_platform).unwrap();
+        std::fs::write(
+            relative_platform.join("package.json"),
+            format!(r#"{{"name":"{platform_name}","version":"0.1.10"}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            relative_platform.join("index.js"),
+            "module.exports = { binding: 'linux-x64-gnu' }\n",
+        )
+        .unwrap();
+        assert!(
+            native_binding_check(
+                &package_dir,
+                Some("linux-x64-gnu"),
+                Some(std::ffi::OsStr::new("relative_modules")),
+            )
+            .is_ok()
+        );
+
+        let script = format!("process.stdout.write(require('{platform_name}').binding)");
+        let mut from_core = std::process::Command::new("node");
+        from_core
+            .args(["-e", &script])
+            .current_dir(&package_dir)
+            .env("NODE_PATH", "relative_modules");
+        #[cfg(windows)]
+        {
+            from_core.creation_flags(0x0800_0000);
+        }
+        let output = from_core.output().unwrap();
+        assert!(
+            output.status.success(),
+            "relative NODE_PATH failed from core cwd: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "linux-x64-gnu");
+
+        let mut from_other = std::process::Command::new("node");
+        from_other
+            .args(["-e", &script])
+            .current_dir(&root)
+            .env("NODE_PATH", "relative_modules");
+        #[cfg(windows)]
+        {
+            from_other.creation_flags(0x0800_0000);
+        }
+        let output = from_other.output().unwrap();
+        assert!(
+            !output.status.success(),
+            "relative path must not resolve outside core cwd"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
