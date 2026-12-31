@@ -398,29 +398,115 @@ fn local_core_at(package_dir: PathBuf, uses_pnpm: bool) -> Option<LocalCore> {
     if !bin.is_file() {
         return None;
     }
-    
-    if uses_pnpm && cfg!(target_os = "linux") {
-        let node_modules = package_dir.parent()?.parent()?.join("node_modules");
-        if !node_modules.is_dir() {
-            return None;
-        }
-        let platform_pkg = node_modules.join("node-addon-require-builtin-linux-x64-gnu");
-        if !platform_pkg.is_dir() {
-            log::warn!(
-                "Local pnpm core at {} cannot resolve platform binding package, skipping: {}",
-                package_dir.display(),
-                platform_pkg.display()
-            );
-            return None;
-        }
+    if !local_core_native_binding_resolves(&package_dir) {
+        log::warn!(
+            "Local core at {} cannot resolve native binding package, skipping",
+            package_dir.display()
+        );
+        return None;
     }
-    
     Some(LocalCore {
         package_dir,
         version,
         bin,
         uses_pnpm,
     })
+}
+
+/// 当前平台的原生绑定包后缀（与 `node-addon-native-custom-loader` 的
+/// `platformPackageSuffix()` 一致）；无法识别当前平台时返回 `None`。
+fn native_binding_platform_suffix() -> Option<String> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        "x86" => "ia32",
+        "arm" => "arm",
+        "riscv64" => "riscv64",
+        "loongarch64" => "loong64",
+        _ => return None,
+    };
+    if cfg!(target_os = "linux") {
+        let libc = if Path::new(&format!("/lib/ld-musl-{}.so.1", std::env::consts::ARCH)).exists()
+        {
+            "musl"
+        } else {
+            "gnu"
+        };
+        Some(format!("linux-{arch}-{libc}"))
+    } else if cfg!(target_os = "macos") {
+        Some(format!("darwin-{arch}"))
+    } else if cfg!(windows) {
+        Some(format!("win32-{arch}-msvc"))
+    } else {
+        None
+    }
+}
+
+/// 按 Node 模块解析规则，从 `start` 逐层向上查找 `node_modules/<name>`。
+fn find_node_module(start: &Path, name: &str) -> Option<PathBuf> {
+    let mut dir = Some(start);
+    while let Some(d) = dir {
+        if d.file_name().is_none_or(|n| n != "node_modules") {
+            let candidate = d.join("node_modules").join(name);
+            if candidate.is_dir() {
+                return Some(candidate);
+            }
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// 本地核心的原生绑定包能否在运行时被加载（issue #1867：pnpm 隔离布局下
+/// 平台包落在其他层，`node-addon-native-custom-loader` 的 `require` 必败，
+/// Harness 启动即退出）。
+///
+/// 按加载器的三条候选依次验证（解析起点均为 symlink 解析后的真实目录）：
+/// 1. `node-addon-native-custom-loader` 真实目录向上找到的
+///    `node_modules/node-addon-require-builtin-<suffix>`（npm 平铺布局）；
+/// 2. `node-addon-require-builtin` 真实目录的同级 `<suffix>` 裸后缀目录；
+/// 3. `node-addon-require-builtin/build/<backend>/<abi>-<suffix>/` 本地构建。
+/// 找不到 addon 链（旧版本/合成布局）时返回 `true` 放行，仅在有明确失败
+/// 证据时返回 `false`。
+fn local_core_native_binding_resolves(package_dir: &Path) -> bool {
+    let Some(suffix) = native_binding_platform_suffix() else {
+        return true;
+    };
+    let real_dsh = std::fs::canonicalize(package_dir).unwrap_or_else(|_| package_dir.to_path_buf());
+    let Some(narb) = find_node_module(&real_dsh, "node-addon-require-builtin") else {
+        return true;
+    };
+    let narb_dir = std::fs::canonicalize(&narb).unwrap_or(narb);
+    let platform_pkg = format!("node-addon-require-builtin-{suffix}");
+    if let Some(custom_loader) = find_node_module(&narb_dir, "node-addon-native-custom-loader") {
+        let custom_loader = std::fs::canonicalize(&custom_loader).unwrap_or(custom_loader);
+        if find_node_module(&custom_loader, &platform_pkg).is_some() {
+            return true;
+        }
+    }
+    if let Some(narb_layer) = narb_dir.parent() {
+        if narb_layer.join(&suffix).is_dir() {
+            return true;
+        }
+    }
+    let abi_suffix = format!("-{suffix}");
+    if let Ok(backends) = std::fs::read_dir(narb_dir.join("build")) {
+        for backend in backends.flatten() {
+            if let Ok(abis) = std::fs::read_dir(backend.path()) {
+                for abi in abis.flatten() {
+                    if abi.file_name().to_string_lossy().ends_with(&abi_suffix) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    log::warn!(
+        "Local core native binding {} is not resolvable from {}, skipping local core",
+        platform_pkg,
+        package_dir.display()
+    );
+    false
 }
 
 fn selected_local_core(bins: &[PathBuf], preference: &str) -> Option<LocalCore> {
@@ -1116,6 +1202,86 @@ mod tests {
         assert!(core.uses_pnpm);
         assert_eq!(core.version, "0.3.1");
         assert_eq!(core.package_dir, pnpm_dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_binding_check_accepts_layout_without_addon_chain() {
+        let root = temp_dir("native-binding-plain");
+        let npm_dir = local_package(&root.join("npm"), false, true);
+        let pnpm_dir = local_package(&root.join("pnpm"), true, true);
+        assert!(local_core_at(npm_dir, false).is_some());
+        assert!(local_core_at(pnpm_dir, true).is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_binding_check_rejects_sibling_platform_package_in_pnpm_layer() {
+        let Some(suffix) = native_binding_platform_suffix() else {
+            return;
+        };
+        let root = temp_dir("native-binding-sibling");
+        let package_dir = local_package(&root, true, true);
+        let layer = root.join("global/v11/abc/node_modules");
+        std::fs::create_dir_all(layer.join("node-addon-require-builtin")).unwrap();
+        std::fs::create_dir_all(layer.join(format!("node-addon-require-builtin-{suffix}")))
+            .unwrap();
+        assert!(local_core_at(package_dir, true).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_binding_check_accepts_platform_package_on_custom_loader_chain() {
+        let Some(suffix) = native_binding_platform_suffix() else {
+            return;
+        };
+        let root = temp_dir("native-binding-flat");
+        let package_dir = local_package(&root, false, true);
+        let node_modules = root.join("node_modules");
+        std::fs::create_dir_all(node_modules.join("node-addon-require-builtin")).unwrap();
+        let custom_loader = node_modules.join("node-addon-native-custom-loader");
+        std::fs::create_dir_all(custom_loader.join("lib")).unwrap();
+        std::fs::create_dir_all(node_modules.join(format!("node-addon-require-builtin-{suffix}")))
+            .unwrap();
+        assert!(local_core_at(package_dir, false).is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_binding_check_accepts_local_build_dir() {
+        let Some(suffix) = native_binding_platform_suffix() else {
+            return;
+        };
+        let root = temp_dir("native-binding-local-build");
+        let package_dir = local_package(&root, true, true);
+        let layer = root.join("global/v11/abc/node_modules");
+        std::fs::create_dir_all(
+            layer
+                .join("node-addon-require-builtin")
+                .join("build")
+                .join("napi")
+                .join(format!("napi-v9-{suffix}")),
+        )
+        .unwrap();
+        assert!(local_core_at(package_dir, true).is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_binding_check_rejects_unresolvable_platform_package() {
+        let Some(suffix) = native_binding_platform_suffix() else {
+            return;
+        };
+        let root = temp_dir("native-binding-broken");
+        let package_dir = local_package(&root, true, true);
+        let layer = root.join("global/v11/abc/node_modules");
+        std::fs::create_dir_all(layer.join("node-addon-require-builtin")).unwrap();
+        std::fs::create_dir_all(
+            root.join("global/v11/other/node_modules")
+                .join(format!("node-addon-require-builtin-{suffix}")),
+        )
+        .unwrap();
+        assert!(local_core_at(package_dir, true).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
