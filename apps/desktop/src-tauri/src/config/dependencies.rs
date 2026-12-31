@@ -457,11 +457,24 @@ fn mapped_root_from(
         let entry = entry_relative_from(manifest, key);
         if resolved.exists()
             && super::core_entry_exists(&binary_path_in(&resolved, &entry, key))
+            && preserved_root_supported(manifest, &resolved)
         {
             return Some(resolved);
         }
     }
     None
+}
+
+fn preserved_root_supported(manifest: Option<&manifest::Manifest>, root: &Path) -> bool {
+    let version = super::dsh_version_at(&super::manifest_in(root))
+        .and_then(|value| super::setting::normalize_core_version(&value));
+    let baseline = manifest
+        .map(|manifest| manifest.engines.dsh.minimum.trim())
+        .filter(|minimum| !minimum.is_empty());
+    crate::service::core::core_supports_bundled_plugins(
+        version.as_deref().unwrap_or_default(),
+        baseline,
+    )
 }
 
 fn recorded_dsh_slot<R: Runtime>(app: &AppHandle<R>, deps: &Path) -> Option<PathBuf> {
@@ -603,6 +616,41 @@ mod tests {
         ))
     }
 
+    fn write_core_archive(root: &Path, version: &str) {
+        let package =
+            format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}"}}"#).into_bytes();
+        let json = serde_json::to_vec(&serde_json::json!({"files": {
+            "package.json": {"size": package.len(), "offset": "0"},
+            "node_modules": {"files": {"@deepseek-ai": {"files": {"dsh": {"files": {
+                "package.json": {"size": package.len(), "offset": "0"},
+                "lib": {"files": {"bin.js": {"size": 1, "offset": package.len().to_string()}}}
+            }}}}}}
+        }}))
+        .unwrap();
+        let payload = 4 + json.len() + (4 - json.len() % 4) % 4;
+        let header = payload + 4;
+        let mut bytes = Vec::new();
+        for word in [4u32, header as u32, payload as u32, json.len() as u32] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes.extend_from_slice(&json);
+        bytes.resize(8 + header, 0);
+        bytes.extend_from_slice(&package);
+        bytes.push(b'1');
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(
+            root.join(super::super::runtime::dsh_core_asar_filename()),
+            bytes,
+        )
+        .unwrap();
+    }
+
+    fn raised_baseline() -> String {
+        let floor = manifest::minimum_dsh_version_bundled().unwrap();
+        let parsed = semver::Version::parse(&floor).unwrap();
+        format!("{}.{}.{}", parsed.major, parsed.minor, parsed.patch + 1)
+    }
+
     #[test]
     fn mapping_round_trips_system_and_path_roots() {
         let dir = temp_path("mapping");
@@ -697,9 +745,8 @@ mod tests {
         let deps = deps_root_from(&base, None);
         let default = deps.join("dsh");
         let preserved = deps.join("dsh-preserved");
-        let package = preserved.join("node_modules/@deepseek-ai/dsh");
-        std::fs::create_dir_all(package.join("lib")).unwrap();
-        std::fs::write(package.join("lib/bin.js"), "managed").unwrap();
+        let floor = manifest::minimum_dsh_version_bundled().unwrap();
+        write_core_archive(&preserved, &floor);
         let mut mapping = DependencyMapping::default();
         mapping.set(DEP_DSH, None);
         mapping.set(DEP_DSH_MANAGED, Some(preserved.clone()));
@@ -733,6 +780,68 @@ mod tests {
         assert_eq!(
             active_root_from(&base, &deps, None, Some(&manifest), &mapping, DEP_DSH),
             default
+        );
+    }
+
+    #[test]
+    fn incompatible_preserved_dsh_root_falls_back_to_bundled_core() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("data");
+        let deps = deps_root_from(&base, None);
+        let resources = dir.path().join("resources");
+        let bundled = resources.join("dsh");
+        let floor = manifest::minimum_dsh_version_bundled().unwrap();
+        let baseline = raised_baseline();
+        let manifest = manifest::parse(&format!(
+            r#"{{"engines":{{"dsh":{{"minimum":"{baseline}"}}}}, "dependencies":{{"dsh":{{"managedRoot":"$Resources/dsh","overridable":true}}}}}}"#
+        ))
+        .unwrap();
+        write_core_archive(&bundled, &baseline);
+        let preserved = deps.join("dsh-preserved");
+        write_core_archive(&preserved, &floor);
+        let mut mapping = DependencyMapping::default();
+        mapping.set(DEP_DSH, None);
+        mapping.set(DEP_DSH_MANAGED, Some(preserved.clone()));
+        assert_eq!(
+            active_root_from(
+                &base,
+                &deps,
+                Some(&resources),
+                Some(&manifest),
+                &mapping,
+                DEP_DSH
+            ),
+            bundled
+        );
+
+        write_core_archive(&preserved, &baseline);
+        assert_eq!(
+            active_root_from(
+                &base,
+                &deps,
+                Some(&resources),
+                Some(&manifest),
+                &mapping,
+                DEP_DSH
+            ),
+            preserved
+        );
+
+        let unversioned = deps.join("dsh-unversioned");
+        let package = unversioned.join("node_modules/@deepseek-ai/dsh");
+        std::fs::create_dir_all(package.join("lib")).unwrap();
+        std::fs::write(package.join("lib/bin.js"), "managed").unwrap();
+        mapping.set(DEP_DSH_MANAGED, Some(unversioned));
+        assert_eq!(
+            active_root_from(
+                &base,
+                &deps,
+                Some(&resources),
+                Some(&manifest),
+                &mapping,
+                DEP_DSH
+            ),
+            bundled
         );
     }
 
