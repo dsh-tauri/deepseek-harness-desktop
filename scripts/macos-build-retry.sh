@@ -22,25 +22,54 @@ fi
 
 transient_reason() {
   local log="$1"
+  local sign_result_file="$2"
   if grep -Eq 'NSURLErrorDomain Code=-(1001|1003|1004|1005|1006|1008|1009|1011)|failed to notarize app.*(timed out|The network connection was lost|Internet connection appears to be offline|Could not connect to the server)' "$log"; then
     echo "notarization network failure"
     return 0
   fi
-  if grep -Eqi 'A timestamp was expected but was not found|The timestamp service is not available|unable to communicate with the timestamp service|The timestamp service returned an invalid response' "$log"; then
+  if [ -f "$sign_result_file" ]; then
+    if signing_timestamp_transient "$sign_result_file"; then
+      echo "codesign timestamp service failure"
+      return 0
+    fi
+  elif grep -Eqi 'A timestamp was expected but was not found|The timestamp service is not available|unable to communicate with the timestamp service|The timestamp service returned an invalid response' "$log"; then
     echo "codesign timestamp service failure"
     return 0
   fi
   return 1
 }
 
+signing_timestamp_transient() {
+  local result_file="$1"
+  local status failure_class
+  local parsed
+  parsed="$(node -e '
+    const fs = require("node:fs")
+    try {
+      const result = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+      process.stdout.write(`${result.status || ""}\t${result.failureClass || ""}`)
+    } catch {
+      process.stdout.write("invalid\t")
+    }
+  ' "$result_file" 2>/dev/null || printf 'invalid\t')"
+  IFS=$'\t' read -r status failure_class <<< "$parsed"
+  [ "$status" = "failed" ] && [ "$failure_class" = "transient-timestamp" ]
+}
+
+resolve_path() {
+  node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]).replaceAll("\\", "/"))' "$1"
+}
+
 for (( attempt = 1; attempt <= attempts; attempt++ )); do
   log="${log_prefix}-${attempt}.log"
+  sign_result_file="$(resolve_path "${log_prefix}-${attempt}.sign-result.json")"
+  rm -f "$sign_result_file"
   printf '[macos-build] attempt %d/%d:' "$attempt" "$attempts"
   printf ' %q' "$@"
   printf '\n'
 
   set +e
-  "$@" 2>&1 | tee "$log"
+  MACOS_SIGN_RESULT_FILE="$sign_result_file" "$@" 2>&1 | tee "$log"
   pipeline_status=("${PIPESTATUS[@]}")
   set -e
 
@@ -62,7 +91,7 @@ for (( attempt = 1; attempt <= attempts; attempt++ )); do
 
   echo "[macos-build] attempt $attempt/$attempts failed with exit code $command_status (log: $log)" >&2
 
-  if reason="$(transient_reason "$log")"; then
+  if reason="$(transient_reason "$log" "$sign_result_file")"; then
     if [ "$attempt" -ge "$attempts" ]; then
       echo "::error::[macos-build] $reason persisted after $attempts attempts (exit code $command_status, log: $log)" >&2
       exit "$command_status"
