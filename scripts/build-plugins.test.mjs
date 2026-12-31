@@ -142,7 +142,7 @@ it('removes nested copies of bundled plugins that would shadow the top-level cop
   const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
   roots.push(root)
   mkdirSync(join(root, 'dsh-taiwind'), { recursive: true })
-  writeFileSync(join(root, 'dsh-taiwind/package.json'), JSON.stringify({ name: 'dsh-taiwind', main: 'index.js' }))
+  writeFileSync(join(root, 'dsh-taiwind/package.json'), JSON.stringify({ name: 'dsh-taiwind', version: '0.5.0', main: 'index.js' }))
   writeFileSync(join(root, 'dsh-taiwind/index.js'), 'export const version = "0.5.0"\n')
   mkdirSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'), { recursive: true })
   writeFileSync(join(root, 'dsh-unified-provider/package.json'), JSON.stringify({
@@ -153,6 +153,7 @@ it('removes nested copies of bundled plugins that would shadow the top-level cop
   writeFileSync(join(root, 'dsh-unified-provider/index.js'), 'export const provider = true\n')
   writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/package.json'), JSON.stringify({
     name: 'dsh-taiwind',
+    version: '0.4.1',
     main: 'index.js',
   }))
   writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/index.js'), 'export const version = "0.4.1"\n')
@@ -168,6 +169,46 @@ it('removes nested copies of bundled plugins that would shadow the top-level cop
   expect(existsSync(join(root, 'dsh-taiwind/index.js'))).toBe(true)
   expect(existsSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'))).toBe(false)
   expect(existsSync(join(root, 'dsh-unified-provider/node_modules/local-helper/index.js'))).toBe(true)
+})
+
+it('rejects a top-level bundled plugin that does not satisfy a declared dependency range', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'dsh-taiwind'), { recursive: true })
+  writeFileSync(join(root, 'dsh-taiwind/package.json'), JSON.stringify({ name: 'dsh-taiwind', version: '0.4.1', main: 'index.js' }))
+  writeFileSync(join(root, 'dsh-taiwind/index.js'), 'export const version = "0.4.1"\n')
+  mkdirSync(join(root, 'dsh-unified-provider/dist'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/package.json'), JSON.stringify({
+    name: 'dsh-unified-provider',
+    version: '0.2.0',
+    main: 'dist/index.js',
+    dependencies: { 'dsh-taiwind': '^0.5.0' },
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/dist/index.js'), 'import "dsh-taiwind"\nexport const provider = true\n')
+  mkdirSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/package.json'), JSON.stringify({
+    name: 'dsh-taiwind',
+    version: '0.5.0',
+    main: 'index.js',
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/index.js'), 'export const version = "0.5.0"\n')
+
+  expect(() => pruneDeployment(root, ['dsh-taiwind', 'dsh-unified-provider'])).toThrow(
+    'PLUGIN_DEPLOY_VERSION_MISMATCH: dsh-unified-provider -> dsh-taiwind@0.4.1 does not satisfy ^0.5.0',
+  )
+  expect(existsSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'))).toBe(false)
+})
+
+it('accepts a workspace protocol range resolved to the top-level bundled plugin', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  for (const [name, dependencies] of [['plugin-alpha', {}], ['plugin-beta', { 'plugin-alpha': 'workspace:*' }]]) {
+    mkdirSync(join(root, name, 'dist'), { recursive: true })
+    writeFileSync(join(root, name, 'package.json'), JSON.stringify({ name, version: '1.0.0', main: 'dist/index.js', dependencies }))
+    writeFileSync(join(root, name, 'dist/index.js'), 'export const ready = true\n')
+  }
+
+  expect(() => pruneDeployment(root, ['plugin-alpha', 'plugin-beta'])).not.toThrow()
 })
 
 it('rejects a consumed subpath export whose target is missing', () => {
