@@ -225,6 +225,7 @@ fn local_update_isolation_child() {
         format!(r#"{{"name":"@deepseek-ai/dsh","version":"{local_version}"}}"#),
     )
     .unwrap();
+    write_test_native_binding(&package);
     let managed = config::get_dsh_install_path(app.handle());
     assert!(managed.starts_with(&scratch));
     let managed_manifest = if case == "unsupported-app" {

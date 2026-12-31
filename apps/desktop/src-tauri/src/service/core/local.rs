@@ -6,6 +6,7 @@
 use crate::service::cli;
 use crate::{AppHandle, config};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 #[cfg(unix)]
 use tauri::Manager;
 use tauri::Runtime;
@@ -438,15 +439,73 @@ fn cjs_resolves_from(package_dir: &Path, name: &str) -> bool {
     })
 }
 
-/// pnpm 隔离布局下平台原生包所在 `node_modules` 目录。
-///
-/// pnpm 把平台包放在 `node-addon-require-builtin`（或其 peer 承载层）的虚拟
-/// store 目录，而 loader 按自身真实路径解析时逐级向上找不到平台包（issue #1867）。
-/// 只有常规 Node 解析确实找不到平台包时才返回对应目录；npm 平铺布局不受影响。
-pub(crate) fn local_core_native_node_paths(core_dir: &Path) -> Vec<PathBuf> {
+fn native_platform_suffix() -> Option<String> {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        "x86" => "ia32",
+        "arm" => "arm",
+        _ => return None,
+    };
+    match std::env::consts::OS {
+        "linux" => Some(format!(
+            "linux-{arch}-{}",
+            if cfg!(target_env = "musl") {
+                "musl"
+            } else {
+                "gnu"
+            }
+        )),
+        "macos" => Some(format!("darwin-{arch}")),
+        "windows" => Some(format!("win32-{arch}-msvc")),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn write_test_native_entries(wrapper: &Path) {
+    for name in [
+        "node-addon-require-builtin",
+        "node-addon-native-custom-loader",
+    ] {
+        let dir = wrapper.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            format!(r#"{{"name":"{name}","version":"0.1.10"}}"#),
+        )
+        .unwrap();
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn write_test_native_binding_in(wrapper: &Path, platform_suffix: &str) {
+    write_test_native_entries(wrapper);
+    let platform = format!("node-addon-require-builtin-{platform_suffix}");
+    let dir = wrapper.join(&platform);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("package.json"),
+        format!(r#"{{"name":"{platform}","version":"0.1.10"}}"#),
+    )
+    .unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn write_test_native_binding(package_dir: &Path) {
+    let Some(suffix) = native_platform_suffix() else {
+        return;
+    };
+    let Some(wrapper) = package_wrapper_node_modules(package_dir) else {
+        return;
+    };
+    write_test_native_binding_in(&wrapper, &suffix);
+}
+
+fn native_binding_discovery(core_dir: &Path) -> (Option<PathBuf>, Vec<PathBuf>) {
     let core_dir = resolved_package_dir(core_dir);
     let Some(core_modules) = package_wrapper_node_modules(&core_dir) else {
-        return Vec::new();
+        return (None, Vec::new());
     };
 
     let mut packages = Vec::new();
@@ -486,14 +545,23 @@ pub(crate) fn local_core_native_node_paths(core_dir: &Path) -> Vec<PathBuf> {
         wrappers.push(core_modules);
     }
 
-    let Some(loader) = wrappers
+    let loader = wrappers
         .iter()
         .find_map(|wrapper| package_dir_in(wrapper, "node-addon-native-custom-loader"))
-        .map(|package| resolved_package_dir(&package))
-    else {
+        .map(|package| resolved_package_dir(&package));
+    (loader, wrappers)
+}
+
+/// pnpm 隔离布局下平台原生包所在 `node_modules` 目录。
+///
+/// pnpm 把平台包放在 `node-addon-require-builtin`（或其 peer 承载层）的虚拟
+/// store 目录，而 loader 按自身真实路径解析时逐级向上找不到平台包（issue #1867）。
+/// 只有常规 Node 解析确实找不到平台包时才返回对应目录；npm 平铺布局不受影响。
+pub(crate) fn local_core_native_node_paths(core_dir: &Path) -> Vec<PathBuf> {
+    let (loader, wrappers) = native_binding_discovery(core_dir);
+    let Some(loader) = loader else {
         return Vec::new();
     };
-
     let mut paths = Vec::new();
     for wrapper in wrappers {
         let names = native_platform_package_names(&wrapper);
@@ -505,6 +573,49 @@ pub(crate) fn local_core_native_node_paths(core_dir: &Path) -> Vec<PathBuf> {
         }
     }
     paths
+}
+
+fn native_binding_check(core_dir: &Path, platform_suffix: Option<&str>) -> Result<(), String> {
+    let (loader, wrappers) = native_binding_discovery(core_dir);
+    let mut required_entries = Vec::new();
+    for entry in NATIVE_ENTRY_PACKAGES {
+        if wrappers
+            .iter()
+            .any(|wrapper| package_dir_in(wrapper, entry).is_some())
+        {
+            required_entries.push(*entry);
+        }
+    }
+    if required_entries.is_empty() {
+        return Ok(());
+    }
+    let Some(loader) = loader else {
+        return Err(format!(
+            "native loader package node-addon-native-custom-loader is missing (required by {})",
+            required_entries.join(", ")
+        ));
+    };
+    let Some(suffix) = platform_suffix else {
+        return Ok(());
+    };
+    let mut missing = Vec::new();
+    for entry in required_entries {
+        let package = format!("{entry}-{suffix}");
+        let in_wrapper = wrappers
+            .iter()
+            .any(|wrapper| package_dir_in(wrapper, &package).is_some());
+        if !in_wrapper && !cjs_resolves_from(&loader, &package) {
+            missing.push(package);
+        }
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "native binding package missing for this platform: {}",
+            missing.join(", ")
+        ))
+    }
 }
 
 /// 读取包目录 package.json 的 version 字段
@@ -521,6 +632,19 @@ fn local_core_at(package_dir: PathBuf, uses_pnpm: bool) -> Option<LocalCore> {
     let bin = package_dir.join("lib").join("bin.js");
     if !bin.is_file() {
         return None;
+    }
+    if uses_pnpm {
+        let suffix = native_platform_suffix();
+        if let Err(reason) = native_binding_check(&package_dir, suffix.as_deref()) {
+            static WARNED: OnceLock<()> = OnceLock::new();
+            if WARNED.set(()).is_ok() {
+                log::warn!(
+                    "CORE_LOCAL_NATIVE_BINDING_UNAVAILABLE: local core {version} at {} is ignored: {reason}; reinstall it with `pnpm add -g @deepseek-ai/dsh@{version}` (do not skip optional dependencies) or switch to a managed core",
+                    package_dir.display(),
+                );
+            }
+            return None;
+        }
     }
     Some(LocalCore {
         package_dir,
@@ -1135,6 +1259,7 @@ mod tests {
         if complete {
             std::fs::create_dir_all(package_dir.join("lib")).unwrap();
             std::fs::write(package_dir.join("lib").join("bin.js"), "").unwrap();
+            write_test_native_binding(package_dir);
         }
     }
 
@@ -1303,25 +1428,39 @@ mod tests {
         slot_package
     }
 
-    fn write_links_core(store: &Path) -> (PathBuf, PathBuf) {
-        let platform_name = "node-addon-require-builtin-linux-x64-gnu";
+    fn write_links_core(
+        store: &Path,
+        platform_suffix: &str,
+        with_platform: bool,
+    ) -> (PathBuf, PathBuf) {
+        let platform_name = format!("node-addon-require-builtin-{platform_suffix}");
         let loader_wrapper = make_links_package(
             store,
             "node-addon-native-custom-loader",
             "0.1.10",
             "hash-loader",
         );
-        let platform_wrapper = make_links_package(store, platform_name, "0.1.10", "hash-platform");
+        std::fs::write(
+            loader_wrapper
+                .join("node-addon-native-custom-loader")
+                .join("lib")
+                .join("index.js"),
+            format!("module.exports = require('{platform_name}')\n"),
+        )
+        .unwrap();
+        let platform_wrapper = make_links_package(store, &platform_name, "0.1.10", "hash-platform");
         let rb_wrapper =
             make_links_package(store, "node-addon-require-builtin", "0.1.10", "hash-rb");
         create_dir_link(
             &loader_wrapper.join("node-addon-native-custom-loader"),
             &rb_wrapper.join("node-addon-native-custom-loader"),
         );
-        create_dir_link(
-            &platform_wrapper.join(platform_name),
-            &rb_wrapper.join(platform_name),
-        );
+        if with_platform {
+            create_dir_link(
+                &platform_wrapper.join(&platform_name),
+                &rb_wrapper.join(&platform_name),
+            );
+        }
         let dsh_wrapper = store
             .join("@deepseek-ai")
             .join("dsh")
@@ -1341,28 +1480,90 @@ mod tests {
     fn pnpm_links_layout_finds_platform_binding_wrapper() {
         let root = temp_dir("native-links");
         let store = root.join("store").join("v11").join("links");
-        let (dsh_package, rb_wrapper) = write_links_core(&store);
+        let (dsh_package, rb_wrapper) = write_links_core(&store, "linux-x64-gnu", true);
         let slot_package = link_slot_package(&root, &dsh_package);
 
         let paths = local_core_native_node_paths(&slot_package);
         assert_eq!(paths, vec![dunce::canonicalize(&rb_wrapper).unwrap()]);
+        assert!(native_binding_check(&slot_package, Some("linux-x64-gnu")).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn native_binding_check_matches_runtime_platform_without_x64_hardcoding() {
+        let root = temp_dir("native-arm64");
+        let store = root.join("store").join("v11").join("links");
+        let (dsh_package, _) = write_links_core(&store, "linux-arm64-gnu", true);
+        let slot_package = link_slot_package(&root, &dsh_package);
+
+        assert!(native_binding_check(&slot_package, Some("linux-arm64-gnu")).is_ok());
+        let error = native_binding_check(&slot_package, Some("linux-x64-gnu")).unwrap_err();
+        assert!(
+            error.contains("node-addon-require-builtin-linux-x64-gnu"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pnpm_core_without_platform_binding_is_skipped_until_repaired() {
+        let root = temp_dir("native-missing");
+        let prefix = root.join("pnpm");
+        let package_dir = prefix
+            .join("global")
+            .join("v11")
+            .join("abc")
+            .join("node_modules")
+            .join("@deepseek-ai")
+            .join("dsh");
+        std::fs::create_dir_all(package_dir.join("lib")).unwrap();
+        std::fs::write(
+            package_dir.join("package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.4.0-rc.1"}"#,
+        )
+        .unwrap();
+        std::fs::write(package_dir.join("lib").join("bin.js"), "// dsh\n").unwrap();
+        let bin = write_foreign_dsh(&prefix.join("bin"));
+        let wrapper = package_wrapper_node_modules(&package_dir).unwrap();
+        write_test_native_entries(&wrapper);
+
+        assert!(selected_local_core(&[bin.clone()], config::PACKAGE_MANAGER_PNPM).is_none());
+        let error = native_binding_check(&package_dir, native_platform_suffix().as_deref())
+            .expect_err("missing platform package must be rejected");
+        assert!(error.contains("node-addon-require-builtin-"), "{error}");
+        assert!(
+            error.contains(&native_platform_suffix().unwrap()),
+            "{error}"
+        );
+
+        write_test_native_binding_in(&wrapper, &native_platform_suffix().unwrap());
+        let selected = selected_local_core(&[bin], config::PACKAGE_MANAGER_PNPM).unwrap();
+        assert_eq!(selected.version, "0.4.0-rc.1");
+        assert!(selected.uses_pnpm);
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn computed_node_path_lets_loader_require_platform_binding() {
+        #[cfg(windows)]
+        use std::os::windows::process::CommandExt;
+
         let root = temp_dir("native-node-resolution");
         let store = root.join("store").join("v11").join("links");
-        let (dsh_package, rb_wrapper) = write_links_core(&store);
+        let (dsh_package, rb_wrapper) = write_links_core(&store, "linux-x64-gnu", true);
         let slot_package = link_slot_package(&root, &dsh_package);
         let loader_entry = rb_wrapper.join("node-addon-native-custom-loader");
         let script = "process.stdout.write(require(process.argv[1]).binding)";
 
-        let without = std::process::Command::new("node")
+        let mut without = std::process::Command::new("node");
+        without
             .args(["-e", script, loader_entry.to_str().unwrap()])
-            .env_remove("NODE_PATH")
-            .output()
-            .unwrap();
+            .env_remove("NODE_PATH");
+        #[cfg(windows)]
+        {
+            without.creation_flags(0x0800_0000);
+        }
+        let without = without.output().unwrap();
         assert!(
             !without.status.success(),
             "isolated fixture must fail without NODE_PATH"
@@ -1370,11 +1571,14 @@ mod tests {
 
         let paths = local_core_native_node_paths(&slot_package);
         let node_path = std::env::join_paths(&paths).unwrap();
-        let with = std::process::Command::new("node")
-            .args(["-e", script, loader_entry.to_str().unwrap()])
-            .env("NODE_PATH", &node_path)
-            .output()
-            .unwrap();
+        let mut with = std::process::Command::new("node");
+        with.args(["-e", script, loader_entry.to_str().unwrap()])
+            .env("NODE_PATH", &node_path);
+        #[cfg(windows)]
+        {
+            with.creation_flags(0x0800_0000);
+        }
+        let with = with.output().unwrap();
         assert!(
             with.status.success(),
             "node resolution failed with NODE_PATH: {}",

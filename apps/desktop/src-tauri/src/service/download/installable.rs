@@ -203,6 +203,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(package.join("lib/bin.js"), "local entry").unwrap();
+        crate::service::core::write_test_native_binding(&package);
         let user_pnpm = scratch.join("user-bin").join(if cfg!(windows) {
             "pnpm.cmd"
         } else {
