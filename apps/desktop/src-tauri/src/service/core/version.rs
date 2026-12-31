@@ -541,9 +541,6 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
     let mut active_rendered = false;
     let delivery = super::directory_core_delivery();
     for version in &versions {
-        if local_version == Some(version.as_str()) {
-            continue;
-        }
         let installed = existing_slot_dir_in(&npm_root, version)
             .filter(|dir| installed_npm_slot(dir, app_handle));
         let slot = installed
@@ -553,6 +550,9 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
             npm_running && recorded.as_deref() == Some(version.as_str()) && installed.is_some();
         if is_active {
             active_rendered = true;
+        }
+        if local_version == Some(version.as_str()) && installed.is_none() {
+            continue;
         }
         let removable = installed.is_some() && !is_active;
         let shown = if is_active { installed.as_ref() } else { slot };
