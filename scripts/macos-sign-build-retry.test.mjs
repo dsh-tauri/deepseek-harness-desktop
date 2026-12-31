@@ -13,6 +13,7 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 const TIMESTAMP_MISSING = '/tmp/app/Helper: A timestamp was expected but was not found.\nError: CommandFailed { command: "codesign", error: Custom { kind: Other, error: "failed to sign app" } }\n'
 const NOTARY_REJECTED = 'failed to notarize app: Error: HTTPError(statusCode: 403, error: Forbidden: The binary is not signed with a valid Developer ID certificate.)'
+const NOTARY_TIMEOUT = 'failed to notarize app: Error: Error Domain=NSURLErrorDomain Code=-1001 "The request timed out."'
 const SIGNATURE_INVALID = 'resource signature verification failed: /tmp/app/Helper\nError: CommandFailed { command: "codesign", error: Custom { kind: Other, error: "failed to sign app" } }'
 const RESULT_PREFIX = '[macos-sign-result] '
 
@@ -102,6 +103,7 @@ function run(case_, env = {}) {
       MACOS_BUILD_LOG_PREFIX: 'tauri-build',
       ...env,
     },
+    maxBuffer: 16 * 1024 * 1024,
   })
 }
 
@@ -235,4 +237,28 @@ it('recovers on a later build attempt after a recovered signing failure followed
   expect(buildLog(case_, 2)).toContain('fake build completed')
   expect(signResult(case_, 1)).toMatchObject({ status: 'success', attempt: 2 })
   expect(signResult(case_, 2)).toMatchObject({ status: 'success', attempt: 1 })
+})
+
+it('keeps notary network failures retryable when large trailing output follows the signing marker', () => {
+  const case_ = scenarioCase({
+    signFailures: [],
+    afterSign: { code: 1, stderr: `${NOTARY_TIMEOUT}\n${'x'.repeat(1_000_000)}` },
+  })
+  const result = run(case_, { MACOS_BUILD_ATTEMPTS: '2' })
+  expect(result.status).toBe(1)
+  expect(readCount(case_, 'build-attempts')).toBe('2')
+  expect(result.stderr).toContain('notarization network failure on attempt 1/2')
+  expect(result.stderr).toContain('notarization network failure persisted after 2 attempts (exit code 1')
+})
+
+it('keeps codesign timestamp failures retryable when large trailing output follows the signing marker', () => {
+  const case_ = scenarioCase({
+    signFailures: [],
+    afterSign: { code: 65, stderr: `Tauri bundler codesign failed:\n${TIMESTAMP_MISSING}\n${'x'.repeat(1_000_000)}` },
+  })
+  const result = run(case_, { MACOS_BUILD_ATTEMPTS: '2' })
+  expect(result.status).toBe(65)
+  expect(readCount(case_, 'build-attempts')).toBe('2')
+  expect(result.stderr).toContain('codesign timestamp service failure on attempt 1/2')
+  expect(result.stderr).toContain('codesign timestamp service failure persisted after 2 attempts (exit code 65')
 })

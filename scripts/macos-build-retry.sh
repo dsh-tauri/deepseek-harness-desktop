@@ -38,11 +38,11 @@ transient_reason() {
       return 1
     fi
     if [ "$status" = "success" ]; then
-      if tail -n "+$((marker_number + 1))" "$log" | grep -Eq 'NSURLErrorDomain Code=-(1001|1003|1004|1005|1006|1008|1009|1011)|failed to notarize app.*(timed out|The network connection was lost|Internet connection appears to be offline|Could not connect to the server)' >/dev/null; then
+      if grep -Eq 'NSURLErrorDomain Code=-(1001|1003|1004|1005|1006|1008|1009|1011)|failed to notarize app.*(timed out|The network connection was lost|Internet connection appears to be offline|Could not connect to the server)' < <(tail -n "+$((marker_number + 1))" "$log"); then
         echo "notarization network failure"
         return 0
       fi
-      if tail -n "+$((marker_number + 1))" "$log" | grep -Eqi 'A timestamp was expected but was not found|The timestamp service is not available|unable to communicate with the timestamp service|The timestamp service returned an invalid response' >/dev/null; then
+      if grep -Eqi 'A timestamp was expected but was not found|The timestamp service is not available|unable to communicate with the timestamp service|The timestamp service returned an invalid response' < <(tail -n "+$((marker_number + 1))" "$log"); then
         echo "codesign timestamp service failure"
         return 0
       fi
@@ -54,8 +54,8 @@ transient_reason() {
     return 0
   fi
   if grep -Eqi 'A timestamp was expected but was not found|The timestamp service is not available|unable to communicate with the timestamp service|The timestamp service returned an invalid response' "$log"; then
-      echo "codesign timestamp service failure"
-      return 0
+    echo "codesign timestamp service failure"
+    return 0
   fi
   return 1
 }
