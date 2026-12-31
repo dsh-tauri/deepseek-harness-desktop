@@ -138,6 +138,38 @@ it('tolerates stale subpath exports on a transitive dependency', () => {
   expect(existsSync(join(root, 'model-bank/dist/index.mjs'))).toBe(true)
 })
 
+it('removes nested copies of bundled plugins that would shadow the top-level copy', () => {
+  const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
+  roots.push(root)
+  mkdirSync(join(root, 'dsh-taiwind'), { recursive: true })
+  writeFileSync(join(root, 'dsh-taiwind/package.json'), JSON.stringify({ name: 'dsh-taiwind', main: 'index.js' }))
+  writeFileSync(join(root, 'dsh-taiwind/index.js'), 'export const version = "0.5.0"\n')
+  mkdirSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/package.json'), JSON.stringify({
+    name: 'dsh-unified-provider',
+    main: 'index.js',
+    dependencies: { 'dsh-taiwind': '^0.5.0', 'local-helper': '1.0.0' },
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/index.js'), 'export const provider = true\n')
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/package.json'), JSON.stringify({
+    name: 'dsh-taiwind',
+    main: 'index.js',
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind/index.js'), 'export const version = "0.4.1"\n')
+  mkdirSync(join(root, 'dsh-unified-provider/node_modules/local-helper'), { recursive: true })
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/local-helper/package.json'), JSON.stringify({
+    name: 'local-helper',
+    main: 'index.js',
+  }))
+  writeFileSync(join(root, 'dsh-unified-provider/node_modules/local-helper/index.js'), 'export const helper = true\n')
+
+  pruneDeployment(root, ['dsh-taiwind', 'dsh-unified-provider'])
+
+  expect(existsSync(join(root, 'dsh-taiwind/index.js'))).toBe(true)
+  expect(existsSync(join(root, 'dsh-unified-provider/node_modules/dsh-taiwind'))).toBe(false)
+  expect(existsSync(join(root, 'dsh-unified-provider/node_modules/local-helper/index.js'))).toBe(true)
+})
+
 it('rejects a consumed subpath export whose target is missing', () => {
   const root = mkdtempSync(join(tmpdir(), 'plugin-deploy-'))
   roots.push(root)
