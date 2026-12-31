@@ -734,7 +734,7 @@ pub async fn set_active<R: tauri::Runtime>(
             setting.active_core = Some(CoreSource::Local.as_str().to_string());
         });
         // 映射表记录「该依赖由系统环境满足」（`null`），与清单的 `Path | null` 语义一致。
-        config::dependencies::record(app_handle, config::dependencies::DEP_DSH, None);
+        config::dependencies::record_dsh_system(app_handle);
     } else if id == BUNDLED_CORE_ID {
         // 切回随包内核：它始终在安装目录里，只需把 dsh 依赖根指回去。
         let Some(bundled) = config::dependencies::bundled_core_dir(app_handle) else {

@@ -37,6 +37,8 @@ pub const DEP_NPM: &str = "npm";
 pub const DEP_PNPM: &str = "pnpm";
 pub const DEP_DSH: &str = "dsh";
 pub const DEP_GIT: &str = "git";
+/// Local 生效时 `dsh` 映射写 `null`，这里独立保留已安装的托管根供回退 App 时复用。
+pub const DEP_DSH_MANAGED: &str = "dsh_managed";
 
 /// 读-改-写映射表的进程内互斥：多处（安装、检测、核心切换）都会写同一文件
 static MAPPING_LOCK: Mutex<()> = Mutex::new(());
@@ -235,6 +237,27 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, key: &str, value: Option<PathBuf>)
     }
 }
 
+/// 记录 dsh 由系统（本地）核心满足，同时保留可用的托管核心根供本地核心失效后回退。
+pub fn record_dsh_system<R: Runtime>(app: &AppHandle<R>) {
+    let managed = active_root(app, DEP_DSH);
+    let has_managed_entry = super::core_entry_exists(&binary_path_at(app, &managed, DEP_DSH));
+    let _guard = MAPPING_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let current = read_mapping(app);
+    let mut next = current.clone();
+    next.set(DEP_DSH, None);
+    if has_managed_entry {
+        next.set(DEP_DSH_MANAGED, Some(managed));
+    }
+    if next.0 == current.0 {
+        return;
+    }
+    if let Err(error) = write_mapping(app, &next) {
+        log::warn!("DEPENDENCY_MAPPING_RECORD_FAILED: {DEP_DSH}: {error}");
+    }
+}
+
 /// 移除不再使用的依赖映射键（例如已废弃的独立 Node 运行时）。
 pub fn remove<R: Runtime>(app: &AppHandle<R>, key: &str) {
     let _guard = MAPPING_LOCK
@@ -358,10 +381,37 @@ pub fn active_root<R: Runtime>(app: &AppHandle<R>, key: &str) -> PathBuf {
     let deps = deps_root(app);
     let resources = manifest::resource_root(app);
     let mapping = read_mapping(app);
-    manifest::with_manifest(app, |manifest| {
-        active_root_from(&base, &deps, resources.as_deref(), Some(manifest), &mapping, key)
+    let (overridable, mapped) = manifest::with_manifest(app, |manifest| {
+        (
+            is_overridable(Some(manifest), key),
+            mapped_root_from(
+                &base,
+                resources.as_deref(),
+                Some(manifest),
+                &mapping,
+                key,
+            ),
+        )
     })
-    .unwrap_or_else(|| active_root_from(&base, &deps, resources.as_deref(), None, &mapping, key))
+    .unwrap_or_else(|| {
+        (
+            true,
+            mapped_root_from(&base, resources.as_deref(), None, &mapping, key),
+        )
+    });
+    if let Some(root) = mapped {
+        return root;
+    }
+    if key == DEP_DSH
+        && overridable
+        && let Some(slot) = recorded_dsh_slot(app, &deps)
+    {
+        return slot;
+    }
+    manifest::with_manifest(app, |manifest| {
+        managed_root_from(&base, &deps, resources.as_deref(), Some(manifest), key)
+    })
+    .unwrap_or_else(|| managed_root_from(&base, &deps, resources.as_deref(), None, key))
 }
 
 pub(crate) fn active_root_from(
@@ -372,17 +422,81 @@ pub(crate) fn active_root_from(
     mapping: &DependencyMapping,
     key: &str,
 ) -> PathBuf {
-    let overridable = manifest
+    mapped_root_from(base, resources, manifest, mapping, key)
+        .unwrap_or_else(|| managed_root_from(base, deps, resources, manifest, key))
+}
+
+fn is_overridable(manifest: Option<&manifest::Manifest>, key: &str) -> bool {
+    manifest
         .and_then(|manifest| manifest.dependencies.get(key))
-        .is_none_or(|spec| spec.overridable);
-    if overridable && let Some(Some(recorded)) = mapping.get(key) {
+        .is_none_or(|spec| spec.overridable)
+}
+
+fn mapped_root_from(
+    base: &Path,
+    resources: Option<&Path>,
+    manifest: Option<&manifest::Manifest>,
+    mapping: &DependencyMapping,
+    key: &str,
+) -> Option<PathBuf> {
+    if !is_overridable(manifest, key) {
+        return None;
+    }
+    if let Some(Some(recorded)) = mapping.get(key) {
         let resolved =
             manifest::resolve_location_from(base, resources, &recorded.to_string_lossy());
         if resolved.exists() {
-            return resolved;
+            return Some(resolved);
         }
     }
-    managed_root_from(base, deps, resources, manifest, key)
+    if key == DEP_DSH
+        && let Some(Some(recorded)) = mapping.get(DEP_DSH_MANAGED)
+    {
+        let resolved =
+            manifest::resolve_location_from(base, resources, &recorded.to_string_lossy());
+        let entry = entry_relative_from(manifest, key);
+        if resolved.exists()
+            && super::core_entry_exists(&binary_path_in(&resolved, &entry, key))
+        {
+            return Some(resolved);
+        }
+    }
+    None
+}
+
+fn recorded_dsh_slot<R: Runtime>(app: &AppHandle<R>, deps: &Path) -> Option<PathBuf> {
+    let setting = super::setting::get_store_dat_setting(app);
+    let baseline = manifest::minimum_dsh_version(app);
+    if setting.core_asar {
+        let tag = setting.dsh_pkg_tag.as_deref()?;
+        crate::service::fs_guard::validate_id(tag).ok()?;
+        let slot = deps.join(tag);
+        let version = super::dsh_version_at(&super::manifest_in(&slot))
+            .and_then(|value| super::setting::normalize_core_version(&value))
+            .or_else(|| super::setting::normalize_core_version(tag));
+        let supported = crate::service::core::core_supports_bundled_plugins(
+            version.as_deref().unwrap_or_default(),
+            baseline.as_deref(),
+        );
+        return (super::core_archive_in(&slot).is_some()
+            && super::core_entry_exists(&binary_path_at(app, &slot, DEP_DSH))
+            && supported)
+            .then_some(slot);
+    }
+    let version = setting
+        .dsh_core_version
+        .as_deref()
+        .and_then(super::setting::normalize_core_version)?;
+    let slot = npm_deps_root_from(deps).join(&version);
+    let manifest_version = super::dsh_version_at(&super::manifest_in(&slot))
+        .and_then(|value| super::setting::normalize_core_version(&value));
+    let supported =
+        crate::service::core::core_supports_bundled_plugins(&version, baseline.as_deref());
+    (manifest_version.as_deref() == Some(version.as_str())
+        && super::core_archive_in(&slot).is_none()
+        && super::core_entry_exists(&binary_path_at(app, &slot, DEP_DSH))
+        && supported)
+        .then_some(slot)
 }
 
 /// 随包资源构建的随包核心根（`$Resources/dsh`）；非随包构建为 None。
@@ -573,6 +687,52 @@ mod tests {
         assert_eq!(
             entry_relative_from(None, DEP_PNPM),
             PathBuf::from("bin").join("pnpm.cjs")
+        );
+    }
+
+    #[test]
+    fn preserved_dsh_root_is_used_when_mapping_is_system_or_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("data");
+        let deps = deps_root_from(&base, None);
+        let default = deps.join("dsh");
+        let preserved = deps.join("dsh-preserved");
+        let package = preserved.join("node_modules/@deepseek-ai/dsh");
+        std::fs::create_dir_all(package.join("lib")).unwrap();
+        std::fs::write(package.join("lib/bin.js"), "managed").unwrap();
+        let mut mapping = DependencyMapping::default();
+        mapping.set(DEP_DSH, None);
+        mapping.set(DEP_DSH_MANAGED, Some(preserved.clone()));
+        assert_eq!(
+            active_root_from(&base, &deps, None, None, &mapping, DEP_DSH),
+            preserved
+        );
+        let explicit = deps.join("explicit");
+        std::fs::create_dir_all(&explicit).unwrap();
+        mapping.set(DEP_DSH, Some(explicit.clone()));
+        assert_eq!(
+            active_root_from(&base, &deps, None, None, &mapping, DEP_DSH),
+            explicit
+        );
+        let mut invalid = DependencyMapping::default();
+        invalid.set(DEP_DSH_MANAGED, Some(deps.join("missing")));
+        assert_eq!(
+            active_root_from(&base, &deps, None, None, &invalid, DEP_DSH),
+            default
+        );
+        let empty = deps.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        invalid.set(DEP_DSH_MANAGED, Some(empty));
+        assert_eq!(
+            active_root_from(&base, &deps, None, None, &invalid, DEP_DSH),
+            default
+        );
+        let manifest =
+            manifest::parse(r#"{"dependencies":{"dsh":{"overridable":false}}}"#).unwrap();
+        mapping.set(DEP_DSH, None);
+        assert_eq!(
+            active_root_from(&base, &deps, None, Some(&manifest), &mapping, DEP_DSH),
+            default
         );
     }
 
