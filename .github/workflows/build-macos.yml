@@ -46,9 +46,11 @@ jobs:
         include:
           - id: macos-aarch64
             target: aarch64-apple-darwin
+            arch: arm64
             runner: macos-26
           - id: macos-x86_64
             target: x86_64-apple-darwin
+            arch: x64
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
     # 60 分钟在冷 Rust 缓存下不够：intel runner 编译依赖树单步就要 45 分钟以上，
@@ -100,6 +102,10 @@ jobs:
       - name: Install frontend dependencies
         if: steps.check.outputs.should_run == 'true'
         run: pnpm install --frozen-lockfile
+
+      - name: Build Computer Use animator
+        if: steps.check.outputs.should_run == 'true'
+        run: node scripts/cua-animator.mjs build --platform darwin --arch ${{ matrix.arch }}
 
       - name: Stamp injected version
         if: steps.check.outputs.should_run == 'true' && inputs.version != ''

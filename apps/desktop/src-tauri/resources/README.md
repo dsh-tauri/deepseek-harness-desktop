@@ -160,6 +160,65 @@ Git is not needed to start dsh and is omitted by default. Git-backed features
 bundle. Community and preset plugin installation still needs network access;
 the offline bundle only removes first-launch dependency downloads.
 
+### Computer Use animator
+
+Windows and macOS installers carry the native animator for the official
+`@deepseek-ai/dsh-cua-animations` Host plugin. The build pins
+`@deepseek-ai/dsh-cua-animations@0.3.0-rc.5` from upstream tag
+`dsh-v0.3.0-rc.5` (commit `42235f1263a2e7bd2e07617d27f498dcbb77a261`). The
+generated animator is recorded as `0.3.0-rc.5`; its manifest explicitly allows
+only the `0.3.0-rc.4` and `0.3.0-rc.5` plugin versions (the current bundled
+0.3 core still carries `0.3.0-rc.4`). `scripts/cua-animator.mjs build` downloads
+the official npm tarball after verifying its SHA-512 integrity, runs the
+upstream `native/build.mjs` entry, and verifies the executable's PE/Mach-O
+architecture, build record digest and companion files before writing
+`resources/cua-animations/manifest.json`. The generated `cua-animations/`
+directory is build output and is not committed. On macOS, the bundle signing
+hook signs the Mach-O helper after this build; `scripts/macos-sign.mjs` then
+refreshes only that target's executable and file digests in its build record
+and manifest to match the signed bytes, while keeping the pinned version,
+upstream provenance and compatibility list unchanged.
+
+Build hosts need .NET SDK 10 or newer on Windows (`net48` project, C# 14) and
+the Swift 6 toolchain on macOS. Linux is outside the upstream animator's support
+matrix and is skipped. The build and bundle workflows run the script before
+bundling and verify the staged `resources/cua-animations` copy after
+`tauri build`; offline bundles also check that `core.asar` contains the matching
+animation plugin version before packaging. Version mismatches outside the
+explicit `0.3.0-rc.4`/`0.3.0-rc.5` compatibility list are rejected.
+
+The installed layout is:
+
+| Path | Contents |
+| ---- | -------- |
+| `resources/cua-animations/manifest.json` | Built package version, upstream tag/commit, compatible plugin versions, target metadata and file digests |
+| `resources/cua-animations/<platform>-<arch>/` | Upstream output: `dsh-cua-animator` executable, `dsh-cua-animator.json`, Windows `.config`/runtime DLLs, or macOS `WindowBorder.metal` |
+
+At launch on Windows and macOS, the app passes the resource directory to the
+core preload bridge. For archived (`core.asar`) cores, `asar-native.cjs`
+materializes the official animation package into the native cache with the
+animator placed under `native/bin/<platform>-<arch>/`, where the loaded plugin
+looks for it. The animator cache key covers the archive, the plugin's relative
+path and the complete animator resource contents, so different plugin copies
+and companion-file fixes do not reuse stale materializations. If injecting the
+animator fails, the bridge logs `CUA_ANIMATOR_MATERIALIZATION_FAILED` and
+materializes the ordinary plugin cache without a helper.
+
+For managed directory cores, `prepare_active_runtime` copies the same directory
+into matching (version-checked) plugin packages under the core's
+`node_modules`, including pnpm's `.pnpm` layout. Desktop never overwrites or
+deletes an unmanaged animator directory there: existing helpers are preserved
+with `CUA_ANIMATOR_EXISTING_HELPER`. Directories installed by Desktop carry a
+`.dsh-cua-animator-managed` marker; only those marked copies are replaced, or
+revoked when resources are missing or corrupt, the plugin version is not
+explicitly compatible, or a copy fails. Removal and validation diagnostics use
+the `CUA_ANIMATOR_*` prefix; CUA execution and the core launch are unaffected.
+A managed copy is local to the selected directory core, so switching cores or
+using an older Desktop does not restore it automatically; reinstalling or
+removing the plugin package removes the copy. The animator process remains
+owned by the official plugin through `ctx.subprocess`, so CUA permissions do
+not change.
+
 ### Preset plugins — `plugins.preset`
 
 To propose a new preset plugin, open a PR that adds one entry:

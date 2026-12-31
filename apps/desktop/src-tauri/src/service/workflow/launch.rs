@@ -963,6 +963,16 @@ pub(super) async fn launch_prepared(
     );
     envs.insert("NO_COLOR".to_string(), "1".to_string());
     envs.insert("DSH_WEB_PORT".to_string(), setting.port.to_string());
+    if cfg!(any(target_os = "windows", target_os = "macos"))
+        && let Some(root) = resources
+            .as_deref()
+            .map(config::manifest::resource_root_from)
+    {
+        envs.insert(
+            "DSH_CUA_ANIMATOR_DIR".to_string(),
+            root.join("cua-animations").to_string_lossy().into_owned(),
+        );
+    }
     // 把服务实际使用的 node 路径显式交给子进程（pnpm/dsh shim 的 DSH_NODE
     // 优先）：市场（dsh-market）等子进程经 PATH 解析 node 可能与桌面端预检
     // 不一致（相对 PATH 条目 / junction / 子进程 PATH 布局差异），导致 pnpm

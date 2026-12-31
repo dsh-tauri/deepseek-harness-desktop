@@ -19,3 +19,6 @@ __pycache__/
 .serena
 
 .worktrees/
+
+# Built per-platform official Computer Use animator resources (see scripts/cua-animator.mjs)
+apps/desktop/src-tauri/resources/cua-animations/
