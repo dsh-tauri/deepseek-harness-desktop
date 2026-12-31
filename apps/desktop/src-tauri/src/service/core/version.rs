@@ -196,6 +196,8 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
         .as_ref()
         .map(|c| c.bin.to_string_lossy().into_owned())
         .or_else(|| find_user_dsh_bin(app_handle).map(|b| b.to_string_lossy().into_owned()));
+    let local_error = (local.is_none() && local_bin.is_some())
+        .then(|| "CORE_LOCAL_UNAVAILABLE: local core was found but is not runnable".to_string());
 
     let mut rows: Vec<HarnessCore> = vec![HarnessCore {
         id: "local".to_string(),
@@ -216,7 +218,7 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
         preview: false,
         orphaned: false,
         bundled: false,
-        error: None,
+        error: local_error,
     }];
 
     // 当前要求的核心形态：asar 归档与展开后的目录树是并列的两条正路，只有与设置不符的
@@ -330,7 +332,13 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
             active_rendered = true;
         }
         let removable = !in_place && !slot_active && slot.is_some();
-        let (present, path, dir) = if in_place {
+        let (present, path, dir) = if slot_active {
+            let s = slot
+                .as_ref()
+                .map(|slot| slot.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            (true, s.clone(), s)
+        } else if in_place {
             let s = active_dir.to_string_lossy().into_owned();
             (active_present, s.clone(), s)
         } else if let Some(slot) = slot {
@@ -419,11 +427,16 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
                 continue;
             }
             let legacy = is_directory_core(&dir) && (core_asar || name.starts_with(".retired-"));
+            let is_active = source == CoreSource::App && same_dir(&dir, &actual_active);
+            if is_active && !legacy && known_tags.contains(&tag) {
+                continue;
+            }
             if !legacy && (version.is_empty() || !seen_tags.insert(tag.clone())) {
                 continue;
             }
             let orphaned = legacy || (remote_catalog_available && !known_tags.contains(&tag));
-            if !orphaned && !seen_versions.insert(version.clone()) {
+            let duplicate_version = !orphaned && !seen_versions.insert(version.clone());
+            if !is_active && duplicate_version {
                 continue;
             }
             rows.push(HarnessCore {
@@ -438,8 +451,8 @@ fn rows_with_release_catalog<R: tauri::Runtime>(
                 path: dir.to_string_lossy().into_owned(),
                 dir: dir.to_string_lossy().into_owned(),
                 present: legacy || installed_asar_slot(&dir, app_handle),
-                active: false,
-                removable: true,
+                active: is_active,
+                removable: !is_active,
                 // 无远程元数据（离线/限流）：预览标记按 tag 命名兜底
                 preview: download::is_preview_tag(&tag),
                 orphaned,
@@ -481,6 +494,8 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
         .map(|core| core.bin.to_string_lossy().into_owned())
         .or_else(|| find_user_dsh_bin(app_handle).map(|bin| bin.to_string_lossy().into_owned()));
     let local_version = local.as_ref().map(|core| core.version.as_str());
+    let local_error = (local.is_none() && local_bin.is_some())
+        .then(|| "CORE_LOCAL_UNAVAILABLE: local core was found but is not runnable".to_string());
 
     let mut rows: Vec<HarnessCore> = vec![HarnessCore {
         id: "local".to_string(),
@@ -501,7 +516,7 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
         preview: false,
         orphaned: false,
         bundled: false,
-        error: None,
+        error: local_error,
     }];
 
     let bundled_dir = config::dependencies::bundled_core_dir(app_handle);
@@ -706,7 +721,10 @@ pub async fn set_active<R: tauri::Runtime>(
     };
     if id == "local" {
         let Some(core) = local_core(app_handle) else {
-            return Err("CORE_LOCAL_NOT_FOUND: no local core detected".to_string());
+            return Err(
+                "CORE_LOCAL_NOT_FOUND: no usable local core detected; install @deepseek-ai/dsh globally with npm or pnpm, then refresh the core list"
+                    .to_string(),
+            );
         };
         // 低于最低支持版本的本地核心无法加载随包插件（issue #596）：显式切换同样
         // 拒绝并给出可操作提示，而不是让用户切过去再撞一次启动失败。
@@ -727,7 +745,7 @@ pub async fn set_active<R: tauri::Runtime>(
             setting.active_core = Some(CoreSource::Local.as_str().to_string());
         });
         // 映射表记录「该依赖由系统环境满足」（`null`），与清单的 `Path | null` 语义一致。
-        config::dependencies::record(app_handle, config::dependencies::DEP_DSH, None);
+        config::dependencies::record_dsh_system(app_handle);
     } else if id == BUNDLED_CORE_ID {
         // 切回随包内核：它始终在安装目录里，只需把 dsh 依赖根指回去。
         let Some(bundled) = config::dependencies::bundled_core_dir(app_handle) else {
@@ -1321,7 +1339,10 @@ async fn download_core_into(
     log::info!("Downloaded dsh core {tag} to {}", dest.display());
     Ok(())
 }
-pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), String> {
+pub async fn remove_version<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    id: &str,
+) -> Result<(), String> {
     // 随包内核随安装包分发，是内网/离线环境唯一的兜底内核：删掉就只能重装应用才能恢复。
     if id == BUNDLED_CORE_ID {
         return Err(
@@ -1386,9 +1407,11 @@ pub async fn remove_version(app_handle: &AppHandle, id: &str) -> Result<(), Stri
 
 /// 构造某个已下载 tag 的核心行（下载完成/已存在时返回）。
 fn row_for_tag(app_handle: &AppHandle, tag: &str, dir: &Path) -> HarnessCore {
-    let active = config::get_dsh_pkg_tag(app_handle).as_deref() == Some(tag)
-        && active_source(app_handle) == CoreSource::App
-        && running_asar(app_handle);
+    let active = active_source(app_handle) == CoreSource::App
+        && same_dir(
+            &config::dependencies::active_root(app_handle, config::dependencies::DEP_DSH),
+            dir,
+        );
     let dir_str = dir.to_string_lossy().into_owned();
     HarnessCore {
         id: format!("app-{tag}"),
@@ -1399,7 +1422,7 @@ fn row_for_tag(app_handle: &AppHandle, tag: &str, dir: &Path) -> HarnessCore {
         dir: dir_str,
         present: true,
         active,
-        removable: true,
+        removable: !active,
         preview: download::is_preview_tag(tag),
         orphaned: false,
         bundled: false,
@@ -1930,6 +1953,12 @@ mod tests {
     fn npm_catalog_marks_the_recorded_npm_core_active() {
         let scratch = tempfile::tempdir().unwrap();
         let home = scratch.path().join("home");
+        let broken_bin = scratch
+            .path()
+            .join("broken-bin")
+            .join(if cfg!(windows) { "dsh.cmd" } else { "dsh" });
+        std::fs::create_dir_all(broken_bin.parent().unwrap()).unwrap();
+        std::fs::write(&broken_bin, "broken local dsh").unwrap();
         std::fs::create_dir_all(&home).unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -1938,6 +1967,7 @@ mod tests {
                 "--nocapture",
             ])
             .env("DSH_TEST_NPM_CATALOG_ROOT", scratch.path())
+            .env("DSH_CLI_PATH", &broken_bin)
             .env("DSH_DOWNLOAD_CACHE_DIR", scratch.path().join("cache"))
             .env("DSH_E2E_HOME", &home)
             .env("TAURI_WEBDRIVER_PORT", "4445")
@@ -1982,6 +2012,17 @@ mod tests {
             setting.core_asar = false;
         });
         let rows = rows_with_npm_catalog(app, vec![version.clone()], true);
+        let local = rows
+            .iter()
+            .find(|row| row.id == "local")
+            .expect("local row");
+        assert!(!local.present);
+        assert!(
+            local
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("CORE_LOCAL_UNAVAILABLE:"))
+        );
         let row = rows
             .iter()
             .find(|row| row.id == format!("app-{version}"))
@@ -2021,4 +2062,167 @@ mod tests {
         assert_eq!(preserved.dir, asar_dir.to_string_lossy());
     }
 
+    #[test]
+    fn preserved_asar_slot_stays_active_offline_after_local_disappears() {
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path().join("home");
+        let bin = scratch.path().join("bin");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "service::core::version::tests::preserved_asar_slot_offline_child",
+                "--nocapture",
+            ])
+            .env("DSH_TEST_PRESERVED_ASAR_ROOT", scratch.path())
+            .env("DSH_DOWNLOAD_CACHE_DIR", scratch.path().join("cache"))
+            .env("DSH_E2E_HOME", &home)
+            .env("TAURI_WEBDRIVER_PORT", "4443")
+            .env(
+                "DSH_CLI_PATH",
+                bin.join(if cfg!(windows) { "dsh.cmd" } else { "dsh" }),
+            )
+            .env("PATH", &bin)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("APPDATA", home.join("AppData/Roaming"))
+            .env("LOCALAPPDATA", home.join("AppData/Local"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
+            .env("DSH_HOME", home.join(".dsh"))
+            .env("PNPM_HOME", &bin)
+            .env("NPM_CONFIG_PREFIX", &bin)
+            .env("npm_config_prefix", &bin);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    fn preserved_asar_slot_offline_child() {
+        let Some(root) = std::env::var_os("DSH_TEST_PRESERVED_ASAR_ROOT") else {
+            return;
+        };
+        let root = PathBuf::from(root);
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(root.join("app-data")),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let app = app.handle();
+        let version = test_core_version();
+        let tag = format!("dsh-{version}-43048423223");
+        let deps = dependencies_dir(app);
+        let slot = deps.join(&tag);
+        write_core_archive(&slot);
+        config::update_store_dat_setting(app, |setting| {
+            setting.core_asar = true;
+            setting.active_core = Some("local".to_string());
+            setting.dsh_pkg_tag = Some(tag.clone());
+        });
+        config::dependencies::record(app, config::dependencies::DEP_DSH, None);
+        config::dependencies::record(
+            app,
+            config::dependencies::DEP_DSH_MANAGED,
+            Some(slot.clone()),
+        );
+        assert_eq!(active_source(app), CoreSource::App);
+        assert_eq!(
+            config::dependencies::active_root(app, config::dependencies::DEP_DSH),
+            slot
+        );
+
+        let offline = rows_with_release_catalog(app, Vec::new(), false);
+        let active_rows: Vec<_> = offline.iter().filter(|row| row.active).collect();
+        assert_eq!(
+            active_rows.len(),
+            1,
+            "offline rows: {:?}",
+            offline
+                .iter()
+                .map(|row| (&row.id, row.active, row.removable))
+                .collect::<Vec<_>>()
+        );
+        let row = active_rows[0];
+        assert_eq!(row.id, format!("app-{tag}"));
+        assert_eq!(row.dir, slot.to_string_lossy());
+        assert!(row.present && !row.removable);
+        assert_eq!(
+            offline
+                .iter()
+                .filter(|row| row.id == format!("app-{tag}"))
+                .count(),
+            1
+        );
+
+        let error = tauri::async_runtime::block_on(remove_version(app, &format!("app-{tag}")))
+            .expect_err("active slot must not be removable");
+        assert!(error.starts_with("CORE_ACTIVE_VERSION:"), "{error}");
+
+        let switched = tauri::async_runtime::block_on(set_active(app, "app"))
+            .expect("set_active(app) must return the preserved active slot");
+        assert_eq!(switched.id, format!("app-{tag}"));
+        assert!(switched.active && !switched.removable);
+        assert_eq!(switched.dir, slot.to_string_lossy());
+        assert_eq!(
+            config::dependencies::active_root(app, config::dependencies::DEP_DSH),
+            slot
+        );
+
+        write_core_archive(&deps.join("dsh"));
+        let deduped = rows_with_release_catalog(app, Vec::new(), false);
+        let active_rows: Vec<_> = deduped.iter().filter(|row| row.active).collect();
+        assert_eq!(active_rows.len(), 1);
+        assert_eq!(active_rows[0].id, format!("app-{tag}"));
+        assert_eq!(
+            deduped
+                .iter()
+                .filter(|row| row.id == format!("app-{tag}"))
+                .count(),
+            1
+        );
+
+        let online = rows_with_release_catalog(
+            app,
+            vec![download::DshPkgReleaseMeta {
+                tag: tag.clone(),
+                prerelease: false,
+            }],
+            true,
+        );
+        let online_rows: Vec<_> = online
+            .iter()
+            .filter(|row| row.id == format!("app-{tag}"))
+            .collect();
+        assert_eq!(online_rows.len(), 1);
+        assert!(online_rows[0].active && !online_rows[0].removable && online_rows[0].present);
+        assert_eq!(online_rows[0].dir, slot.to_string_lossy());
+
+        let active_dir = deps.join("dsh");
+        config::dependencies::record(app, config::dependencies::DEP_DSH, None);
+        config::dependencies::record(
+            app,
+            config::dependencies::DEP_DSH_MANAGED,
+            Some(active_dir.clone()),
+        );
+        let legacy = rows_with_release_catalog(app, Vec::new(), false);
+        let active_rows: Vec<_> = legacy.iter().filter(|row| row.active).collect();
+        assert_eq!(active_rows.len(), 1);
+        assert_eq!(active_rows[0].id, "app");
+        assert_eq!(active_rows[0].dir, active_dir.to_string_lossy());
+        assert!(!active_rows[0].removable);
+    }
 }

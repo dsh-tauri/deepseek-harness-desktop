@@ -96,6 +96,7 @@ let cores: HarnessCore[]
 let translations = createInstance()
 let updateVersion: string
 let updateError: string | Error | null
+let setActiveError: string | Error | null
 let coreAsar: boolean
 let coreAsarError: string | Error | null
 let asarWait: Promise<void> | null
@@ -150,6 +151,7 @@ beforeEach(async () => {
   cores = [{ ...localFixture }, { ...managedFixture }]
   updateVersion = nextPatch
   updateError = null
+  setActiveError = null
   coreAsar = true
   coreAsarError = null
   asarWait = null
@@ -207,8 +209,11 @@ beforeEach(async () => {
       coreAsar = args?.enabled === true
       return undefined
     }
-    if (command === 'set_active_core')
+    if (command === 'set_active_core') {
+      if (setActiveError)
+        throw setActiveError
       return { ...managedFixture, active: true }
+    }
     if (command === 'update_local_core') {
       if (updateError)
         throw updateError
@@ -695,6 +700,122 @@ describe('面板头部控件顺序', () => {
 
     expect(await screen.findByRole('switch', { name: 'Advanced options' })).toBeTruthy()
     expect(screen.queryByTestId('dsh-config-core-target')).toBeNull()
+  })
+})
+
+describe('同版本核心去重展示与本地可用性', () => {
+  it('本地与托管同版本合并为一条版本行并按来源提供切换', async () => {
+    cores = [
+      { ...localFixture, version: nextPatch },
+      { ...managedFixture, version: nextPatch, active: true },
+    ]
+    renderCore()
+
+    expect(await screen.findByTestId('dsh-core-source-list')).toBeTruthy()
+    expect(screen.getAllByText(nextPatch)).toHaveLength(1)
+    expect(within(screen.getByTestId('dsh-core-source-local')).getByText(enUS['core.local'])).toBeTruthy()
+    expect(within(screen.getByTestId('dsh-core-source-app')).getByText(enUS['core.managed'])).toBeTruthy()
+    const localToggle = screen.getByRole('checkbox', { name: `Local ${nextPatch}` })
+    const managedToggle = screen.getByRole('checkbox', { name: `Managed ${nextPatch}` })
+    expect((localToggle as HTMLInputElement).checked).toBe(false)
+    expect((managedToggle as HTMLInputElement).checked).toBe(true)
+
+    fireEvent.click(localToggle)
+    const dialog = await findDialog()
+    expect(within(dialog).getByText(enUS['core.switch_local_confirm_hint'])).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: 'local' }))
+  })
+
+  it('npm 渠道同版本同样只显示一条并可按来源切换', async () => {
+    coreAsar = false
+    cores = [
+      { ...localFixture, version: nextPatch, active: false },
+      { ...managedFixture, version: nextPatch, active: true },
+    ]
+    renderCore()
+
+    expect(await screen.findByTestId('dsh-core-source-list')).toBeTruthy()
+    expect(screen.getAllByText(nextPatch)).toHaveLength(1)
+    expect(screen.getAllByText(enUS['core.active'])).toHaveLength(1)
+    const switchLocal = screen.getByRole('button', { name: `Switch Local` })
+    fireEvent.click(switchLocal)
+    const dialog = await findDialog()
+    expect(within(dialog).getByText(enUS['core.switch_local_confirm_hint'])).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('set_active_core', { id: 'local' }))
+  })
+
+  it('切换请求被后端判定本地核心不可用时给出可操作提示且不报通用失败', async () => {
+    cores = [
+      { ...localFixture, version: nextPatch },
+      { ...managedFixture, version: nextPatch, active: true },
+    ]
+    setActiveError = new Error('CORE_LOCAL_NOT_FOUND: no usable local core detected')
+    renderCore()
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: `Local ${nextPatch}` }))
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.local_unavailable_toast'], {
+      variant: 'warning',
+      description: enUS['core.local_unavailable_hint'],
+      timeout: 10_000,
+    }))
+    expect(mocks.toast).not.toHaveBeenCalledWith(enUS['core.switch_failed'], {})
+  })
+
+  it('后端拒绝不支持的本地核心时给出兼容性提示', async () => {
+    cores = [
+      { ...localFixture, version: nextPatch },
+      { ...managedFixture, version: nextPatch, active: true },
+    ]
+    setActiveError = 'CORE_LOCAL_UNSUPPORTED: local dsh is outside the supported core series'
+    renderCore()
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: `Local ${nextPatch}` }))
+    fireEvent.click(within(await findDialog()).getByRole('button', { name: 'Confirm' }))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.local_unsupported_toast'], {
+      variant: 'warning',
+      description: enUS['core.local_unsupported_hint'].replace('{{series}}', series).replace('{{version}}', minimum),
+      timeout: 10_000,
+    }))
+  })
+
+  it('检测到但不可运行的本地核心展示可操作提示且不提供切换', async () => {
+    cores = [
+      { ...localFixture, version: '', present: false, error: 'CORE_LOCAL_UNAVAILABLE: local core was found but is not runnable' },
+      { ...managedFixture, version: nextPatch, active: true },
+    ]
+    renderCore()
+
+    expect(await screen.findByText(enUS['core.local_core'])).toBeTruthy()
+    expect(screen.getByText(enUS['core.local_unavailable_hint'])).toBeTruthy()
+    expect(screen.queryByText(enUS['core.local_missing_hint'])).toBeNull()
+    expect(screen.queryByText(enUS['core.not_downloaded'])).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'local' })).toBeNull()
+    expect((screen.getByRole('checkbox', { name: nextPatch }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('本地核心带错误标记时切换前直接提示且不发送切换请求', async () => {
+    cores = [
+      { ...localFixture, version: nextPatch, error: 'CORE_LOCAL_UNAVAILABLE: local core was found but is not runnable' },
+      { ...managedFixture, version: nextPatch, active: true },
+    ]
+    renderCore()
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: `Local ${nextPatch}` }))
+
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(enUS['core.local_unavailable_toast'], {
+      variant: 'warning',
+      description: enUS['core.local_unavailable_hint'],
+      timeout: 10_000,
+    }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(mocks.invoke).not.toHaveBeenCalledWith('set_active_core', expect.anything())
   })
 })
 

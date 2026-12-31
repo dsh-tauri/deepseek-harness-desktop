@@ -113,7 +113,8 @@ pub fn record_mappings(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{tasks, InstallKind};
+    use super::{InstallKind, tasks};
+    use crate::config;
 
     fn dsh_core_installed<R: tauri::Runtime>(app: &crate::AppHandle<R>) -> bool {
         let dsh = super::Dsh;
@@ -139,51 +140,113 @@ mod tests {
     }
 
     const ISOLATION_CHILD: &str = "DSH_TEST_INSTALLABLE_ISOLATION";
+    const MANAGED_ROOT_CHILD: &str = "DSH_TEST_MANAGED_ROOT_PRESERVATION";
+    const MANUAL_LOCAL_CHILD: &str = "DSH_TEST_MANUAL_LOCAL_PRESERVATION";
+
+    fn isolated_scratch(
+        env_key: &str,
+        test_name: &str,
+    ) -> Option<std::path::PathBuf> {
+        if let Some(root) = std::env::var_os(env_key) {
+            return Some(std::path::PathBuf::from(root));
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let user_bin = scratch.path().join("user-bin");
+        std::fs::create_dir_all(&user_bin).unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", test_name, "--nocapture"])
+            .env(env_key, scratch.path())
+            .env("PATH", &user_bin)
+            .env("PNPM_HOME", scratch.path().join("pnpm-home"))
+            .env("HOME", scratch.path())
+            .env("USERPROFILE", scratch.path())
+            .env("APPDATA", scratch.path().join("AppData/Roaming"))
+            .env("LOCALAPPDATA", scratch.path().join("AppData/Local"))
+            .env("XDG_DATA_HOME", scratch.path().join(".local/share"))
+            .env("DSH_HOME", scratch.path().join(".dsh"))
+            .env("DSH_E2E_HOME", scratch.path())
+            .env("DSH_DOWNLOAD_CACHE_DIR", scratch.path().join("dependencies"))
+            .env("TAURI_WEBDRIVER_PORT", "4445")
+            .env_remove("DSH_CLI_PATH")
+            .env_remove("NPM_CONFIG_PREFIX")
+            .env_remove("npm_config_prefix")
+            .env_remove("MISE_DATA_DIR");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        let output = command.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        None
+    }
+
+    fn write_pnpm_local_core(scratch: &std::path::Path, version: &str) -> std::path::PathBuf {
+        let pnpm_home = scratch.join("pnpm-home");
+        let local_bin = pnpm_home.join("bin").join(if cfg!(windows) {
+            "dsh.cmd"
+        } else {
+            "dsh"
+        });
+        std::fs::create_dir_all(local_bin.parent().unwrap()).unwrap();
+        std::fs::write(&local_bin, "local dsh fixture").unwrap();
+        let package = pnpm_home.join(
+            "global/v11/366a1d-18f20063dec3b9c2-0/node_modules/@deepseek-ai/dsh",
+        );
+        std::fs::create_dir_all(package.join("lib")).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}"}}"#),
+        )
+        .unwrap();
+        std::fs::write(package.join("lib/bin.js"), "local entry").unwrap();
+        package
+    }
+
+    fn write_managed_npm_slot(slot: &std::path::Path, version: &str) {
+        let package = slot.join("node_modules/@deepseek-ai/dsh");
+        std::fs::create_dir_all(package.join("lib")).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}"}}"#),
+        )
+        .unwrap();
+        std::fs::write(package.join("lib/bin.js"), "managed entry").unwrap();
+        std::fs::write(
+            slot.join("package.json"),
+            format!(r#"{{"dependencies":{{"@deepseek-ai/dsh":"{version}"}}}}"#),
+        )
+        .unwrap();
+        std::fs::write(
+            slot.join(".dsh-pkg-directory.json"),
+            format!(r#"{{"tag":"dsh-{version}-1"}}"#),
+        )
+        .unwrap();
+    }
+
+    fn remove_pnpm_local_core(scratch: &std::path::Path, package: &std::path::Path) {
+        std::fs::remove_dir_all(package).unwrap();
+        let local_bin = scratch.join("pnpm-home/bin").join(if cfg!(windows) {
+            "dsh.cmd"
+        } else {
+            "dsh"
+        });
+        let _ = std::fs::remove_file(local_bin);
+    }
 
     #[test]
     fn pnpm_isolated_local_core_satisfies_runtime_checks_without_managed_core() {
-        let scratch = match std::env::var_os(ISOLATION_CHILD) {
-            Some(root) => std::path::PathBuf::from(root),
-            None => {
-                let scratch = tempfile::tempdir().unwrap();
-                let user_bin = scratch.path().join("user-bin");
-                std::fs::create_dir_all(&user_bin).unwrap();
-                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-                command
-                    .args([
-                        "--exact",
-                        "service::download::installable::tests::pnpm_isolated_local_core_satisfies_runtime_checks_without_managed_core",
-                        "--nocapture",
-                    ])
-                    .env(ISOLATION_CHILD, scratch.path())
-                    .env("PATH", &user_bin)
-                    .env("PNPM_HOME", scratch.path().join("pnpm-home"))
-                    .env("HOME", scratch.path())
-                    .env("USERPROFILE", scratch.path())
-                    .env("APPDATA", scratch.path().join("AppData/Roaming"))
-                    .env("LOCALAPPDATA", scratch.path().join("AppData/Local"))
-                    .env("XDG_DATA_HOME", scratch.path().join(".local/share"))
-                    .env("DSH_HOME", scratch.path().join(".dsh"))
-                    .env("DSH_E2E_HOME", scratch.path())
-                    .env("DSH_DOWNLOAD_CACHE_DIR", scratch.path().join("dependencies"))
-                    .env("TAURI_WEBDRIVER_PORT", "4445")
-                    .env_remove("NPM_CONFIG_PREFIX")
-                    .env_remove("npm_config_prefix")
-                    .env_remove("MISE_DATA_DIR");
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    command.creation_flags(0x08000000);
-                }
-                let output = command.output().unwrap();
-                assert!(
-                    output.status.success(),
-                    "{}\n{}",
-                    String::from_utf8_lossy(&output.stdout),
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                return;
-            }
+        let Some(scratch) = isolated_scratch(
+            ISOLATION_CHILD,
+            "service::download::installable::tests::pnpm_isolated_local_core_satisfies_runtime_checks_without_managed_core",
+        ) else {
+            return;
         };
         let pnpm_home = scratch.join("pnpm-home");
         let local_bin = pnpm_home.join("bin").join(if cfg!(windows) {
@@ -243,6 +306,23 @@ mod tests {
         );
         assert!(dsh_core_installed(app));
         assert!(super::pnpm_installed(app));
+        config::update_store_dat_setting(app, |setting| {
+            setting.active_core = Some("app".to_string());
+        });
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::Local
+        );
+        super::record_dsh_mapping(app);
+        assert_eq!(
+            config::dependencies::read_mapping(app).get("dsh"),
+            Some(None)
+        );
+        assert_eq!(
+            config::dependencies::read_mapping(app)
+                .get(config::dependencies::DEP_DSH_MANAGED),
+            None
+        );
         let same_version = crate::service::download::LatestDshPkg {
             tag: "dsh-0.4.1-49897955952".into(),
             commit: "49897955952".into(),
@@ -254,6 +334,12 @@ mod tests {
             true,
             Some(&same_version),
             None
+        ));
+        assert!(!crate::service::workflow::dsh_task_outdated(
+            app,
+            false,
+            None,
+            Some("0.4.1")
         ));
         let newer_version = crate::service::download::LatestDshPkg {
             tag: "dsh-0.4.2-49897955953".into(),
@@ -273,7 +359,198 @@ mod tests {
         std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
         std::fs::write(&managed, "managed pnpm fixture").unwrap();
         assert!(super::pnpm_installed(app));
+        remove_pnpm_local_core(&scratch, &package);
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::App
+        );
+        assert!(!dsh_core_installed(app));
+        assert_eq!(
+            config::dependencies::active_root(app, config::dependencies::DEP_DSH),
+            config::dependencies::managed_root(app, config::dependencies::DEP_DSH)
+        );
+        assert!(!config::core_entry_exists(&config::get_dsh_binary_path(app)));
+        super::record_dsh_mapping(app);
+        let mapping = config::dependencies::read_mapping(app);
+        assert_eq!(mapping.get("dsh"), Some(None));
+        assert_eq!(
+            mapping.get(config::dependencies::DEP_DSH_MANAGED),
+            None
+        );
         let _ = local_bin;
+    }
+
+    #[test]
+    fn local_managed_root_is_preserved_and_reused_when_app_falls_back() {
+        let Some(scratch) = isolated_scratch(
+            MANAGED_ROOT_CHILD,
+            "service::download::installable::tests::local_managed_root_is_preserved_and_reused_when_app_falls_back",
+        ) else {
+            return;
+        };
+        let version = config::manifest::minimum_dsh_version_bundled().unwrap();
+        let package = write_pnpm_local_core(&scratch, &version);
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Root(
+                scratch.join("app-data"),
+            ));
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let app = app.handle();
+        let slot = config::dependencies::npm_deps_root(app).join(&version);
+        write_managed_npm_slot(&slot, &version);
+        config::dependencies::record(
+            app,
+            config::dependencies::DEP_DSH,
+            Some(slot.clone()),
+        );
+        config::update_store_dat_setting(app, |setting| {
+            setting.active_core = None;
+            setting.core_asar = false;
+            setting.dsh_core_version = Some(version.clone());
+        });
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::Local
+        );
+        assert_eq!(
+            crate::service::core::active_version(app).as_deref(),
+            Some(version.as_str())
+        );
+        super::record_dsh_mapping(app);
+        let mapping = config::dependencies::read_mapping(app);
+        assert_eq!(mapping.get("dsh"), Some(None));
+        assert_eq!(
+            mapping.get(config::dependencies::DEP_DSH_MANAGED),
+            Some(Some(slot.clone()))
+        );
+        assert_eq!(
+            config::dependencies::active_root(app, config::dependencies::DEP_DSH),
+            slot
+        );
+        assert!(dsh_core_installed(app));
+
+        remove_pnpm_local_core(&scratch, &package);
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::App
+        );
+        assert_eq!(
+            config::dependencies::active_root(app, config::dependencies::DEP_DSH),
+            slot
+        );
+        assert_eq!(config::get_dsh_install_path(app), slot);
+        assert_eq!(
+            config::get_dsh_binary_path(app),
+            slot.join("node_modules/@deepseek-ai/dsh/lib/bin.js")
+        );
+        assert!(dsh_core_installed(app));
+        assert!(!crate::service::workflow::dsh_task_outdated(
+            app,
+            false,
+            None,
+            Some(version.as_str())
+        ));
+
+        config::dependencies::remove(app, config::dependencies::DEP_DSH_MANAGED);
+        assert_eq!(
+            config::dependencies::active_root(app, config::dependencies::DEP_DSH),
+            slot
+        );
+        assert!(dsh_core_installed(app));
+        super::record_dsh_mapping(app);
+        assert_eq!(
+            config::dependencies::read_mapping(app).get("dsh"),
+            Some(Some(slot.clone()))
+        );
+
+        std::fs::remove_dir_all(&slot).unwrap();
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::App
+        );
+        assert_eq!(
+            config::dependencies::active_root(app, config::dependencies::DEP_DSH),
+            config::dependencies::managed_root(app, config::dependencies::DEP_DSH)
+        );
+        assert!(!dsh_core_installed(app));
+        assert!(!config::core_entry_exists(&config::get_dsh_binary_path(app)));
+        super::record_dsh_mapping(app);
+        let after_removal = config::dependencies::read_mapping(app);
+        assert_eq!(after_removal.get("dsh"), Some(None));
+        assert_eq!(
+            after_removal.get(config::dependencies::DEP_DSH_MANAGED),
+            None
+        );
+    }
+
+    #[test]
+    fn manual_local_selection_preserves_installed_managed_root() {
+        let Some(scratch) = isolated_scratch(
+            MANUAL_LOCAL_CHILD,
+            "service::download::installable::tests::manual_local_selection_preserves_installed_managed_root",
+        ) else {
+            return;
+        };
+        let version = config::manifest::minimum_dsh_version_bundled().unwrap();
+        let package = write_pnpm_local_core(&scratch, &version);
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override =
+            Some(tauri::utils::config::AppDirectoriesOverride::Root(
+                scratch.join("app-data"),
+            ));
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let app = app.handle();
+        let slot = config::dependencies::npm_deps_root(app).join(&version);
+        write_managed_npm_slot(&slot, &version);
+        config::dependencies::record(
+            app,
+            config::dependencies::DEP_DSH,
+            Some(slot.clone()),
+        );
+        config::update_store_dat_setting(app, |setting| {
+            setting.active_core = Some("app".to_string());
+            setting.core_asar = false;
+            setting.dsh_core_version = Some(version.clone());
+        });
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::App
+        );
+        tauri::async_runtime::block_on(crate::service::core::set_active(app, "local"))
+            .unwrap();
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::Local
+        );
+        let mapping = config::dependencies::read_mapping(app);
+        assert_eq!(mapping.get("dsh"), Some(None));
+        assert_eq!(
+            mapping.get(config::dependencies::DEP_DSH_MANAGED),
+            Some(Some(slot.clone()))
+        );
+        remove_pnpm_local_core(&scratch, &package);
+        assert_eq!(
+            crate::service::core::active_source(app),
+            crate::service::core::CoreSource::App
+        );
+        assert_eq!(
+            config::dependencies::active_root(app, config::dependencies::DEP_DSH),
+            slot
+        );
+        assert!(dsh_core_installed(app));
+        assert!(!crate::service::workflow::dsh_task_outdated(
+            app,
+            false,
+            None,
+            Some(version.as_str())
+        ));
     }
 }
 
@@ -322,15 +599,20 @@ impl Installable for Dsh {
             && !self.format_mismatch(app)
     }
     fn record_mapping(&self, app: &AppHandle) {
-        // 记录**当前生效的根**而不是清单托管根：随包资源构建（离线包）里用户可以把内核
-        // 切到 AppData 的槽位，写回托管根会把这次切换悄悄改回随包内核。
-        let active = config::dependencies::active_root(app, config::dependencies::DEP_DSH);
-        if config::core_entry_exists(&config::get_dsh_binary_path(app)) {
-            config::dependencies::record(app, InstallKind::Dsh.dependency_key(), Some(active));
-        } else if crate::service::core::active_version(app).is_some() {
-            // 只有系统（本地）核心可用：该依赖由系统环境满足。
-            config::dependencies::record(app, InstallKind::Dsh.dependency_key(), None);
-        }
+        record_dsh_mapping(app);
+    }
+}
+
+pub(crate) fn record_dsh_mapping<R: Runtime>(app: &AppHandle<R>) {
+    if crate::service::core::active_source(app) == CoreSource::Local {
+        config::dependencies::record_dsh_system(app);
+        return;
+    }
+    let active = config::dependencies::active_root(app, config::dependencies::DEP_DSH);
+    if config::core_entry_exists(&config::get_dsh_binary_path(app)) {
+        config::dependencies::record(app, InstallKind::Dsh.dependency_key(), Some(active));
+    } else if crate::service::core::active_version(app).is_some() {
+        config::dependencies::record(app, InstallKind::Dsh.dependency_key(), None);
     }
 }
 

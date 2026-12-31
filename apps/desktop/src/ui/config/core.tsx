@@ -106,7 +106,7 @@ export function ConfigCore() {
   // 后端列表在部分缓存/旧版本返回路径中可能仍保持远程顺序，前端统一按版本从高到低排序。
   // 随包内核（离线包）固定置顶并标记「本地」，其后是本地核心与预打包核心。
   const rows = cores
-    .filter(core => !(core.source === 'local' && !core.present))
+    .filter(core => !(core.source === 'local' && !core.present && !core.error))
     .sort((a, b) => {
       if (a.bundled !== b.bundled)
         return a.bundled ? -1 : 1
@@ -127,8 +127,26 @@ export function ConfigCore() {
   const orderedRows = [...currentRows, ...orphanRows]
   const incompatibleRows = orderedRows.filter(core => isUnsupportedCore(core))
   const displayRows = [...orderedRows.filter(core => !isUnsupportedCore(core)), ...incompatibleRows]
+  const displayGroups = displayRows.reduce<Array<{ key: string, rows: HarnessCore[] }>>((groups, core) => {
+    const groupable = !core.bundled && !!core.version
+    const existing = groupable
+      ? groups.find(group =>
+          group.rows.length === 1
+          && group.rows[0].version === core.version
+          && !group.rows[0].bundled
+          && group.rows[0].source !== core.source)
+      : undefined
+    if (existing) {
+      existing.rows.push(core)
+    }
+    else {
+      groups.push({ key: `single:${core.id}`, rows: [core] })
+    }
+    return groups
+  }, [])
+  const incompatibleGroups = displayGroups.filter(group => isUnsupportedCore(group.rows[0]))
   /** 「已废弃」分组头锚点：取重排后的首个已废弃行，避免分组头落进折叠区里 */
-  const firstOrphanRow = displayRows.find(core => core.orphaned)
+  const firstOrphanGroup = displayGroups.find(group => group.rows.every(core => core.orphaned))
 
   // 本地核心是否有新版可更新：仅当存在更新的预打包发布时才显示「更新本地核心」。
   // 版本行按 releases 最新在前，取第一个**非预览版** app 版本作为"当前最新可用
@@ -256,12 +274,12 @@ export function ConfigCore() {
   async function onActivate(core: HarnessCore) {
     if (core.active || busy || !core.present || isUnavailableApp(core))
       return
+    if (core.source === 'local' && core.error) {
+      showLocalUnavailableWarning()
+      return
+    }
     if (isUnsupportedLocal(core)) {
-      toast(t('core.local_unsupported_toast'), {
-        variant: 'warning',
-        description: t('core.local_unsupported_hint', { series: MIN_SUPPORTED_CORE_SERIES, version: MIN_SUPPORTED_CORE_VERSION }),
-        timeout: 10_000,
-      })
+      showLocalUnsupportedWarning()
       return
     }
     try {
@@ -269,9 +287,12 @@ export function ConfigCore() {
         status: 'warning',
         title: t('core.switch_confirm_title'),
         description: (
-          <p>
-            {t('core.switch_confirm_desc', { version: displayVersion(core) })}
-          </p>
+          <div className="space-y-1">
+            <p>{t('core.switch_confirm_desc', { version: displayVersion(core) })}</p>
+            <If cond={core.source === 'local'}>
+              <p>{t('core.switch_local_confirm_hint')}</p>
+            </If>
+          </div>
         ),
       })
     }
@@ -299,8 +320,7 @@ export function ConfigCore() {
       }
     }
     catch (err) {
-      console.error('[ConfigCore] switch failed:', err)
-      toast(t('core.switch_failed'), {})
+      handleSwitchError(err)
     }
   }
 
@@ -313,12 +333,12 @@ export function ConfigCore() {
   async function onSwitchNpm(core: HarnessCore) {
     if (core.active || busy || busyId !== null || isUnavailableApp(core))
       return
+    if (core.source === 'local' && (!core.present || core.error)) {
+      showLocalUnavailableWarning()
+      return
+    }
     if (isUnsupportedLocal(core)) {
-      toast(t('core.local_unsupported_toast'), {
-        variant: 'warning',
-        description: t('core.local_unsupported_hint', { series: MIN_SUPPORTED_CORE_SERIES, version: MIN_SUPPORTED_CORE_VERSION }),
-        timeout: 10_000,
-      })
+      showLocalUnsupportedWarning()
       return
     }
     const needsInstall = !core.present
@@ -327,7 +347,14 @@ export function ConfigCore() {
       await openDialog({
         status: 'warning',
         title: t('core.switch_confirm_title'),
-        description: <p>{t('core.switch_confirm_desc', { version })}</p>,
+        description: (
+          <div className="space-y-1">
+            <p>{t('core.switch_confirm_desc', { version })}</p>
+            <If cond={core.source === 'local'}>
+              <p>{t('core.switch_local_confirm_hint')}</p>
+            </If>
+          </div>
+        ),
       })
     }
     catch (e) {
@@ -362,8 +389,7 @@ export function ConfigCore() {
       })
     }
     catch (err) {
-      console.error('[ConfigCore] switch failed:', err)
-      toast(t('core.switch_failed'), {})
+      handleSwitchError(err)
     }
   }
 
@@ -517,6 +543,36 @@ export function ConfigCore() {
     })
   }
 
+  function showLocalUnsupportedWarning() {
+    toast(t('core.local_unsupported_toast'), {
+      variant: 'warning',
+      description: t('core.local_unsupported_hint', { series: MIN_SUPPORTED_CORE_SERIES, version: MIN_SUPPORTED_CORE_VERSION }),
+      timeout: 10_000,
+    })
+  }
+
+  function showLocalUnavailableWarning() {
+    toast(t('core.local_unavailable_toast'), {
+      variant: 'warning',
+      description: t('core.local_unavailable_hint'),
+      timeout: 10_000,
+    })
+  }
+
+  function handleSwitchError(err: unknown) {
+    const message = errorMessage(err)
+    if (message.includes('CORE_LOCAL_UNSUPPORTED')) {
+      showLocalUnsupportedWarning()
+      return
+    }
+    if (message.includes('CORE_LOCAL_NOT_FOUND')) {
+      showLocalUnavailableWarning()
+      return
+    }
+    console.error('[ConfigCore] switch failed:', err)
+    toast(t('core.switch_failed'), {})
+  }
+
   async function onUpdateLocal() {
     if (busy)
       return
@@ -550,6 +606,150 @@ export function ConfigCore() {
     finally {
       setBusyId(null)
     }
+  }
+
+  function renderCoreActions(core: HarnessCore, sourceLabel?: string) {
+    const checkboxLabel = sourceLabel ? `${sourceLabel} ${core.version || core.id}` : (core.version || core.id)
+    const switchLabel = sourceLabel ? `${t('core.switch')} ${sourceLabel}` : undefined
+    return (
+      <>
+        <If cond={showAsarList}>
+          <Fragment>
+            <If cond={formatDraftPending && core.source === 'app' && !core.bundled && !core.orphaned && !isUnavailableApp(core)}>
+              <Button
+                size="sm"
+                variant="primary"
+                className="h-7 text-xs"
+                isDisabled={busy}
+                aria-label={`${t('core.switch')} ${displayVersion(core)}`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void onFormatSwitch(core)
+                }}
+              >
+                <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
+                {t('core.switch')}
+              </Button>
+            </If>
+            <If cond={!formatDraftPending && core.present}>
+              <Checkbox
+                isSelected={core.active}
+                isDisabled={busy || isUnavailableApp(core)}
+                onChange={() => onActivate(core)}
+                aria-label={checkboxLabel}
+                className="shrink-0"
+              >
+                <Checkbox.Content>
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                </Checkbox.Content>
+              </Checkbox>
+            </If>
+            <If cond={!formatDraftPending && !core.present && core.source === 'app'}>
+              <Button
+                size="sm"
+                variant="tertiary"
+                className="h-7 text-xs"
+                isDisabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onDownload(core)
+                }}
+              >
+                <DownloadIcon className="size-3.5" />
+                {t('core.download')}
+              </Button>
+            </If>
+            <If cond={!formatDraftPending && core.present && !core.active && core.removable}>
+              <Button
+                size="sm"
+                variant="tertiary"
+                className="h-7 text-xs"
+                isDisabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onRemove(core)
+                }}
+              >
+                <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
+                {t('core.uninstall')}
+              </Button>
+            </If>
+            <If cond={!formatDraftPending && core.source === 'local' && core.present && hasLocalUpdate}>
+              <Button
+                size="sm"
+                variant="tertiary"
+                className="h-7 text-xs"
+                isDisabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onUpdateLocal()
+                }}
+              >
+                <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} else={<ArrowRotateRight className="size-3.5" />} />
+                {t('core.update_local')}
+              </Button>
+            </If>
+          </Fragment>
+        </If>
+        <If cond={!showAsarList}>
+          <Fragment>
+            <If cond={core.active}>
+              <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium">
+                {t('core.active')}
+              </Chip>
+            </If>
+            <If cond={!core.active}>
+              <Button
+                size="sm"
+                variant="tertiary"
+                className="h-7 text-xs"
+                isDisabled={busy || busyId !== null || isUnavailableApp(core)}
+                aria-label={switchLabel}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void onSwitchNpm(core)
+                }}
+              >
+                <If cond={busyId === core.id} then={<Spinner size="sm" color="current" />} />
+                {t('core.switch')}
+              </Button>
+            </If>
+            <If cond={core.present && !core.active && core.removable}>
+              <Button
+                size="sm"
+                variant="tertiary"
+                className="h-7 text-xs"
+                isDisabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onRemove(core)
+                }}
+              >
+                <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
+                {t('core.uninstall')}
+              </Button>
+            </If>
+            <If cond={core.source === 'local' && core.present && hasLocalUpdate}>
+              <Button
+                size="sm"
+                variant="tertiary"
+                className="h-7 text-xs"
+                isDisabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onUpdateLocal()
+                }}
+              >
+                <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} else={<ArrowRotateRight className="size-3.5" />} />
+                {t('core.update_local')}
+              </Button>
+            </If>
+          </Fragment>
+        </If>
+      </>
+    )
   }
 
   return (
@@ -644,239 +844,174 @@ export function ConfigCore() {
             </div>
           </If>
           {/* 本地核心提示：未检测到时说明如何安装。放在列表首位，先解释「为什么没有本地行」 */}
-          <If cond={!localCore?.present}>
+          <If cond={!localCore?.present && !localCore?.error}>
             <Empty size="sm">{t('core.local_missing_hint')}</Empty>
           </If>
-          {displayRows.map(core => (
-            <Fragment key={core.id}>
-              {/* 「不兼容版本」分组头：默认折叠，点标题展开/收起 */}
-              <If cond={core === incompatibleRows[0]}>
-                <button
-                  type="button"
-                  className="flex items-center gap-1 px-1 pt-2 text-left text-xs font-medium text-muted"
-                  aria-expanded={showIncompatible}
-                  onClick={() => setShowIncompatible(value => !value)}
-                >
-                  <ChevronRight className={showIncompatible ? 'size-3.5 rotate-90' : 'size-3.5'} />
-                  {t('core.incompatible_title', { count: incompatibleRows.length })}
-                </button>
-              </If>
-              <If cond={core.orphaned && (core === firstOrphanRow)}>
-                <div className="px-1 pt-2 text-xs font-medium text-muted">
-                  {t('core.orphaned_title')}
-                </div>
-              </If>
-              <Item
-                className={!showIncompatible && isUnsupportedCore(core) ? 'hidden' : undefined}
-                onClick={showAsarList
-                  ? (!formatDraftPending && core.present && !core.active && !isUnavailableApp(core) ? () => onActivate(core) : undefined)
-                  : (core.present && !core.active && !isUnavailableApp(core) ? () => void onSwitchNpm(core) : undefined)}
-                footer={(
-                  <If cond={core.source === 'app' && !!core.error}>
-                    <Description className="text-xs text-danger">
-                      {t(core.error === 'CORE_VERSION_LEGACY_DIRECTORY' || core.error?.startsWith('CORE_VERSION_LEGACY_DIRECTORY:') ? 'core.legacy_directory_hint' : 'core.unavailable_hint')}
-                    </Description>
-                  </If>
-                )}
-                left={(
-                  <>
-                    <Label className="min-w-0 truncate font-mono text-sm font-medium text-ink">
-                      {displayVersion(core)}
-                    </Label>
-                    {/* 随包内核（离线包）与用户 CLI 安装的本地核心都标记「本地」 */}
-                    <If cond={core.source === 'local' || core.bundled}>
-                      <Chip size="sm" variant="soft" color="accent" className="shrink-0 font-medium">
-                        {t('core.local')}
-                      </Chip>
-                    </If>
-                    <If cond={core.orphaned}>
-                      <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
-                        {t('core.orphaned')}
-                      </Chip>
-                    </If>
-                    {/* 预览版标记：Pre-release label 或 tag 命名判定的预览版，可下载安装但不参与更新提示 */}
-                    <If cond={core.preview}>
-                      <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
-                        {t('core.preview')}
-                      </Chip>
-                    </If>
-                    <If cond={isUnsupportedLocal(core)}>
-                      <Chip size="sm" variant="soft" color="danger" className="shrink-0 font-medium">
-                        {t('core.local_unsupported')}
-                      </Chip>
-                    </If>
-                    {/* 已下载：Chip 右侧的文件夹图标，点击打开所在目录 */}
-                    <If cond={core.present}>
-                      <Button
-                        size="sm"
-                        variant="tertiary"
-                        className="h-6 w-6 shrink-0 p-0"
-                        isDisabled={busy}
-                        aria-label={t('core.open_dir')}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          openCoreDir(core)
-                        }}
-                      >
-                        <FolderOpen className="size-3.5" />
-                      </Button>
-                    </If>
-                    <If cond={showAsarList && !core.present && !formatDraftPending}>
-                      <Description className="min-w-0 text-xs text-muted">
-                        {t('core.not_downloaded')}
-                      </Description>
-                    </If>
-                  </>
-                )}
-                right={(
-                  <>
-                    <If cond={showAsarList}>
-                      <Fragment>
-                        <If cond={formatDraftPending && core.source === 'app' && !core.bundled && !core.orphaned && !isUnavailableApp(core)}>
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            className="h-7 text-xs"
-                            isDisabled={busy}
-                            aria-label={`${t('core.switch')} ${displayVersion(core)}`}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              void onFormatSwitch(core)
-                            }}
-                          >
-                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
-                            {t('core.switch')}
-                          </Button>
-                        </If>
-                        {/* 已下载：切换（选中当前使用版本） */}
-                        <If cond={!formatDraftPending && core.present}>
-                          <Checkbox
-                            isSelected={core.active}
-                            isDisabled={busy || isUnavailableApp(core)}
-                            onChange={() => onActivate(core)}
-                            aria-label={core.version || core.id}
-                            className="shrink-0"
-                          >
-                            <Checkbox.Content>
-                              <Checkbox.Control>
-                                <Checkbox.Indicator />
-                              </Checkbox.Control>
-                            </Checkbox.Content>
-                          </Checkbox>
-                        </If>
-                        {/* 未下载（app 版本）：下载入口（进度与日志在右下角浮窗展示） */}
-                        <If cond={!formatDraftPending && !core.present && core.source === 'app'}>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="h-7 text-xs"
-                            isDisabled={busy}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onDownload(core)
-                            }}
-                          >
-                            <DownloadIcon className="size-3.5" />
-                            {t('core.download')}
-                          </Button>
-                        </If>
-                        {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}
-                        <If cond={!formatDraftPending && core.present && !core.active && core.removable}>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="h-7 text-xs"
-                            isDisabled={busy}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onRemove(core)
-                            }}
-                          >
-                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
-                            {t('core.uninstall')}
-                          </Button>
-                        </If>
-                        {/* 本地核心：已是最新时不显示；有新版时提供更新入口（与预打包行同栏，统一布局） */}
-                        <If cond={!formatDraftPending && core.source === 'local' && core.present && hasLocalUpdate}>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="h-7 text-xs"
-                            isDisabled={busy}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onUpdateLocal()
-                            }}
-                          >
-                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} else={<ArrowRotateRight className="size-3.5" />} />
-                            {t('core.update_local')}
-                          </Button>
-                        </If>
-                      </Fragment>
-                    </If>
-                    <If cond={!showAsarList}>
-                      <Fragment>
-                        {/* 使用中：状态标记，不再提供切换入口 */}
-                        <If cond={core.active}>
-                          <Chip size="sm" variant="soft" color="success" className="shrink-0 font-medium">
-                            {t('core.active')}
+          {displayGroups.map((group) => {
+            const core = group.rows[0]
+            const grouped = group.rows.length > 1
+            const groupIncompatible = isUnsupportedCore(core)
+            const groupOrphaned = group.rows.every(row => row.orphaned)
+            return (
+              <Fragment key={group.key}>
+                <If cond={group === incompatibleGroups[0]}>
+                  <button
+                    type="button"
+                    className="flex items-center gap-1 px-1 pt-2 text-left text-xs font-medium text-muted"
+                    aria-expanded={showIncompatible}
+                    onClick={() => setShowIncompatible(value => !value)}
+                  >
+                    <ChevronRight className={showIncompatible ? 'size-3.5 rotate-90' : 'size-3.5'} />
+                    {t('core.incompatible_title', { count: incompatibleGroups.length })}
+                  </button>
+                </If>
+                <If cond={groupOrphaned && group === firstOrphanGroup}>
+                  <div className="px-1 pt-2 text-xs font-medium text-muted">
+                    {t('core.orphaned_title')}
+                  </div>
+                </If>
+                <If cond={!grouped}>
+                  <Item
+                    className={!showIncompatible && groupIncompatible ? 'hidden' : undefined}
+                    onClick={showAsarList
+                      ? (!formatDraftPending && core.present && !core.active && !isUnavailableApp(core) ? () => onActivate(core) : undefined)
+                      : (core.present && !core.active && !isUnavailableApp(core) ? () => void onSwitchNpm(core) : undefined)}
+                    footer={(
+                      <If cond={!!core.error}>
+                        <Description className="text-xs text-danger">
+                          {core.source === 'local' ? t('core.local_unavailable_hint') : t(core.error === 'CORE_VERSION_LEGACY_DIRECTORY' || core.error?.startsWith('CORE_VERSION_LEGACY_DIRECTORY:') ? 'core.legacy_directory_hint' : 'core.unavailable_hint')}
+                        </Description>
+                      </If>
+                    )}
+                    left={(
+                      <>
+                        <Label className="min-w-0 truncate font-mono text-sm font-medium text-ink">
+                          {core.source === 'local' && !core.present ? t('core.local_core') : displayVersion(core)}
+                        </Label>
+                        <If cond={core.source === 'local' || core.bundled}>
+                          <Chip size="sm" variant="soft" color="accent" className="shrink-0 font-medium">
+                            {t('core.local')}
                           </Chip>
                         </If>
-                        {/* 未使用中：一个「切换」动作；未下载的版本行先安装再激活（进度在右下角浮窗展示） */}
-                        <If cond={!core.active}>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="h-7 text-xs"
-                            isDisabled={busy || busyId !== null || isUnavailableApp(core)}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              void onSwitchNpm(core)
-                            }}
-                          >
-                            <If cond={busyId === core.id} then={<Spinner size="sm" color="current" />} />
-                            {t('core.switch')}
-                          </Button>
+                        <If cond={core.orphaned}>
+                          <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
+                            {t('core.orphaned')}
+                          </Chip>
                         </If>
-                        {/* 已下载且非激活（app 版本）：卸载入口。随包内核随应用分发，就地安装的副本没有槽位目录，都不可卸载 */}
-                        <If cond={core.present && !core.active && core.removable}>
+                        <If cond={core.preview}>
+                          <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
+                            {t('core.preview')}
+                          </Chip>
+                        </If>
+                        <If cond={isUnsupportedLocal(core)}>
+                          <Chip size="sm" variant="soft" color="danger" className="shrink-0 font-medium">
+                            {t('core.local_unsupported')}
+                          </Chip>
+                        </If>
+                        <If cond={core.present}>
                           <Button
                             size="sm"
                             variant="tertiary"
-                            className="h-7 text-xs"
+                            className="h-6 w-6 shrink-0 p-0"
                             isDisabled={busy}
+                            aria-label={t('core.open_dir')}
                             onClick={(event) => {
                               event.stopPropagation()
-                              onRemove(core)
+                              openCoreDir(core)
                             }}
                           >
-                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} />
-                            {t('core.uninstall')}
+                            <FolderOpen className="size-3.5" />
                           </Button>
                         </If>
-                        {/* 本地核心：已是最新时不显示；有新版时提供更新入口（与预打包行同栏，统一布局） */}
-                        <If cond={core.source === 'local' && core.present && hasLocalUpdate}>
-                          <Button
-                            size="sm"
-                            variant="tertiary"
-                            className="h-7 text-xs"
-                            isDisabled={busy}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              onUpdateLocal()
-                            }}
-                          >
-                            <If cond={busyId === core.id && busy} then={<Spinner size="sm" color="current" />} else={<ArrowRotateRight className="size-3.5" />} />
-                            {t('core.update_local')}
-                          </Button>
+                        <If cond={showAsarList && !core.present && core.source === 'app' && !formatDraftPending}>
+                          <Description className="min-w-0 text-xs text-muted">
+                            {t('core.not_downloaded')}
+                          </Description>
                         </If>
-                      </Fragment>
-                    </If>
-                  </>
-                )}
-              />
-            </Fragment>
-          ))}
+                      </>
+                    )}
+                    right={renderCoreActions(core)}
+                  />
+                </If>
+                <If cond={grouped}>
+                  <Item
+                    className={!showIncompatible && groupIncompatible ? 'hidden' : undefined}
+                    left={(
+                      <>
+                        <Label className="min-w-0 truncate font-mono text-sm font-medium text-ink">
+                          {displayVersion(core)}
+                        </Label>
+                        <If cond={group.rows.some(row => row.orphaned)}>
+                          <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
+                            {t('core.orphaned')}
+                          </Chip>
+                        </If>
+                        <If cond={group.rows.some(row => row.preview)}>
+                          <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
+                            {t('core.preview')}
+                          </Chip>
+                        </If>
+                      </>
+                    )}
+                    footer={(
+                      <div className="flex flex-col gap-1.5" data-testid="dsh-core-source-list">
+                        {group.rows.map((row) => {
+                          const label = row.source === 'local' ? t('core.local') : t('core.managed')
+                          return (
+                            <div key={row.id} className="flex items-center justify-between gap-2 rounded-md bg-panel/50 px-2 py-1.5" data-testid={`dsh-core-source-${row.source}`}>
+                              <div className="flex min-w-0 items-center gap-1">
+                                <Chip size="sm" variant="soft" color={row.source === 'local' ? 'accent' : 'default'} className="shrink-0 font-medium">
+                                  {label}
+                                </Chip>
+                                <If cond={isUnsupportedLocal(row)}>
+                                  <Chip size="sm" variant="soft" color="danger" className="shrink-0 font-medium">
+                                    {t('core.local_unsupported')}
+                                  </Chip>
+                                </If>
+                                <If cond={row.orphaned && !groupOrphaned}>
+                                  <Chip size="sm" variant="soft" color="warning" className="shrink-0 font-medium">
+                                    {t('core.orphaned')}
+                                  </Chip>
+                                </If>
+                                <If cond={row.present}>
+                                  <Button
+                                    size="sm"
+                                    variant="tertiary"
+                                    className="h-6 w-6 shrink-0 p-0"
+                                    isDisabled={busy}
+                                    aria-label={`${t('core.open_dir')} ${label}`}
+                                    onClick={(event) => {
+                                      event.stopPropagation()
+                                      openCoreDir(row)
+                                    }}
+                                  >
+                                    <FolderOpen className="size-3.5" />
+                                  </Button>
+                                </If>
+                                <If cond={showAsarList && !row.present && row.source === 'app' && !formatDraftPending}>
+                                  <Description className="min-w-0 text-xs text-muted">
+                                    {t('core.not_downloaded')}
+                                  </Description>
+                                </If>
+                                <If cond={row.source === 'app' && !!row.error}>
+                                  <Description className="text-xs text-danger">
+                                    {t(row.error === 'CORE_VERSION_LEGACY_DIRECTORY' || row.error?.startsWith('CORE_VERSION_LEGACY_DIRECTORY:') ? 'core.legacy_directory_hint' : 'core.unavailable_hint')}
+                                  </Description>
+                                </If>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {renderCoreActions(row, label)}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  />
+                </If>
+              </Fragment>
+            )
+          })}
         </div>
       </Panel.Loadable>
     </div>
@@ -888,6 +1023,10 @@ function displayVersion(version: HarnessCore): string {
   return version.version || (version.source === 'local' ? 'local' : 'app')
 }
 
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
 function isUnavailableApp(core: HarnessCore): boolean {
   return core.source === 'app' && (!!core.error || isUnsupportedCore(core))
 }
@@ -897,5 +1036,7 @@ function isUnsupportedLocal(core: HarnessCore): boolean {
 }
 
 function isUnsupportedCore(core: HarnessCore): boolean {
+  if (core.source === 'local' && !core.present)
+    return false
   return isCoreUnsupported(core.version || core.tag)
 }
