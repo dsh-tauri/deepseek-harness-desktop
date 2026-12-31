@@ -41,11 +41,9 @@ pub fn startup_diagnostics(app_handle: &AppHandle) -> StartupDiagnostics {
         service_log_path: crate::config::get_service_log_path(app_handle)
             .to_string_lossy()
             .into_owned(),
-        desktop_log_path: crate::config::get_base_dir(app_handle)
-            .join("logs")
-            .join("desktop.log")
-            .to_string_lossy()
-            .into_owned(),
+        desktop_log_path: crate::logger::log_file_path()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
     }
 }
 

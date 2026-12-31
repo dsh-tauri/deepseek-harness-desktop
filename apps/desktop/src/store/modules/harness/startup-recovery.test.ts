@@ -201,3 +201,39 @@ it('loads startup diagnostics for synchronous error page entry such as document 
   expect(harness.status).toBe('error')
   await vi.waitFor(() => expect(harness.startupDiagnostics).toEqual(localDiagnostics))
 })
+
+it('keeps the newer launch active when an earlier launch resolves and surfaces an early exit during it', async () => {
+  let finishFirst!: () => void
+  let finishSecond!: () => void
+  let launches = 0
+  launchImpl = () => {
+    launches++
+    if (launches === 1) {
+      return new Promise<void>((resolve) => {
+        finishFirst = resolve
+      })
+    }
+    return new Promise<void>((resolve) => {
+      finishSecond = resolve
+    })
+  }
+  probeImpl = async () => Promise.reject(new Error('HARNESS_NOT_OWNED'))
+  const first = harness.initialize()
+  await vi.waitFor(() => expect(finishFirst).toBeTypeOf('function'))
+  expect(harness.launching).toBe(true)
+  const second = harness.boot()
+  await vi.waitFor(() => expect(finishSecond).toBeTypeOf('function'))
+  expect(harness.launching).toBe(true)
+  finishFirst()
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(harness.launching).toBe(true)
+  processExitListener()({ payload: { pid: 9001, exitCode: 1 } })
+  await vi.waitFor(() => expect(harness.status).toBe('error'))
+  expect(harness.errorMsg).toBe('Harness exited unexpectedly (exit code 1).')
+  expect(harness.startupDiagnostics).toEqual(localDiagnostics)
+  finishSecond()
+  await Promise.all([first, second])
+  expect(harness.launching).toBe(false)
+  expect(harness.status).toBe('error')
+})

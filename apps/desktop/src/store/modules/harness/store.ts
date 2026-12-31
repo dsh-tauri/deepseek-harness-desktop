@@ -78,6 +78,7 @@ const initialInstaller: InstallerState = {
 
 /** 启动流程令牌：boot 并发/重复调用时只采纳最后一次的结果 */
 let bootToken = 0
+let launchAttempt = 0
 /** 最终健康复核到 ready 提交之间的启动代；退出事件可使该提交失效。 */
 let readinessCommitToken: number | null = null
 /** 首次自动启动去重（React StrictMode 会重复挂载 effect） */
@@ -652,12 +653,14 @@ export const harness = defineStore({
       this.startupPhase = 'process-boot'
       this.startupReason = i18next.t('status.loading_process')
       try {
+        const attempt = ++launchAttempt
         this.launching = true
         try {
           await invoke('launch_harness')
         }
         finally {
-          this.launching = false
+          if (attempt === launchAttempt)
+            this.launching = false
         }
         if (launchToken !== bootToken)
           return
