@@ -21,9 +21,20 @@ const mocks = vi.hoisted(() => ({
       inotifyLimitHint: '',
       patchLayerHint: '',
       heapOomHint: '',
+      startupDiagnostics: null as null | {
+        activeCore: { id: string, source: 'local' | 'app', version: string } | null
+        fallbackCore: { id: string, source: 'local' | 'app', version: string } | null
+        lastExit: { pid: number, exitCode: number | null } | null
+        serviceLogPath: string
+        desktopLogPath: string
+      },
+      startupRecoveryError: '',
+      busyAction: null as string | null,
       startupPhase: '',
       startupReason: '',
     },
+    boot: vi.fn(async () => {}),
+    recoverWithFallbackCore: vi.fn(async () => {}),
   },
   setting: {
     __state: {
@@ -57,6 +68,9 @@ beforeEach(async () => {
   mocks.setting.refresh = mocks.settingRefresh
   mocks.harness.__state.status = 'installing'
   mocks.harness.__state.installer = { title: 'Installing dependencies...', detail: '', percentage: 0, logs: [] }
+  mocks.harness.__state.startupDiagnostics = null
+  mocks.harness.__state.startupRecoveryError = ''
+  mocks.harness.__state.busyAction = null
   mocks.setting.__state.core_npm_registry = null
   mocks.setting.__state.core_asar = true
   mocks.invoke.mockResolvedValue(undefined)
@@ -122,5 +136,67 @@ it('npm 渠道安装错误时仍可切换 NPM 源后重试', async () => {
     coreNpmRegistry: 'https://registry.npmjs.org/',
   }))
   expect(mocks.invoke).not.toHaveBeenCalledWith('set_core_asar', expect.anything())
-  expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: enUS['setup.retry_start'] })).toBeTruthy()
+})
+
+it('启动失败时显示退出码、核心与日志路径，并提供回退核心和重试启动入口', async () => {
+  mocks.harness.__state.status = 'error'
+  mocks.harness.__state.errorMsg = 'Harness exited unexpectedly (exit code 1)'
+  mocks.harness.__state.startupDiagnostics = {
+    activeCore: { id: 'local', source: 'local', version: '0.4.0-rc.1' },
+    fallbackCore: { id: 'app', source: 'app', version: '0.4.0-rc.2' },
+    lastExit: { pid: 4321, exitCode: 1 },
+    serviceLogPath: '/home/demo/.config/dsh/logs/tauri/dsh-web.log',
+    desktopLogPath: '/home/demo/.config/dsh/logs/desktop.log',
+  }
+  await renderSetup()
+
+  expect(screen.getByTestId('dsh-setup-diagnostics').textContent).toContain('Local core 0.4.0-rc.1')
+  expect(screen.getByTestId('dsh-setup-exit-code').textContent).toContain('1')
+  expect(screen.getByTestId('dsh-setup-service-log').textContent).toContain('/home/demo/.config/dsh/logs/tauri/dsh-web.log')
+  expect(screen.getByTestId('dsh-setup-desktop-log').textContent).toContain('/home/demo/.config/dsh/logs/desktop.log')
+  expect(screen.getByText(enUS['setup.fallback_hint'])).toBeTruthy()
+
+  fireEvent.click(screen.getByTestId('dsh-setup-fallback'))
+  await waitFor(() => expect(mocks.harness.recoverWithFallbackCore).toHaveBeenCalledOnce())
+  fireEvent.click(screen.getByTestId('dsh-setup-retry'))
+  expect(mocks.harness.boot).toHaveBeenCalledOnce()
+})
+
+it('回退核心进行中禁用恢复操作，切换失败时显示原因', async () => {
+  mocks.harness.__state.status = 'error'
+  mocks.harness.__state.errorMsg = 'Harness exited unexpectedly (exit code 1)'
+  mocks.harness.__state.busyAction = 'start'
+  mocks.harness.__state.startupRecoveryError = 'CORE_SWITCH_FAILED: fixture'
+  mocks.harness.__state.startupDiagnostics = {
+    activeCore: { id: 'local', source: 'local', version: '0.4.0-rc.1' },
+    fallbackCore: { id: 'app', source: 'app', version: '0.4.0-rc.2' },
+    lastExit: { pid: 4321, exitCode: 1 },
+    serviceLogPath: '/tmp/dsh-web.log',
+    desktopLogPath: '/tmp/desktop.log',
+  }
+  await renderSetup()
+
+  const fallback = screen.getByTestId('dsh-setup-fallback') as HTMLButtonElement
+  expect(fallback.disabled).toBe(true)
+  expect(fallback.textContent).toContain(enUS['setup.switching_core'])
+  expect((screen.getByTestId('dsh-setup-retry') as HTMLButtonElement).disabled).toBe(true)
+  expect(screen.getByTestId('dsh-setup-recovery-error').textContent).toContain('CORE_SWITCH_FAILED: fixture')
+})
+
+it('仅有退出码时未知退出码显示明确占位而无回退核心时不显示回退按钮', async () => {
+  mocks.harness.__state.status = 'error'
+  mocks.harness.__state.errorMsg = 'Harness exited unexpectedly'
+  mocks.harness.__state.startupDiagnostics = {
+    activeCore: { id: 'app', source: 'app', version: '0.4.0-rc.2' },
+    fallbackCore: null,
+    lastExit: { pid: 4321, exitCode: null },
+    serviceLogPath: '/tmp/dsh-web.log',
+    desktopLogPath: '/tmp/desktop.log',
+  }
+  await renderSetup()
+
+  expect(screen.getByTestId('dsh-setup-exit-code').textContent).toContain(enUS['setup.exit_code_unknown'])
+  expect(screen.queryByTestId('dsh-setup-fallback')).toBeNull()
+  expect(screen.getByTestId('dsh-setup-diagnostics').textContent).toContain('Desktop core 0.4.0-rc.2')
 })

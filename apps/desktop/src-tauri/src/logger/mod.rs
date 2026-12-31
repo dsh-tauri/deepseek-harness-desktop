@@ -84,7 +84,7 @@ fn app_data_dir() -> Option<PathBuf> {
     identifier_dir().map(apply_dev_segment)
 }
 
-fn log_file_path() -> Option<PathBuf> {
+pub(crate) fn log_file_path() -> Option<PathBuf> {
     Some(app_data_dir()?.join("logs").join(LOG_FILE_NAME))
 }
 
@@ -520,5 +520,92 @@ mod tests {
             FrontendLevel::from_str("unknown"),
             FrontendLevel::Info
         ));
+    }
+
+    #[cfg(windows)]
+    fn expected_default_identifier(root: &Path) -> PathBuf {
+        root.join("default-appdata").join(APP_IDENTIFIER)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn expected_default_identifier(root: &Path) -> PathBuf {
+        root.join("home").join("Library").join("Application Support").join(APP_IDENTIFIER)
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn expected_default_identifier(root: &Path) -> PathBuf {
+        root.join("xdg").join(APP_IDENTIFIER)
+    }
+
+    #[test]
+    fn log_file_path_follows_actual_identifier_dev_e2e_and_ignores_download_cache_override() {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        for mode in ["default", "e2e-valid", "e2e-invalid"] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", "logger::tests::log_file_path_child", "--nocapture"])
+                .env("DSH_TEST_LOG_PATH_MODE", mode)
+                .env("DSH_TEST_LOG_ROOT", root)
+                .env("DSH_DOWNLOAD_CACHE_DIR", root.join("cache-override"))
+                .env_remove("TAURI_WEBDRIVER_PORT")
+                .env_remove("DSH_E2E_HOME");
+            #[cfg(windows)]
+            command.env("APPDATA", root.join("default-appdata"));
+            #[cfg(target_os = "macos")]
+            command.env("HOME", root.join("home"));
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                command.env("XDG_DATA_HOME", root.join("xdg"));
+                command.env("HOME", root.join("home"));
+            }
+            if mode != "default" {
+                command.env("TAURI_WEBDRIVER_PORT", "4445");
+                if mode == "e2e-valid" {
+                    command.env("DSH_E2E_HOME", root.join("e2e"));
+                } else {
+                    command.env("DSH_E2E_HOME", "relative");
+                }
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                command.creation_flags(0x0800_0000);
+            }
+            let output = command.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{mode}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(String::from_utf8_lossy(&output.stdout).contains("LOG_PATH_VERIFIED"));
+        }
+    }
+
+    #[test]
+    fn log_file_path_child() {
+        let Ok(mode) = std::env::var("DSH_TEST_LOG_PATH_MODE") else {
+            return;
+        };
+        let root = PathBuf::from(std::env::var_os("DSH_TEST_LOG_ROOT").unwrap());
+        if mode == "e2e-invalid" {
+            assert_eq!(identifier_dir(), None);
+            assert_eq!(log_file_path(), None);
+        } else {
+            let identifier = if mode == "e2e-valid" {
+                root.join("e2e").join("app-data")
+            } else {
+                expected_default_identifier(&root)
+            };
+            let log_dir = if cfg!(debug_assertions) {
+                identifier.join(APP_DATA_DEV_DIR_NAME)
+            } else {
+                identifier.clone()
+            };
+            assert_eq!(identifier_dir(), Some(identifier));
+            assert_eq!(log_file_path(), Some(log_dir.join("logs").join(LOG_FILE_NAME)));
+            assert!(!log_file_path().unwrap().starts_with(root.join("cache-override")));
+        }
+        println!("LOG_PATH_VERIFIED");
     }
 }

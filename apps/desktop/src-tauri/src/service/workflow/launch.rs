@@ -668,6 +668,7 @@ async fn launch_with_optional_transition(
             }
         }
     };
+    super::instances::clear_process_exit();
     let dsh_binary_path = crate::service::core::active_dsh_binary(&app_handle);
 
     log::debug!("Checking Harness path: {:?}", dsh_binary_path);

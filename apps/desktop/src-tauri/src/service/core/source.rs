@@ -22,6 +22,13 @@ pub enum CoreSource {
     App,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CoreRef {
+    pub(crate) id: String,
+    pub(crate) source: CoreSource,
+    pub(crate) version: String,
+}
+
 impl CoreSource {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -208,6 +215,82 @@ pub fn active_dsh_binary<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> PathBu
             .map(|c| c.bin)
             .unwrap_or_else(|| config::get_dsh_binary_path(app_handle)),
         CoreSource::App => config::get_dsh_binary_path(app_handle),
+    }
+}
+
+pub(crate) fn active_core_ref<R: tauri::Runtime>(app_handle: &AppHandle<R>) -> CoreRef {
+    let source = active_source(app_handle);
+    let id = match source {
+        CoreSource::Local => "local".to_string(),
+        CoreSource::App if active_is_bundled(app_handle) => "app-bundled".to_string(),
+        CoreSource::App => "app".to_string(),
+    };
+    CoreRef {
+        id,
+        source,
+        version: active_version(app_handle).unwrap_or_default(),
+    }
+}
+
+fn supported_app_core_ref<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    dir: &std::path::Path,
+    id: &str,
+) -> Option<CoreRef> {
+    if !config::core_entry_exists(&config::dsh_binary_at(dir, app_handle)) {
+        return None;
+    }
+    let baseline = config::manifest::minimum_dsh_version(app_handle);
+    ensure_app_core_supported(dir, None, baseline.as_deref()).ok()?;
+    let version = app_core_version(dir, None)?;
+    Some(CoreRef {
+        id: id.to_string(),
+        source: CoreSource::App,
+        version,
+    })
+}
+
+/// 当前核心失败时可切换到的另一份可用核心。只在文件与版本基线均可用时返回；
+/// 随包核心优先，其次当前托管的 app 核心。
+pub(crate) fn fallback_core_ref(app_handle: &AppHandle) -> Option<CoreRef> {
+    let active = active_core_ref(app_handle);
+    let active_dir = active_core_dir(app_handle);
+    fallback_core_ref_for(app_handle, &active, &active_dir)
+}
+
+fn fallback_core_ref_for<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+    active: &CoreRef,
+    active_dir: &std::path::Path,
+) -> Option<CoreRef> {
+    let bundled = config::dependencies::bundled_core_dir(app_handle)
+        .filter(|dir| !(active.source == CoreSource::App && same_dir(dir, active_dir)))
+        .and_then(|dir| supported_app_core_ref(app_handle, &dir, "app-bundled"));
+    let managed = (active.source == CoreSource::Local).then(|| {
+        let app_root = config::get_dsh_install_path(app_handle);
+        supported_app_core_ref(app_handle, &app_root, "app")
+    }).flatten();
+    select_fallback(&active, bundled, managed)
+}
+
+fn select_fallback(
+    active: &CoreRef,
+    bundled: Option<CoreRef>,
+    managed: Option<CoreRef>,
+) -> Option<CoreRef> {
+    if let Some(core) = bundled {
+        return Some(core);
+    }
+    if active.source == CoreSource::Local {
+        return managed;
+    }
+    None
+}
+
+fn same_dir(left: &std::path::Path, right: &std::path::Path) -> bool {
+    match (dunce::canonicalize(left), dunce::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => dunce::simplified(left) == dunce::simplified(right),
     }
 }
 
@@ -400,5 +483,86 @@ mod tests {
             app_core_version(root.path(), Some(&tag)).as_deref(),
             Some(next.as_str())
         );
+    }
+
+    fn core(id: &str, source: CoreSource, version: &str) -> CoreRef {
+        CoreRef {
+            id: id.into(),
+            source,
+            version: version.into(),
+        }
+    }
+
+    #[test]
+    fn fallback_prefers_bundled_core_and_only_offers_app_cores_for_local_failures() {
+        let local = core("local", CoreSource::Local, "0.4.0-rc.1");
+        let bundled = core("app-bundled", CoreSource::App, "0.4.0-rc.2");
+        let managed = core("app", CoreSource::App, "0.4.0-rc.2");
+        assert_eq!(
+            select_fallback(&local, Some(bundled.clone()), Some(managed.clone())),
+            Some(bundled.clone())
+        );
+        assert_eq!(
+            select_fallback(&local, None, Some(managed.clone())),
+            Some(managed.clone())
+        );
+        let app = core("app", CoreSource::App, "0.4.0-rc.2");
+        assert_eq!(select_fallback(&app, None, Some(managed)), None);
+    }
+
+    #[test]
+    fn fallback_uses_the_same_app_root_resolution_as_switching_to_app() {
+        let scratch = tempfile::tempdir().unwrap();
+        let app_data = scratch.path().join("app-data");
+        std::fs::create_dir_all(&app_data).unwrap();
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().app.app_directories_override = Some(
+            tauri::utils::config::AppDirectoriesOverride::Root(app_data),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_store::Builder::default().build())
+            .build(context)
+            .unwrap();
+        let app_handle = app.handle();
+        let mapped = scratch.path().join("mapped-app-core");
+        let binary = mapped.join("node_modules/@deepseek-ai/dsh/lib/bin.js");
+        let local = CoreRef {
+            id: "local".into(),
+            source: CoreSource::Local,
+            version: "0.4.0-rc.1".into(),
+        };
+        let write_core = |version: &str| {
+            std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+            std::fs::write(&binary, "bin").unwrap();
+            std::fs::write(
+                mapped.join("package.json"),
+                format!(r#"{{"name":"@deepseek-ai/dsh","version":"{version}"}}"#),
+            )
+            .unwrap();
+        };
+        write_core("0.4.0-rc.2");
+        config::dependencies::record(
+            app_handle,
+            config::dependencies::DEP_DSH,
+            Some(mapped.clone()),
+        );
+        assert_eq!(config::get_dsh_install_path(app_handle), mapped);
+        let fallback = fallback_core_ref_for(app_handle, &local, scratch.path())
+            .expect("mapped app core must be offered even when default dependencies/dsh is absent");
+        assert_eq!(fallback.id, "app");
+        assert_eq!(fallback.source, CoreSource::App);
+        assert_eq!(fallback.version, "0.4.0-rc.2");
+        assert!(!config::dependencies::managed_root(app_handle, config::dependencies::DEP_DSH).exists());
+        std::fs::remove_file(&binary).unwrap();
+        assert_eq!(fallback_core_ref_for(app_handle, &local, scratch.path()), None);
+        write_core("0.3.0");
+        assert_eq!(fallback_core_ref_for(app_handle, &local, scratch.path()), None);
+        write_core("0.4.0-rc.2");
+        let app_active = CoreRef {
+            id: "app".into(),
+            source: CoreSource::App,
+            version: "0.4.0-rc.2".into(),
+        };
+        assert_eq!(fallback_core_ref_for(app_handle, &app_active, scratch.path()), None);
     }
 }
