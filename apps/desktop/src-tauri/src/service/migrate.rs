@@ -172,6 +172,188 @@ pub fn remove_plugin_snapshots(dsh_home: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 启动自愈：清理随包部署树里嵌套的旧版插件副本（如旧 `dsh-taiwind`）。
+///
+/// Windows 就地升级只覆盖同路径文件，不删除新包已移除的旧文件；`node_modules`
+/// 里残留的嵌套副本会按声明包目录优先于顶层同名插件被解析，旧版本与当前核心
+/// 不兼容时样式引擎无法激活，设置页因此失去样式。仅移除与顶层随包插件同名的
+/// 嵌套副本，不动普通依赖；幂等、best-effort，只记日志不阻断启动。
+pub fn heal_shadowed_bundled_plugins(app_handle: &crate::AppHandle) -> Result<(), String> {
+    let Some(resource_root) = crate::config::manifest::resource_root(app_handle) else {
+        return Ok(());
+    };
+    let node_modules = resource_root.join("node_modules");
+    if !node_modules.is_dir() {
+        return Ok(());
+    }
+    let removed = remove_shadowed_plugin_copies_in(&node_modules);
+    if removed > 0 {
+        log::info!(
+            "removed {removed} stale nested bundled plugin copies from {}",
+            node_modules.display()
+        );
+    }
+    Ok(())
+}
+
+fn remove_shadowed_plugin_copies_in(root: &Path) -> usize {
+    let mut plugins = Vec::new();
+    let Ok(entries) = fs::read_dir(root) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if name.starts_with('@') {
+            collect_scoped_bundled_plugins(&path, &mut plugins);
+        } else if let Some((package_name, true)) = bundled_plugin_manifest(&path) {
+            plugins.push(package_name);
+        }
+    }
+    if plugins.is_empty() {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if name.starts_with('@') {
+            if let Ok(scoped) = fs::read_dir(&path) {
+                for scoped_entry in scoped.flatten() {
+                    if scoped_entry
+                        .file_type()
+                        .map(|kind| kind.is_dir())
+                        .unwrap_or(false)
+                    {
+                        removed += remove_nested_plugin_copies(&scoped_entry.path(), &plugins);
+                    }
+                }
+            }
+        } else {
+            removed += remove_nested_plugin_copies(&path, &plugins);
+        }
+    }
+    removed
+}
+
+fn collect_scoped_bundled_plugins(dir: &Path, plugins: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry
+            .file_type()
+            .map(|kind| kind.is_dir())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if let Some((name, true)) = bundled_plugin_manifest(&entry.path()) {
+            plugins.push(name);
+        }
+    }
+}
+
+fn bundled_plugin_manifest(dir: &Path) -> Option<(String, bool)> {
+    let content = fs::read_to_string(dir.join("package.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let name = value.get("name")?.as_str()?.to_owned();
+    let is_bundle = value
+        .get("dsh")
+        .and_then(|dsh| dsh.get("bundle"))
+        .is_some();
+    Some((name, is_bundle))
+}
+
+fn remove_nested_plugin_copies(package_dir: &Path, plugins: &[String]) -> usize {
+    let node_modules = package_dir.join("node_modules");
+    if !node_modules.is_dir() {
+        return 0;
+    }
+    remove_plugin_copies_from_dir(&node_modules, plugins)
+}
+
+fn remove_plugin_copies_from_dir(node_modules: &Path, plugins: &[String]) -> usize {
+    let Ok(entries) = fs::read_dir(node_modules) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if name.starts_with('@') {
+            removed += remove_plugin_copies_from_dir(&path, plugins);
+            continue;
+        }
+        let manifest_name = fs::read_to_string(path.join("package.json"))
+            .ok()
+            .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
+            .and_then(|value| {
+                value
+                    .get("name")
+                    .and_then(|name| name.as_str())
+                    .map(|name| name.to_owned())
+            });
+        if manifest_name
+            .as_deref()
+            .is_some_and(|name| plugins.iter().any(|plugin| plugin.as_str() == name))
+        {
+            match fs::remove_dir_all(&path) {
+                Ok(()) => {
+                    log::info!("removed shadowed bundled plugin copy: {}", path.display());
+                    removed += 1;
+                    continue;
+                }
+                Err(error) => log::warn!(
+                    "failed to remove shadowed bundled plugin copy {}: {error}",
+                    path.display()
+                ),
+            }
+        }
+        removed += remove_nested_plugin_copies(&path, plugins);
+    }
+    removed
+}
+
 /// 启动自愈：把依赖根下存量核心的旧平台名归档改名成 `core.asar`（issue #1683）。
 ///
 /// 历史落盘名 `deepseek-harness-pkg-<平台>.asar` 拼出的入口路径在 Windows 上已逼近
@@ -428,5 +610,43 @@ mod tests {
         assert!(!dir.exists(), "retired plugin snapshot dir must be removed");
         // 幂等：目录已不存在时再跑一次不报错
         remove_plugin_snapshots(&home).unwrap();
+    }
+
+    #[test]
+    fn heal_removes_shadowed_bundled_plugin_copies_only() {
+        let root = temp_dir("shadowed-plugins");
+        let modules = root.join("node_modules");
+        write(
+            &modules.join("dsh-taiwind/package.json"),
+            r#"{"name":"dsh-taiwind","dsh":{"bundle":{"patch":"./cordis.patch.yml"}}}"#,
+        );
+        write(&modules.join("dsh-taiwind/index.js"), "export const current = true");
+        write(
+            &modules.join("dsh-unified-provider/package.json"),
+            r#"{"name":"dsh-unified-provider"}"#,
+        );
+        write(
+            &modules.join("dsh-unified-provider/node_modules/dsh-taiwind/package.json"),
+            r#"{"name":"dsh-taiwind"}"#,
+        );
+        write(
+            &modules.join("dsh-unified-provider/node_modules/dsh-taiwind/index.js"),
+            "export const stale = true",
+        );
+        write(
+            &modules.join("dsh-unified-provider/node_modules/local-helper/package.json"),
+            r#"{"name":"local-helper"}"#,
+        );
+        write(
+            &modules.join("dsh-unified-provider/node_modules/local-helper/index.js"),
+            "export const keep = true",
+        );
+
+        assert_eq!(remove_shadowed_plugin_copies_in(&modules), 1);
+        assert!(modules.join("dsh-taiwind/index.js").is_file());
+        assert!(!modules.join("dsh-unified-provider/node_modules/dsh-taiwind").exists());
+        assert!(modules.join("dsh-unified-provider/node_modules/local-helper/index.js").is_file());
+        assert_eq!(remove_shadowed_plugin_copies_in(&modules), 0);
+        fs::remove_dir_all(root).ok();
     }
 }

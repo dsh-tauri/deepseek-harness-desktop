@@ -63,6 +63,9 @@ pub fn setup(app_handle: crate::AppHandle) {
     if let Err(e) = crate::service::plugin::remove_legacy_bundled_plugins(&app_handle) {
         log::warn!("legacy bundled plugins cleanup skipped: {e}");
     }
+    if let Err(e) = crate::service::migrate::heal_shadowed_bundled_plugins(&app_handle) {
+        log::warn!("bundled plugin shadow self-heal skipped: {e}");
+    }
 
     crate::service::workflow::sweep_orphan_harness(&app_handle);
 

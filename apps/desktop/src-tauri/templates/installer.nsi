@@ -730,6 +730,15 @@ Section Install
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  ; Deepseek Harness Desktop: an in-place upgrade only overwrites files that are
+  ; still present in the new bundle; files dropped by a newer release would
+  ; otherwise linger forever. A stale nested node_modules/dsh-taiwind under
+  ; dsh-unified-provider shadowed the current top-level copy and left the
+  ; settings page unstyled. User data lives outside $INSTDIR (DSH_HOME), so the
+  ; bundled resource roots are safe to rebuild from scratch.
+  RMDir /r "$INSTDIR\resources"
+  RMDir /r "$INSTDIR\runtime"
+
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 
