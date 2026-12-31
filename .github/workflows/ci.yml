@@ -134,7 +134,7 @@ jobs:
                   .github/*|scripts/*) full=1; reason='shared CI or scripts changed; run all groups' ;;
                   crates/*|apps/desktop/src-tauri/*) rust=1; desktop=1 ;;
                   apps/desktop/src/*|packages/*) unit=1; desktop=1 ;;
-                  tests/e2e/*|apps/desktop/tests/e2e/*) desktop=1 ;;
+                  tests/e2e/*|apps/desktop/tests/e2e/*) unit=1; desktop=1 ;;
                   apps/desktop/tests/unit/*|tests/*) unit=1 ;;
                   apps/desktop/*) desktop=1 ;;
                   *) full=1; reason='unclassified path; run all groups' ;;
