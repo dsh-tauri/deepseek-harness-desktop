@@ -480,6 +480,7 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
         .as_ref()
         .map(|core| core.bin.to_string_lossy().into_owned())
         .or_else(|| find_user_dsh_bin(app_handle).map(|bin| bin.to_string_lossy().into_owned()));
+    let local_version = local.as_ref().map(|core| core.version.as_str());
 
     let mut rows: Vec<HarnessCore> = vec![HarnessCore {
         id: "local".to_string(),
@@ -549,6 +550,9 @@ fn rows_with_npm_catalog<R: tauri::Runtime>(
             npm_running && recorded.as_deref() == Some(version.as_str()) && installed.is_some();
         if is_active {
             active_rendered = true;
+        }
+        if local_version == Some(version.as_str()) && installed.is_none() {
+            continue;
         }
         let removable = installed.is_some() && !is_active;
         let shown = if is_active { installed.as_ref() } else { slot };
