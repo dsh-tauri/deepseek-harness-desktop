@@ -5,14 +5,17 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { DeepSeekOnboardingInjected } from '../models/DeepSeekOnboardingDialog.tsx'
 import type { ModelsSectionInjected } from '../models/ModelsSection.tsx'
+import type { CatalogObservable } from '../models/PluginModels.tsx'
 import type {} from '../models/slot-contract.ts'
 import type { WelcomeNoticeInjected } from '../models/WelcomeNotice.tsx'
 import { defineRegister } from 'dsh-tauri/client'
 import { ONBOARDING_CONFIG_GLOBAL } from '../../shared/onboarding-config.ts'
 import { locale } from '../locales'
+import { auxiliaryActions } from '../models/auxiliary-actions.ts'
 import { DeepSeekOnboardingDialog } from '../models/DeepSeekOnboardingDialog.tsx'
 import { ModelsSection } from '../models/ModelsSection.tsx'
 import { createModelsOperations } from '../models/operations.ts'
+import { registerPluginModels } from '../models/PluginModels.tsx'
 import { resolveRemote } from '../models/remote.ts'
 import { createSettingsSchemaOperations } from '../models/schema-operations.ts'
 import { resolveModelsForms } from '../models/settings-forms.ts'
@@ -46,7 +49,10 @@ export const registerModelsPage = defineRegister<ClientContext>((controller, ctx
     return
   const schema = createSettingsSchemaOperations(ctx.settingsSchema)
   const operations = createModelsOperations(remote)
-  const page = new ModelsSettingsStore(remote, schema, forms.describe)
+  const page = new ModelsSettingsStore(remote, schema, forms.describe, {
+    get: name => ctx.get(name),
+    resolveText: text => ctx.locale.resolveText(text),
+  })
   const t = locale.text as ModelsSectionInjected['t']
   const injected = (): ModelsSectionInjected => ({
     controller: page,
@@ -80,6 +86,8 @@ export const registerModelsPage = defineRegister<ClientContext>((controller, ctx
     remote.$on('credentials/record-updated', refreshModels),
     remote.$on('credentials/reference-updated', refreshModels),
     remote.$on('llm/adapters-updated', refreshModels),
+    remote.$on('llm/models-updated', refreshModels),
+    remote.$on('auxiliary-model/changed', refreshModels),
     ctx.on('connection/reset', refreshModels),
   ]
   controller.add(() => {
@@ -98,6 +106,17 @@ export const registerModelsPage = defineRegister<ClientContext>((controller, ctx
       'settings.models.footer': { kind: 'list', scope: 'root' },
     },
   }, ModelsSection)))
+  ctx.inject(['modelDirectories'], (child) => {
+    const directory = child.get('modelDirectories') as { catalogState?: CatalogObservable } | undefined
+    if (directory?.catalogState === undefined)
+      return
+    registerPluginModels(child, controller, {
+      ...auxiliaryActions(page, operations),
+      t,
+      hooks: { settings: forms.describe, catalog: directory.catalogState },
+      reload: () => page.reloadAuxiliary(),
+    })
+  })
   if (!isDesktopCarrier()) {
     controller.add(ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
       name: 'settings.onboarding',
