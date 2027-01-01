@@ -24,21 +24,96 @@ use tauri::ActivationPolicy;
 /// 置前前要做的原生动作。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForegroundAction {
-    /// 已在前台且未最小化：重复激活只会让任务栏闪一下。
+    /// 已可见、在前台且未最小化：重复激活只会让任务栏闪一下。
     Skip,
     /// 最小化态：`SetForegroundWindow` 对图标化窗口无效，必须先还原。
     Restore,
-    /// 可见但不在前台。
+    /// 不可见或可见但不在前台。
     Raise,
 }
 
-pub fn foreground_action(is_focused: bool, is_minimized: bool) -> ForegroundAction {
+pub fn foreground_action(
+    is_focused: bool,
+    is_minimized: bool,
+    is_visible: bool,
+) -> ForegroundAction {
     if is_minimized {
         ForegroundAction::Restore
-    } else if is_focused {
+    } else if is_focused && is_visible {
         ForegroundAction::Skip
     } else {
         ForegroundAction::Raise
+    }
+}
+
+trait ActivationWindow {
+    fn is_focused(&self) -> tauri::Result<bool>;
+    fn is_minimized(&self) -> tauri::Result<bool>;
+    fn is_visible(&self) -> tauri::Result<bool>;
+    fn hide(&self) -> tauri::Result<()>;
+    fn unminimize(&self) -> tauri::Result<()>;
+    fn show(&self) -> tauri::Result<()>;
+    fn set_focus(&self) -> tauri::Result<()>;
+}
+
+impl<R: Runtime> ActivationWindow for Window<R> {
+    fn is_focused(&self) -> tauri::Result<bool> {
+        Window::is_focused(self)
+    }
+
+    fn is_minimized(&self) -> tauri::Result<bool> {
+        Window::is_minimized(self)
+    }
+
+    fn is_visible(&self) -> tauri::Result<bool> {
+        Window::is_visible(self)
+    }
+
+    fn hide(&self) -> tauri::Result<()> {
+        Window::hide(self)
+    }
+
+    fn unminimize(&self) -> tauri::Result<()> {
+        Window::unminimize(self)
+    }
+
+    fn show(&self) -> tauri::Result<()> {
+        Window::show(self)
+    }
+
+    fn set_focus(&self) -> tauri::Result<()> {
+        Window::set_focus(self)
+    }
+}
+
+fn bring_to_front_window<W: ActivationWindow>(window: &W) {
+    let is_focused = window.is_focused().unwrap_or(false);
+    let is_minimized = window.is_minimized().unwrap_or(false);
+    let is_visible = window.is_visible();
+    let action = foreground_action(
+        is_focused,
+        is_minimized,
+        is_visible.as_ref().copied().unwrap_or(false),
+    );
+    if action == ForegroundAction::Skip {
+        return;
+    }
+    if action == ForegroundAction::Restore {
+        if let Err(error) = window.unminimize() {
+            log::warn!("[activation] WINDOW_UNMINIMIZE_FAILED: {error}");
+        }
+    } else if is_focused && matches!(is_visible, Ok(false)) {
+        // issue #1872：隐藏窗口可能残留 focused=true，Electron 会跳过聚焦；
+        // 先 hide 清掉陈旧焦点状态，再 show/focus 才能让页面重新获得焦点。
+        if let Err(error) = window.hide() {
+            log::warn!("[activation] WINDOW_HIDE_FAILED: {error}");
+        }
+    }
+    if let Err(error) = window.show() {
+        log::warn!("[activation] WINDOW_SHOW_FAILED: {error}");
+    }
+    if let Err(error) = window.set_focus() {
+        log::warn!("[activation] WINDOW_FOCUS_FAILED: {error}");
     }
 }
 
@@ -47,20 +122,8 @@ pub fn foreground_action(is_focused: bool, is_minimized: bool) -> ForegroundActi
 /// 宿主只决定「要不要激活」；窗口归 Electron 子进程所有，`set_focus` 里的前台
 /// 提升由运行时按平台分流（Windows 见运行时的 activation 模块）。
 pub fn bring_to_front<R: Runtime>(window: &Window<R>) {
-    if foreground_action(
-        window.is_focused().unwrap_or(false),
-        window.is_minimized().unwrap_or(false),
-    ) == ForegroundAction::Skip
-    {
-        return;
-    }
-    let _ = window.unminimize();
-    if let Err(error) = window.show() {
-        log::warn!("[activation] WINDOW_SHOW_FAILED: {error}");
-    }
-    if let Err(error) = window.set_focus() {
-        log::warn!("[activation] WINDOW_FOCUS_FAILED: {error}");
-    }
+    // issue #1872：隐藏窗口可能仍报 focused=true，只有可见且聚焦才允许跳过。
+    bring_to_front_window(window);
 }
 
 
@@ -226,29 +289,144 @@ pub fn rearm_pending_accessory_if_fullscreen<R: Runtime>(window: &Window<R>) {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::{
-        foreground_action, should_switch_to_accessory, ForegroundAction, CLOSE_ACTION_QUIT,
-        CLOSE_ACTION_TRAY,
+        bring_to_front_window, foreground_action, should_switch_to_accessory, ActivationWindow,
+        ForegroundAction, CLOSE_ACTION_QUIT, CLOSE_ACTION_TRAY,
     };
+
+    #[derive(Default)]
+    struct FakeState {
+        focused: bool,
+        minimized: bool,
+        visible: bool,
+        maximized: bool,
+        page_focused: bool,
+        fail_visible: bool,
+        calls: Vec<&'static str>,
+    }
+
+    struct FakeWindow {
+        state: RefCell<FakeState>,
+    }
+
+    impl FakeWindow {
+        fn new(focused: bool, minimized: bool, visible: bool, maximized: bool) -> Self {
+            Self {
+                state: RefCell::new(FakeState {
+                    focused,
+                    minimized,
+                    visible,
+                    maximized,
+                    page_focused: visible && focused && !minimized,
+                    ..FakeState::default()
+                }),
+            }
+        }
+
+        fn hidden_report_state() -> Self {
+            Self::new(true, false, false, true)
+        }
+
+        fn minimized_report_state() -> Self {
+            Self::new(false, true, false, true)
+        }
+
+        fn minimize(&self) {
+            let mut state = self.state.borrow_mut();
+            state.minimized = true;
+            state.visible = false;
+            state.focused = false;
+            state.page_focused = false;
+        }
+    }
+
+    impl ActivationWindow for FakeWindow {
+        fn is_focused(&self) -> tauri::Result<bool> {
+            Ok(self.state.borrow().focused)
+        }
+
+        fn is_minimized(&self) -> tauri::Result<bool> {
+            Ok(self.state.borrow().minimized)
+        }
+
+        fn is_visible(&self) -> tauri::Result<bool> {
+            let state = self.state.borrow();
+            if state.fail_visible {
+                return Err(tauri::Error::WindowNotFound);
+            }
+            Ok(state.visible)
+        }
+
+        fn hide(&self) -> tauri::Result<()> {
+            let mut state = self.state.borrow_mut();
+            state.calls.push("hide");
+            state.visible = false;
+            state.focused = false;
+            state.page_focused = false;
+            Ok(())
+        }
+
+        fn unminimize(&self) -> tauri::Result<()> {
+            let mut state = self.state.borrow_mut();
+            state.calls.push("unminimize");
+            if state.minimized {
+                state.minimized = false;
+                state.visible = true;
+                state.focused = true;
+                state.page_focused = true;
+            } else {
+                state.visible = true;
+                state.focused = false;
+                state.maximized = false;
+                state.page_focused = false;
+            }
+            Ok(())
+        }
+
+        fn show(&self) -> tauri::Result<()> {
+            let mut state = self.state.borrow_mut();
+            state.calls.push("show");
+            let stale_hidden_focus = !state.visible && state.focused;
+            state.visible = true;
+            state.focused = true;
+            state.page_focused = !state.minimized && !stale_hidden_focus;
+            Ok(())
+        }
+
+        fn set_focus(&self) -> tauri::Result<()> {
+            let mut state = self.state.borrow_mut();
+            state.calls.push("set_focus");
+            state.focused = true;
+            state.page_focused = state.page_focused && state.visible && !state.minimized;
+            Ok(())
+        }
+    }
 
     #[test]
     fn minimized_windows_restore_before_raising() {
         assert_eq!(
-            foreground_action(false, true),
+            foreground_action(false, true, false),
             ForegroundAction::Restore,
             "图标化窗口必须还原后再置前，SetForegroundWindow 对最小化窗口无效"
         );
         assert_eq!(
-            foreground_action(true, true),
+            foreground_action(true, true, false),
             ForegroundAction::Restore,
             "最小化与前台标记同时存在时应以还原为准"
+        );
+        assert_eq!(
+            foreground_action(true, true, true),
+            ForegroundAction::Restore,
+            "可见且聚焦的最小化窗口同样必须先还原"
         );
     }
 
     #[test]
     fn visible_window_out_of_foreground_is_raised() {
         assert_eq!(
-            foreground_action(false, false),
+            foreground_action(false, false, true),
             ForegroundAction::Raise,
             "可见但不在前台必须重新置前"
         );
@@ -257,10 +435,126 @@ mod tests {
     #[test]
     fn foreground_window_skips_redundant_activation() {
         assert_eq!(
-            foreground_action(true, false),
+            foreground_action(true, false, true),
             ForegroundAction::Skip,
             "已在前台时重复激活只会闪任务栏"
         );
+    }
+
+    #[test]
+    fn hidden_foreground_window_is_not_skipped() {
+        assert_eq!(
+            foreground_action(true, false, false),
+            ForegroundAction::Raise,
+            "隐藏窗口即使仍报聚焦也不能跳过显示"
+        );
+        assert_eq!(
+            foreground_action(false, false, false),
+            ForegroundAction::Raise,
+            "隐藏且未聚焦的窗口必须恢复显示"
+        );
+    }
+
+    #[test]
+    fn hidden_report_state_shows_and_focuses_without_unmaximizing() {
+        let window = FakeWindow::hidden_report_state();
+        bring_to_front_window(&window);
+        let state = window.state.borrow();
+        assert_eq!(
+            state.calls.as_slice(),
+            ["hide", "show", "set_focus"],
+            "隐藏的最大化窗口先清理陈旧焦点再显示并聚焦，不得还原导致取消最大化"
+        );
+        assert!(
+            state.visible && state.focused && !state.minimized,
+            "窗口必须可见并聚焦"
+        );
+        assert!(state.maximized, "恢复隐藏窗口时必须保持最大化");
+        assert!(state.page_focused, "托盘恢复后页面必须重新获得焦点");
+    }
+
+    #[test]
+    fn minimized_window_from_tray_restores_show_focus_and_interaction() {
+        let window = FakeWindow::minimized_report_state();
+        bring_to_front_window(&window);
+        let state = window.state.borrow();
+        assert_eq!(
+            state.calls.as_slice(),
+            ["unminimize", "show", "set_focus"],
+            "最小化后走托盘必须依次还原、显示并聚焦"
+        );
+        assert!(
+            state.visible && state.focused && !state.minimized,
+            "窗口必须还原并聚焦"
+        );
+        assert!(state.maximized, "还原最小化窗口时必须恢复最大化状态");
+        assert!(state.page_focused, "最小化恢复后页面必须重新获得焦点");
+    }
+
+    #[test]
+    fn minimized_focused_hidden_window_restores_without_hiding_again() {
+        let window = FakeWindow::new(true, true, false, true);
+        bring_to_front_window(&window);
+        let state = window.state.borrow();
+        assert_eq!(
+            state.calls.as_slice(),
+            ["unminimize", "show", "set_focus"],
+            "最小化且残留 focused=true 时只需还原、显示并聚焦"
+        );
+        assert!(
+            state.visible && state.focused && !state.minimized,
+            "窗口必须还原并聚焦"
+        );
+        assert!(state.maximized && state.page_focused);
+    }
+
+    #[test]
+    fn visible_foreground_window_is_left_untouched() {
+        let window = FakeWindow::new(true, false, true, true);
+        bring_to_front_window(&window);
+        let state = window.state.borrow();
+        assert!(state.calls.is_empty(), "已可见且聚焦的窗口不应重复激活");
+        assert!(state.visible && state.focused && state.maximized && state.page_focused);
+    }
+
+    #[test]
+    fn visible_unfocused_window_is_raised_without_unmaximizing() {
+        let window = FakeWindow::new(false, false, true, true);
+        bring_to_front_window(&window);
+        let state = window.state.borrow();
+        assert_eq!(state.calls.as_slice(), ["show", "set_focus"]);
+        assert!(state.visible && state.focused && state.maximized && state.page_focused);
+    }
+
+    #[test]
+    fn visibility_query_failure_still_shows_window() {
+        let window = FakeWindow::new(true, false, true, true);
+        window.state.borrow_mut().fail_visible = true;
+        bring_to_front_window(&window);
+        let state = window.state.borrow();
+        assert_eq!(
+            state.calls.as_slice(),
+            ["show", "set_focus"],
+            "可见性查询失败时按不可见处理，不能跳过恢复"
+        );
+        assert!(state.visible && state.focused && state.page_focused);
+    }
+
+    #[test]
+    fn recovered_window_stays_recoverable_after_minimizing_to_tray() {
+        let window = FakeWindow::hidden_report_state();
+        bring_to_front_window(&window);
+        {
+            let state = window.state.borrow();
+            assert!(state.visible && state.focused && state.page_focused && state.maximized);
+        }
+        window.state.borrow_mut().calls.clear();
+        window.minimize();
+        bring_to_front_window(&window);
+        let state = window.state.borrow();
+        assert_eq!(state.calls.as_slice(), ["unminimize", "show", "set_focus"]);
+        assert!(state.visible && state.focused && !state.minimized);
+        assert!(state.maximized && state.page_focused);
     }
 
     #[test]
