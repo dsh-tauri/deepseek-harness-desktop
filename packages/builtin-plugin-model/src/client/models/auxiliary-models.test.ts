@@ -256,18 +256,19 @@ describe('pluginModels', () => {
       selector({ value: catalog, status: 'ready', error: null }),
     useSettings: <T>(selector: (state: SettingsMirrorSnapshot) => T): T => selector({
       status: 'ready',
-      view: { namespaces: [ns('auxiliary-model', { model: 'automatic' }, 2), ns('auxiliary-model-session-title', { model: 'auxiliary' }, 3)], writable: true, hasDocument: false },
+      view: { namespaces: [ns('auxiliary-model', { model: 'automatic' }, 2), ns('auxiliary-model-session-title', { model: 'auxiliary', reasoningEffort: 'high' }, 3)], writable: true, hasDocument: false },
       error: null,
     }),
   }
 
-  it('renders task overrides on a bundle settings page', () => {
+  it('renders task overrides on a bundle settings page', async () => {
     const rowCatalog: LlmModelCatalog = {
       ...catalog,
       auxiliarySlots: [{ ...catalog.auxiliarySlots![0]!, rowId: 'row-1' }],
     }
+    const props = auxiliaryProps()
     render(createElement(PluginModels, {
-      ...auxiliaryProps(),
+      ...props,
       useSettings: hooks.useSettings,
       useCatalog: <T>(selector: (state: { value: LlmModelCatalog | null, status: 'ready', error: null }) => T): T =>
         selector({ value: rowCatalog, status: 'ready', error: null }),
@@ -285,6 +286,26 @@ describe('pluginModels', () => {
     } as never))
     expect(screen.getByRole('heading', { name: 'Models' })).toBeTruthy()
     expect(screen.getByText('Session titles')).toBeTruthy()
+    const modelTrigger = screen.getByRole('button', { name: 'Session titles' }) as HTMLButtonElement
+    expect(modelTrigger.value).toBe('auxiliary')
+    expect(modelTrigger.textContent).toContain('Use auxiliary model')
+    expect(modelTrigger.disabled).toBe(false)
+    const reasoningTrigger = screen.getByRole('button', { name: 'Session titles · Reasoning levels' }) as HTMLButtonElement
+    expect(reasoningTrigger.value).toBe('high')
+    expect(reasoningTrigger.textContent).toBe('High')
+    expect(reasoningTrigger.disabled).toBe(false)
+
+    fireEvent.click(modelTrigger)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Use primary model' }))
+    await waitFor(() => {
+      expect(props.save).toHaveBeenCalledWith(
+        expect.objectContaining({ ns: 'auxiliary-model-session-title', revision: 3 }),
+        [
+          { op: 'set', path: ['model'], value: 'primary' },
+          { op: 'unset', path: ['reasoningEffort'] },
+        ],
+      )
+    })
   })
 
   it('renders a built-in task page', () => {
@@ -295,15 +316,26 @@ describe('pluginModels', () => {
       view: 'page',
     } as never))
     expect(screen.getByText('Session titles')).toBeTruthy()
+    const modelTrigger = screen.getByRole('button', { name: 'Session titles' }) as HTMLButtonElement
+    expect(modelTrigger.value).toBe('auxiliary')
+    expect(modelTrigger.textContent).toContain('Use auxiliary model')
+    expect(modelTrigger.disabled).toBe(false)
+    const reasoningTrigger = screen.getByRole('button', { name: 'Session titles · Reasoning levels' }) as HTMLButtonElement
+    expect(reasoningTrigger.value).toBe('high')
+    expect(reasoningTrigger.textContent).toBe('High')
+    expect(reasoningTrigger.disabled).toBe(false)
   })
 
   it('renders a summary for the plugin list', () => {
-    render(createElement(PluginModels, {
+    const { container } = render(createElement(PluginModels, {
       ...auxiliaryProps(),
       ...hooks,
       view: 'summary',
       subject: { kind: 'item', id: 'auxiliary-model:session-title' },
     } as never))
-    expect(screen.getByText('Choose a model and reasoning effort for this task.')).toBeTruthy()
+    expect(container.textContent).toBe('Choose a model and reasoning effort for this task.')
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('heading')).toBeNull()
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 })

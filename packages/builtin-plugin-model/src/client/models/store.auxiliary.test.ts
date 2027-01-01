@@ -110,7 +110,11 @@ function createDescribeFace(namespaces: SettingsNamespaceView[], options?: { wri
   }
 }
 
-function createRemote(catalog: LlmModelCatalog, mutate?: ClientRemote['settings']['mutate']): ClientRemote {
+function createRemote(
+  catalog: LlmModelCatalog,
+  mutate?: ClientRemote['settings']['mutate'],
+  overrides?: { catalogCall?: ClientRemote['models']['catalog'], listProviders?: ClientRemote['llm']['listProviders'] },
+): ClientRemote {
   return {
     settings: {
       mutate: mutate ?? vi.fn(async () => ({ ok: false as const, error: { code: 'unused', message: 'unused' } })),
@@ -121,12 +125,12 @@ function createRemote(catalog: LlmModelCatalog, mutate?: ClientRemote['settings'
       unset: async () => ({ ok: true, value: undefined }),
     },
     llm: {
-      listProviders: async () => ({ ok: true, value: [] }),
+      listProviders: overrides?.listProviders ?? (async () => ({ ok: true, value: [] })),
       listConfigurableProviders: async () => ({ ok: true, value: [] }),
       discoverModels: async () => ({ ok: true, value: [] }),
     },
     models: {
-      catalog: vi.fn(async () => ({ ok: true as const, value: catalog })),
+      catalog: overrides?.catalogCall ?? vi.fn(async () => ({ ok: true as const, value: catalog })),
     },
     desktopFiles: {},
     $on: () => () => {},
@@ -252,5 +256,163 @@ describe('modelsSettingsStore auxiliary model settings', () => {
     expect(store.slotLabel({ en: 'Session titles', zh: '标题总结模型' })).toBe('标题总结模型')
     await store.reloadAuxiliary()
     expect(directory.refreshCatalog).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a newer reload result when an earlier load fails late', async () => {
+    const refreshedCatalog = catalogOf({
+      groups: [{
+        id: 'deepseek-official',
+        name: 'DeepSeek',
+        models: [{ id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' }],
+      }],
+    })
+    const oldProviders = Promise.withResolvers<Awaited<ReturnType<ClientRemote['llm']['listProviders']>>>()
+    const catalogCall = vi.fn(async () => ({ ok: true as const, value: refreshedCatalog }))
+    const { face } = createDescribeFace([ns('auxiliary-model', { model: 'automatic' }, 2)])
+    const store = new ModelsSettingsStore(createRemote(catalogOf(), undefined, {
+      catalogCall,
+      listProviders: () => oldProviders.promise,
+    }), schema, face)
+
+    const oldLoad = store.load()
+    expect(store.store.getSnapshot().status).toBe('loading')
+    expect(await store.reloadAuxiliary()).toBeNull()
+    const afterReload = store.store.getSnapshot()
+    expect(afterReload.status).toBe('ready')
+    expect(afterReload.error).toBeNull()
+    const reloaded = afterReload.auxiliary
+    if (reloaded === undefined || 'error' in reloaded)
+      throw new Error('expected reloaded auxiliary settings')
+    expect(reloaded.catalog.groups[0]?.models[0]?.id).toBe('deepseek-reasoner')
+
+    oldProviders.resolve({ ok: false, error: { code: 'stale', message: 'old load failed' } })
+    await oldLoad
+    const finalState = store.store.getSnapshot()
+    expect(finalState.status).toBe('ready')
+    expect(finalState.error).toBeNull()
+    const finalAuxiliary = finalState.auxiliary
+    if (finalAuxiliary === undefined || 'error' in finalAuxiliary)
+      throw new Error('expected latest auxiliary settings')
+    expect(finalAuxiliary.catalog).toEqual(refreshedCatalog)
+    expect(catalogCall).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a newer reload failure when an earlier load fails late', async () => {
+    const oldProviders = Promise.withResolvers<Awaited<ReturnType<ClientRemote['llm']['listProviders']>>>()
+    let failEnsure = false
+    const describe = createDescribeFace([ns('auxiliary-model', { model: 'automatic' }, 2)], {
+      onEnsure: async () => {
+        if (failEnsure)
+          describe.setError('offline')
+      },
+    })
+    const store = new ModelsSettingsStore(createRemote(catalogOf(), undefined, {
+      listProviders: () => oldProviders.promise,
+    }), schema, describe.face)
+
+    const oldLoad = store.load()
+    expect(store.store.getSnapshot().status).toBe('loading')
+    failEnsure = true
+    const expectedError = locale.text('auxiliarySettingsFailed')
+    expect(await store.reloadAuxiliary()).toBe(expectedError)
+    const failedState = store.store.getSnapshot()
+    expect(failedState.status).toBe('error')
+    expect(failedState.error).toBe(expectedError)
+    expect(failedState.auxiliary).toEqual({ error: expectedError })
+
+    oldProviders.resolve({ ok: false, error: { code: 'stale', message: 'old load failed' } })
+    await oldLoad
+    const finalState = store.store.getSnapshot()
+    expect(finalState.status).toBe('error')
+    expect(finalState.error).toBe(expectedError)
+    expect(finalState.auxiliary).toEqual({ error: expectedError })
+  })
+
+  it('keeps a newer reload failure when an earlier load succeeds late', async () => {
+    const oldProviders = Promise.withResolvers<Awaited<ReturnType<ClientRemote['llm']['listProviders']>>>()
+    let failEnsure = false
+    const describe = createDescribeFace([ns('auxiliary-model', { model: 'automatic' }, 2)], {
+      onEnsure: async () => {
+        if (failEnsure)
+          describe.setError('offline')
+      },
+    })
+    const store = new ModelsSettingsStore(createRemote(catalogOf(), undefined, {
+      listProviders: () => oldProviders.promise,
+    }), schema, describe.face)
+
+    const oldLoad = store.load()
+    failEnsure = true
+    const expectedError = locale.text('auxiliarySettingsFailed')
+    expect(await store.reloadAuxiliary()).toBe(expectedError)
+
+    oldProviders.resolve({ ok: true, value: [{ id: 'deepseek-official', name: 'DeepSeek' }] })
+    await oldLoad
+    const finalState = store.store.getSnapshot()
+    expect(finalState.status).toBe('error')
+    expect(finalState.error).toBe(expectedError)
+    expect(finalState.rows).toEqual([])
+    expect(finalState.auxiliary).toEqual({ error: expectedError })
+  })
+
+  it('keeps only the latest result across overlapping retries', async () => {
+    const initial = catalogOf()
+    const refreshed = catalogOf({
+      groups: [{
+        id: 'deepseek-official',
+        name: 'DeepSeek',
+        models: [{ id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' }],
+      }],
+    })
+    const restored = catalogOf({
+      groups: [{
+        id: 'deepseek-official',
+        name: 'DeepSeek',
+        models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash' }],
+      }],
+    })
+    const first = Promise.withResolvers<Awaited<ReturnType<ClientRemote['models']['catalog']>>>()
+    const second = Promise.withResolvers<Awaited<ReturnType<ClientRemote['models']['catalog']>>>()
+    const catalogCall = vi.fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockImplementationOnce(() => second.promise)
+      .mockResolvedValueOnce({ ok: false as const, error: { code: 'failed', message: 'catalog down' } })
+      .mockResolvedValueOnce({ ok: true as const, value: restored })
+    const auxiliaryNamespace = ns('auxiliary-model', { model: 'automatic' }, 2)
+    const { face } = createDescribeFace([auxiliaryNamespace])
+    const store = new ModelsSettingsStore(createRemote(catalogOf(), undefined, { catalogCall }), schema, face)
+    store.store.set({
+      status: 'ready',
+      error: null,
+      credentialError: null,
+      writable: true,
+      rows: [],
+      auxiliary: { namespace: auxiliaryNamespace, catalog: initial },
+      namespaces: new Map([['auxiliary-model', auxiliaryNamespace]]),
+    })
+
+    const firstReload = store.reloadAuxiliary()
+    const secondReload = store.reloadAuxiliary()
+    second.resolve({ ok: true, value: refreshed })
+    expect(await secondReload).toBeNull()
+    first.resolve({ ok: false, error: { code: 'stale', message: 'stale failure' } })
+    expect(await firstReload).toBeNull()
+    const latest = store.store.getSnapshot()
+    expect(latest.status).toBe('ready')
+    expect(latest.error).toBeNull()
+    const latestAuxiliary = latest.auxiliary
+    if (latestAuxiliary === undefined || 'error' in latestAuxiliary)
+      throw new Error('expected latest auxiliary settings')
+    expect(latestAuxiliary.catalog.groups[0]?.models[0]?.id).toBe('deepseek-reasoner')
+
+    expect(await store.reloadAuxiliary()).toBe('catalog down')
+    expect(store.store.getSnapshot().auxiliary).toEqual({ error: 'catalog down' })
+    expect(await store.reloadAuxiliary()).toBeNull()
+    const retried = store.store.getSnapshot()
+    expect(retried.status).toBe('ready')
+    const retriedAuxiliary = retried.auxiliary
+    if (retriedAuxiliary === undefined || 'error' in retriedAuxiliary)
+      throw new Error('expected restored auxiliary settings')
+    expect(retriedAuxiliary.catalog.groups[0]?.models[0]?.id).toBe('deepseek-flash')
   })
 })

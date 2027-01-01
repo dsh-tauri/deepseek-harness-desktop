@@ -190,13 +190,13 @@ export class ModelsSettingsStore {
   }
 
   async reloadAuxiliary(): Promise<string | null> {
+    const generation = ++this.generation
     const [, result] = await Promise.all([this.describeFace.ensure({ refresh: true }), this.readCatalog(true)])
+    if (generation !== this.generation)
+      return null
     if (this.describeFace.getSnapshot().error !== null) {
       const error = locale.text('auxiliarySettingsFailed')
-      this.store.update((s) => {
-        if (s.auxiliary)
-          s.auxiliary = { error }
-      })
+      this.updateAuxiliary(undefined, error)
       return error
     }
     this.updateAuxiliary(result)
@@ -237,12 +237,27 @@ export class ModelsSettingsStore {
     }
   }
 
-  private updateAuxiliary(result: CatalogResult | undefined): void {
+  private updateAuxiliary(result: CatalogResult | undefined, failure?: string): void {
     const state = this.store.getSnapshot()
     if (state.status === 'idle')
       return
     this.store.update((s) => {
-      this.publishNamespaces(s, new Map(state.namespaces), result)
+      if (failure !== undefined) {
+        s.auxiliary = { error: failure }
+      }
+      else {
+        this.publishNamespaces(s, new Map(state.namespaces), result)
+      }
+      if (s.status === 'loading') {
+        if (failure !== undefined) {
+          s.status = 'error'
+          s.error = failure
+        }
+        else {
+          s.status = 'ready'
+          s.error = null
+        }
+      }
     })
   }
 
