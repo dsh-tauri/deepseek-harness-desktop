@@ -1,20 +1,42 @@
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SettingsDescribeFace } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {
+  AuxiliarySlotDescriptor,
   ClientRemote,
   CredentialInfo,
+  LlmCatalogGroup,
   LlmConfigurableProvider,
   LlmModelCatalog,
   LlmProviderInfo,
-  RemoteResult,
+  LocalizedText,
   SettingsNamespaceView,
 } from '../types/remotes.ts'
 import type { SettingsSchemaOperations } from './schema-operations.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { locale } from '../locales'
 
 export const PI_AI_ADAPTER_NS = 'llm-pi-ai'
 
 export const PI_AI_PROFILE_PATH: readonly string[] = ['providers', '\u0000probe']
+
+export const AUXILIARY_NS = 'auxiliary-model'
+
+type CatalogResult = { catalog: LlmModelCatalog } | { error: string }
+
+export type AuxiliarySettings
+  = | { catalog: LlmModelCatalog, namespace: SettingsNamespaceView }
+    | { error: string }
+
+interface ModelDirectoriesLike {
+  pickerGroups: (groups: readonly LlmCatalogGroup[]) => readonly LlmCatalogGroup[]
+  refreshCatalog: () => Promise<void>
+  readCatalog: () => Promise<{ status: string, value: LlmModelCatalog | null, error?: string | null }>
+}
+
+export interface ModelsStoreHost {
+  get: (name: string) => unknown
+  resolveText?: (text: LocalizedText) => string
+}
 
 export interface ProviderDirectoryEntry {
   readonly provider: string
@@ -96,24 +118,12 @@ export interface ModelsSettingsState {
   credentialError: string | null
   writable: boolean
   rows: readonly ProviderRow[]
+  auxiliary?: AuxiliarySettings
   namespaces: ReadonlyMap<string, SettingsNamespaceView>
 }
 
 export function deriveKeyRef(provider: string): string {
   return `${provider.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`
-}
-
-async function modelCatalogOf(remote: ClientRemote): Promise<RemoteResult<LlmModelCatalog> | undefined> {
-  try {
-    const models = remote.models
-    const call = models?.catalog
-    if (typeof call !== 'function')
-      return undefined
-    return await call.call(models)
-  }
-  catch {
-    return undefined
-  }
 }
 
 export function protocolChoices(
@@ -158,9 +168,105 @@ export class ModelsSettingsStore {
 
   constructor(
     private readonly remote: ClientRemote,
-    private readonly schema: SettingsSchemaOperations,
+    readonly schema: SettingsSchemaOperations,
     private readonly describeFace: SettingsDescribeFace,
+    private readonly host?: ModelsStoreHost,
   ) {}
+
+  pickerGroups(groups: LlmModelCatalog['groups']): LlmModelCatalog['groups'] {
+    return this.modelDirectories()?.pickerGroups(groups) ?? groups
+  }
+
+  slotLabel(label: AuxiliarySlotDescriptor['label']): string {
+    return this.host?.resolveText?.(label) ?? (typeof label === 'string' ? label : label.en)
+  }
+
+  acceptWrite(previous: SettingsNamespaceView, saved: SettingsNamespaceView): void {
+    const current = this.describeFace.getSnapshot().view?.namespaces.find(row => row.ns === previous.ns)
+    if (current?.revision === previous.revision)
+      this.describeFace.acceptView(saved)
+    if (previous.ns === AUXILIARY_NS)
+      this.updateAuxiliary(this.store.getSnapshot().auxiliary)
+  }
+
+  async reloadAuxiliary(): Promise<string | null> {
+    const [, result] = await Promise.all([this.describeFace.ensure({ refresh: true }), this.readCatalog(true)])
+    if (this.describeFace.getSnapshot().error !== null) {
+      const error = locale.text('auxiliarySettingsFailed')
+      this.store.update((s) => {
+        if (s.auxiliary)
+          s.auxiliary = { error }
+      })
+      return error
+    }
+    this.updateAuxiliary(result)
+    return 'error' in result ? result.error : null
+  }
+
+  private modelDirectories(): ModelDirectoriesLike | undefined {
+    const candidate = this.host?.get('modelDirectories') as Partial<ModelDirectoriesLike> | null | undefined
+    if (candidate === undefined || candidate === null)
+      return undefined
+    if (typeof candidate.pickerGroups !== 'function' || typeof candidate.refreshCatalog !== 'function' || typeof candidate.readCatalog !== 'function')
+      return undefined
+    return candidate as ModelDirectoriesLike
+  }
+
+  private async readCatalog(refresh = false): Promise<CatalogResult> {
+    try {
+      const directory = this.modelDirectories()
+      if (directory !== undefined) {
+        if (refresh)
+          await directory.refreshCatalog()
+        const snapshot = await directory.readCatalog()
+        if (snapshot.status === 'ready' && snapshot.value !== null)
+          return { catalog: snapshot.value }
+        return { error: locale.text('loadFailed') }
+      }
+      const models = this.remote.models
+      const call = models?.catalog
+      if (typeof call !== 'function')
+        return { error: locale.text('loadFailed') }
+      const response = await call.call(models)
+      if (!response.ok)
+        return { error: response.error.message }
+      return { catalog: response.value }
+    }
+    catch {
+      return { error: locale.text('loadFailed') }
+    }
+  }
+
+  private updateAuxiliary(result: CatalogResult | undefined): void {
+    const state = this.store.getSnapshot()
+    if (state.status === 'idle')
+      return
+    this.store.update((s) => {
+      this.publishNamespaces(s, new Map(state.namespaces), result)
+    })
+  }
+
+  private publishNamespaces(
+    state: ModelsSettingsState,
+    namespaces: Map<string, SettingsNamespaceView>,
+    result: CatalogResult | undefined,
+  ): void {
+    const { view } = this.describeFace.getSnapshot()
+    const namespace = view?.namespaces.find(row => row.ns === AUXILIARY_NS)
+    if (view)
+      state.writable = view.writable
+    if (namespace)
+      namespaces.set(AUXILIARY_NS, namespace)
+    else namespaces.delete(AUXILIARY_NS)
+    state.namespaces = namespaces
+    if (!namespace || !result)
+      delete state.auxiliary
+    else if ('error' in result)
+      state.auxiliary = result
+    else if (result.catalog.auxiliarySlots === undefined)
+      delete state.auxiliary
+    else state.auxiliary = { namespace, catalog: result.catalog }
+  }
 
   async load(): Promise<void> {
     const generation = ++this.generation
@@ -212,8 +318,6 @@ export class ModelsSettingsStore {
         credential: undefined,
       }
     })
-    if (rows.some(row => row.entry.provider === ACCOUNT_PROVIDER))
-      await this.joinAccountAvailability(rows)
     const refs = [...new Set(rows.filter(row => row.entry.provider !== ACCOUNT_PROVIDER).map(row => row.apiKeyEnv ?? deriveKeyRef(row.entry.provider)))]
     let credentials: Record<string, CredentialInfo> = {}
     let credentialError: string | null = null
@@ -226,6 +330,18 @@ export class ModelsSettingsStore {
     }
     if (generation !== this.generation)
       return
+    let result: CatalogResult | undefined
+    if (namespaces.has(AUXILIARY_NS) || rows.some(row => row.entry.provider === ACCOUNT_PROVIDER)) {
+      result = await this.readCatalog()
+      if (generation !== this.generation)
+        return
+      for (const row of rows) {
+        if (row.entry.provider === ACCOUNT_PROVIDER) {
+          row.accountAvailable = result !== undefined && 'catalog' in result
+            && result.catalog.groups.some(group => group.id === ACCOUNT_PROVIDER && group.models.length > 0)
+        }
+      }
+    }
     this.store.update((s) => {
       s.status = 'ready'
       s.error = null
@@ -244,18 +360,8 @@ export class ModelsSettingsStore {
             ...derived === undefined ? {} : { derivedCredential: derived },
           }
         })
-      s.namespaces = namespaces
+      this.publishNamespaces(s, namespaces, result)
     })
-  }
-
-  private async joinAccountAvailability(rows: ProviderRow[]): Promise<void> {
-    const catalog = await modelCatalogOf(this.remote)
-    const available = catalog?.ok === true
-      && catalog.value.groups.some(group => group.id === ACCOUNT_PROVIDER && group.models.length > 0)
-    for (const row of rows) {
-      if (row.entry.provider === ACCOUNT_PROVIDER)
-        row.accountAvailable = available
-    }
   }
 
   private failLoad(generation: number, message: string): void {
