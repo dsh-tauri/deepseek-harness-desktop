@@ -166,6 +166,8 @@ export class ModelsSettingsStore {
 
   private generation = 0
 
+  private auxiliaryGeneration = 0
+
   constructor(
     private readonly remote: ClientRemote,
     readonly schema: SettingsSchemaOperations,
@@ -190,9 +192,10 @@ export class ModelsSettingsStore {
   }
 
   async reloadAuxiliary(): Promise<string | null> {
-    const generation = ++this.generation
+    const loadGeneration = this.generation
+    const reloadGeneration = ++this.auxiliaryGeneration
     const [, result] = await Promise.all([this.describeFace.ensure({ refresh: true }), this.readCatalog(true)])
-    if (generation !== this.generation)
+    if (reloadGeneration !== this.auxiliaryGeneration || loadGeneration !== this.generation)
       return null
     if (this.describeFace.getSnapshot().error !== null) {
       const error = locale.text('auxiliarySettingsFailed')
@@ -244,20 +247,9 @@ export class ModelsSettingsStore {
     this.store.update((s) => {
       if (failure !== undefined) {
         s.auxiliary = { error: failure }
+        return
       }
-      else {
-        this.publishNamespaces(s, new Map(state.namespaces), result)
-      }
-      if (s.status === 'loading') {
-        if (failure !== undefined) {
-          s.status = 'error'
-          s.error = failure
-        }
-        else {
-          s.status = 'ready'
-          s.error = null
-        }
-      }
+      this.publishNamespaces(s, new Map(state.namespaces), result)
     })
   }
 
@@ -265,11 +257,19 @@ export class ModelsSettingsStore {
     state: ModelsSettingsState,
     namespaces: Map<string, SettingsNamespaceView>,
     result: CatalogResult | undefined,
+    preserved?: { auxiliaryNamespace: SettingsNamespaceView | undefined },
   ): void {
     const { view } = this.describeFace.getSnapshot()
-    const namespace = view?.namespaces.find(row => row.ns === AUXILIARY_NS)
     if (view)
       state.writable = view.writable
+    if (preserved !== undefined) {
+      if (preserved.auxiliaryNamespace !== undefined)
+        namespaces.set(AUXILIARY_NS, preserved.auxiliaryNamespace)
+      else namespaces.delete(AUXILIARY_NS)
+      state.namespaces = namespaces
+      return
+    }
+    const namespace = view?.namespaces.find(row => row.ns === AUXILIARY_NS)
     if (namespace)
       namespaces.set(AUXILIARY_NS, namespace)
     else namespaces.delete(AUXILIARY_NS)
@@ -285,6 +285,7 @@ export class ModelsSettingsStore {
 
   async load(): Promise<void> {
     const generation = ++this.generation
+    const auxiliaryGeneration = this.auxiliaryGeneration
     this.store.update((s) => {
       s.status = 'loading'
       s.error = null
@@ -357,6 +358,10 @@ export class ModelsSettingsStore {
         }
       }
     }
+    const preserveAuxiliary = auxiliaryGeneration !== this.auxiliaryGeneration
+    const preservedAuxiliaryNamespace = preserveAuxiliary
+      ? this.store.getSnapshot().namespaces.get(AUXILIARY_NS)
+      : undefined
     this.store.update((s) => {
       s.status = 'ready'
       s.error = null
@@ -375,7 +380,9 @@ export class ModelsSettingsStore {
             ...derived === undefined ? {} : { derivedCredential: derived },
           }
         })
-      this.publishNamespaces(s, namespaces, result)
+      this.publishNamespaces(s, namespaces, result, preserveAuxiliary
+        ? { auxiliaryNamespace: preservedAuxiliaryNamespace }
+        : undefined)
     })
   }
 
