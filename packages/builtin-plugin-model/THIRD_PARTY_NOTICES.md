@@ -16,6 +16,8 @@ Derived (upstream `packages/client/ui-settings-models/` → this package `src/`)
 - `src/onboarding-config.ts`, `src/onboarding-copy.ts` → `shared/onboarding-config.ts`, `shared/onboarding-copy.ts`
 - `src/client/index.ts` → `client/register/models.ts`, `client/index.ts`
 - `src/client/ModelsSection.tsx` → `client/models/ModelsSection.tsx`
+- `src/client/AuxiliaryModels.tsx` → `client/models/AuxiliaryModels.tsx` (`auxiliaryActions` split into `client/models/auxiliary-actions.ts`)
+- `src/client/PluginModels.tsx` → `client/models/PluginModels.tsx`
 - `src/client/DeepSeekModelsEditor.tsx` → `client/models/DeepSeekModelsEditor.tsx`
 - `src/client/DeepSeekOnboardingDialog.tsx` → `client/models/DeepSeekOnboardingDialog.tsx`
 - `src/client/ProviderEditor.tsx` → `client/models/ProviderEditor.tsx`
@@ -23,6 +25,10 @@ Derived (upstream `packages/client/ui-settings-models/` → this package `src/`)
 - `src/client/ModelListEditor.tsx`, `ModelRow.tsx`, `ModelInputTypes.tsx`, `EditorFooter.tsx` → `client/models/` (same names)
 - `src/client/OnboardingModal.tsx`, `WelcomeNotice.tsx` → `client/models/` (same names)
 - `src/client/apiKey.ts`, `protocol-label.ts`, `operations.ts`, `schema-operations.ts`, `slot-contract.ts`, `store.ts`, `welcome-store.ts`, `locales.ts` → `client/models/` (same names)
+
+补充 0.4 辅助模型设置：
+
+- `cordis.patch.yml` 在启用 `dsh-tauri-model` 时禁用官方 `ui-settings-models`，而本 fork 此前未包含上游 `0.4.0-rc.1` 的辅助模型设置。现补入 `AuxiliaryModels.tsx`、`PluginModels.tsx` 以及 `store.ts` 中对 `auxiliary-model` 命名空间的读取、保存与重载逻辑，恢复“设置 → 模型”的默认辅助模型区和插件页的任务模型覆盖；样式仍按本包 `css-render` 的 `styles.ts` 实现，插槽契约 `slot-contract.ts` 增加 `plugins.item` 与 `plugins.bundle.settings` 的声明。
 
 Synced `0.2.2-rc.2` → `0.2.3-alpha.4`:
 
